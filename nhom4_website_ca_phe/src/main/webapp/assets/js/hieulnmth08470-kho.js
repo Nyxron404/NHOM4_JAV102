@@ -385,13 +385,24 @@
               </div>`;
         }
 
+        // Lô đang tick chọn (giữ qua các lần tải lại bảng) để "Tải ZIP QR" / "In tem"
+        state.picked = state.picked || new Set();
+
+        function qrSrc(lot, bust) {
+            if (lot.qrUrl) return lot.qrUrl;
+            return `${API}/lot-qr?lotId=${lot.lotId}${bust ? "&t=" + Date.now() : ""}`;
+        }
+
         async function loadLots() {
             const data = await api("kho", { params: { view: "lots", ...formData(filters.lots) } });
             state.canManage = data.canManage;
             $("#btnSettings").hidden = !data.canManage;
             const nearDays = data.setting ? data.setting.nearExpiryDays : "";
-            const head = `<th></th><th>Mã lô</th><th>SKU</th><th>Ngày rang</th><th>Hạn sử dụng</th>
-                <th class="num">Còn lại</th><th class="num">Tồn</th><th>Hạn (cận hạn: ${esc(nearDays)} ngày)</th>`;
+            const visibleIds = new Set(data.rows.map((l) => l.lotId));
+            state.picked.forEach((id) => { if (!visibleIds.has(id)) state.picked.delete(id); });
+            const head = `<th class="pick"><input type="checkbox" id="lotPickAll" title="Chọn tất cả"></th>
+                <th></th><th>Mã lô</th><th>SKU</th><th>Ngày rang</th><th>Hạn sử dụng</th>
+                <th class="num">Còn lại</th><th class="num">Tồn</th><th>Hạn (cận hạn: ${esc(nearDays)} ngày)</th><th>Thao tác</th>`;
             let detail = null;
             if (state.open) {
                 try { detail = await api("kho", { params: { view: "lot", id: state.open } }); } catch (err) { toast(err.message, "error"); }
@@ -399,13 +410,21 @@
             const rows = data.rows.map((l) => {
                 state.labels["lot" + l.lotId] = l.lotCode;
                 const open = state.open === l.lotId && detail;
+                const expired = l.expiryStatus === "EXPIRED";
+                const actions = `<button type="button" class="btn-mini" data-row-act="qr" data-lot="${l.lotId}" title="Xem mã QR">QR</button>`
+                    + (state.canManage && !expired && l.quantityOnHand > 0
+                        ? `<button type="button" class="btn-mini warn" data-row-act="damage" data-lot="${l.lotId}" title="Hủy một phần lô bị hỏng">Hủy hỏng</button>` : "")
+                    + (state.canManage && expired && l.quantityOnHand > 0
+                        ? `<button type="button" class="btn-mini danger" data-row-act="expired" data-lot="${l.lotId}" title="Hủy toàn bộ tồn của lô hết hạn">Hủy hết hạn</button>` : "");
                 return `<tr class="row-main ${open ? "open" : ""}" data-id="${l.lotId}">
+                    <td class="pick"><input type="checkbox" class="lot-pick" value="${l.lotId}" ${state.picked.has(l.lotId) ? "checked" : ""}></td>
                     <td class="caret"><span>▶</span></td>
                     <td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.roastDate)}</td><td>${day(l.expiryDate)}</td>
                     <td class="num">${daysLeft(l.daysLeft)}</td><td class="num"><b>${num(l.quantityOnHand)}</b></td>
                     <td>${badge(l.expiryStatus, EXPIRY_TEXT)}</td>
+                    <td class="row-actions">${actions}</td>
                   </tr>
-                  ${open ? `<tr class="row-detail"><td colspan="8">${detailBox("Chi tiết lô", pairs([
+                  ${open ? `<tr class="row-detail"><td colspan="10">${detailBox("Chi tiết lô", pairs([
                         ["Mã lô", esc(detail.lotCode)], ["Tình trạng hạn", badge(l.expiryStatus, EXPIRY_TEXT)],
                         ["SKU", esc(detail.sku)], ["Sản phẩm", `${esc(detail.productName)} · ${esc(detail.variantName)} · ${num(detail.weightG)} g`],
                         ["Ngày rang", day(detail.roastDate)], ["Hạn sử dụng", `${day(detail.expiryDate)} (${daysLeft(detail.daysLeft)})`],
@@ -418,8 +437,99 @@
                         + button("qr-print", "light", ICON.box, "In tem QR")
                         + (state.canManage && !detail.qrUrl ? button("qr-create", "light", ICON.check, "Tạo QR còn thiếu") : ""))}</td></tr>` : ""}`;
             }).join("");
-            box.innerHTML = table(head, rows, "Không có lô nào còn tồn phù hợp.");
+
+            const toolbar = `<div class="lot-toolbar">
+                  <span class="lot-picked" id="lotPicked"></span>
+                  <button type="button" class="btn-big light" id="btnLotZip" disabled>${ICON.box} Tải ZIP QR</button>
+                  <button type="button" class="btn-big light" id="btnLotPrint" disabled>${ICON.box} In tem</button>
+                  ${state.canManage ? `<button type="button" class="btn-big light" id="btnLotQrAll" title="Tạo lại QR mọi lô, ghi đè trên Cloudinary">${ICON.history} Tạo lại tất cả QR</button>` : ""}
+                </div>`;
+            box.innerHTML = toolbar + table(head, rows, "Không có lô nào còn tồn phù hợp.");
             bindRows(() => loadLots());
+
+            // --- checkbox chọn nhiều lô
+            const picks = $$("input.lot-pick", box);
+            const refreshPicked = () => {
+                const n = state.picked.size;
+                $("#lotPicked").textContent = n ? `Đã chọn ${n} lô` : "Tick ô đầu dòng để chọn nhiều lô";
+                $("#btnLotZip").disabled = n === 0;
+                $("#btnLotPrint").disabled = n === 0;
+                const all = $("#lotPickAll");
+                if (all) all.checked = picks.length > 0 && picks.every((p) => p.checked);
+            };
+            picks.forEach((p) => {
+                p.onclick = (e) => e.stopPropagation();
+                p.closest("td").onclick = (e) => e.stopPropagation();
+                p.onchange = () => {
+                    const id = Number(p.value);
+                    if (p.checked) state.picked.add(id); else state.picked.delete(id);
+                    refreshPicked();
+                };
+            });
+            const pickAll = $("#lotPickAll");
+            if (pickAll) {
+                pickAll.onchange = () => {
+                    picks.forEach((p) => {
+                        p.checked = pickAll.checked;
+                        if (p.checked) state.picked.add(Number(p.value)); else state.picked.delete(Number(p.value));
+                    });
+                    refreshPicked();
+                };
+            }
+            refreshPicked();
+            $("#btnLotZip").onclick = () => {
+                const ids = Array.from(state.picked).join(",");
+                toast(`Đang tạo file ZIP cho ${state.picked.size} lô...`);
+                location.href = `${API}/lot-qr?download=zip&lotIds=${ids}`;
+            };
+            $("#btnLotPrint").onclick = () => {
+                const ids = Array.from(state.picked).join(",");
+                const w = window.open(`${API}/lot-qr?print=1&lotIds=${ids}`, "_blank");
+                if (!w) toast("Trình duyệt chặn cửa sổ mới, hãy cho phép popup để in tem", "error");
+            };
+            const qrAll = $("#btnLotQrAll");
+            if (qrAll) {
+                qrAll.onclick = () => openModal({
+                    title: "Tạo lại QR cho tất cả lô",
+                    submitText: "Tạo lại tất cả",
+                    body: `<div class="callout">Tạo lại ảnh QR (nội dung mới: link trang thông tin lô) cho <b>mọi lô</b>
+                             và ghi đè ảnh cũ trên Cloudinary. Tem đã in vẫn quét được ở quầy. Có thể mất vài phút.</div>`,
+                    onSubmit: async () => {
+                        const r = await api("lot-qr", { form: { action: "regenerateAll" } });
+                        toast(r.message);
+                        loadLots();
+                    },
+                });
+            }
+
+            // --- nút trên từng dòng
+            $$("[data-row-act]", box).forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const lot = data.rows.find((l) => l.lotId === Number(btn.dataset.lot));
+                    if (!lot) return;
+                    if (btn.dataset.rowAct === "qr") showLotQr(lot);
+                    if (btn.dataset.rowAct === "damage") disposeDamaged(lot);
+                    if (btn.dataset.rowAct === "expired") disposeExpiredLot(lot);
+                };
+            });
+
+            // --- mở từ trang lo.html (?action=damage|qr): tự mở form của đúng lô
+            if (state.pendingAction) {
+                const act = state.pendingAction;
+                state.pendingAction = null;
+                const wanted = (params.get("keyword") || "").trim().toUpperCase();
+                const lot = data.rows.find((l) => String(l.lotCode).toUpperCase() === wanted)
+                    || (data.rows.length === 1 ? data.rows[0] : null);
+                if (!lot) toast("Không tìm thấy lô còn tồn để thao tác", "error");
+                else if (act === "damage") {
+                    if (lot.expiryStatus === "EXPIRED") disposeExpiredLot(lot);
+                    else if (state.canManage) disposeDamaged(lot);
+                    else toast("Chỉ chủ cửa hàng (quyền quản lý kho) mới hủy hàng được", "error");
+                } else if (act === "qr") showLotQr(lot);
+            }
+
+            // --- nút trong chi tiết lô
             $$("[data-act]", box).forEach((btn) => {
                 btn.onclick = () => {
                     if (btn.dataset.act === "history") {
@@ -427,20 +537,147 @@
                     }
                     if (btn.dataset.act === "adjust") adjustLot(detail);
                     if (btn.dataset.act === "qr-download") {
-                        location.href = `../../api/lot-qr?lotId=${detail.lotId}&download=1`;
+                        location.href = `${API}/lot-qr?lotId=${detail.lotId}&download=1`;
                     }
                     if (btn.dataset.act === "qr-print") {
-                        const w = window.open(`../../api/lot-qr?lotId=${detail.lotId}`, "_blank");
-                        if (w) w.onload = () => w.print();
+                        const w = window.open(`${API}/lot-qr?print=1&lotIds=${detail.lotId}`, "_blank");
+                        if (!w) toast("Trình duyệt chặn cửa sổ mới, hãy cho phép popup để in tem", "error");
                     }
                     if (btn.dataset.act === "qr-create") {
                         api("lot-qr", { form: { action: "generateMissing" } })
-                            .then((r) => { toast(r.cloud ? `Đã tạo QR cho ${r.created} lô` : "Chưa cấu hình CLOUDINARY_URL", r.cloud ? "ok" : "error"); loadLots(); })
+                            .then((r) => { toast(r.message, r.cloud ? "ok" : "error"); loadLots(); })
                             .catch((err) => toast(err.message, "error"));
                     }
                 };
             });
         }
+
+        // ---------- Popup xem QR của lô: ảnh Cloudinary (nếu có) + Tải PNG + Tạo lại
+        function showLotQr(lot) {
+            const form = openModal({
+                title: "Mã QR lô " + lot.lotCode,
+                body: `<div class="qr-popup">
+                        <div class="qr-img-wrap"><div class="qr-loading">Đang tải ảnh QR...</div>
+                          <img id="qrPopupImg" alt="QR ${esc(lot.lotCode)}" hidden></div>
+                        <div class="acc-hint" id="qrPopupSource">${lot.qrUrl ? "Ảnh lưu trên Cloudinary" : "Chưa lưu trên Cloudinary — ảnh tạo trực tiếp"}</div>
+                        <div class="acc-hint">Quét bằng điện thoại sẽ mở trang thông tin lô. ${esc(lot.sku)} · HSD ${day(lot.expiryDate)}</div>
+                        <div class="qr-popup-buttons">
+                          <a class="btn-big light" href="${API}/lot-qr?lotId=${lot.lotId}&download=1">${ICON.box} Tải PNG</a>
+                          <button type="button" class="btn-big light" id="qrPopupPrint">${ICON.box} In tem</button>
+                          ${state.canManage ? `<button type="button" class="btn-big primary" id="qrPopupRegen">${ICON.history} Tạo lại</button>` : ""}
+                        </div>
+                      </div>`,
+            });
+            const img = $("#qrPopupImg", form);
+            const loading = $(".qr-loading", form);
+            const show = (src) => {
+                img.hidden = true;
+                loading.hidden = false;
+                loading.textContent = "Đang tải ảnh QR...";
+                img.onload = () => { loading.hidden = true; img.hidden = false; };
+                img.onerror = () => {
+                    if (src !== `${API}/lot-qr?lotId=${lot.lotId}`) { show(`${API}/lot-qr?lotId=${lot.lotId}`); return; }  // Cloudinary lỗi -> ảnh trực tiếp
+                    loading.textContent = "Không tải được ảnh QR";
+                };
+                img.src = src;
+            };
+            show(qrSrc(lot));
+            $("#qrPopupPrint", form).onclick = () => {
+                const w = window.open(`${API}/lot-qr?print=1&lotIds=${lot.lotId}`, "_blank");
+                if (!w) toast("Trình duyệt chặn cửa sổ mới, hãy cho phép popup để in tem", "error");
+            };
+            const regen = $("#qrPopupRegen", form);
+            if (regen) {
+                regen.onclick = async () => {
+                    regen.disabled = true;
+                    regen.textContent = "Đang tạo lại...";
+                    try {
+                        const r = await api("lot-qr", { form: { action: "regenerate", lotId: lot.lotId } });
+                        lot.qrUrl = r.qrUrl;
+                        $("#qrPopupSource", form).textContent = "Ảnh lưu trên Cloudinary (vừa tạo lại)";
+                        show(r.qrUrl + (r.qrUrl.includes("?") ? "&" : "?") + "t=" + Date.now());
+                        toast(r.message);
+                    } catch (err) {
+                        toast(err.message, "error");
+                    } finally {
+                        regen.disabled = false;
+                        regen.innerHTML = `${ICON.history} Tạo lại`;
+                    }
+                };
+            }
+        }
+
+        // ---------- Hủy hỏng một phần lô còn hạn
+        async function disposeDamaged(lot) {
+            let reasons;
+            try {
+                reasons = (await api("kho", { params: { view: "disposalReasons" } })).filter((r) => r.forDamage);
+            } catch (err) { toast(err.message, "error"); return; }
+            if (!reasons.length) {
+                toast("Chưa có lý do DAMAGED / DEFECTIVE, hãy chạy file migration SQL", "error");
+                return;
+            }
+            openModal({
+                title: "Hủy hàng hỏng — lô " + lot.lotCode,
+                submitText: "Xác nhận hủy",
+                danger: true,
+                body: `<div class="callout">Tạo phiếu xuất hủy và <b>trừ ngay</b> khỏi tồn của lô. Sổ kho chỉ được ghi thêm,
+                         không xóa được, nên hãy kiểm tra kỹ số lượng.</div>
+                       <div class="acc-field"><label>Tồn hiện tại của lô</label>
+                         <input value="${num(lot.quantityOnHand)} gói · ${esc(lot.sku)} · HSD ${day(lot.expiryDate)}" readonly></div>
+                       <div class="acc-field"><label>Số lượng hủy (gói) <span class="req">*</span></label>
+                         <input name="quantity" type="number" min="1" max="${lot.quantityOnHand}" step="1" required>
+                         <span class="acc-hint" id="damageHint">Từ 1 đến ${num(lot.quantityOnHand)} gói</span></div>
+                       <div class="acc-field"><label>Lý do <span class="req">*</span></label>
+                         <select name="reasonCode">${reasons.map((r) => `<option value="${esc(r.reasonCode)}">${esc(r.reasonName)}</option>`).join("")}</select></div>
+                       <div class="acc-field"><label>Ghi chú <span class="req">*</span></label>
+                         <textarea name="note" maxlength="500" placeholder="VD: 3 gói rách bao bì khi xếp kệ"></textarea></div>`,
+                onOpen: (form) => {
+                    const qty = $("input[name=quantity]", form);
+                    qty.addEventListener("input", () => {
+                        const n = Number(qty.value);
+                        const hint = $("#damageHint", form);
+                        if (!qty.value) { hint.textContent = `Từ 1 đến ${num(lot.quantityOnHand)} gói`; return; }
+                        if (n > lot.quantityOnHand) hint.innerHTML = `<span class="qty-minus">Vượt tồn hiện tại (${num(lot.quantityOnHand)} gói)</span>`;
+                        else if (n >= 1) hint.textContent = `Sau khi hủy còn ${num(lot.quantityOnHand - n)} gói`
+                            + (lot.unitCost != null ? ` · giá trị lỗ ${money(n * lot.unitCost)}` : "");
+                    });
+                },
+                onSubmit: async (data) => {
+                    const n = Number(data.quantity);
+                    if (!data.quantity || !Number.isInteger(n) || n < 1) throw new Error("Số lượng hủy phải là số nguyên từ 1 trở lên");
+                    if (n > lot.quantityOnHand) throw new Error(`Số lượng hủy vượt tồn hiện tại (${num(lot.quantityOnHand)} gói)`);
+                    if (!data.note) throw new Error("Nhập ghi chú lý do hủy");
+                    const result = await api("kho", { form: { action: "disposeDamaged", lotId: lot.lotId, ...data } });
+                    toast(result.message);
+                    load();
+                    window.refreshNotifyCount && window.refreshNotifyCount();
+                },
+            });
+        }
+
+        // ---------- Hủy toàn bộ tồn 1 lô hết hạn (dùng chung action dispose / disposeExpired)
+        function disposeExpiredLot(lot) {
+            const loss = lot.unitCost != null ? lot.unitCost * lot.quantityOnHand : null;
+            openModal({
+                title: "Xuất hủy lô hết hạn " + lot.lotCode,
+                submitText: "Xuất hủy",
+                danger: true,
+                body: `<div class="callout">Lô đã hết hạn ngày <b>${day(lot.expiryDate)}</b>. Hủy <b>toàn bộ ${num(lot.quantityOnHand)}</b> gói
+                         còn lại (lý do: Hết hạn sử dụng)${loss != null ? `, giá trị lỗ <b>${money(loss)}</b>` : ""}.</div>
+                       <div class="acc-field"><label>Ghi chú</label><textarea name="note" maxlength="500"></textarea></div>`,
+                onSubmit: async (data) => {
+                    const result = await api("kho", { form: { action: "dispose", lotIds: String(lot.lotId), ...data } });
+                    toast(result.message);
+                    state.picked.delete(lot.lotId);
+                    load();
+                    window.refreshNotifyCount && window.refreshNotifyCount();
+                },
+            });
+        }
+
+        // Mở thẳng form từ trang lo.html: kho-hang.html?tab=lots&keyword=LOT01&action=damage
+        state.pendingAction = params.get("action");
 
         // ---------- UC124: điều chỉnh tồn theo lô (tạo phiếu chờ duyệt)
         function adjustLot(lot) {
@@ -493,6 +730,8 @@
             if (state.open) {
                 try { lines = await api("kho", { params: { view: "disposal", id: state.open } }); } catch (err) { toast(err.message, "error"); }
             }
+            const totalLoss = list.reduce((sum, d) => sum + Number(d.lossAmount || 0), 0);
+            const totalQty = list.reduce((sum, d) => sum + Number(d.quantity || 0), 0);
             const head = `<th></th><th>Mã phiếu</th><th>Ngày xuất</th><th>Lý do</th><th class="num">Số lô</th>
                 <th class="num">Số gói</th><th class="num">Giá trị lỗ</th><th>Người lập</th><th>Ghi chú</th>`;
             const rows = list.map((d) => {
@@ -508,7 +747,10 @@
                             <td class="num">${num(l.quantity)}</td><td class="num">${money(l.unitCost)}</td><td class="num">${money(l.lossAmount)}</td></tr>`).join(""),
                         "Phiếu không có dòng nào."))}</td></tr>` : ""}`;
             }).join("");
-            box.innerHTML = `<div class="section-label" style="margin:12px 16px 0">Danh sách phiếu xuất hủy</div>`
+            const reasonSel = filters.disposals.reasonCode;
+            const reasonText = reasonSel && reasonSel.value ? " · lý do: " + reasonSel.options[reasonSel.selectedIndex].text : "";
+            box.innerHTML = `<div class="section-label" style="margin:12px 16px 0">Danh sách phiếu xuất hủy${esc(reasonText)}
+                  — ${num(list.length)} phiếu · ${num(totalQty)} gói · tổng giá trị lỗ <b class="qty-minus">${money(totalLoss)}</b></div>`
                 + table(head, rows, "Chưa có phiếu xuất hủy nào.");
             bindRows(() => loadDisposals());
         }
@@ -565,6 +807,16 @@
                 });
             };
         }
+
+        // Lý do xuất hủy cho ô lọc báo cáo phiếu xuất hủy
+        api("kho", { params: { view: "disposalReasons" } }).then((reasons) => {
+            const select = filters.disposals.reasonCode;
+            if (!select) return;
+            const current = params.get("reasonCode") || select.value;
+            select.innerHTML = '<option value="">Tất cả lý do</option>'
+                + reasons.map((r) => `<option value="${esc(r.reasonCode)}">${esc(r.reasonName)}</option>`).join("");
+            select.value = current || "";
+        }).catch(() => { /* không có lý do thì giữ "Tất cả" */ });
 
         // mở tab ban đầu
         setTab(startTab);
