@@ -458,3 +458,11 @@ table.grid td.num, table.grid th.num { text-align: right; }
   .flavor-layout, .attr-grid { grid-template-columns: 1fr; }
   .info-list { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Bảng sản phẩm gọn: mô tả vùng/giống/sơ chế/rang gộp 1 dòng phụ dưới tên */
+.grid-compact td { vertical-align: middle; }
+.grid-compact .small { font-size: 12.5px; margin-top: 2px; line-height: 1.35; }
+.grid-compact .nowrap { white-space: nowrap; }
+.product-head .stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 0; padding: 0; }
+.product-head .stats .stat { flex: 0 0 auto; min-width: 110px; padding: 8px 14px; display: flex; align-items: baseline; gap: 6px; }
+.product-head .stats .stat b { font-size: 20px; }

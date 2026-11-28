@@ -80,15 +80,30 @@ public class CoffeePackageDAO {
      * (không có gói bán nào tồn tại mà chưa có giá).
      */
     public int insert(CoffeePackage pkg, BigDecimal salePrice, int changedBy) throws SQLException {
-        String sku = DaoSupport.code(pkg.getSku(), "SKU");
         validateNumbers(pkg);
         BigDecimal price = DaoSupport.money(salePrice, "Giá bán");
         try (Connection connection = DaoSupport.openConnection()) {
+            // SKU để trống -> <mã sản phẩm>-<gram>-<mã độ xay>, VD CD-MOKA-WS-250-WB
+            String autoBase = null;
+            if (pkg.getSku() == null || pkg.getSku().isBlank()) {
+                try (PreparedStatement ps = connection.prepareStatement("""
+                        SELECT v.variant_code, g.grind_code FROM product_variants v, grind_sizes g
+                        WHERE v.variant_id = ? AND g.grind_size_id = ?
+                        """)) {
+                    ps.setInt(1, pkg.getVariantId());
+                    ps.setInt(2, pkg.getGrindSizeId());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) autoBase = rs.getString(1) + "-" + pkg.getWeightG() + "-" + rs.getString(2);
+                    }
+                }
+            }
+            String sku = DaoSupport.codeOrAuto(connection, pkg.getSku(), autoBase, "SKU", "SKU",
+                    "SELECT EXISTS (SELECT 1 FROM packages WHERE sku = ?)");
             if (DaoSupport.exists(connection, """
                     SELECT EXISTS (SELECT 1 FROM product_variants
                                    WHERE variant_id = ? AND status = 'INACTIVE')
                     """, pkg.getVariantId())) {
-                throw new IllegalStateException("Biến thể đã ngừng kinh doanh, không thêm gói bán được");
+                throw new IllegalStateException("Sản phẩm đã ngừng kinh doanh, không thêm gói bán được");
             }
             return DaoSupport.inTransaction(connection, c -> {
                 int packageId;
@@ -258,7 +273,7 @@ public class CoffeePackageDAO {
                       AND v.status = 'ACTIVE' AND pk.status = 'INACTIVE'
                     """, packageId);
             if (changed == 0) {
-                throw new IllegalStateException("Chỉ mở bán lại được khi biến thể đang kinh doanh");
+                throw new IllegalStateException("Chỉ mở bán lại được khi sản phẩm đang kinh doanh");
             }
             return true;
         }
@@ -273,7 +288,7 @@ public class CoffeePackageDAO {
 
     private static void validateNumbers(CoffeePackage pkg) {
         if (pkg.getVariantId() == null && pkg.getPackageId() == null) {
-            throw new IllegalArgumentException("Thiếu biến thể của gói bán");
+            throw new IllegalArgumentException("Thiếu sản phẩm của gói bán");
         }
         if (pkg.getGrindSizeId() == null) {
             throw new IllegalArgumentException("Chọn dạng hạt / độ xay");

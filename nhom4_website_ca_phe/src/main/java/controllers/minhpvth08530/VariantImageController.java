@@ -35,7 +35,7 @@ public class VariantImageController extends BaseController {
 
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
-        return imageDAO.findByVariant(requiredInt(request, "variantId", "biến thể"));
+        return imageDAO.findByVariant(requiredInt(request, "variantId", "sản phẩm"));
     }
 
     @Override
@@ -47,7 +47,7 @@ public class VariantImageController extends BaseController {
             return ok("Đã xóa ảnh");
         }
 
-        int variantId = requiredInt(request, "variantId", "biến thể");
+        int variantId = requiredInt(request, "variantId", "sản phẩm");
         String extension = ImageStorage.extension(request.getContentType());
         if (extension == null) {
             throw new IllegalArgumentException("Chỉ nhận ảnh JPG, PNG, WEBP hoặc GIF");

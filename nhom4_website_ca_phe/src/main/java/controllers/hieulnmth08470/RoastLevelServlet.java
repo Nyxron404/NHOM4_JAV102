@@ -50,6 +50,6 @@ public class RoastLevelServlet extends CrudServlet<RoastLevel> {
     @Override
     protected String usageMessage(int id) throws SQLException {
         int n = dao.countUsage(id);
-        return n > 0 ? "đang được dùng bởi " + n + " biến thể sản phẩm" : null;
+        return n > 0 ? "đang được dùng bởi " + n + " sản phẩm" : null;
     }
 }

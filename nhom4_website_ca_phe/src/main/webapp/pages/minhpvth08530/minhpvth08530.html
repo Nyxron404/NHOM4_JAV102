@@ -3,20 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261128b">
-    <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261128b">
-    <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261128b">
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261128d">
+    <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261128d">
+    <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261128d">
     <title>Quản lý sản phẩm - Quản lý bán hàng</title>
-    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128b">
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
 </head>
 <body>
     <div id="header"></div>
 
     <!-- Thanh tiêu đề giống các trang Tài khoản / Nhân viên -->
     <div class="acc-title">
-        <h1><span class="title-icon">📋</span>Quản lý sản phẩm <span class="title-sub">Sản phẩm, biến thể, hồ sơ hương vị, ảnh, gói bán và giá bán</span></h1>
+        <h1><span class="title-icon">📋</span>Quản lý sản phẩm <span class="title-sub">Nhóm sản phẩm, sản phẩm, hồ sơ hương vị, ảnh, gói bán và giá bán</span></h1>
         <button class="btn-big primary" id="btnAddProduct">
-            <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm5 11h-4v4h-2v-4H7v-2h4V7h2v4h4v2Z"/></svg> THÊM SẢN PHẨM</button>
+            <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm5 11h-4v4h-2v-4H7v-2h4V7h2v4h4v2Z"/></svg> THÊM NHÓM SẢN PHẨM</button>
     </div>
 
     <main class="pm">
@@ -27,7 +27,7 @@
                 <div class="search-box">
                     <span class="search-icon">⌕</span>
                     <input type="search" id="searchInput" autocomplete="off"
-                           placeholder="Tìm tên hoặc mã (không dấu)">
+                           placeholder="Tìm tên hoặc mã">
                 </div>
                 <div class="seg" id="productStatusFilter">
                     <button type="button" class="active" data-status="">Tất cả</button>
@@ -38,7 +38,7 @@
                 <div id="productList" class="product-list"></div>
             </aside>
 
-            <!-- Cột phải: chi tiết sản phẩm, biến thể, gói bán -->
+            <!-- Cột phải: chi tiết nhóm sản phẩm, sản phẩm (biến thể), gói bán -->
             <section class="pm-main" id="mainPanel"></section>
         </div>
     </main>
@@ -46,7 +46,7 @@
     <div id="modalRoot"></div>
     <div id="toastRoot" class="toast-root"></div>
 
-    <script src="../../assets/js/shared.js?v=20261128b"></script>
-    <script src="../../assets/js/minhpvth08530.js?v=20261128b"></script>
+    <script src="../../assets/js/shared.js?v=20261128d"></script>
+    <script src="../../assets/js/minhpvth08530.js?v=20261128e"></script>
 </body>
 </html>

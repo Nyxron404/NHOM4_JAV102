@@ -99,9 +99,9 @@ const descriptionField = { name: "description", label: "Mô tả", type: "textar
 const CATALOGS = {
     "vung-trong": {
         title: "Vùng trồng",
-        sub: "Nơi trồng cà phê (Cầu Đất, Khe Sanh...) - dùng khi khai báo biến thể sản phẩm.",
+        sub: "Nơi trồng cà phê (Cầu Đất, Khe Sanh...) - dùng khi khai báo sản phẩm.",
         label: "vùng trồng", idKey: "regionId", nameKey: "regionName",
-        search: "Tìm tên vùng trồng (gõ không dấu cũng được)",
+        search: "Tìm tên vùng trồng",
         filters: [{ name: "provinceId", all: "Tất cả tỉnh/thành", options: provinceOptions }],
         fields: [
             { name: "provinceId", label: "Tỉnh/thành", type: "select", required: true, options: provinceOptions, placeholder: "-- Chọn tỉnh/thành --" },
@@ -126,9 +126,9 @@ const CATALOGS = {
                 }
             },
             { title: "Thổ nhưỡng / Khí hậu", cls: "hl-muted", html: r => [r.soil, r.climate].filter(Boolean).map(esc).join(" · ") },
-            { title: "Biến thể", cls: "hl-num", html: (r, c) => c.used },
+            { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
-        blocked: "Đang được dùng bởi biến thể sản phẩm, không thể xóa",
+        blocked: "Đang được dùng bởi sản phẩm, không thể xóa",
     },
 
     "loai-ca-phe": {
@@ -168,9 +168,9 @@ const CATALOGS = {
             { title: "Tên giống", html: r => `<strong>${esc(r.varietyName)}</strong>` },
             { title: "Loài", html: (r, c) => `<span class="hl-badge">${esc((c.data.speciesList || []).find(s => s.speciesId === r.speciesId)?.speciesName)}</span>` },
             { title: "Mô tả", cls: "hl-muted hl-clip", html: r => esc(r.description) },
-            { title: "Biến thể", cls: "hl-num", html: (r, c) => c.used },
+            { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
-        blocked: "Đang được dùng bởi biến thể sản phẩm, không thể xóa",
+        blocked: "Đang được dùng bởi sản phẩm, không thể xóa",
     },
 
     "so-che": {
@@ -186,9 +186,9 @@ const CATALOGS = {
             { title: "#", cls: "hl-num", html: (r, c) => c.index + 1 },
             { title: "Tên phương pháp", html: r => `<strong>${esc(r.processName)}</strong>` },
             { title: "Mô tả", cls: "hl-muted hl-clip", html: r => esc(r.description) },
-            { title: "Biến thể", cls: "hl-num", html: (r, c) => c.used },
+            { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
-        blocked: "Đang được dùng bởi biến thể sản phẩm, không thể xóa",
+        blocked: "Đang được dùng bởi sản phẩm, không thể xóa",
     },
 
     "muc-rang": {
@@ -205,9 +205,9 @@ const CATALOGS = {
             { title: "Thứ tự", cls: "hl-num", html: r => `<span class="hl-order">${esc(r.sortOrder)}</span>` },
             { title: "Tên mức rang", html: r => `<strong>${esc(r.roastName)}</strong>` },
             { title: "Mô tả", cls: "hl-muted hl-clip", html: r => esc(r.description) },
-            { title: "Biến thể", cls: "hl-num", html: (r, c) => c.used },
+            { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
-        blocked: "Đang được dùng bởi biến thể sản phẩm, không thể xóa",
+        blocked: "Đang được dùng bởi sản phẩm, không thể xóa",
     },
 
     "phuong-phap-pha": {
@@ -237,10 +237,10 @@ const CATALOGS = {
                     return names.map(n => `<span class="hl-badge ${n.startsWith("★") ? "hl-badge-rec" : ""}">${esc(n)}</span>`).join("");
                 }
             },
-            { title: "Biến thể", cls: "hl-num", html: (r, c) => c.used },
+            { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
         extraActions: r => `<a class="hl-btn hl-btn-sm" href="#phuong-phap-pha/gan-do-xay?id=${r.brewMethodId}">Gán độ xay</a>`,
-        blocked: "Đang được gợi ý cho biến thể sản phẩm, không thể xóa",
+        blocked: "Đang được gợi ý cho sản phẩm, không thể xóa",
     },
 
     "do-xay": {

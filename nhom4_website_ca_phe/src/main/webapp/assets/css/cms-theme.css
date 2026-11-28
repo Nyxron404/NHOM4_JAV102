@@ -276,3 +276,7 @@ body.cms .main { padding: 0 var(--ui-gap) 40px; }
 /* Trang QR sản phẩm */
 body.cms > main > .card { margin-left: var(--ui-gap); margin-right: var(--ui-gap); border-radius: var(--ui-radius); }
 body.cms > main > .card h2 { color: var(--ui-ink); font-size: 17px; }
+
+/* Danh sách đang tải / lỗi tải */
+body.cms .empty.loading { color: var(--ui-muted); font-style: italic; }
+body.cms .empty.error { color: #b3261e; }

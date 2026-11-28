@@ -277,7 +277,7 @@
             state.canManage = data.canManage;
             $("#btnSettings").hidden = !data.canManage;
             renderTiles(data.summary);
-            const head = `<th></th><th>SKU</th><th>Sản phẩm</th><th>Biến thể</th><th class="num">Trọng lượng</th>
+            const head = `<th></th><th>SKU</th><th>Nhóm sản phẩm</th><th>Sản phẩm</th><th class="num">Trọng lượng</th>
                 <th>Dạng hạt</th><th class="num">Tồn</th><th class="num">Ngưỡng tồn thấp</th><th>Trạng thái</th>`;
             const rows = data.rows.map((p) => {
                 state.labels["pkg" + p.packageId] = p.sku;
@@ -291,8 +291,8 @@
                   </tr>
                   ${open ? `<tr class="row-detail"><td colspan="9">${detailBox("Chi tiết gói", pairs([
                         ["SKU", esc(p.sku)], ["Trạng thái tồn", badge(p.stockStatus, STOCK_TEXT)],
-                        ["Sản phẩm", esc(p.productName)], ["Tồn hiện tại", `<b>${num(p.quantityOnHand)}</b> gói`],
-                        ["Biến thể", `${esc(p.variantName)} · ${num(p.weightG)} g · ${esc(p.grindName)}`],
+                        ["Nhóm sản phẩm", esc(p.productName)], ["Tồn hiện tại", `<b>${num(p.quantityOnHand)}</b> gói`],
+                        ["Sản phẩm", `${esc(p.variantName)} · ${num(p.weightG)} g · ${esc(p.grindName)}`],
                         ["Ngưỡng tồn thấp", num(p.minStockLevel)],
                         ["Số lô còn hàng", num(p.lotCount)],
                     ]), button("lots", "light", ICON.box, "Xem các lô")

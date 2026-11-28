@@ -216,11 +216,11 @@ public abstract class BaseController extends HttpServlet {
     // ------------------------------------------------------------------ lỗi database
 
     private static final String[][] CONSTRAINT_MESSAGES = {
-        {"products_product_code_key", "Mã sản phẩm đã tồn tại"},
-        {"product_variants_variant_code_key", "Mã biến thể đã tồn tại"},
+        {"products_product_code_key", "Mã nhóm sản phẩm đã tồn tại"},
+        {"product_variants_variant_code_key", "Mã sản phẩm đã tồn tại"},
         {"packages_sku_key", "SKU đã tồn tại"},
         {"packages_variant_id_weight_g_grind_size_id_key",
-            "Biến thể đã có gói cùng trọng lượng và dạng hạt này"},
+            "Sản phẩm đã có gói cùng trọng lượng và dạng hạt này"},
         {"package_price_histories_package_id_effective_from_key",
             "Đã có mốc giá trùng thời điểm áp dụng"},
         {"variant_images_public_id_key", "Ảnh này đã được lưu"},

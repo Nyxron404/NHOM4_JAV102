@@ -84,8 +84,7 @@ public class ProductVariantDAO {
      * và sản phẩm đang kinh doanh thì lưu ACTIVE, ngược lại lưu DRAFT.
      */
     public int insert(ProductVariant variant) throws SQLException {
-        String code = DaoSupport.code(variant.getVariantCode(), "Mã biến thể");
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
+        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên sản phẩm", 200);
         String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
         validateAltitude(variant.getAltitudeM());
         int displayOrder = displayOrder(variant.getDisplayOrder());
@@ -94,6 +93,9 @@ public class ProductVariantDAO {
                     SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND status = 'ACTIVE')
                     """, variant.getProductId());
             String status = productActive && variant.isComplete() ? "ACTIVE" : "DRAFT";
+            // Mã sản phẩm để trống -> tự tạo theo tên, thêm -2, -3... nếu trùng
+            String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), name, "Mã sản phẩm",
+                    "SP", "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ?)");
             String sql = """
                     INSERT INTO product_variants
                         (product_id, variant_code, variant_name, region_id, variety_id, process_id,
@@ -124,25 +126,38 @@ public class ProductVariantDAO {
 
     /** UC61 - Sửa thông tin mô tả biến thể (mã, tên, độ cao, mùa vụ, thứ tự hiển thị). */
     public boolean update(ProductVariant variant) throws SQLException {
-        String code = DaoSupport.code(variant.getVariantCode(), "Mã biến thể");
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
+        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên sản phẩm", 200);
         String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
         validateAltitude(variant.getAltitudeM());
         int displayOrder = displayOrder(variant.getDisplayOrder());
-        try (Connection connection = DaoSupport.openConnection();
-             PreparedStatement statement = connection.prepareStatement("""
+        try (Connection connection = DaoSupport.openConnection()) {
+            String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), name, "Mã sản phẩm",
+                    "SP", "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ?)");
+            checkTargetProduct(connection, variant.getProductId());
+            try (PreparedStatement statement = connection.prepareStatement("""
                      UPDATE product_variants
                      SET variant_code = ?, variant_name = ?, altitude_m = ?,
-                         harvest_season = ?, display_order = ?
+                         harvest_season = ?, display_order = ?,
+                         product_id = COALESCE(?, product_id)
                      WHERE variant_id = ?
                      """)) {
-            statement.setString(1, code);
-            statement.setString(2, name);
-            DaoSupport.setNullableInt(statement, 3, variant.getAltitudeM());
-            statement.setString(4, season);
-            statement.setInt(5, displayOrder);
-            statement.setInt(6, variant.getVariantId());
-            return statement.executeUpdate() == 1;
+                statement.setString(1, code);
+                statement.setString(2, name);
+                DaoSupport.setNullableInt(statement, 3, variant.getAltitudeM());
+                statement.setString(4, season);
+                statement.setInt(5, displayOrder);
+                DaoSupport.setNullableInt(statement, 6, variant.getProductId());
+                statement.setInt(7, variant.getVariantId());
+                return statement.executeUpdate() == 1;
+            }
+        }
+    }
+
+    /** Nhóm đích khi chuyển sản phẩm sang nhóm khác: phải tồn tại. null = không đổi nhóm. */
+    private static void checkTargetProduct(Connection connection, Integer productId) throws SQLException {
+        if (productId != null && !DaoSupport.exists(connection,
+                "SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ?)", productId)) {
+            throw new IllegalArgumentException("Không tìm thấy nhóm sản phẩm đã chọn");
         }
     }
 
@@ -156,7 +171,7 @@ public class ProductVariantDAO {
                 if (DaoSupport.exists(c,
                         "SELECT EXISTS (SELECT 1 FROM packages WHERE variant_id = ?)", variantId)) {
                     throw new IllegalStateException(
-                            "Biến thể đã có gói bán, không thể xóa. Hãy ngừng kinh doanh biến thể.");
+                            "Sản phẩm đã có gói bán, không thể xóa. Hãy ngừng kinh doanh sản phẩm.");
                 }
                 List<String> publicIds = new ArrayList<>();
                 try (PreparedStatement statement = c.prepareStatement(
@@ -182,33 +197,44 @@ public class ProductVariantDAO {
      * Biến thể vẫn DRAFT, kích hoạt để bán bằng UC64.
      */
     public boolean completeDraft(ProductVariant variant) throws SQLException {
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
+        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên sản phẩm", 200);
         String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
         validateAltitude(variant.getAltitudeM());
         if (!variant.isComplete()) {
             throw new IllegalArgumentException(
                     "Cần chọn đủ vùng trồng, giống, phương pháp sơ chế và mức rang");
         }
-        try (Connection connection = DaoSupport.openConnection();
-             PreparedStatement statement = connection.prepareStatement("""
+        try (Connection connection = DaoSupport.openConnection()) {
+            // Mã nháp (DRAFT..., VAR_DRAFT_...) hoặc để trống -> đổi sang mã theo tên
+            String input = variant.getVariantCode();
+            if (input != null && isDraftCode(input)) input = null;
+            String code = DaoSupport.codeOrAuto(connection, input, name, "Mã sản phẩm", "SP",
+                    "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ? AND variant_id <> "
+                            + variant.getVariantId() + ")");
+            checkTargetProduct(connection, variant.getProductId());
+            try (PreparedStatement statement = connection.prepareStatement("""
                      UPDATE product_variants
                      SET variant_name = ?, region_id = ?, variety_id = ?, process_id = ?,
-                         roast_level_id = ?, altitude_m = ?, harvest_season = ?
+                         roast_level_id = ?, altitude_m = ?, harvest_season = ?,
+                         variant_code = ?, product_id = COALESCE(?, product_id)
                      WHERE variant_id = ? AND status = 'DRAFT'
                      """)) {
-            statement.setString(1, name);
-            statement.setInt(2, variant.getRegionId());
-            statement.setInt(3, variant.getVarietyId());
-            statement.setInt(4, variant.getProcessId());
-            statement.setInt(5, variant.getRoastLevelId());
-            DaoSupport.setNullableInt(statement, 6, variant.getAltitudeM());
-            statement.setString(7, season);
-            statement.setInt(8, variant.getVariantId());
-            if (statement.executeUpdate() == 1) {
-                return true;
+                statement.setString(1, name);
+                statement.setInt(2, variant.getRegionId());
+                statement.setInt(3, variant.getVarietyId());
+                statement.setInt(4, variant.getProcessId());
+                statement.setInt(5, variant.getRoastLevelId());
+                DaoSupport.setNullableInt(statement, 6, variant.getAltitudeM());
+                statement.setString(7, season);
+                statement.setString(8, code);
+                DaoSupport.setNullableInt(statement, 9, variant.getProductId());
+                statement.setInt(10, variant.getVariantId());
+                if (statement.executeUpdate() == 1) {
+                    return true;
+                }
             }
         }
-        throw new IllegalStateException("Chỉ hoàn thiện được biến thể đang ở trạng thái nháp");
+        throw new IllegalStateException("Chỉ hoàn thiện được sản phẩm đang ở trạng thái nháp");
     }
 
     /** UC64 - Kích hoạt biến thể: cần đủ 4 thuộc tính và sản phẩm cha đang kinh doanh. */
@@ -219,9 +245,28 @@ public class ProductVariantDAO {
         }
         if (!variant.isComplete()) {
             throw new IllegalStateException(
-                    "Biến thể chưa đủ vùng trồng, giống, phương pháp sơ chế và mức rang");
+                    "Sản phẩm chưa đủ vùng trồng, giống, phương pháp sơ chế và mức rang");
+        }
+        if (isDraftCode(variant.getVariantCode())) {
+            throw new IllegalStateException("Sản phẩm còn mã nháp (" + variant.getVariantCode()
+                    + "). Bấm \"Hoàn thiện nháp\" hoặc \"Sửa\" để đặt mã chính thức trước khi mở bán.");
         }
         try (Connection connection = DaoSupport.openConnection()) {
+            if (DaoSupport.exists(connection, """
+                    SELECT EXISTS (SELECT 1 FROM product_variants v JOIN products p ON p.product_id = v.product_id
+                                   WHERE v.variant_id = ? AND p.product_code = ?)
+                    """, variantId, HOLDING_PRODUCT_CODE)) {
+                throw new IllegalStateException("Sản phẩm đang nằm ở nhóm \"Hàng chờ phân loại\". "
+                        + "Chuyển sang đúng nhóm sản phẩm trước khi mở bán.");
+            }
+            if (DaoSupport.exists(connection, """
+                    SELECT EXISTS (SELECT 1 FROM packages pk
+                                   WHERE pk.variant_id = ? AND pk.status = 'ACTIVE'
+                                     AND NOT EXISTS (SELECT 1 FROM v_package_current_price cp
+                                                     WHERE cp.package_id = pk.package_id))
+                    """, variantId)) {
+                throw new IllegalStateException("Có gói bán chưa có giá. Đặt giá cho các gói bán trước khi mở bán.");
+            }
             int changed = DaoSupport.update(connection, """
                     UPDATE product_variants v SET status = 'ACTIVE'
                     FROM products p
@@ -234,6 +279,14 @@ public class ProductVariantDAO {
             }
             return true;
         }
+    }
+
+    /** Nhóm chứa hàng tự tạo khi nhập kho (PurchaseInvoiceController) chờ chuyển sang đúng nhóm. */
+    public static final String HOLDING_PRODUCT_CODE = "CHO-PHAN-LOAI";
+
+    /** Mã nháp do nhập kho tự sinh: DRAFT..., VAR_DRAFT_... */
+    static boolean isDraftCode(String code) {
+        return code != null && code.toUpperCase().matches("^(VAR_)?DRAFT.*");
     }
 
     /** UC65 - Ngừng kinh doanh biến thể: biến thể và toàn bộ gói bán của nó chuyển INACTIVE. */

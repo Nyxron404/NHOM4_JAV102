@@ -53,7 +53,7 @@ public class PackageController extends BaseController {
         String action = action(request);
         if ("create".equals(action)) {
             CoffeePackage pkg = read(request);
-            pkg.setVariantId(requiredInt(request, "variantId", "biến thể"));
+            pkg.setVariantId(requiredInt(request, "variantId", "sản phẩm"));
             int id = packageDAO.insert(pkg, money(request, "salePrice", "Giá bán"),
                     currentUserId(request));
             return ok("Đã thêm gói bán", "id", id);

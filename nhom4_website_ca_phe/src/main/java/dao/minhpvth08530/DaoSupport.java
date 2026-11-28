@@ -72,6 +72,33 @@ final class DaoSupport {
         return text;
     }
 
+    /**
+     * Mã tự động từ tên (domain d_code): bỏ dấu, viết hoa, khoảng trắng/ký tự lạ -> "-",
+     * bỏ chữ "CÀ PHÊ"/"CAFE" ở đầu. VD "Cà phê Arabica Cầu Đất" -> "ARABICA-CAU-DAT".
+     */
+    static String autoCode(String name, String fallback) {
+        String text = name == null ? "" : Normalizer.normalize(name, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "").replace('đ', 'd').replace('Đ', 'D').toUpperCase();
+        text = text.replaceFirst("^\\s*(CA\\s+PHE|CAFE|COFFEE)\\s+", "")
+                .replaceAll("[^A-Z0-9]+", "-").replaceAll("^-+|-+$", "");
+        if (text.length() > 34) text = text.substring(0, 34).replaceAll("-+$", "");
+        return text.isEmpty() ? fallback : text;
+    }
+
+    /** Mã nhập tay; để trống thì tự tạo theo tên rồi thêm -2, -3... nếu trùng (existsSql nhận 1 tham số mã). */
+    static String codeOrAuto(Connection connection, String value, String name, String label,
+                             String fallback, String existsSql) throws SQLException {
+        if (value != null && !value.isBlank()) {
+            return code(value, label);
+        }
+        String base = autoCode(name, fallback);
+        String candidate = base;
+        for (int i = 2; exists(connection, existsSql, candidate); i++) {
+            candidate = base + "-" + i;
+        }
+        return candidate;
+    }
+
     static void setNullableInt(PreparedStatement statement, int index, Integer value)
             throws SQLException {
         if (value == null) {

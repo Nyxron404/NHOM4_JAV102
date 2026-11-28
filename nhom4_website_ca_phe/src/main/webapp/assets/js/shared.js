@@ -46,6 +46,64 @@ const CMS_MENU = [
     ] },
 ];
 
+/* ---------------------------------------------------------------------
+   TRẠNG THÁI TẢI CHUNG CHO MỌI TRANG
+   - Yêu cầu nào chờ quá 0,4 giây -> hiện "Đang tải..." ở góc trên (để người dùng không tưởng lỗi)
+   - Không gọi được server (mất mạng / server tắt) -> hiện thanh đỏ "Không kết nối được máy chủ"
+   Bọc window.fetch nên tự áp dụng cho JS của mọi thành viên, không phải sửa từng trang.
+   --------------------------------------------------------------------- */
+(function () {
+    if (window.__cmsFetchWrapped || typeof window.fetch !== "function") return;
+    window.__cmsFetchWrapped = true;
+    const originalFetch = window.fetch.bind(window);
+    let pending = 0;
+    let timer = null;
+
+    function el(id, html, cls) {
+        let node = document.getElementById(id);
+        if (!node) {
+            node = document.createElement("div");
+            node.id = id;
+            node.className = cls;
+            node.innerHTML = html;
+            node.hidden = true;
+            document.body.appendChild(node);
+        }
+        return node;
+    }
+    const loading = () => el("cmsLoading", '<span class="cms-spin"></span> Đang tải...', "cms-loading");
+    const offline = () => {
+        const node = el("cmsOffline",
+            '⚠ Không kết nối được máy chủ. Kiểm tra mạng hoặc server rồi thử lại. '
+            + '<button type="button">Tải lại trang</button>', "cms-offline");
+        node.querySelector("button").onclick = function () { location.reload(); };
+        return node;
+    };
+
+    window.fetch = function () {
+        pending++;
+        if (!timer) {
+            timer = setTimeout(function () { if (pending > 0) loading().hidden = false; }, 400);
+        }
+        return originalFetch.apply(window, arguments).then(function (response) {
+            const off = document.getElementById("cmsOffline");
+            if (off) off.hidden = true;
+            return response;
+        }, function (error) {
+            offline().hidden = false;
+            throw error;
+        }).finally(function () {
+            pending = Math.max(0, pending - 1);
+            if (pending === 0) {
+                clearTimeout(timer);
+                timer = null;
+                const node = document.getElementById("cmsLoading");
+                if (node) node.hidden = true;
+            }
+        });
+    };
+})();
+
 function cmsEsc(v) {
     return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
         return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -248,3 +306,62 @@ function renderHome() {
     if (el) el.innerHTML = "";
 }
 renderHome();
+
+/* ================= Thông báo & hộp xác nhận dùng chung =================
+ * cmsToast(msg, "ok" | "error" | "warn") — thông báo góc phải, tự tắt.
+ * cmsConfirm(msg, { okText, danger }) → Promise<boolean> — thay confirm() của trình duyệt.
+ * alert() cũ trên mọi trang được chuyển thành cmsToast để giao diện thống nhất.
+ */
+(function () {
+    function root() {
+        let r = document.getElementById("cmsToastRoot");
+        if (!r) {
+            r = document.createElement("div");
+            r.id = "cmsToastRoot";
+            r.className = "cms-toast-root";
+            r.setAttribute("aria-live", "polite");
+            document.body.appendChild(r);
+        }
+        return r;
+    }
+    function guessType(msg) {
+        const m = String(msg || "");
+        if (/^\s*(✅|Đã |Hợp lệ)/.test(m)) return "ok";
+        if (/lỗi|không |⚠|cảnh báo|vui lòng|chưa /i.test(m)) return /⚠|cảnh báo|vui lòng|chưa /i.test(m) ? "warn" : "error";
+        return "ok";
+    }
+    window.cmsToast = function (message, type) {
+        const t = type || guessType(message);
+        const el = document.createElement("div");
+        el.className = "cms-toast cms-toast-" + t;
+        el.textContent = String(message == null ? "" : message).replace(/^\s*(✅|⚠️?)\s*/, "");
+        root().appendChild(el);
+        setTimeout(() => el.classList.add("out"), t === "ok" ? 2600 : 4800);
+        setTimeout(() => el.remove(), t === "ok" ? 3000 : 5200);
+    };
+    window.alert = function (message) { window.cmsToast(message); };
+
+    window.cmsConfirm = function (message, opts) {
+        const o = opts || {};
+        return new Promise((resolve) => {
+            const wrap = document.createElement("div");
+            wrap.className = "cms-confirm-backdrop";
+            wrap.innerHTML = '<div class="cms-confirm" role="dialog" aria-modal="true">'
+                + '<div class="cms-confirm-msg"></div>'
+                + '<div class="cms-confirm-actions"><button type="button" class="cms-btn-cancel">Hủy</button>'
+                + '<button type="button" class="cms-btn-ok"></button></div></div>';
+            wrap.querySelector(".cms-confirm-msg").textContent = message;
+            const ok = wrap.querySelector(".cms-btn-ok");
+            ok.textContent = o.okText || "Đồng ý";
+            if (o.danger) ok.classList.add("danger");
+            const done = (v) => { document.removeEventListener("keydown", onKey); wrap.remove(); resolve(v); };
+            const onKey = (e) => { if (e.key === "Escape") done(false); if (e.key === "Enter") done(true); };
+            wrap.addEventListener("click", (e) => { if (e.target === wrap) done(false); });
+            wrap.querySelector(".cms-btn-cancel").onclick = () => done(false);
+            ok.onclick = () => done(true);
+            document.addEventListener("keydown", onKey);
+            document.body.appendChild(wrap);
+            ok.focus();
+        });
+    };
+})();

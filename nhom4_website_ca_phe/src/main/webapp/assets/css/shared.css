@@ -400,3 +400,43 @@ body.perm-ready:not(.perm-PRODUCT_MANAGE) #btnAddProduct { display: none; }
   body.cms { padding: 0 !important; }
   body.cms .header, .cms-sidebar, .cms-backdrop { display: none !important; }
 }
+
+/* Trạng thái tải / mất kết nối dùng chung (shared.js bọc fetch) */
+.cms-loading {
+  position: fixed; top: 74px; left: 50%; transform: translateX(-50%); z-index: 90;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 16px; border-radius: 20px; font-size: 13px; font-weight: bold;
+  background: #fff; color: #8b5a2b; border: 1px solid #eae2d6; box-shadow: 0 4px 14px rgba(44, 30, 22, .15);
+}
+.cms-spin {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid #eae2d6; border-top-color: #d97706; animation: cms-spin .7s linear infinite;
+}
+@keyframes cms-spin { to { transform: rotate(360deg); } }
+.cms-offline {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 95;
+  max-width: calc(100% - 32px); padding: 12px 18px; border-radius: 10px;
+  background: #b3261e; color: #fff; font-size: 14px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2);
+}
+.cms-offline button {
+  margin-left: 10px; padding: 5px 12px; border: 0; border-radius: 6px;
+  background: #fff; color: #b3261e; font-weight: bold; cursor: pointer;
+}
+.cms-loading[hidden], .cms-offline[hidden] { display: none !important; }
+
+/* ===== Thông báo & xác nhận dùng chung (cmsToast / cmsConfirm) ===== */
+.cms-toast-root { position: fixed; top: 76px; right: 18px; z-index: 3000; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+.cms-toast { background: #fff; border-left: 4px solid #2e7d32; border-radius: 10px; padding: 11px 14px; font-size: 14px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.14); color: #2b1d14; transition: opacity .35s, transform .35s; }
+.cms-toast-error { border-left-color: #c62828; }
+.cms-toast-warn { border-left-color: #ef8f00; }
+.cms-toast.out { opacity: 0; transform: translateX(16px); }
+.cms-confirm-backdrop { position: fixed; inset: 0; background: rgba(30,20,12,.45); z-index: 3100; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.cms-confirm { background: #fff; border-radius: 14px; padding: 22px; width: min(420px, 100%); box-shadow: 0 18px 50px rgba(0,0,0,.25); }
+.cms-confirm-msg { font-size: 15px; line-height: 1.5; color: #2b1d14; white-space: pre-line; }
+.cms-confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.cms-confirm-actions button { border: 0; border-radius: 9px; padding: 9px 18px; font-weight: 600; cursor: pointer; font-size: 14px; }
+.cms-btn-cancel { background: #f1ebe6; color: #5d4037; }
+.cms-btn-ok { background: #6f4e37; color: #fff; }
+.cms-btn-ok.danger { background: #c62828; }
+@media print { .cms-toast-root, .cms-confirm-backdrop { display: none !important; } }

@@ -82,7 +82,7 @@
         <p id="khProductDesc" class="kh-muted"></p>
       </section>
       <section class="kh-card" id="khPickerCard">
-        <h2>Chọn biến thể</h2>
+        <h2>Chọn sản phẩm</h2>
         <div id="khPicker" class="kh-chips"></div>
       </section>
       <section class="kh-card">
@@ -274,7 +274,7 @@
             <div><dt>Thời gian</dt><dd>${dash(b.brewTime)}</dd></div>
           </dl>
           ${b.guide ? `<p class="kh-muted">${esc(b.guide)}</p>` : ""}
-          ${b.note ? `<p class="kh-note">Gợi ý cho biến thể này: ${esc(b.note)}</p>` : ""}
+          ${b.note ? `<p class="kh-note">Gợi ý cho sản phẩm này: ${esc(b.note)}</p>` : ""}
         </div>`).join("");
     }
 
@@ -291,7 +291,7 @@
         ...SCORES.map(([k, label]) => [label, (v) => v.scores[k]]),
         ["Nốt hương", (v) => (v.flavorNotes || []).map((n) => n.noteName).join(", ")],
       ];
-      $("khCompare").innerHTML = `<h2>So sánh các biến thể</h2><div class="kh-tablewrap"><table class="kh-table">
+      $("khCompare").innerHTML = `<h2>So sánh các sản phẩm</h2><div class="kh-tablewrap"><table class="kh-table">
         <thead><tr><th></th>${vs.map((v) => `<th class="${v.variantId === state.currentId ? "cur" : ""}">${esc(v.variantName)}</th>`).join("")}</tr></thead>
         <tbody>${rows.map(([label, get]) => `<tr><th>${esc(label)}</th>${vs.map((v) =>
           `<td class="${v.variantId === state.currentId ? "cur" : ""}">${dash(get(v))}</td>`).join("")}</tr>`).join("")}</tbody>
