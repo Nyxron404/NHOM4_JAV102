@@ -59,7 +59,11 @@ public class AuthFilter implements Filter {
     private static boolean isPublic(String path) {
         return path.equals(LOGIN_PAGE)
                 || path.startsWith("/assets/")
-                || path.startsWith("/khach/") // <--- MỞ CỬA CHO PHÉP TRUY CẬP KHÔNG CẦN ĐĂNG NHẬP
+                // Trang khách quét QR sản phẩm (Trần Trọng Hiếu): /p/<token> và API /api/khach/*.
+                // Không phụ thuộc thứ tự filter KhachCongVao (web.xml) với filter này (annotation).
+                || path.equals("/p") || path.startsWith("/p/")
+                || path.startsWith("/api/khach/")
+                || path.equals("/pages/hieuttth08297/hieuttth08297.html")
                 || path.equals("/api/auth")
                 || path.equals("/favicon.ico")
                 || path.equals("/api/vnpay/ipn")

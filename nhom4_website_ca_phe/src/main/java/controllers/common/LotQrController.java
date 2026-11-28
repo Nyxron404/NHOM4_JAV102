@@ -117,6 +117,8 @@ public class LotQrController extends HttpServlet {
             resp.getOutputStream().write(png);
         } catch (NumberFormatException e) {
             json(resp, 400, error("Mã lô không hợp lệ"));
+        } catch (IllegalArgumentException e) {
+            json(resp, 400, error(e.getMessage()));
         } catch (Exception e) {
             log("Lỗi API lot-qr", e);
             if (!resp.isCommitted()) json(resp, 500, error("Lỗi hệ thống khi đọc lô, vui lòng thử lại"));
@@ -160,6 +162,8 @@ public class LotQrController extends HttpServlet {
             body.put("purchaseInvoiceNo", row.get("purchaseInvoiceNo"));
             body.put("purchaseInvoiceDate", row.get("purchaseInvoiceDate"));
             body.put("qrUrl", row.get("qrUrl"));
+            body.put("qrContent", LotQrService.qrContent(String.valueOf(row.get("lotCode"))));
+            body.put("baseUrlConfigured", LotQrService.baseUrlConfigured());
             body.put("canManage", AuthSession.can(session, MANAGE));
         }
         json(resp, 200, body);
@@ -316,6 +320,17 @@ public class LotQrController extends HttpServlet {
     @Override
     protected void service(HttpServletRequest req, HttpServletResponse resp)
             throws jakarta.servlet.ServletException, IOException {
+        // Chưa cấu hình APP_BASE_URL thì nội dung QR lấy theo địa chỉ đang mở web (IP / tên miền), không dính localhost
+        LotQrService.useRequest(req);
+        try {
+            serviceInner(req, resp);
+        } finally {
+            LotQrService.clearRequest();
+        }
+    }
+
+    private void serviceInner(HttpServletRequest req, HttpServletResponse resp)
+            throws jakarta.servlet.ServletException, IOException {
         if ("GET".equals(req.getMethod()) && "img".equals(req.getParameter("print"))) {
             if (AuthSession.current(req) == null) {
                 json(resp, 401, error("Phiên đăng nhập đã hết, hãy đăng nhập lại"));
@@ -352,7 +367,7 @@ public class LotQrController extends HttpServlet {
             }
         }
         if (ids.size() > MAX_BATCH) {
-            throw new NumberFormatException("Tối đa " + MAX_BATCH + " lô mỗi lần");
+            throw new IllegalArgumentException("Tối đa " + MAX_BATCH + " lô mỗi lần, hãy chọn bớt");
         }
         return ids;
     }

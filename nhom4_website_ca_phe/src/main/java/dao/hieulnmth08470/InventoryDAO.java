@@ -397,6 +397,7 @@ public class InventoryDAO {
                     LEFT JOIN roast_levels rl ON rl.roast_level_id = v.roast_level_id
                     LEFT JOIN system_settings st ON st.setting_key = 'inventory.near_expiry_days'
                     WHERE upper(s.lot_code) = upper(?)
+                      AND pi.status = 'CONFIRMED'   -- lô của phiếu nháp / đã hủy chưa phải hàng thật, không hiện cho khách
                     """, lotCode);
         }
     }

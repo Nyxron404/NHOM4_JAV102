@@ -4,8 +4,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="stylesheet" href="assets/css/index.css?v=20261119e" />
-  <link rel="stylesheet" href="assets/css/shared.css?v=20261119e" />
+  <link rel="stylesheet" href="assets/css/index.css?v=20261128a" />
+  <link rel="stylesheet" href="assets/css/shared.css?v=20261128a" />
   <title>Trang chủ - Quản lý bán hàng</title>
 </head>
 
@@ -19,7 +19,7 @@
   <!-- NỘI DUNG CHÍNH -->
   <div class="main">
     <div class="menu-grid">
-      <a href="pages/longdtta00178/longdtta00178.html" class="card">
+      <a href="pages/longdtta00178/longdtta00178.html" class="card" data-perm="SALES_POS">
         <div class="card-icon">☕</div>
         <div class="card-body">
           <div class="card-title">Bán hàng</div>
@@ -27,7 +27,7 @@
         </div>
       </a>
 
-      <a href="pages/longdtta00178/longdtta001782.html" class="card">
+      <a href="pages/longdtta00178/longdtta001782.html" class="card" data-perm="SALES_INVOICE_VIEW">
         <div class="card-icon">🧾</div>
         <div class="card-body">
           <div class="card-title">Hóa đơn</div>
@@ -51,7 +51,7 @@
         </div>
       </a>
 
-      <a href="pages/minhpvth08530/tai-khoan.html" class="card">
+      <a href="pages/minhpvth08530/tai-khoan.html" class="card" data-perm="USER_MANAGE">
         <div class="card-icon">👥</div>
         <div class="card-body">
           <div class="card-title">Nhân viên</div>
@@ -67,7 +67,7 @@
         </div>
       </a>
 
-      <a href="pages/quangndth08631/bao-cao.html" class="card">
+      <a href="pages/quangndth08631/bao-cao.html" class="card" data-perm="REPORT_VIEW">
         <div class="card-icon">📊</div>
         <div class="card-body">
           <div class="card-title">Thống kê</div>
@@ -75,7 +75,7 @@
         </div>
       </a>
 
-      <a href="pages/quangndth08631/nhap-kho.html" class="card">
+      <a href="pages/quangndth08631/nhap-kho.html" class="card" data-perm="INVENTORY_MANAGE">
         <div class="card-icon">📦</div>
         <div class="card-body">
           <div class="card-title">Nhập kho</div>
@@ -84,7 +84,7 @@
       </a>
 
       <!-- QR SẢN PHẨM -->
-      <a href="qr.html" class="card">
+      <a href="qr.html" class="card" data-perm="PRODUCT_MANAGE">
         <div class="card-icon">🔳</div>
         <div class="card-body">
           <div class="card-title">QR sản phẩm</div>
@@ -94,22 +94,7 @@
     </div>
   </div>
 
-  <script>
-    // Bấm vào "Tài khoản" để mở/đóng menu
-    function toggleMenu() {
-      const menu = document.getElementById("accountMenu");
-      if (menu) menu.classList.toggle("show");
-    }
-
-    // Bấm ra ngoài thì đóng menu
-    window.onclick = function (e) {
-      if (!e.target.closest(".account")) {
-        const menu = document.getElementById("accountMenu");
-        if (menu) menu.classList.remove("show");
-      }
-    };
-  </script>
-  <script src="./assets/js/shared.js?v=20261119e"></script>
+  <script src="./assets/js/shared.js?v=20261128a"></script>
 </body>
 
 </html>

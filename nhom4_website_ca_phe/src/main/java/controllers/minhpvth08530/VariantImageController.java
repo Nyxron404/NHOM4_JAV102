@@ -22,6 +22,17 @@ public class VariantImageController extends BaseController {
 
     private final VariantImageDAO imageDAO = new VariantImageDAO();
 
+    /** Thêm / sửa / xóa cần quyền PRODUCT_MANAGE (chủ cửa hàng); nhân viên quầy chỉ xem. */
+    @Override
+    protected String writePermission() {
+        return PRODUCT_MANAGE;
+    }
+
+    @Override
+    protected String writeDeniedMessage() {
+        return "Chỉ chủ cửa hàng (quyền quản lý ảnh sản phẩm) mới được thay đổi";
+    }
+
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
         return imageDAO.findByVariant(requiredInt(request, "variantId", "biến thể"));

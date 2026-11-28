@@ -41,7 +41,8 @@ import uri.DBConnect;
  * Mã QR của LÔ HÀNG (dùng chung: nhập kho tạo, kho xem / xuất ảnh / in tem, bán hàng quét, khách quét bằng điện thoại).
  *
  * - Nội dung QR = URL {APP_BASE_URL}/lo.html?code=&lt;lot_code&gt; (điện thoại quét mở thẳng trang thông tin lô).
- *   APP_BASE_URL lấy từ biến môi trường / System property, mặc định http://localhost:8080/nhom4_website_ca_phe.
+ *   APP_BASE_URL lấy từ biến môi trường / System property; chưa cấu hình thì lấy theo địa chỉ đang mở web
+ *   (VD http://192.168.1.10:8080/nhom4_website_ca_phe), cuối cùng mới dùng http://localhost:8080/nhom4_website_ca_phe.
  * - Màn bán hàng đọc được cả QR cũ (chỉ chứa mã lô) lẫn QR mới (URL) nhờ {@link #extractLotCode(String)}.
  * - Ảnh lưu trên Cloudinary (thư mục coffee-shop/lot-qr, public_id = mã lô, overwrite + invalidate),
  *   link lưu ở lots.qr_url, lots.qr_public_id. Cần biến CLOUDINARY_URL; chưa cấu hình thì không upload,
@@ -72,10 +73,49 @@ public final class LotQrService {
 
     // ================================================================== URL / mã lô
 
-    /** Gốc URL của ứng dụng (không có dấu / ở cuối). */
+    /**
+     * Gốc URL lấy từ request đang xử lý (đặt bởi controller qua {@link #useRequest}).
+     * Dùng khi chưa cấu hình APP_BASE_URL, để QR không bị dính "localhost" khi mở web bằng IP / tên miền.
+     */
+    private static final ThreadLocal<String> REQUEST_BASE = new ThreadLocal<>();
+
+    /** Ghi nhớ gốc URL của request hiện tại (scheme://host:port/context) cho luồng đang chạy. */
+    public static void useRequest(jakarta.servlet.http.HttpServletRequest request) {
+        if (request == null) return;
+        String proto = request.getHeader("X-Forwarded-Proto");
+        String host = request.getHeader("X-Forwarded-Host");
+        String scheme = proto == null || proto.isBlank() ? request.getScheme() : proto.split(",")[0].strip();
+        String authority;
+        if (host != null && !host.isBlank()) {
+            authority = host.split(",")[0].strip();
+        } else {
+            int port = request.getServerPort();
+            boolean defaultPort = ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
+            authority = request.getServerName() + (defaultPort || port <= 0 ? "" : ":" + port);
+        }
+        REQUEST_BASE.set(scheme + "://" + authority + request.getContextPath());
+    }
+
+    /** Xóa gốc URL đã ghi nhớ (gọi trong finally sau khi xử lý xong request). */
+    public static void clearRequest() {
+        REQUEST_BASE.remove();
+    }
+
+    /** true = đã cấu hình APP_BASE_URL (System property hoặc biến môi trường). */
+    public static boolean baseUrlConfigured() {
+        String url = System.getProperty("APP_BASE_URL");
+        if (url == null || url.isBlank()) url = System.getenv("APP_BASE_URL");
+        return url != null && !url.isBlank();
+    }
+
+    /**
+     * Gốc URL của ứng dụng (không có dấu / ở cuối). Thứ tự ưu tiên:
+     * APP_BASE_URL → địa chỉ của request đang xử lý → http://localhost:8080/nhom4_website_ca_phe.
+     */
     public static String baseUrl() {
         String url = System.getProperty("APP_BASE_URL");
         if (url == null || url.isBlank()) url = System.getenv("APP_BASE_URL");
+        if (url == null || url.isBlank()) url = REQUEST_BASE.get();
         if (url == null || url.isBlank()) url = DEFAULT_BASE_URL;
         url = url.strip();
         while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
@@ -269,6 +309,16 @@ public final class LotQrService {
             ensureForPurchaseInvoice(purchaseInvoiceId);
         } catch (Exception e) {
             System.err.println("[LotQrService] Không tạo được QR cho phiếu nhập #" + purchaseInvoiceId + ": " + e.getMessage());
+        }
+    }
+
+    /** Như {@link #afterPurchaseConfirmed(long)} nhưng lấy gốc URL của QR theo request (khi chưa cấu hình APP_BASE_URL). */
+    public static void afterPurchaseConfirmed(long purchaseInvoiceId, jakarta.servlet.http.HttpServletRequest request) {
+        useRequest(request);
+        try {
+            afterPurchaseConfirmed(purchaseInvoiceId);
+        } finally {
+            clearRequest();
         }
     }
 

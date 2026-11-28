@@ -29,6 +29,17 @@ public class VariantController extends BaseController {
 
     private final ProductVariantDAO variantDAO = new ProductVariantDAO();
 
+    /** Thêm / sửa / xóa cần quyền PRODUCT_MANAGE (chủ cửa hàng); nhân viên quầy chỉ xem. */
+    @Override
+    protected String writePermission() {
+        return PRODUCT_MANAGE;
+    }
+
+    @Override
+    protected String writeDeniedMessage() {
+        return "Chỉ chủ cửa hàng (quyền quản lý biến thể sản phẩm) mới được thay đổi";
+    }
+
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
         Integer id = optionalInt(request, "id");

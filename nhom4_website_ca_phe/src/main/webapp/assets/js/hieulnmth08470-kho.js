@@ -377,11 +377,14 @@
         // ---------- UC108, UC109, UC110: lô hàng
         // Ảnh QR của lô: dùng ảnh Cloudinary nếu có, chưa có thì lấy ảnh tạo trực tiếp từ /api/lot-qr
         function qrBlock(d) {
-            const src = d.qrUrl || `../../api/lot-qr?lotId=${d.lotId}`;
+            const src = d.qrUrl || `${API}/lot-qr?lotId=${d.lotId}`;
+            // QR chứa link trang thông tin lô (lo.html?code=...), không chỉ mã lô
+            const link = new URL(`../../lo.html?code=${encodeURIComponent(d.lotCode)}`, location.href).href;
             return `<div class="lot-qr-box">
                 <img src="${esc(src)}" alt="QR ${esc(d.lotCode)}">
-                <div><b>Mã QR lô</b><br><span class="acc-hint">Nội dung: ${esc(d.lotCode)}<br>
-                ${d.qrUrl ? "Đã lưu trên Cloudinary" : "Chưa lưu trên Cloudinary"}</span></div>
+                <div><b>Mã QR lô ${esc(d.lotCode)}</b><br><span class="acc-hint">Quét mở trang:
+                <a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a><br>
+                ${d.qrUrl ? "Đã lưu trên Cloudinary" : "Chưa lưu trên Cloudinary (ảnh tạo trực tiếp)"}</span></div>
               </div>`;
         }
 
@@ -435,7 +438,7 @@
                         + button("adjust", "primary", ICON.edit, "Điều chỉnh tồn")
                         + button("qr-download", "light", ICON.box, "Tải ảnh QR")
                         + button("qr-print", "light", ICON.box, "In tem QR")
-                        + (state.canManage && !detail.qrUrl ? button("qr-create", "light", ICON.check, "Tạo QR còn thiếu") : ""))}</td></tr>` : ""}`;
+                        + (state.canManage && !detail.qrUrl ? button("qr-create", "light", ICON.check, "Lưu QR lên Cloudinary") : ""))}</td></tr>` : ""}`;
             }).join("");
 
             const toolbar = `<div class="lot-toolbar">
@@ -544,8 +547,9 @@
                         if (!w) toast("Trình duyệt chặn cửa sổ mới, hãy cho phép popup để in tem", "error");
                     }
                     if (btn.dataset.act === "qr-create") {
-                        api("lot-qr", { form: { action: "generateMissing" } })
-                            .then((r) => { toast(r.message, r.cloud ? "ok" : "error"); loadLots(); })
+                        // chỉ tạo QR cho đúng lô đang mở (trước đây tạo cho mọi lô thiếu QR)
+                        api("lot-qr", { form: { action: "regenerate", lotId: detail.lotId } })
+                            .then((r) => { toast(r.message); loadLots(); })
                             .catch((err) => toast(err.message, "error"));
                     }
                 };
