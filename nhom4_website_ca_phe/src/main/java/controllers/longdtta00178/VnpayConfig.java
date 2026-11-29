@@ -21,7 +21,8 @@ import jakarta.servlet.http.HttpServletRequest;
  * Đọc 2 biến môi trường (KHÔNG ghi khóa vào code, repo đang public):
  *   VNP_TMN_CODE     mã website VNPay cấp
  *   VNP_HASH_SECRET  chuỗi bí mật VNPay cấp
- *   VNP_URL          (không bắt buộc) mặc định https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+// dòng comment đầu file
+ *   VNP_URL          (không bắt buộc) mặc định https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html
  * Chưa đặt VNP_TMN_CODE / VNP_HASH_SECRET -> chạy CỔNG GIẢ LẬP (/mock-vnpay/pay) để test.
  */
 public final class VnpayConfig {
@@ -66,10 +67,10 @@ public final class VnpayConfig {
     }
 
     public static String payUrl(HttpServletRequest req) {
-        if (isMock()) return baseUrl(req) + "/mock-vnpay/pay";
-        return ENV_URL == null || ENV_URL.isBlank()
-                ? "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html" : ENV_URL.trim();
-    }
+    if (isMock()) return baseUrl(req) + "/mock-vnpay/pay";
+    return ENV_URL == null || ENV_URL.isBlank()
+            ? "https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html" : ENV_URL.trim();
+}
 
     public static String returnUrl(HttpServletRequest req) {
         return baseUrl(req) + "/api/vnpay/return";
@@ -155,4 +156,4 @@ public final class VnpayConfig {
         });
         return map;
     }
-}
+}
