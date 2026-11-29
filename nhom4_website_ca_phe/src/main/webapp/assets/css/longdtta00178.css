@@ -1406,3 +1406,67 @@ img.qr {
     font-weight: bold;
     color: #8B5A2B;
 }
+
+/* ===== VNPAY: nút đang chọn + hộp thoại QR bật lên ===== */
+button.pay-method {
+    transition: transform 0.12s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+button.pay-method:not(:disabled):active {
+    transform: scale(0.95);
+}
+
+button.pay-method.active {
+    border: 2px solid #D97706;
+    background-color: #FEF7EC;
+    color: #8B5A2B;
+    animation: payPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes payPulse {
+    0%, 100% { box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.25); }
+    50%      { box-shadow: 0 0 0 7px rgba(217, 119, 6, 0.10); }
+}
+
+#modal-vnpay:target {
+    backdrop-filter: blur(3px);
+    animation: modalFade 0.2s ease-out;
+}
+
+#modal-vnpay .modal-box {
+    width: 380px;
+    text-align: center;
+}
+
+#modal-vnpay:target .modal-box {
+    animation: modalPop 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.25);
+}
+
+#modal-vnpay img.qr {
+    width: 240px;
+    height: 240px;
+}
+
+#modal-vnpay:target img.qr {
+    animation: qrZoom 0.35s ease-out 0.1s both;
+}
+
+#modal-vnpay .modal-actions {
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+@keyframes modalFade {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+@keyframes modalPop {
+    from { opacity: 0; transform: translateY(40px) scale(0.9); }
+    to   { opacity: 1; transform: none; }
+}
+
+@keyframes qrZoom {
+    from { opacity: 0; transform: scale(0.8); }
+    to   { opacity: 1; transform: none; }
+}

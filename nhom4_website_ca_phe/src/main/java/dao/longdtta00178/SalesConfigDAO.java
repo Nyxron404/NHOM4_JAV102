@@ -189,8 +189,9 @@ public class SalesConfigDAO {
                 SELECT p.payment_id, si.sales_invoice_id, si.invoice_no, si.status AS invoice_status,
                        pm.method_name, p.amount, p.status AS payment_status, g.txn_ref, g.response_code,
                        p.created_at, p.paid_at,
-                       CASE WHEN g.response_code = '00' AND p.status <> 'SUCCESS' THEN 'PAID_BUT_CLOSED'
+                                              CASE WHEN g.response_code = '00' AND p.status <> 'SUCCESS' THEN 'PAID_BUT_CLOSED'
                             WHEN p.status = 'SUCCESS' THEN 'PAID_NOT_CONFIRMED'
+                            WHEN p.created_at >= now() - INTERVAL '15 minutes' THEN 'OPEN_QR'
                             ELSE 'EXPIRED_QR' END AS kind
                 FROM payments p
                 JOIN sales_invoices si  ON si.sales_invoice_id = p.sales_invoice_id
@@ -198,7 +199,7 @@ public class SalesConfigDAO {
                 LEFT JOIN payment_gateway_transactions g ON g.payment_id = p.payment_id
                 WHERE p.payment_kind = 'CHARGE' AND (
                       (p.status = 'SUCCESS' AND si.status = 'PENDING')
-                   OR (p.status = 'PENDING' AND p.created_at < now() - INTERVAL '15 minutes')
+                                      OR p.status = 'PENDING'
                    OR (g.response_code = '00' AND p.status <> 'SUCCESS'))
                 ORDER BY p.created_at DESC
                 """;

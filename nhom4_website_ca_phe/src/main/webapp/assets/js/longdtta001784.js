@@ -10,7 +10,9 @@ let config = null;       // {settings:[{key,label,value,updatedByName,updatedAt}
 const EXCEPTION_TEXT = {
     PAID_NOT_CONFIRMED: "Đã nhận tiền, đơn chưa xác nhận (trả thiếu hoặc hết tồn lúc tự xác nhận)",
     EXPIRED_QR: "QR quá 15 phút vẫn chờ",
+        OPEN_QR: "QR đang mở, chờ khách thanh toán",
     PAID_BUT_CLOSED: "VNPay báo đã trả, nhưng giao dịch đã bị hủy (khách quét QR cũ)"
+    
 };
 
 /* ---------- Tiện ích ---------- */
@@ -186,6 +188,8 @@ function exceptionRow(e) {
     let action;
     if (e.kind === "PAID_NOT_CONFIRMED") {
         action = openLink + '<div class="sub">Thu thêm hoặc giảm số lượng rồi xác nhận</div>';
+        } else if (e.kind === "OPEN_QR") {
+        action = openLink + ` <button class="btn btn-sm" data-close="${e.paymentId}">Đóng QR</button>`;
     } else if (e.kind === "EXPIRED_QR") {
         action = `<button class="btn btn-sm" data-close="${e.paymentId}">Đóng giao dịch</button>`;
     } else if (e.invoiceStatus === "PENDING") {
