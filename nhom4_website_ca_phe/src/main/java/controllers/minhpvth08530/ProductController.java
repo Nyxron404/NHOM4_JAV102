@@ -25,11 +25,22 @@ public class ProductController extends BaseController {
     private final ProductDAO productDAO = new ProductDAO();
     private final ProductVariantDAO variantDAO = new ProductVariantDAO();
 
+    /** Thêm / sửa / xóa cần quyền PRODUCT_MANAGE (chủ cửa hàng); nhân viên quầy chỉ xem. */
+    @Override
+    protected String writePermission() {
+        return PRODUCT_MANAGE;
+    }
+
+    @Override
+    protected String writeDeniedMessage() {
+        return "Chỉ chủ cửa hàng (quyền quản lý sản phẩm) mới được thay đổi";
+    }
+
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
         Integer id = optionalInt(request, "id");
         if (id != null) {
-            Product product = found(productDAO.findById(id), "sản phẩm");
+            Product product = found(productDAO.findById(id), "nhóm sản phẩm");
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("product", product);
             body.put("variants", variantDAO.findByProduct(id, null));
@@ -45,31 +56,31 @@ public class ProductController extends BaseController {
         switch (action) {
             case "create" -> {
                 int id = productDAO.insert(read(request));
-                return ok("Đã thêm sản phẩm", "id", id);
+                return ok("Đã thêm nhóm sản phẩm", "id", id);
             }
             case "update" -> {
                 Product product = read(request);
-                product.setProductId(requiredInt(request, "id", "mã sản phẩm"));
+                product.setProductId(requiredInt(request, "id", "mã nhóm sản phẩm"));
                 found(productDAO.update(product), "sản phẩm");
-                return ok("Đã cập nhật sản phẩm");
+                return ok("Đã cập nhật nhóm sản phẩm");
             }
             case "delete" -> {
-                found(productDAO.delete(requiredInt(request, "id", "mã sản phẩm")), "sản phẩm");
-                return ok("Đã xóa sản phẩm");
+                found(productDAO.delete(requiredInt(request, "id", "mã nhóm sản phẩm")), "sản phẩm");
+                return ok("Đã xóa nhóm sản phẩm");
             }
             case "deactivate" -> {
-                found(productDAO.deactivate(requiredInt(request, "id", "mã sản phẩm")),
-                        "sản phẩm đang kinh doanh");
-                return ok("Đã ngừng kinh doanh sản phẩm cùng các biến thể và gói bán");
+                found(productDAO.deactivate(requiredInt(request, "id", "mã nhóm sản phẩm")),
+                        "nhóm sản phẩm đang kinh doanh");
+                return ok("Đã ngừng kinh doanh nhóm cùng các sản phẩm và gói bán trong nhóm");
             }
             case "activate" -> {
-                found(productDAO.activate(requiredInt(request, "id", "mã sản phẩm")),
-                        "sản phẩm đã ngừng kinh doanh");
-                return ok("Sản phẩm đã kinh doanh trở lại");
+                found(productDAO.activate(requiredInt(request, "id", "mã nhóm sản phẩm")),
+                        "nhóm sản phẩm đã ngừng kinh doanh");
+                return ok("Nhóm sản phẩm đã kinh doanh trở lại");
             }
             case "regenerate-qr" -> {
                 String token = found(productDAO.regenerateQrToken(
-                        requiredInt(request, "id", "mã sản phẩm")), "sản phẩm");
+                        requiredInt(request, "id", "mã nhóm sản phẩm")), "sản phẩm");
                 return ok("Đã tạo lại mã QR, mã QR cũ không còn dùng được", "qrToken", token);
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ: " + action);

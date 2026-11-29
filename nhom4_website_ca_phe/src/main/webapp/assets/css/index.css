@@ -103,3 +103,4 @@
     display: none;
   }
 }
+.card[hidden] { display: none !important; }

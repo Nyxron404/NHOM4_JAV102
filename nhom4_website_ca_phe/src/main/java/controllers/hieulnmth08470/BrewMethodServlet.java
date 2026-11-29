@@ -66,7 +66,7 @@ public class BrewMethodServlet extends CrudServlet<BrewMethod> {
     @Override
     protected String usageMessage(int id) throws SQLException {
         int n = dao.countUsage(id);
-        return n > 0 ? "đang được gợi ý cho " + n + " biến thể sản phẩm" : null;
+        return n > 0 ? "đang được gợi ý cho " + n + " sản phẩm" : null;
     }
 
     // ------------------------------------------------------------ UC 46: gán độ xay

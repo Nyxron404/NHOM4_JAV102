@@ -18,14 +18,15 @@ import jakarta.servlet.http.HttpServletResponse;
  *   GET /api/vnpay/ipn     máy chủ VNPay gọi thẳng (cần địa chỉ public) -> trả {"RspCode","Message"}
  * Cả 2 cùng gọi VnpayDAO.handleResult, gọi trùng nhiều lần vẫn an toàn (lần sau trả 02).
  */
-@WebServlet(urlPatterns = {"/api/vnpay/return", "/api/vnpay/ipn"})
+@WebServlet(urlPatterns = {"/api/vnpay/return", "/api/vnpay/ipn", "/api/payment/vnpay-ipn"})
 public class VnpayController extends HttpServlet {
 
     private final VnpayDAO dao = new VnpayDAO();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        boolean isIpn = req.getServletPath().endsWith("/ipn");
+        boolean isIpn = req.getServletPath().endsWith("/ipn")
+                     || req.getServletPath().endsWith("vnpay-ipn");
         Map<String, String> params = VnpayConfig.vnpParams(req);
         boolean valid = VnpayConfig.verify(params);
 

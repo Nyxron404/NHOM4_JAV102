@@ -127,6 +127,8 @@ public class PurchaseInvoiceController extends HttpServlet {
                 case "/confirm": {
                     long invoiceId = Long.parseLong(req.getParameter("id"));
                     confirmInvoice(invoiceId, userId);
+                    // UC101: tạo QR cho các lô của phiếu (sau commit; lỗi Cloudinary không làm hỏng phiếu nhập)
+                    services.LotQrService.afterPurchaseConfirmed(invoiceId, req);
                     out.print("{\"success\":true,\"message\":\"Đã xác nhận nhập kho, cộng tồn và ghi nhận khoản chi!\"}");
                     break;
                 }
@@ -299,11 +301,31 @@ public class PurchaseInvoiceController extends HttpServlet {
         try (Connection conn = DBConnect.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                // Lấy product_id mặc định đầu tiên và grind_size_id mặc định đầu tiên
-                int productId = 1, grindSizeId = 1;
+                // Hàng mới chưa biết thuộc nhóm nào -> đưa vào nhóm "Hàng chờ phân loại" (tạo nếu chưa có),
+                // KHÔNG gắn đại vào sản phẩm đầu tiên như trước (gây ra biến thể Liberica nằm trong nhóm Arabica).
+                // Chủ cửa hàng chuyển sang đúng nhóm ở trang Sản phẩm (Hoàn thiện nháp) rồi mới mở bán được.
+                int productId, grindSizeId = 1;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT product_id FROM products WHERE product_code = ?")) {
+                    ps.setString(1, dao.minhpvth08530.ProductVariantDAO.HOLDING_PRODUCT_CODE);
+                    ResultSet rs = ps.executeQuery();
+                    if (rs.next()) {
+                        productId = rs.getInt(1);
+                    } else {
+                        try (PreparedStatement ins = conn.prepareStatement(
+                                "INSERT INTO products (product_code, product_name, description, qr_token, status) "
+                                        + "VALUES (?, ?, ?, ?, 'INACTIVE') RETURNING product_id")) {
+                            ins.setString(1, dao.minhpvth08530.ProductVariantDAO.HOLDING_PRODUCT_CODE);
+                            ins.setString(2, "Hàng chờ phân loại (tự tạo khi nhập kho)");
+                            ins.setString(3, "Sản phẩm nháp tạo từ hóa đơn nhà cung cấp, cần chuyển sang đúng nhóm trước khi bán.");
+                            ins.setString(4, java.util.UUID.randomUUID().toString().replace("-", ""));
+                            ResultSet r2 = ins.executeQuery();
+                            r2.next();
+                            productId = r2.getInt(1);
+                        }
+                    }
+                }
                 try (Statement st = conn.createStatement()) {
-                    ResultSet rs1 = st.executeQuery("SELECT product_id FROM products LIMIT 1");
-                    if (rs1.next()) productId = rs1.getInt(1);
                     ResultSet rs2 = st.executeQuery("SELECT grind_size_id FROM grind_sizes ORDER BY sort_order LIMIT 1");
                     if (rs2.next()) grindSizeId = rs2.getInt(1);
                 }

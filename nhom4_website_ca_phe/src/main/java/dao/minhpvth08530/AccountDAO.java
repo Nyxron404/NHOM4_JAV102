@@ -175,8 +175,11 @@ public class AccountDAO {
         }
     }
 
-    /** UC4 B2 - Dùng mã (chỉ 1 lần), đổi mật khẩu, vô hiệu mọi mã còn lại của người dùng. */
-    public void resetPassword(String token, String newPassword) throws SQLException {
+    /**
+     * UC4 B2 - Dùng mã (chỉ 1 lần), đổi mật khẩu, vô hiệu mọi mã còn lại của người dùng.
+     * @return user_id vừa đổi mật khẩu (controller dùng để buộc các phiên cũ đăng nhập lại)
+     */
+    public int resetPassword(String token, String newPassword) throws SQLException {
         PasswordHasher.validate(newPassword);
         if (token == null || token.isBlank()) {
             throw new IllegalArgumentException("Thiếu mã đặt lại mật khẩu");
@@ -210,6 +213,7 @@ public class AccountDAO {
             if (userId == null) {
                 throw new IllegalStateException("Liên kết đặt lại mật khẩu đã hết hạn hoặc đã được dùng");
             }
+            return userId;
         }
     }
 
@@ -264,9 +268,12 @@ public class AccountDAO {
         }
     }
 
-    /** UC7 - Cập nhật họ tên, email, SĐT của chính mình (không đổi username, vai trò, trạng thái). */
+    /**
+     * UC7 - Cập nhật họ tên, email, SĐT của chính mình (không đổi username, vai trò, trạng thái).
+     * Theo SQL phân công (B2) có ghi audit_logs UPDATE_USER, người thao tác = chính người dùng.
+     */
     public void updateProfile(int userId, String fullName, String email, String phone) throws SQLException {
-        updateContact(userId, fullName, email, phone, null);
+        updateContact(userId, fullName, email, phone, userId);
     }
 
     // ================================================================== UC8..UC15 quản lý tài khoản

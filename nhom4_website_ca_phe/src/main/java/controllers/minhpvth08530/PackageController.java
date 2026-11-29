@@ -22,6 +22,17 @@ public class PackageController extends BaseController {
 
     private final CoffeePackageDAO packageDAO = new CoffeePackageDAO();
 
+    /** Thêm / sửa / xóa cần quyền PRODUCT_MANAGE (chủ cửa hàng); nhân viên quầy chỉ xem. */
+    @Override
+    protected String writePermission() {
+        return PRODUCT_MANAGE;
+    }
+
+    @Override
+    protected String writeDeniedMessage() {
+        return "Chỉ chủ cửa hàng (quyền quản lý gói bán và giá bán) mới được thay đổi";
+    }
+
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
         Integer historyOf = optionalInt(request, "historyOf");
@@ -42,7 +53,7 @@ public class PackageController extends BaseController {
         String action = action(request);
         if ("create".equals(action)) {
             CoffeePackage pkg = read(request);
-            pkg.setVariantId(requiredInt(request, "variantId", "biến thể"));
+            pkg.setVariantId(requiredInt(request, "variantId", "sản phẩm"));
             int id = packageDAO.insert(pkg, money(request, "salePrice", "Giá bán"),
                     currentUserId(request));
             return ok("Đã thêm gói bán", "id", id);
@@ -72,6 +83,7 @@ public class PackageController extends BaseController {
                 return ok("Đã ngừng bán gói");
             }
             case "activate" -> {
+                found(packageDAO.findById(id), "gói bán");
                 packageDAO.activate(id);
                 return ok("Đã mở bán lại gói");
             }

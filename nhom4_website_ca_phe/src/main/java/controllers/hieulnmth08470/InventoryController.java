@@ -16,9 +16,11 @@ import java.util.Map;
  * GET  /api/kho?view=lot&id=                                    UC110
  * GET  /api/kho?view=movements&lotId=&packageId=&from=&to=      UC111
  * GET  /api/kho?view=expired                                    UC112-B1
- * GET  /api/kho?view=disposals&from=&to= | view=disposal&id=    UC114
+ * GET  /api/kho?view=disposals&from=&to=&reasonCode= | view=disposal&id=   UC114 (lọc theo lý do, có giá trị lỗ)
+ * GET  /api/kho?view=disposalReasons                            lý do xuất hủy (EXPIRED, DAMAGED, DEFECTIVE...)
  * GET  /api/kho?view=settings                                   UC116-B1
- * POST action=dispose&lotIds=1,2&note=                          UC112-B2  (chủ cửa hàng)
+ * POST action=dispose&lotIds=1,2&note=                          UC112-B2  (chủ cửa hàng) — lô HẾT HẠN, hủy hết tồn
+ * POST action=disposeDamaged&lotId=&quantity=&reasonCode=&note=  hủy hỏng 1 phần lô CÒN HẠN (chủ cửa hàng)
  * POST action=minStock&packageId=&minStockLevel=                UC115-B2  (chủ cửa hàng)
  * POST action=nearExpiry&days=                                  UC116-B2  (chủ cửa hàng)
  * </pre>
@@ -52,7 +54,9 @@ public class InventoryController extends InventoryBaseController {
             case "movements" -> inventory.movements(optionalLong(request, "lotId"), optionalInt(request, "packageId"),
                     date(request, "from"), date(request, "to"));
             case "expired" -> inventory.expiredLots();
-            case "disposals" -> inventory.disposals(date(request, "from"), date(request, "to"));
+            case "disposals" -> inventory.disposals(date(request, "from"), date(request, "to"),
+                    text(request, "reasonCode"));
+            case "disposalReasons" -> inventory.disposalReasons();
             case "disposal" -> inventory.disposalLines(requiredLong(request, "id", "mã phiếu xuất"));
             case "settings" -> {
                 Map<String, Object> body = new LinkedHashMap<>(found(inventory.nearExpirySetting(), "cấu hình cận hạn"));
@@ -75,6 +79,14 @@ public class InventoryController extends InventoryBaseController {
                 notifications.detectLowStock();   // xuất hủy làm giảm tồn -> kiểm tra tồn thấp ngay
                 yield ok("Đã tạo phiếu xuất hủy #" + result.get("disposalId") + " ("
                         + result.get("lineCount") + " lô, " + result.get("quantity") + " gói)", "disposal", result);
+            }
+            case "disposeDamaged" -> {
+                Map<String, Object> result = inventory.disposeDamaged(requiredLong(request, "lotId", "mã lô"),
+                        optionalInt(request, "quantity"), text(request, "reasonCode"), text(request, "note"), userId);
+                notifications.detectLowStock();
+                yield ok("Đã hủy " + result.get("quantity") + " gói của lô " + result.get("lotCode")
+                        + " (phiếu #" + result.get("disposalId") + ", còn lại " + result.get("remaining") + " gói)",
+                        "disposal", result);
             }
             case "minStock" -> {
                 found(inventory.updateMinStock(requiredInt(request, "packageId", "gói"),

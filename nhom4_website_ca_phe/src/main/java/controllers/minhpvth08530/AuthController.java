@@ -87,15 +87,17 @@ public class AuthController extends BaseController {
             case "reset" -> {
                 String password = request.getParameter("newPassword");
                 confirm(password, request.getParameter("confirmPassword"));
-                accountDAO.resetPassword(request.getParameter("token"), password);
+                int userId = accountDAO.resetPassword(request.getParameter("token"), password);
+                AuthSession.revoke(userId);   // phiên đang mở ở máy khác (nếu bị lộ mật khẩu cũ) phải đăng nhập lại
                 return ok("Đã đặt lại mật khẩu, hãy đăng nhập bằng mật khẩu mới");
             }
             case "changePassword" -> {
                 HttpSession session = requireSession(request);
                 String password = request.getParameter("newPassword");
                 confirm(password, request.getParameter("confirmPassword"));
-                accountDAO.changePassword((Integer) session.getAttribute(AuthSession.USER_ID),
-                        request.getParameter("currentPassword"), password);
+                int userId = (Integer) session.getAttribute(AuthSession.USER_ID);
+                accountDAO.changePassword(userId, request.getParameter("currentPassword"), password);
+                AuthSession.revokeOthers(session, userId);   // giữ phiên hiện tại, đăng xuất các máy khác
                 return ok("Đã đổi mật khẩu");
             }
             case "updateProfile" -> {

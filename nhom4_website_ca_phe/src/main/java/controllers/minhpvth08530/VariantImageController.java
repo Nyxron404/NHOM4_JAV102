@@ -22,9 +22,20 @@ public class VariantImageController extends BaseController {
 
     private final VariantImageDAO imageDAO = new VariantImageDAO();
 
+    /** Thêm / sửa / xóa cần quyền PRODUCT_MANAGE (chủ cửa hàng); nhân viên quầy chỉ xem. */
+    @Override
+    protected String writePermission() {
+        return PRODUCT_MANAGE;
+    }
+
+    @Override
+    protected String writeDeniedMessage() {
+        return "Chỉ chủ cửa hàng (quyền quản lý ảnh sản phẩm) mới được thay đổi";
+    }
+
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
-        return imageDAO.findByVariant(requiredInt(request, "variantId", "biến thể"));
+        return imageDAO.findByVariant(requiredInt(request, "variantId", "sản phẩm"));
     }
 
     @Override
@@ -36,7 +47,7 @@ public class VariantImageController extends BaseController {
             return ok("Đã xóa ảnh");
         }
 
-        int variantId = requiredInt(request, "variantId", "biến thể");
+        int variantId = requiredInt(request, "variantId", "sản phẩm");
         String extension = ImageStorage.extension(request.getContentType());
         if (extension == null) {
             throw new IllegalArgumentException("Chỉ nhận ảnh JPG, PNG, WEBP hoặc GIF");

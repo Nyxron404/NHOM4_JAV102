@@ -55,21 +55,38 @@ public class VariantImageDAO {
         if (publicId == null || publicId.isBlank() || publicId.length() > 255) {
             throw new IllegalArgumentException("public_id ảnh không hợp lệ");
         }
-        try (Connection connection = DaoSupport.openConnection();
-             PreparedStatement statement = connection.prepareStatement("""
-                     INSERT INTO variant_images (variant_id, image_url, public_id, sort_order)
-                     SELECT ?, ?, ?, COALESCE(MAX(sort_order) + 1, 0)
-                     FROM variant_images
-                     WHERE variant_id = ?
-                     """, Statement.RETURN_GENERATED_KEYS)) {
-            statement.setInt(1, variantId);
-            statement.setString(2, imageUrl.strip());
-            statement.setString(3, publicId.strip());
-            statement.setInt(4, variantId);
-            statement.executeUpdate();
-            try (ResultSet keys = statement.getGeneratedKeys()) {
-                keys.next();
-                return keys.getInt(1);
+        try (Connection connection = DaoSupport.openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                // Ảnh minh hoạ của dữ liệu mẫu (link ngoài, public_id "unsplash/...") chỉ để giữ chỗ:
+                // khi tải ảnh thật lên thì thay luôn ảnh giữ chỗ, ảnh thật thành ảnh bìa.
+                try (PreparedStatement clear = connection.prepareStatement(
+                        "DELETE FROM variant_images WHERE variant_id = ? AND public_id LIKE 'unsplash/%'")) {
+                    clear.setInt(1, variantId);
+                    clear.executeUpdate();
+                }
+                int imageId;
+                try (PreparedStatement statement = connection.prepareStatement("""
+                        INSERT INTO variant_images (variant_id, image_url, public_id, sort_order)
+                        SELECT ?, ?, ?, COALESCE(MAX(sort_order) + 1, 0)
+                        FROM variant_images
+                        WHERE variant_id = ?
+                        """, Statement.RETURN_GENERATED_KEYS)) {
+                    statement.setInt(1, variantId);
+                    statement.setString(2, imageUrl.strip());
+                    statement.setString(3, publicId.strip());
+                    statement.setInt(4, variantId);
+                    statement.executeUpdate();
+                    try (ResultSet keys = statement.getGeneratedKeys()) {
+                        keys.next();
+                        imageId = keys.getInt(1);
+                    }
+                }
+                connection.commit();
+                return imageId;
+            } catch (SQLException | RuntimeException e) {
+                connection.rollback();
+                throw e;
             }
         }
     }

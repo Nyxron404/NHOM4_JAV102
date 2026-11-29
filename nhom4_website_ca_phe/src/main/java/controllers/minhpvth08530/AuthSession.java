@@ -82,6 +82,15 @@ public final class AuthSession {
         REVOKED.put(userId, System.currentTimeMillis());
     }
 
+    /** Buộc các phiên KHÁC của tài khoản đăng nhập lại, giữ phiên hiện tại (VD sau khi tự đổi mật khẩu). */
+    public static void revokeOthers(HttpSession current, int userId) {
+        long now = System.currentTimeMillis();
+        REVOKED.put(userId, now);
+        if (current != null) {
+            current.setAttribute(LOGIN_AT, now);   // không nhỏ hơn mốc thu hồi nên phiên này vẫn hợp lệ
+        }
+    }
+
     /** Thông tin phiên trả cho trang web (header, kiểm tra quyền). */
     public static Map<String, Object> describe(HttpSession session, String managePermission) {
         Map<String, Object> me = new LinkedHashMap<>();

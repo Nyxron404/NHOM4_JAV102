@@ -100,10 +100,10 @@ function closeModal(id) { document.getElementById(id).style.display = 'none'; }
 async function checkDuplicate() {
     const supplierId = document.getElementById('cSupplierId').value;
     const invoiceNo = document.getElementById('cInvoiceNo').value;
-    if (!invoiceNo) return alert('Vui lòng nhập số hóa đơn!');
+    if (!invoiceNo) return cmsToast('Vui lòng nhập số hóa đơn!', 'warn');
     const res = await fetch(`${API_BASE}/check-duplicate?supplierId=${supplierId}&invoiceNo=${encodeURIComponent(invoiceNo)}`);
     const data = await res.json();
-    alert(data.duplicate ? '⚠️ CẢNH BÁO: Số hóa đơn này ĐÃ TỒN TẠI!' : '✅ Hợp lệ: Chưa có hóa đơn trùng.');
+    cmsToast(data.duplicate ? 'Số hóa đơn này đã tồn tại!' : 'Hợp lệ: chưa có hóa đơn trùng.', data.duplicate ? 'error' : 'ok');
 }
 
 function previewInvoice() {
@@ -131,11 +131,11 @@ async function submitCreateInvoice() {
         await loadInvoices();
         openDetailModal(data.id, document.getElementById('cSupplierId').value, 'DRAFT');
     } else {
-        alert('Lỗi: ' + data.error);
+        cmsToast('Lỗi: ' + data.error, 'error');
     }
 }
 
-// --- CHI TIẾT PHIẾU: AUTO-MATCH, TẠO BIẾN THỂ NHÁP, THÊM/SỬA/XÓA DÒNG ---
+// --- CHI TIẾT PHIẾU: AUTO-MATCH, TẠO SẢN PHẨM NHÁP, THÊM/SỬA/XÓA DÒNG ---
 async function openDetailModal(id, supplierId, status) {
     currentDetailId = id;
     currentDetailSupplierId = supplierId;
@@ -148,21 +148,21 @@ async function openDetailModal(id, supplierId, status) {
 
 async function autoMatchLine() {
     const code = document.getElementById('lineSupCode').value;
-    if (!code) return alert('Nhập mã hàng NCC trước!');
+    if (!code) return cmsToast('Nhập mã hàng NCC trước!', 'warn');
     const res = await fetch(`${API_BASE}/auto-match?supplierId=${currentDetailSupplierId}&itemCode=${encodeURIComponent(code)}`);
     const data = await res.json();
     if (data.matched) {
         document.getElementById('linePackageId').value = data.packageId;
-        alert(`✅ Đã khớp tự động với SKU: ${data.sku} (${data.variantName})`);
+        cmsToast(`✅ Đã khớp tự động với SKU: ${data.sku} (${data.variantName})`);
     } else {
-        alert('Chưa có ánh xạ cho mã này. Bạn có thể chọn SKU thủ công hoặc bấm "Tạo biến thể nháp".');
+        cmsToast('Chưa có ánh xạ cho mã này. Bạn có thể chọn SKU thủ công hoặc bấm "Tạo sản phẩm nháp".', 'warn');
     }
 }
 
 async function createDraftVariant() {
     const itemName = document.getElementById('lineSupName').value;
     const weightG = document.getElementById('draftWeightG').value;
-    if (!itemName) return alert('Nhập tên hàng NCC để tạo biến thể nháp!');
+    if (!itemName) return cmsToast('Nhập tên hàng NCC để tạo sản phẩm nháp!', 'warn');
     const res = await fetch(`${API_BASE}/create-draft-variant`, {
         method: 'POST',
         body: new URLSearchParams({ itemName, weightG })
@@ -171,9 +171,9 @@ async function createDraftVariant() {
     if (data.success) {
         await loadLookups();
         document.getElementById('linePackageId').value = data.packageId;
-        alert('✅ Đã tạo biến thể nháp (DRAFT) và chọn sẵn!');
+        cmsToast('✅ Đã tạo sản phẩm nháp (DRAFT) và chọn sẵn!');
     } else {
-        alert('Lỗi: ' + data.error);
+        cmsToast('Lỗi: ' + data.error, 'error');
     }
 }
 
@@ -216,7 +216,7 @@ async function submitAddLine() {
     if (data.success) {
         await loadInvoiceLines();
         loadInvoices();
-    } else alert('Lỗi: ' + data.error);
+    } else cmsToast('Lỗi: ' + data.error, 'error');
 }
 
 async function updateLine(lineId) {
@@ -229,32 +229,32 @@ async function updateLine(lineId) {
     });
     const res = await fetch(`${API_BASE}/update-line`, { method: 'POST', body: params });
     const data = await res.json();
-    if (data.success) { alert('Đã cập nhật dòng hàng!'); loadInvoices(); }
-    else alert('Lỗi: ' + data.error);
+    if (data.success) { cmsToast('Đã cập nhật dòng hàng!'); loadInvoices(); }
+    else cmsToast('Lỗi: ' + data.error, 'error');
 }
 
 async function deleteLine(lineId) {
-    if (!confirm('Xóa dòng hàng này?')) return;
+    if (!(await cmsConfirm('Xóa dòng hàng này?', { okText: 'Xóa', danger: true }))) return;
     const res = await fetch(`${API_BASE}/delete-line`, { method: 'POST', body: new URLSearchParams({ lineId }) });
     const data = await res.json();
     if (data.success) { await loadInvoiceLines(); loadInvoices(); }
-    else alert('Lỗi: ' + data.error);
+    else cmsToast('Lỗi: ' + data.error, 'error');
 }
 
 async function confirmInvoice(id) {
-    if (!confirm('Xác nhận nhập kho phiếu này?')) return;
+    if (!(await cmsConfirm('Xác nhận nhập kho phiếu này?\nSau khi xác nhận, hàng được cộng vào tồn kho và không sửa được nữa.', { okText: 'Xác nhận nhập kho' }))) return;
     const res = await fetch(`${API_BASE}/confirm`, { method: 'POST', body: new URLSearchParams({ id }) });
     const data = await res.json();
-    if (data.success) { alert(data.message); loadInvoices(); }
-    else alert('Lỗi: ' + data.error);
+    if (data.success) { cmsToast(data.message); loadInvoices(); }
+    else cmsToast('Lỗi: ' + data.error, 'error');
 }
 
 async function cancelInvoice(id) {
-    if (!confirm('Hủy phiên nhập này?')) return;
+    if (!(await cmsConfirm('Hủy phiếu nhập nháp này?', { okText: 'Hủy phiếu', danger: true }))) return;
     const res = await fetch(`${API_BASE}/cancel`, { method: 'POST', body: new URLSearchParams({ id }) });
     const data = await res.json();
     if (data.success) loadInvoices();
-    else alert('Lỗi: ' + data.error);
+    else cmsToast('Lỗi: ' + data.error, 'error');
 }
 
 // --- TAB 2: QUẢN LÝ LÔ HÀNG ---
@@ -281,8 +281,8 @@ async function saveLotDates(lotId) {
     await fetch(`${API_BASE}/lots/update-roast`, { method: 'POST', body: new URLSearchParams({ lotId, roastDate }) });
     const res = await fetch(`${API_BASE}/lots/update-expiry`, { method: 'POST', body: new URLSearchParams({ lotId, expiryDate }) });
     const data = await res.json();
-    if (data.success) alert('✅ Đã cập nhật ngày rang & hạn sử dụng lô!');
-    else alert('Lỗi: ' + data.error);
+    if (data.success) cmsToast('✅ Đã cập nhật ngày rang & hạn sử dụng lô!');
+    else cmsToast('Lỗi: ' + data.error, 'error');
 }
 
 // --- TAB 3: ÁNH XẠ MÃ HÀNG NCC ---
@@ -324,11 +324,11 @@ async function saveMapping() {
     const res = await fetch(`${API_BASE}/mappings/save`, { method: 'POST', body: params });
     const data = await res.json();
     if (data.success) { resetMappingForm(); loadMappings(); }
-    else alert('Lỗi: ' + data.error);
+    else cmsToast('Lỗi: ' + data.error, 'error');
 }
 
 async function deleteMapping(mappingId) {
-    if (!confirm('Xóa ánh xạ này?')) return;
+    if (!(await cmsConfirm('Xóa ánh xạ mã hàng NCC này?', { okText: 'Xóa', danger: true }))) return;
     await fetch(`${API_BASE}/mappings/delete`, { method: 'POST', body: new URLSearchParams({ mappingId }) });
     loadMappings();
 }

@@ -1,0 +1,282 @@
+/* =====================================================================
+   GIAO DIỆN THỐNG NHẤT CHO MỌI TRANG QUẢN TRỊ (theo mẫu trang Bán hàng tại quầy)
+   - Nạp SAU CÙNG trong <head> để ghi đè CSS riêng của từng thành viên.
+   - Bảng màu Espresso & Caramel: nền #FAF7F2 · thẻ #FFFFFF viền #EAE2D6
+     chữ #2C1E16 · phụ #8C7B6E · nâu #8B5A2B · cam #D97706
+   - Bố cục chuẩn của 1 trang:
+       [Khung tiêu đề có icon]  → [Nút điều hướng / thao tác]
+       → [Thẻ số liệu]  → [Thẻ bộ lọc nằm ngang]  → [Bảng / nội dung trong thẻ trắng]
+   ===================================================================== */
+
+:root {
+  --ui-bg: #faf7f2;
+  --ui-card: #ffffff;
+  --ui-line: #eae2d6;
+  --ui-ink: #2c1e16;
+  --ui-muted: #8c7b6e;
+  --ui-brown: #8b5a2b;
+  --ui-amber: #d97706;
+  --ui-radius: 12px;
+  --ui-gap: 20px;           /* lề trái/phải nội dung */
+}
+
+body.cms {
+  background-color: var(--ui-bg);
+  color: var(--ui-ink);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* ---------------------------------------------------------------- KHUNG TIÊU ĐỀ (hero) */
+.page-hero,
+body.cms .acc-title,
+body.cms .staff-main .acc-title,
+body.cms #editView .acc-title,
+body.cms .ui-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 18px 22px;
+  margin: 16px var(--ui-gap) 14px;
+  background: linear-gradient(90deg, #ffffff 0%, #fbf1e3 100%);
+  border: 1px solid var(--ui-line);
+  border-left: 5px solid var(--ui-amber);
+  border-radius: 14px;
+}
+.page-hero { justify-content: flex-start; }
+
+body.cms .acc-title h1,
+body.cms .hl-head h1,
+body.cms .ui-hero h1 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 24px;
+  font-weight: bold;
+  color: var(--ui-ink);
+  text-transform: none;
+  letter-spacing: .2px;
+}
+
+/* Ô icon nâu bên trái tiêu đề */
+.hero-icon,
+body.cms .acc-title .title-icon,
+body.cms .ui-hero .title-icon {
+  width: 52px;
+  height: 52px;
+  flex: 0 0 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  color: #fff;
+  background-color: var(--ui-brown);
+  border-radius: 12px;
+}
+body.cms .acc-title .title-icon svg,
+body.cms .ui-hero .title-icon svg { width: 26px; height: 26px; fill: #fff; }
+
+.hero-title { font-size: 24px; font-weight: bold; color: var(--ui-ink); letter-spacing: .2px; }
+.hero-sub,
+body.cms .acc-title .title-sub,
+body.cms .hl-sub,
+body.cms .pm-sub,
+body.cms .ui-hero .ui-sub {
+  font-size: 13px;
+  font-weight: normal;
+  color: var(--ui-muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+body.cms .hl-sub { margin-top: 3px; line-height: 1.5; }
+body.cms .hl-crumb { font-size: 13px; margin-bottom: 4px; }
+
+/* Nút điều hướng nhỏ dưới tiêu đề (như "Hóa đơn", "Cấu hình") */
+.page-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 var(--ui-gap) 16px; }
+.nav-btn {
+  display: inline-block; padding: 8px 16px;
+  background: #fff; border: 1px solid var(--ui-line); border-radius: 8px;
+  font-size: 14px; font-weight: bold; color: var(--ui-brown);
+}
+.nav-btn:hover { border-color: var(--ui-amber); color: var(--ui-amber); }
+
+/* ---------------------------------------------------------------- NÚT */
+body.cms .btn-big {
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: bold;
+  border-radius: 8px;
+}
+body.cms .btn-big.primary { background: var(--ui-brown); border: 1px solid var(--ui-brown); color: #fff; }
+body.cms .btn-big.primary:hover { background: var(--ui-amber); border-color: var(--ui-amber); filter: none; }
+body.cms .btn-big.light { background: #fff; color: var(--ui-brown); border: 1px solid var(--ui-line); }
+body.cms .btn-big.light:hover { border-color: var(--ui-amber); color: var(--ui-amber); filter: none; }
+body.cms .btn-big.warn { background: var(--ui-amber); border: 1px solid var(--ui-amber); color: #fff; }
+
+/* ---------------------------------------------------------------- THẺ SỐ LIỆU */
+.stats { display: flex; gap: 12px; margin: 0 var(--ui-gap) 14px; flex-wrap: wrap; }
+.stat {
+  flex: 1 1 180px; background: #fff; border: 1px solid var(--ui-line);
+  border-left: 4px solid var(--ui-brown); border-radius: 10px; padding: 12px 16px;
+}
+.stat-warn { border-left-color: var(--ui-amber); }
+.stat-label { font-size: 13px; color: var(--ui-muted); }
+.stat-value { font-size: 24px; font-weight: bold; margin: 4px 0 2px; }
+.stat-sub { font-size: 12px; color: var(--ui-muted); }
+
+body.cms .stock-tiles { margin: 0 var(--ui-gap) 14px; }
+body.cms .stock-tile { border-radius: 10px; }
+body.cms .stock-tile .n { font-size: 24px; }
+body.cms .stock-tile .t { font-size: 13px; }
+
+/* ---------------------------------------------------------------- BỘ LỌC NẰM NGANG
+   Cột "TÌM KIẾM" bên trái cũ (aside.staff-side) nay là 1 thẻ trắng nằm trong nội dung */
+body.cms .staff-layout { display: block; min-height: 0; padding-bottom: 30px; }
+body.cms .staff-main { padding: 0; }
+body.cms .staff-side {
+  background: #fff;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius);
+  padding: 14px 16px;
+  margin: 0 var(--ui-gap) 14px;
+}
+body.cms .staff-side .side-title { display: none; }
+body.cms .staff-side form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 14px;
+}
+body.cms .staff-side .acc-field { margin: 0; gap: 5px; flex: 0 1 190px; min-width: 150px; }
+body.cms .staff-side .acc-field:has(input[type=search]) { flex: 1 1 300px; }
+body.cms .staff-side .acc-field > label { font-size: 13px; font-weight: bold; color: var(--ui-muted); }
+body.cms .staff-side .acc-field input,
+body.cms .staff-side .acc-field select {
+  height: 40px; font-size: 14px; border-radius: 8px;
+  border: 1px solid var(--ui-line); padding: 0 12px; background: #fff;
+}
+body.cms .staff-side .acc-field input[type=search] { padding-left: 36px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%238c7b6e'%3E%3Cpath d='M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2Zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z'/%3E%3C/svg%3E") no-repeat 12px center / 16px; }
+body.cms .staff-side .acc-field input:focus,
+body.cms .staff-side .acc-field select:focus { border-color: var(--ui-amber); }
+body.cms .staff-side .acc-check { align-self: center; margin: 0; font-size: 14px; }
+body.cms .staff-side .acc-hint { flex: 1 1 100%; font-size: 12px; }
+
+/* ---------------------------------------------------------------- TAB + BẢNG */
+body.cms .staff-tabs { padding: 0; margin: 0 var(--ui-gap) 12px; gap: 8px; flex-wrap: wrap; }
+body.cms .staff-tabs button {
+  padding: 8px 16px; font-size: 14px; font-weight: bold; color: var(--ui-brown);
+  background: #fff; border: 1px solid var(--ui-line); border-radius: 8px;
+}
+body.cms .staff-tabs button:hover { border-color: var(--ui-amber); color: var(--ui-amber); }
+body.cms .staff-tabs button.active { background: var(--ui-brown); border-color: var(--ui-brown); color: #fff; }
+
+body.cms .staff-table-wrap,
+body.cms .staff-form {
+  margin: 0 var(--ui-gap);
+  background: #fff;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius);
+  overflow-x: auto;
+}
+body.cms .staff-form { overflow: visible; }
+body.cms table.staff { font-size: 14px; }
+body.cms table.staff th {
+  font-size: 13px; font-weight: bold; color: var(--ui-muted);
+  background: #fbf7f1; border-right: 0; padding: 12px 14px;
+}
+body.cms table.staff td { padding: 12px 14px; }
+body.cms #chipBox, body.cms #expiredBox { margin: 0 var(--ui-gap); }
+body.cms .count-head, body.cms .count-bar { margin-left: var(--ui-gap); margin-right: var(--ui-gap); border-radius: var(--ui-radius); }
+body.cms .acc-panel { border-radius: var(--ui-radius); }
+body.cms .acc-wrap { padding: 0 var(--ui-gap) 40px; }
+
+/* ---------------------------------------------------------------- TRANG SẢN PHẨM (Minh) */
+body.cms .pm { max-width: none; margin: 0; padding: 0 var(--ui-gap) 40px; }
+body.cms .pm .panel { border-radius: var(--ui-radius); }
+
+/* ---------------------------------------------------------------- DANH MỤC (Hiếu): tab dọc -> thanh tab ngang */
+body.cms .hl-page { display: block; max-width: none; margin: 0 0 40px; padding: 0; }
+body.cms .hl-tabs {
+  position: static;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 var(--ui-gap) 14px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+body.cms .hl-tab {
+  padding: 8px 16px; font-size: 14px; font-weight: bold; color: var(--ui-brown);
+  background: #fff; border: 1px solid var(--ui-line); border-radius: 8px;
+}
+body.cms .hl-tab:hover { border-color: var(--ui-amber); color: var(--ui-amber); background: #fff; }
+body.cms .hl-tab.active { background: var(--ui-brown); border-color: var(--ui-brown); color: #fff; }
+body.cms .hl-tab-group {
+  margin: 0 0 0 6px; padding-left: 12px; border-left: 1px solid var(--ui-line);
+  font-size: 11px; color: #a8927c;
+}
+body.cms .hl-tab-group:first-of-type { margin-left: 4px; }
+body.cms .hl-content { padding: 0; }
+body.cms .hl-content > .hl-alert,
+body.cms .hl-content > section > :not(.hl-head) { margin-left: var(--ui-gap); margin-right: var(--ui-gap); }
+body.cms .hl-head {
+  display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px;
+  margin: 0 var(--ui-gap) 14px; padding: 0;
+}
+body.cms .hl-head h1 { font-size: 20px; margin: 0; }
+
+/* ---------------------------------------------------------------- TRANG NHẬP KHO / BÁO CÁO (Quang) + QR */
+body.cms .ui-page,
+body.cms > .container { max-width: none; margin: 0; padding: 0 0 40px; }
+body.cms > .container > :not(.ui-hero) { margin-left: var(--ui-gap); margin-right: var(--ui-gap); }
+body.cms > .container > .ui-hero + h2 { display: none; }   /* tiêu đề cũ, đã thay bằng khung tiêu đề */
+body.cms .ui-hero .title-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+body.cms .card,
+body.cms .kpi-card { border: 1px solid var(--ui-line); border-radius: var(--ui-radius); box-shadow: none; }
+body.cms .kpi-card { border-left: 4px solid var(--ui-brown); }
+body.cms .kpi-card.warn { border-left-color: var(--ui-amber); }
+body.cms .tabs { border-bottom: 0; gap: 8px; flex-wrap: wrap; }
+body.cms .tab-btn {
+  padding: 8px 16px; font-size: 14px; font-weight: bold; color: var(--ui-brown);
+  background: #fff; border: 1px solid var(--ui-line); border-radius: 8px;
+}
+body.cms .tab-btn.active { background: var(--ui-brown); border-color: var(--ui-brown); color: #fff; }
+body.cms .toolbar {
+  background: #fff; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); padding: 14px 16px;
+}
+body.cms .toolbar input, body.cms .toolbar select { height: 38px; border-radius: 8px; border-color: var(--ui-line); }
+body.cms .tab-panel table,
+body.cms .report-grid table { background: #fff; }
+body.cms .tab-panel > table,
+body.cms .tab-panel > div > table { border: 1px solid var(--ui-line); border-radius: var(--ui-radius); overflow: hidden; }
+body.cms .tab-panel th, body.cms .card th { background: #fbf7f1; color: var(--ui-muted); font-size: 13px; }
+
+@media (max-width: 760px) {
+  :root { --ui-gap: 12px; }
+  .page-hero, body.cms .acc-title, body.cms .ui-hero { padding: 14px 16px; }
+  body.cms .acc-title h1, body.cms .hl-head h1, body.cms .ui-hero h1 { font-size: 20px; }
+  body.cms .stock-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------------------------------------------------------------- GHÉP VỚI KHUNG CÓ SẴN */
+/* Trang Bán hàng / Hóa đơn / Cấu hình (.page đã có lề sẵn) */
+body.cms .page { padding: 16px var(--ui-gap) 30px; }
+body.cms .page > .page-hero { margin: 0 0 12px; }
+body.cms .page > .page-nav,
+body.cms .page .stats { margin-left: 0; margin-right: 0; }
+/* Trang chủ */
+body.cms .title-bar.ui-hero { border-bottom: 1px solid var(--ui-line); }
+body.cms .main { padding: 0 var(--ui-gap) 40px; }
+/* Trang QR sản phẩm */
+body.cms > main > .card { margin-left: var(--ui-gap); margin-right: var(--ui-gap); border-radius: var(--ui-radius); }
+body.cms > main > .card h2 { color: var(--ui-ink); font-size: 17px; }
+
+/* Danh sách đang tải / lỗi tải */
+body.cms .empty.loading { color: var(--ui-muted); font-style: italic; }
+body.cms .empty.error { color: #b3261e; }

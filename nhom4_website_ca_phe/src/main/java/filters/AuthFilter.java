@@ -28,7 +28,7 @@ public class AuthFilter implements Filter {
         HttpServletResponse response = (HttpServletResponse) res;
         String path = request.getRequestURI().substring(request.getContextPath().length());
 
-        if (isPublic(path)) {
+        if (isPublic(path) || isPublicLotQr(request, path)) {
             chain.doFilter(req, res);
             return;
         }
@@ -59,13 +59,31 @@ public class AuthFilter implements Filter {
     private static boolean isPublic(String path) {
         return path.equals(LOGIN_PAGE)
                 || path.startsWith("/assets/")
-                || path.startsWith("/khach/") // <--- MỞ CỬA CHO PHÉP TRUY CẬP KHÔNG CẦN ĐĂNG NHẬP
+                // Trang khách quét QR sản phẩm (Trần Trọng Hiếu): /p/<token> và API /api/khach/*.
+                // Không phụ thuộc thứ tự filter KhachCongVao (web.xml) với filter này (annotation).
+                || path.equals("/p") || path.startsWith("/p/")
+                || path.startsWith("/api/khach/")
+                || path.equals("/pages/hieuttth08297/hieuttth08297.html")
                 || path.equals("/api/auth")
                 || path.equals("/favicon.ico")
                 || path.equals("/api/vnpay/ipn")
+                || path.equals("/api/payment/vnpay-ipn")
+                || path.equals("/api/vnpay/return")
                 || path.equals("/api/vnpay/return")
                 || path.equals("/mock-vnpay/pay")
-                || path.equals("/pages/longdtta00178/longdtta001783.html");
+                || path.equals("/pages/longdtta00178/longdtta001783.html")
+                || path.equals("/lo.html");                 // trang thông tin lô khi quét QR bằng điện thoại
+    }
+
+    /**
+     * Khách quét QR lô: cho GET /api/lot-qr?code=... (ảnh / thông tin lô) không cần đăng nhập.
+     * Các chức năng còn lại của /api/lot-qr (theo lotId, ZIP, in tem, tạo QR) vẫn bắt đăng nhập.
+     */
+    private static boolean isPublicLotQr(HttpServletRequest request, String path) {
+        return path.equals("/api/lot-qr") && "GET".equals(request.getMethod())
+                && request.getParameter("code") != null
+                && request.getParameter("lotIds") == null
+                && request.getParameter("lotId") == null;
     }
 
     private static boolean isManagerOnly(String path) {

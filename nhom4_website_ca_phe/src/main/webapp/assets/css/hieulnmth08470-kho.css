@@ -96,3 +96,28 @@ table.staff tr.unread td { font-weight: bold; }
     border-radius: 8px;
     background-color: #FFFFFF;
 }
+
+/* ---------- Lô hàng: nút trên dòng, thanh chọn nhiều lô, popup QR (bổ sung 2026-11-25) ---------- */
+table.staff td.row-actions { white-space: nowrap; }
+.btn-mini {
+    display: inline-block; margin: 0 4px 0 0; padding: 4px 10px; border: 1px solid #c9b8a3; border-radius: 6px;
+    background: #fff; color: var(--brown, #5a3a22); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.btn-mini:hover { background: #f6efe6; }
+.btn-mini.warn { border-color: #e0a23b; color: #9a5b00; }
+.btn-mini.warn:hover { background: #fff4e0; }
+.btn-mini.danger { border-color: #d9534f; color: #b52b27; }
+.btn-mini.danger:hover { background: #fdecec; }
+.lot-toolbar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px;
+    border-bottom: 1px solid #eee3d6; background: #fbf8f4;
+}
+.lot-toolbar .lot-picked { flex: 1; color: #7a6a5a; font-size: 14px; }
+.lot-toolbar .btn-big[disabled] { opacity: .45; cursor: not-allowed; }
+.qr-popup { text-align: center; }
+.qr-popup .qr-img-wrap { min-height: 240px; display: flex; align-items: center; justify-content: center; }
+.qr-popup img { width: 260px; max-width: 100%; border: 1px solid #eee; border-radius: 8px; }
+.qr-popup .qr-loading { color: #8a7a6a; }
+.qr-popup .acc-hint { display: block; margin-top: 6px; }
+.qr-popup-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+.qr-popup-buttons a.btn-big { text-decoration: none; }

@@ -100,7 +100,8 @@ public class InventoryDAO {
             return list(connection, """
                     SELECT * FROM (
                       SELECT s.lot_id, s.lot_code, s.package_id, p.sku, s.roast_date, s.expiry_date,
-                             s.quantity_on_hand,
+                             s.quantity_on_hand, s.unit_cost,
+                             (SELECT x.qr_url FROM lots x WHERE x.lot_id = s.lot_id) AS qr_url,
                              s.expiry_date - CURRENT_DATE AS days_left,
                              CASE WHEN s.expiry_date < CURRENT_DATE THEN 'EXPIRED'
                                   WHEN s.expiry_date <= CURRENT_DATE + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
@@ -252,11 +253,169 @@ public class InventoryDAO {
         }
     }
 
-    /** UC114 danh sách phiếu xuất hủy + giá trị lỗ (SL hủy x giá nhập). */
-    public List<Map<String, Object>> disposals(LocalDate from, LocalDate to) throws SQLException {
+    // ================================================================== Xuất hủy lô hỏng một phần
+
+    /** Lý do được phép dùng cho "Hủy hỏng" (lô còn hạn). EXPIRED chỉ dùng cho xuất hủy lô hết hạn. */
+    public static final List<String> DAMAGE_REASONS = List.of("DAMAGED", "DEFECTIVE");
+
+    /** Danh sách lý do xuất hủy (lọc báo cáo + form hủy hỏng). forDamage = dùng được cho hủy hỏng. */
+    public List<Map<String, Object>> disposalReasons() throws SQLException {
         try (Connection connection = open()) {
             return list(connection, """
-                    SELECT d.disposal_id, d.disposed_at, r.reason_name, d.note, d.created_by,
+                    SELECT disposal_reason_id, reason_code, reason_name, counts_as_loss,
+                           reason_code IN ('DAMAGED', 'DEFECTIVE') AS for_damage
+                    FROM disposal_reasons
+                    ORDER BY CASE reason_code WHEN 'EXPIRED' THEN 0 WHEN 'DAMAGED' THEN 1 WHEN 'DEFECTIVE' THEN 2 ELSE 3 END,
+                             reason_name
+                    """);
+        }
+    }
+
+    /**
+     * Hủy MỘT PHẦN (hoặc toàn bộ) tồn của 1 lô CÒN HẠN vì hỏng bao bì / sản phẩm lỗi.
+     * Trong 1 giao dịch: disposals + disposal_lines + stock_movements (DISPOSAL, số âm) + audit_logs.
+     * @return disposalId, lotId, lotCode, quantity, remaining, lossAmount
+     */
+    public Map<String, Object> disposeDamaged(long lotId, Integer quantity, String reasonCodeInput,
+                                              String noteInput, int userId) throws SQLException {
+        String reasonCode = reasonCodeInput == null ? null : reasonCodeInput.strip().toUpperCase();
+        if (reasonCode == null || reasonCode.isEmpty()) {
+            throw new IllegalArgumentException("Chọn lý do hủy");
+        }
+        if ("EXPIRED".equals(reasonCode)) {
+            throw new IllegalArgumentException("Lô hết hạn hãy dùng chức năng \"Xuất hủy lô hết hạn\"");
+        }
+        if (!DAMAGE_REASONS.contains(reasonCode)) {
+            throw new IllegalArgumentException("Lý do hủy chỉ được là Hỏng bao bì hoặc Sản phẩm lỗi");
+        }
+        if (quantity == null) {
+            throw new IllegalArgumentException("Nhập số lượng hủy");
+        }
+        if (quantity < 1) {
+            throw new IllegalArgumentException("Số lượng hủy phải từ 1 gói trở lên");
+        }
+        String note = InventorySupport.requiredNote(noteInput, "Ghi chú", 500);
+        try (Connection connection = open()) {
+            return inTransaction(connection, c -> {
+                // khóa lô trước khi đọc tồn để 2 người không cùng hủy / bán vượt
+                if (one(c, "SELECT lot_id FROM lots WHERE lot_id = ? FOR UPDATE", lotId) == null) {
+                    throw new IllegalArgumentException("Không tìm thấy lô #" + lotId);
+                }
+                Map<String, Object> lot = one(c, """
+                        SELECT s.lot_id, s.lot_code, s.expiry_date, s.unit_cost,
+                               CAST(s.quantity_on_hand AS INT) AS qty,
+                               s.expiry_date < CURRENT_DATE AS expired
+                        FROM v_lot_stock s
+                        WHERE s.lot_id = ?
+                        """, lotId);
+                String lotCode = String.valueOf(lot.get("lotCode"));
+                if (Boolean.TRUE.equals(lot.get("expired"))) {
+                    throw new IllegalStateException("Lô " + lotCode + " đã hết hạn. Hãy dùng chức năng "
+                            + "\"Xuất hủy lô hết hạn\" để hủy toàn bộ tồn còn lại.");
+                }
+                int onHand = ((Number) lot.get("qty")).intValue();
+                if (onHand <= 0) {
+                    throw new IllegalStateException("Lô " + lotCode + " đã hết tồn, không còn gì để hủy");
+                }
+                if (quantity > onHand) {
+                    throw new IllegalArgumentException("Số lượng hủy (" + quantity + ") vượt tồn hiện tại của lô "
+                            + lotCode + " (" + onHand + " gói)");
+                }
+                Map<String, Object> reason = one(c,
+                        "SELECT disposal_reason_id, reason_name FROM disposal_reasons WHERE reason_code = ?", reasonCode);
+                if (reason == null) {
+                    throw new IllegalStateException("Chưa có lý do " + reasonCode
+                            + " trong bảng disposal_reasons (hãy chạy file migration)");
+                }
+                Map<String, Object> disposal = one(c, """
+                        INSERT INTO disposals (created_by, disposal_reason_id, note)
+                        VALUES (?, ?, ?)
+                        RETURNING disposal_id
+                        """, userId, reason.get("disposalReasonId"), note);
+                Object disposalId = disposal.get("disposalId");
+                exec(c, "INSERT INTO disposal_lines (disposal_id, lot_id, quantity) VALUES (?, ?, ?)",
+                        disposalId, lotId, quantity);
+                exec(c, """
+                        INSERT INTO stock_movements (lot_id, movement_type, quantity_change, disposal_id, performed_by)
+                        VALUES (?, 'DISPOSAL', ?, ?, ?)
+                        """, lotId, -quantity, disposalId, userId);
+                exec(c, """
+                        INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
+                        VALUES (?, 'DISPOSE_DAMAGED', 'disposals', ?,
+                                jsonb_build_object('lotId', CAST(? AS BIGINT), 'lotCode', CAST(? AS TEXT),
+                                                   'quantity', CAST(? AS INT), 'reasonCode', CAST(? AS TEXT),
+                                                   'stockBefore', CAST(? AS INT), 'note', CAST(? AS TEXT)))
+                        """, userId, disposalId, lotId, lotCode, quantity, reasonCode, onHand, note);
+
+                java.math.BigDecimal unitCost = (java.math.BigDecimal) lot.get("unitCost");
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("disposalId", disposalId);
+                result.put("lotId", lotId);
+                result.put("lotCode", lotCode);
+                result.put("reasonName", reason.get("reasonName"));
+                result.put("quantity", quantity);
+                result.put("remaining", onHand - quantity);
+                result.put("lossAmount", unitCost == null ? null : unitCost.multiply(java.math.BigDecimal.valueOf(quantity)));
+                return result;
+            });
+        }
+    }
+
+    // ================================================================== Thông tin lô khi quét QR
+
+    /**
+     * Thông tin đầy đủ của lô theo mã (không phân biệt hoa thường) cho trang lo.html.
+     * Controller tự bỏ bớt các cột nội bộ khi người xem chưa đăng nhập.
+     */
+    public Map<String, Object> lotInfoByCode(String lotCode) throws SQLException {
+        try (Connection connection = open()) {
+            return one(connection, """
+                    SELECT s.lot_id, s.lot_code, l.qr_url, pr.product_name, pr.qr_token, v.variant_name,
+                           gr.region_name, pv.province_name, cv.variety_name, pm.process_name, rl.roast_name,
+                           p.weight_g, g.grind_name,
+                           s.roast_date, s.expiry_date,
+                           s.expiry_date - CURRENT_DATE AS days_left,
+                           CAST(st.setting_value AS INT) AS near_expiry_days,
+                           CASE WHEN s.expiry_date < CURRENT_DATE THEN 'EXPIRED'
+                                WHEN s.expiry_date <= CURRENT_DATE + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
+                                ELSE 'OK' END AS expiry_status,
+                           s.quantity_on_hand, s.unit_cost, p.sku, s.package_id,
+                           sp.supplier_name, pi.invoice_no AS purchase_invoice_no, pi.invoice_date AS purchase_invoice_date
+                    FROM v_lot_stock s
+                    JOIN lots l ON l.lot_id = s.lot_id
+                    JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
+                    JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
+                    LEFT JOIN suppliers sp ON sp.supplier_id = pi.supplier_id
+                    JOIN packages p ON p.package_id = s.package_id
+                    JOIN grind_sizes g ON g.grind_size_id = p.grind_size_id
+                    JOIN product_variants v ON v.variant_id = p.variant_id
+                    JOIN products pr ON pr.product_id = v.product_id
+                    LEFT JOIN growing_regions gr ON gr.region_id = v.region_id
+                    LEFT JOIN provinces pv ON pv.province_id = gr.province_id
+                    LEFT JOIN coffee_varieties cv ON cv.variety_id = v.variety_id
+                    LEFT JOIN processing_methods pm ON pm.process_id = v.process_id
+                    LEFT JOIN roast_levels rl ON rl.roast_level_id = v.roast_level_id
+                    LEFT JOIN system_settings st ON st.setting_key = 'inventory.near_expiry_days'
+                    WHERE upper(s.lot_code) = upper(?)
+                      AND pi.status = 'CONFIRMED'   -- lô của phiếu nháp / đã hủy chưa phải hàng thật, không hiện cho khách
+                    """, lotCode);
+        }
+    }
+
+    /** UC114 danh sách phiếu xuất hủy + giá trị lỗ (SL hủy x giá nhập). Giữ hàm cũ (không lọc lý do). */
+    public List<Map<String, Object>> disposals(LocalDate from, LocalDate to) throws SQLException {
+        return disposals(from, to, null);
+    }
+
+    /** UC114 danh sách phiếu xuất hủy, lọc thêm theo mã lý do (EXPIRED / DAMAGED / DEFECTIVE...). */
+    public List<Map<String, Object>> disposals(LocalDate from, LocalDate to, String reasonCodeInput) throws SQLException {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new IllegalArgumentException("Từ ngày phải trước hoặc bằng đến ngày");
+        }
+        String reasonCode = reasonCodeInput == null || reasonCodeInput.isBlank() ? null : reasonCodeInput.strip().toUpperCase();
+        try (Connection connection = open()) {
+            return list(connection, """
+                    SELECT d.disposal_id, d.disposed_at, r.reason_code, r.reason_name, d.note, d.created_by,
                            u.full_name AS created_by_name, lo.loss_amount,
                            (SELECT COUNT(*) FROM disposal_lines dl WHERE dl.disposal_id = d.disposal_id) AS line_count,
                            (SELECT SUM(dl.quantity) FROM disposal_lines dl WHERE dl.disposal_id = d.disposal_id) AS quantity
@@ -266,8 +425,9 @@ public class InventoryDAO {
                     LEFT JOIN v_disposal_losses lo ON lo.disposal_id = d.disposal_id
                     WHERE (CAST(? AS DATE) IS NULL OR d.disposed_at >= CAST(? AS DATE))
                       AND (CAST(? AS DATE) IS NULL OR d.disposed_at < CAST(? AS DATE) + 1)
+                      AND (CAST(? AS TEXT) IS NULL OR r.reason_code = ?)
                     ORDER BY d.disposed_at DESC
-                    """, from, from, to, to);
+                    """, from, from, to, to, reasonCode, reasonCode);
         }
     }
 

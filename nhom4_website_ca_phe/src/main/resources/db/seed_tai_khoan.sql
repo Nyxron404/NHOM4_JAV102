@@ -14,7 +14,10 @@ INSERT INTO permissions (permission_code, permission_name, module) VALUES
     ('PRODUCT_MANAGE',       'Quản lý sản phẩm, gói bán và giá bán', 'Sản phẩm'),
     ('CATALOG_MANAGE',       'Quản lý danh mục và nhà cung cấp',     'Danh mục'),
     ('INVENTORY_MANAGE',     'Nhập kho, kiểm kê và xuất hủy',        'Kho hàng'),
-    ('REPORT_VIEW',          'Xem báo cáo thống kê',                 'Thống kê')
+    ('REPORT_VIEW',          'Xem báo cáo thống kê',                 'Thống kê'),
+    -- 2 quyền phần Bán hàng (Đặng Thành Long) đang được code kiểm tra nhưng trước đây chưa có trong DB
+    ('SALES_CONFIG',         'Cấu hình bán hàng và thông tin hóa đơn', 'Bán hàng'),
+    ('SALES_INVOICE_EDIT',   'Sửa mọi hóa đơn đã xác nhận',          'Bán hàng')
 ON CONFLICT (permission_code) DO NOTHING;
 
 -- Chủ cửa hàng: toàn bộ quyền

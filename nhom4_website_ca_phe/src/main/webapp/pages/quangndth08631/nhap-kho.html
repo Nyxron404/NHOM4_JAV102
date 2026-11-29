@@ -2,8 +2,9 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Quản lý Nhập kho & Lô hàng</title>
-    <link rel="stylesheet" href="../../assets/css/shared.css">
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261128d">
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
     <style>
         .container { max-width: 1280px; margin: 20px auto; padding: 0 16px; }
@@ -30,9 +31,15 @@
         .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
         .form-grid input, .form-grid select { width: 100%; padding: 8px; border: 1px solid #d1d5db; border-radius: 4px; }
     </style>
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
 </head>
 <body>
+<!-- Header + menu CMS chung (shared.js vẽ vào đây) -->
+<div id="header"></div>
 <div class="container">
+    <div class="ui-hero">
+        <h1><span class="title-icon">📥</span><span>Nhập kho &amp; lô hàng<span class="ui-sub" style="display:block">Phiếu nhập kho, quản lý lô (ngày rang / HSD) và ánh xạ mã hàng NCC</span></span></h1>
+    </div>
     <h2>Phân hệ Nhập kho & Quản lý Lô hàng</h2>
 
     <div class="tabs">
@@ -170,7 +177,7 @@
     </div>
 </div>
 
-<!-- MODAL CHI TIẾT PHIẾU NHẬP (THÊM / SỬA / XÓA DÒNG, AUTO-MATCH, TẠO BIẾN THỂ NHÁP) -->
+<!-- MODAL CHI TIẾT PHIẾU NHẬP (THÊM / SỬA / XÓA DÒNG, AUTO-MATCH, TẠO SẢN PHẨM NHÁP) -->
 <div class="modal" id="detailModal">
     <div class="modal-content">
         <h3>Chi tiết Phiếu Nhập #<span id="detailInvoiceId"></span></h3>
@@ -188,12 +195,12 @@
                     <label>Gói bán nội bộ (SKU)</label>
                     <select id="linePackageId"></select>
                 </div>
-                <div><label>Tên hàng NCC (nếu tạo biến thể nháp)</label><input type="text" id="lineSupName" placeholder="VD: Arabica Cầu Đất 250g"></div>
+                <div><label>Tên hàng NCC (nếu tạo sản phẩm nháp)</label><input type="text" id="lineSupName" placeholder="VD: Arabica Cầu Đất 250g"></div>
                 <div>
-                    <label>Chưa có sản phẩm? Tạo biến thể nháp</label>
+                    <label>Chưa có sản phẩm? Tạo sản phẩm nháp</label>
                     <div style="display:flex; gap:6px;">
                         <input type="number" id="draftWeightG" value="250" placeholder="Trọng lượng (g)">
-                        <button class="btn btn-warn" type="button" onclick="createDraftVariant()">+ Tạo biến thể nháp</button>
+                        <button class="btn btn-warn" type="button" onclick="createDraftVariant()">+ Tạo sản phẩm nháp</button>
                     </div>
                 </div>
                 <div><label>Mã lô (tự sinh nếu để trống)</label><input type="text" id="lineLotCode" placeholder="VD: LOT_2026_01"></div>
@@ -209,7 +216,7 @@
             <thead>
                 <tr>
                     <th>SKU</th>
-                    <th>Biến thể</th>
+                    <th>Sản phẩm</th>
                     <th>Mã Lô</th>
                     <th>Ngày rang</th>
                     <th>Hạn sử dụng</th>
@@ -226,7 +233,7 @@
     </div>
 </div>
 
-<script src="../../assets/js/shared.js"></script>
-<script src="../../assets/js/quangndth08631-nhap-kho.js"></script>
+<script src="../../assets/js/shared.js?v=20261128d"></script>
+<script src="../../assets/js/quangndth08631-nhap-kho.js?v=20261128d"></script>
 </body>
 </html>

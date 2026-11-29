@@ -1,6 +1,5 @@
 package controllers.minhpvth08530;
 
-import dao.minhpvth08530.LookupDAO;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,11 +25,27 @@ public abstract class BaseController extends HttpServlet {
 
     protected static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
 
+    /** Quyền quản lý sản phẩm, biến thể, gói bán, giá bán, ảnh (bảng permissions). */
+    public static final String PRODUCT_MANAGE = "PRODUCT_MANAGE";
+
     /** Xử lý GET, trả về đối tượng sẽ được chuyển thành JSON. */
     protected abstract Object handleGet(HttpServletRequest request) throws Exception;
 
     /** Xử lý POST theo tham số action, trả về đối tượng sẽ được chuyển thành JSON. */
     protected abstract Object handlePost(HttpServletRequest request) throws Exception;
+
+    /**
+     * Quyền cần có để gọi POST (thêm / sửa / xóa). null = chỉ cần đăng nhập.
+     * Các controller phần sản phẩm trả PRODUCT_MANAGE để nhân viên quầy chỉ xem, không sửa được giá / sản phẩm.
+     */
+    protected String writePermission() {
+        return null;
+    }
+
+    /** Thông báo khi thiếu quyền ghi. */
+    protected String writeDeniedMessage() {
+        return "Bạn không có quyền thực hiện thao tác này";
+    }
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response)
@@ -50,6 +65,15 @@ public abstract class BaseController extends HttpServlet {
         int status = 200;
         Object body;
         try {
+            if (!get && writePermission() != null) {
+                HttpSession session = AuthSession.current(request);
+                if (session == null) {
+                    throw new ApiException(401, "Phiên đăng nhập đã hết, hãy đăng nhập lại");
+                }
+                if (!AuthSession.can(session, writePermission())) {
+                    throw new ApiException(403, writeDeniedMessage());
+                }
+            }
             body = get ? handleGet(request) : handlePost(request);
         } catch (ApiException exception) {
             status = exception.getStatus();
@@ -151,25 +175,15 @@ public abstract class BaseController extends HttpServlet {
     }
 
     /**
-     * Người thao tác: lấy user_id trong session (attribute "userId", do phần đăng nhập ghi vào).
-     * Khi phần đăng nhập chưa xong thì dùng tài khoản ACTIVE đầu tiên để vẫn ghi được lịch sử giá.
+     * Người thao tác: user_id trong phiên đăng nhập (AuthSession). Không có phiên thì báo 401
+     * (trước đây lấy "tài khoản ACTIVE đầu tiên" nên lịch sử giá có thể ghi sai người sửa).
      */
-    protected static int currentUserId(HttpServletRequest request) throws SQLException {
-        HttpSession session = request.getSession(false);
-        if (session != null) {
-            Object value = session.getAttribute("userId");
-            if (value instanceof Number number) {
-                return number.intValue();
-            }
-            if (value instanceof String text && !text.isBlank()) {
-                return Integer.parseInt(text.strip());
-            }
+    protected static int currentUserId(HttpServletRequest request) {
+        Integer userId = AuthSession.userId(request);
+        if (userId == null) {
+            throw new ApiException(401, "Phiên đăng nhập đã hết, hãy đăng nhập lại");
         }
-        Integer fallback = new LookupDAO().findDefaultUserId();
-        if (fallback == null) {
-            throw new ApiException(401, "Chưa có tài khoản người dùng nào, hãy đăng nhập");
-        }
-        return fallback;
+        return userId;
     }
 
     protected static <T> T found(T value, String label) {
@@ -202,11 +216,11 @@ public abstract class BaseController extends HttpServlet {
     // ------------------------------------------------------------------ lỗi database
 
     private static final String[][] CONSTRAINT_MESSAGES = {
-        {"products_product_code_key", "Mã sản phẩm đã tồn tại"},
-        {"product_variants_variant_code_key", "Mã biến thể đã tồn tại"},
+        {"products_product_code_key", "Mã nhóm sản phẩm đã tồn tại"},
+        {"product_variants_variant_code_key", "Mã sản phẩm đã tồn tại"},
         {"packages_sku_key", "SKU đã tồn tại"},
         {"packages_variant_id_weight_g_grind_size_id_key",
-            "Biến thể đã có gói cùng trọng lượng và dạng hạt này"},
+            "Sản phẩm đã có gói cùng trọng lượng và dạng hạt này"},
         {"package_price_histories_package_id_effective_from_key",
             "Đã có mốc giá trùng thời điểm áp dụng"},
         {"variant_images_public_id_key", "Ảnh này đã được lưu"},

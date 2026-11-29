@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261119e">
-    <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261119e">
-    <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261119e">
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261128d">
+    <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261128d">
+    <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261128d">
     <title>Quản lý nhân viên - Quản lý bán hàng</title>
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
 </head>
 <body data-page="accounts">
     <div id="header"></div>
@@ -14,6 +15,22 @@
     <!-- Quản lý nhân viên / tài khoản UC8–UC17 (chỉ chủ cửa hàng) — Phạm Văn Minh -->
     <div class="staff-layout">
         <!-- Cột trái: tìm kiếm và lọc (đổi theo tab đang xem) -->
+
+        <!-- Cột phải: bảng -->
+        <main class="staff-main">
+          <div id="listView">
+            <div class="acc-title">
+                <h1><span class="title-icon">👥</span>
+                    <span id="pageTitle">Quản lý nhân viên</span></h1>
+                <button class="btn-big primary" id="btnAddUser">
+                    <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm5 11h-4v4h-2v-4H7v-2h4V7h2v4h4v2Z"/></svg> THÊM MỚI NHÂN VIÊN</button>
+            </div>
+            <div class="staff-tabs" id="mainTabs">
+                <button type="button" class="active" data-tab="users">Nhân viên</button>
+                <button type="button" data-tab="logins">Lịch sử đăng nhập</button>
+                <button type="button" data-tab="emails">Nhật ký gửi email</button>
+            </div>
+            <!-- Bộ lọc (trước đây là cột trái) -->
         <aside class="staff-side">
             <div class="side-title"><svg viewBox="0 0 24 24"><path d="M3 5h2v2H3V5Zm4 0h14v2H7V5ZM3 11h2v2H3v-2Zm4 0h14v2H7v-2Zm-4 6h2v2H3v-2Zm4 0h14v2H7v-2Z"/></svg> TÌM KIẾM</div>
 
@@ -43,21 +60,6 @@
                 <div class="acc-field"><label>Đến ngày</label><input name="to" type="date"></div>
             </form>
         </aside>
-
-        <!-- Cột phải: bảng -->
-        <main class="staff-main">
-          <div id="listView">
-            <div class="acc-title">
-                <h1><span class="title-icon"><svg viewBox="0 0 24 24"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5L3 4Z"/></svg></span>
-                    <span id="pageTitle">Quản lý nhân viên</span></h1>
-                <button class="btn-big primary" id="btnAddUser">
-                    <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm5 11h-4v4h-2v-4H7v-2h4V7h2v4h4v2Z"/></svg> THÊM MỚI NHÂN VIÊN</button>
-            </div>
-            <div class="staff-tabs" id="mainTabs">
-                <button type="button" class="active" data-tab="users">Nhân viên</button>
-                <button type="button" data-tab="logins">Lịch sử đăng nhập</button>
-                <button type="button" data-tab="emails">Nhật ký gửi email</button>
-            </div>
             <div class="staff-table-wrap" id="tableBox"></div>
           </div>
 
@@ -108,7 +110,7 @@
 
     <div id="modalRoot"></div>
     <div id="toastRoot" class="toast-root"></div>
-    <script src="../../assets/js/shared.js?v=20261119e"></script>
-    <script src="../../assets/js/minhpvth08530-tai-khoan.js?v=20261119f"></script>
+    <script src="../../assets/js/shared.js?v=20261128d"></script>
+    <script src="../../assets/js/minhpvth08530-tai-khoan.js?v=20261128d"></script>
 </body>
 </html>

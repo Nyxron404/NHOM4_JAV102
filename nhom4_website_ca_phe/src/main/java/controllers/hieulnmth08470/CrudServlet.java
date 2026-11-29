@@ -30,6 +30,9 @@ import jakarta.servlet.http.HttpServletResponse;
  */
 public abstract class CrudServlet<T> extends HttpServlet {
 
+    /** Quyền quản lý danh mục và nhà cung cấp (bảng permissions). */
+    public static final String MANAGE_PERMISSION = "CATALOG_MANAGE";
+
     /**
      * Tên ràng buộc UNIQUE trong schema -> {ô bị lỗi, thông báo}.
      * Tên index ux_* lấy từ file schema; *_key là tên PostgreSQL tự đặt cho cột UNIQUE.
@@ -127,6 +130,16 @@ public abstract class CrudServlet<T> extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        // Thêm / sửa / xóa / gán độ xay cần quyền CATALOG_MANAGE (chủ cửa hàng); nhân viên chỉ xem.
+        jakarta.servlet.http.HttpSession session = controllers.minhpvth08530.AuthSession.current(req);
+        if (session == null) {
+            fail(resp, 401, "Phiên đăng nhập đã hết, hãy đăng nhập lại");
+            return;
+        }
+        if (!controllers.minhpvth08530.AuthSession.can(session, MANAGE_PERMISSION)) {
+            fail(resp, 403, "Chỉ chủ cửa hàng (quyền quản lý danh mục) mới được thay đổi " + label());
+            return;
+        }
         String action = req.getParameter("action");
         try {
             if ("save".equals(action)) {
