@@ -38,7 +38,7 @@ public final class VnpayConfig {
 
     private static final String MOCK_TMN = "MOCK0001";
     private static final String MOCK_SECRET = "MOCKSECRETCHIDUNGDETESTKHONGPHAIKHOATHAT";
-
+    
     private VnpayConfig() {}
 
     /** true = chưa cấu hình mã thật -> dùng cổng giả lập */
