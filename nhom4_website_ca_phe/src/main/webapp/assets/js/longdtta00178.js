@@ -46,12 +46,12 @@ async function loadFilterOptions() {
     fillSelect("regionSelect", data.regions, "Mọi vùng trồng");
     fillSelect("roastSelect", data.roastLevels, "Mọi mức rang");
 
-    // Chip loài: "Tất cả" + từng loài trong DB
+        // Chip loài: "Tất cả" + từng loài trong DB
     const box = document.getElementById("speciesChips");
     box.innerHTML = '<span class="filter-label">Loài</span>'
-        + '<a href="#ban-hang" class="chip active" data-species="">Tất cả</a>'
+        + '<button type="button" class="chip active" data-species="">Tất cả</button>'
         + data.species.map(s =>
-            `<a href="#ban-hang" class="chip" data-species="${esc(s.name)}">${esc(s.name)}</a>`).join("");
+            `<button type="button" class="chip" data-species="${esc(s.name)}">${esc(s.name)}</button>`).join("");
 }
 
 function fillSelect(id, items, firstText) {
@@ -98,71 +98,87 @@ function renderCards(cards) {
 function cardHtml(card) {
     const species = card.speciesName || "";
     const meta = [card.regionName, card.processName, card.roastName].filter(Boolean).map(esc).join(" · ");
-    const notes = (card.flavorNotes || "").split(",").map(n => n.trim()).filter(Boolean)
-        .map(n => `<span class="note">${esc(n)}</span>`).join("");
+    const notes = (card.flavorNotes || "").split(",").map(n => n.trim()).filter(Boolean).join(", ");
+    // Ảnh túi cà phê chạy dọc bên trái thẻ; bấm vào để xem ảnh lớn. Lỗi / chưa có ảnh -> khung ☕
     const image = card.imageUrl
-        ? `<img class="card-img" src="${esc(card.imageUrl)}" alt="${esc(card.variantName)}" />`
-        : '<div class="card-img"></div>';
+        ? `<a class="pc-media" href="${esc(card.imageUrl)}" target="_blank" title="Bấm để xem ảnh lớn">
+             <img class="pc-img" src="${esc(card.imageUrl)}" alt="${esc(card.variantName)}" loading="lazy" onerror="imgFallback(this)" />
+           </a>`
+        : '<div class="pc-media"><div class="pc-img pc-img-empty">☕</div></div>';
 
     return `
-      <div class="card">
-        <div class="card-top">
-          ${image}
-          <div class="card-info">
-            <div class="card-line">${esc(card.productName)}</div>
-            <div class="card-name">${esc(card.variantName)}</div>
-            <div class="card-meta">
-              ${species ? `<span class="badge badge-${esc(species.toLowerCase())}">${esc(species)}</span>` : ""} ${meta}
+      <div class="pos-card">
+        ${image}
+        <div class="pc-body">
+          <div class="pc-head">
+            <div class="pc-name" title="${esc(card.productName)}${notes ? " · Hương vị: " + esc(notes) : ""}">${esc(card.variantName)}</div>
+            <div class="pc-meta">
+              ${species ? `<span class="badge badge-${esc(species.toLowerCase())}">${esc(species)}</span>` : ""}
+              <span class="text-truncate">${meta}</span>
             </div>
-            <div class="card-notes">${notes}</div>
           </div>
-        </div>
-        <div class="pkg-list">
-          ${card.packages.map(packageHtml).join("")}
+          <div class="pkg-list">
+            ${card.packages.map(packageHtml).join("")}
+          </div>
         </div>
       </div>`;
 }
 
+// Ảnh lỗi: thay bằng khung ☕, bỏ link xem ảnh lớn
+function imgFallback(img) {
+    const media = img.closest(".pc-media");
+    const box = document.createElement("div");
+    box.className = "pc-media";
+    box.innerHTML = '<div class="pc-img pc-img-empty">☕</div>';
+    media.replaceWith(box);
+}
+
+// Mỗi quy cách 2 dòng: [tên quy cách · giá · tồn] / [chọn lô + Thêm]. SKU chỉ hiện khi rê chuột
 function packageHtml(p) {
     const form = p.wholeBean ? "Nguyên hạt" : "Xay sẵn";
     let rowClass = "pkg";
+    let stockClass = "stock-ok";
     let stockText = "Còn " + p.sellableQty;
 
     if (p.salePrice === null) {
         rowClass += " pkg-off";
+        stockClass = "stock-off";
         stockText = "Chưa có giá";
     } else if (p.sellableQty <= 0) {
         rowClass += " pkg-off";
+        stockClass = "stock-off";
         stockText = "Hết hàng";
     } else if (p.lowStock) {
         rowClass += " pkg-low";
+        stockClass = "stock-low";
         stockText = "Sắp hết · " + p.sellableQty;
     }
 
     // Ô chọn lô: lô còn hạn, còn hàng, hạn gần nhất đứng đầu (chọn sẵn); tìm theo mã lô thì chọn sẵn lô đó
     const lots = p.lots || [];
-        // Lô đang tìm không bán được (hết hàng / hết hạn): không chọn sẵn lô khác, bắt người bán tự chọn
+    // Lô đang tìm không bán được (hết hàng / hết hạn): không chọn sẵn lô khác, bắt người bán tự chọn
     const selected = p.matchedLotNote ? null : (p.matchedLotId || (lots[0] && lots[0].lotId));
     const lotBox = lots.length === 0
         ? '<span class="lot-none">Không có lô bán được</span>'
-        : `<select class="lot-select" title="Chọn đúng lô của túi giao cho khách">
-                     ${p.matchedLotNote ? '<option value="" selected disabled>— Chọn lô khác —</option>' : ""}
+        : `<select class="lot-select form-select form-select-sm" title="Chọn đúng lô của túi giao cho khách">
+             ${p.matchedLotNote ? '<option value="" selected disabled>— Chọn lô khác —</option>' : ""}
              ${lots.map(l => `<option value="${l.lotId}" title="${esc(l.lotCode)}" ${l.lotId === selected ? "selected" : ""}>
-               Lô ${esc(shortLot(l.lotCode, p.sku))} · HSD ${dateShort(l.expiryDate)} · còn ${l.qty}${l.nearExpiry ? " · cận hạn" : ""}
+               HSD ${dateShort(l.expiryDate)} · còn ${l.qty} · ${esc(shortLot(l.lotCode, p.sku))}${l.nearExpiry ? " · cận hạn" : ""}
              </option>`).join("")}
            </select>`;
 
     return `
-          <div class="${rowClass}">
-            <div class="pkg-name">${weightText(p.weightG)} · ${form}</div>
-            <div class="pkg-price">${p.salePrice === null ? "—" : money(p.salePrice)}</div>
-            <div class="pkg-sku" title="${esc(p.grindName)}">${esc(p.sku)}</div>
-            <div class="pkg-stock">${stockText}</div>
-                        ${p.matchedLotNote ? `<div class="pkg-note">⚠ ${esc(p.matchedLotNote)}</div>` : ""}
-            <div class="pkg-actions">
+          <div class="${rowClass}" title="SKU: ${esc(p.sku)}${p.grindName ? " · " + esc(p.grindName) : ""}">
+            <div class="pkg-row">
+              <span class="pkg-name">${weightText(p.weightG)} · ${form}</span>
+              <span class="pkg-price">${p.salePrice === null ? "—" : money(p.salePrice)}</span>
+              <span class="pkg-stock ${stockClass}">${stockText}</span>
+            </div>
+            ${p.matchedLotNote ? `<div class="pkg-note">⚠ ${esc(p.matchedLotNote)}</div>` : ""}
+            <div class="pkg-row">
               ${lotBox}
               <button class="pkg-add" title="Thêm 1 túi của lô đang chọn"
-                      ${p.canSell && lots.length ? "" : "disabled"}>+</button>
+                      ${p.canSell && lots.length ? "" : "disabled"}>+ Thêm</button>
             </div>
           </div>`;
 }
@@ -272,7 +288,8 @@ function saveOrder(order) {
         renderOrder();
     updatePayUI();
     // Đổi sang đơn khác / đơn mới: thôi theo dõi QR của đơn cũ
-    if (vnpPayment && (!order || order.invoice.salesInvoiceId !== vnpPayment.invoiceId)) clearVnpay();
+        if (vnpPayment && (!order || order.invoice.salesInvoiceId !== vnpPayment.invoiceId)) detachVnpay();
+    if (!vnpPayment && order && order.invoice.status === "PENDING") resumeVnpay(order.invoice.salesInvoiceId);
 }
 
 // Mở trang: lấy lại đơn đang lập (nếu có)
@@ -380,7 +397,8 @@ function renderOrder() {
 
     if (!currentOrder) {
         document.getElementById("orderNo").textContent = "Đơn mới";
-        document.getElementById("orderMeta").textContent = "Quét mã lô hoặc bấm + ở gói để bắt đầu";
+                document.getElementById("orderTime").textContent = "Quét mã lô hoặc bấm + Thêm ở gói để bắt đầu";
+        document.getElementById("orderCashier").textContent = "";
         document.getElementById("orderStatus").innerHTML = "";
         linesBox.innerHTML = '<div class="order-empty">Chưa có gói nào trong đơn</div>';
         setSummary(0, 0, 0, 0, 0);
@@ -392,8 +410,8 @@ function renderOrder() {
     const [statusText, statusClass] = STATUS_TEXT[inv.status] || [inv.status, ""];
 
     document.getElementById("orderNo").textContent = inv.invoiceNo;
-    document.getElementById("orderMeta").textContent =
-        dateTimeText(inv.createdAt) + " · Thu ngân: " + (inv.cashierName || "");
+        document.getElementById("orderTime").textContent = dateTimeText(inv.createdAt);
+    document.getElementById("orderCashier").textContent = "Thu ngân: " + (inv.cashierName || "");
     document.getElementById("orderStatus").innerHTML =
         `<span class="status ${statusClass}">${statusText}</span>`;
 
@@ -525,12 +543,6 @@ function cashSuggestions(due) {
 async function loadOverview() {
     try {
         const data = await getJson(API_ORDER + "?action=overview");
-        document.getElementById("statIncome").textContent = money(data.incomeToday);
-        document.getElementById("statIncomeSub").textContent =
-            "Tiền mặt " + money(data.cashToday) + " · VNPay " + money(data.onlineToday);
-        document.getElementById("statConfirmed").textContent = data.confirmedToday;
-        document.getElementById("statToday").textContent = "Hôm nay " + new Date().toLocaleDateString("vi-VN");
-        document.getElementById("statPending").textContent = data.pendingCount;
                 document.getElementById("pendingBadge").textContent = data.pendingCount;
         storeInfo = data;
         updatePayUI();
@@ -753,7 +765,7 @@ function bindPayEvents() {
 let vnpPayment = null;       // {paymentId, invoiceId, payUrl, qrImage, amount, txnRef, invoiceNo, expireAt, bankQr, mock}
 let vnpPollTimer = null;
 let vnpCountdownTimer = null;
-const VNP_KEY = "pos.vnpPayment";     // lưu QR đang chờ -> tải lại trang vẫn tiếp tục
+const VNP_KEY = "pos.vnpPayments";    // QR đang chờ của từng đơn -> đổi đơn / tải lại trang vẫn đếm tiếp
 
 // Bấm nút VNPay: đơn này còn QR đang chờ (chưa hết hạn, đúng số tiền) thì mở lại QR đó, không tạo mới
 async function openVnpay() {
@@ -858,32 +870,50 @@ function updateVnpayButton(time) {
     btn.textContent = waiting && time ? "📱 VNPay (QR) · " + time : "📱 VNPay (QR)";
 }
 
-// Bỏ theo dõi QR hiện tại (đã trả / hết hạn / bị hủy / đổi đơn)
-function clearVnpay() {
+// Đọc / ghi danh sách QR đang chờ theo từng đơn: { "<invoiceId>": payment }
+function loadVnpMap() {
+    try { return JSON.parse(localStorage.getItem(VNP_KEY) || "{}") || {}; } catch (e) { return {}; }
+}
+
+function saveVnpMap(map) {
+    try { localStorage.setItem(VNP_KEY, JSON.stringify(map)); } catch (e) { /* bỏ qua */ }
+}
+
+// Tạm thôi theo dõi QR (đổi sang đơn khác): QR vẫn được nhớ, quay lại đơn sẽ đếm tiếp
+function detachVnpay() {
     stopVnpayPolling();
     vnpPayment = null;
-    try { localStorage.removeItem(VNP_KEY); } catch (e) { /* bỏ qua */ }
     updateVnpayButton("");
 }
 
-function storeVnpay() {
-    try { localStorage.setItem(VNP_KEY, JSON.stringify(vnpPayment)); } catch (e) { /* bỏ qua */ }
+// Bỏ hẳn QR hiện tại (đã trả / hết hạn / bị hủy)
+function clearVnpay() {
+    if (vnpPayment) {
+        const map = loadVnpMap();
+        delete map[vnpPayment.invoiceId];
+        saveVnpMap(map);
+    }
+    detachVnpay();
 }
 
-// Mở trang: còn QR đang chờ của đơn đang lập thì theo dõi tiếp
-function restoreVnpay() {
-    let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(VNP_KEY) || "null"); } catch (e) { /* bỏ qua */ }
-    if (saved && currentOrder
-            && saved.invoiceId === currentOrder.invoice.salesInvoiceId
-            && Date.now() < saved.expireAt) {
-        vnpPayment = saved;
-        fillVnpayModal();
-        setVnpStatus("⏳ Đang chờ khách thanh toán…", "");
-        startVnpayPolling();
-    } else {
-        clearVnpay();
-    }
+function storeVnpay() {
+    const map = loadVnpMap();
+    map[vnpPayment.invoiceId] = vnpPayment;
+    saveVnpMap(map);
+}
+
+// Đơn đang lập có QR còn hạn thì theo dõi tiếp (mở lại đơn chờ, tải lại trang)
+function resumeVnpay(invoiceId) {
+    const map = loadVnpMap();
+    Object.keys(map).forEach(id => { if (Date.now() >= map[id].expireAt) delete map[id]; });   // dọn QR hết hạn
+    saveVnpMap(map);
+
+    const saved = map[invoiceId];
+    if (!saved) return;
+    vnpPayment = saved;
+    fillVnpayModal();
+    setVnpStatus("⏳ Đang chờ khách thanh toán…", "");
+    startVnpayPolling();
 }
 
 async function checkVnpayStatus() {
@@ -1172,7 +1202,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         // Đến từ trang cấu hình (?open=id): mở đơn chờ đó
     const openId = new URLSearchParams(location.search).get("open");
         loadCurrentOrder().then(() => {
-        restoreVnpay();
         if (openId) {
             history.replaceState(null, "", location.pathname);
             openPendingOrder(Number(openId));

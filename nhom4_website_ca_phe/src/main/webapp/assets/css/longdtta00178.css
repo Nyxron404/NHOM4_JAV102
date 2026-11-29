@@ -1470,3 +1470,436 @@ button.pay-method.active {
     from { opacity: 0; transform: scale(0.8); }
     to   { opacity: 1; transform: none; }
 }
+
+/* =====================================================================
+   GIAO DIỆN POS GỌN (2026-11-29) — dùng kèm Bootstrap 5
+   Màn hình = 1 khung cao đúng bằng cửa sổ: cột trái tự cuộn, cột phải ghim chân thanh toán
+   ===================================================================== */
+.pos-page {
+    height: calc(100vh - var(--cms-top, 76px));
+    display: flex;
+    flex-direction: column;
+    padding: 10px var(--ui-gap, 20px) 10px !important;
+    overflow: hidden;
+}
+
+.pos-titlebar {
+    padding: 2px 2px 8px;
+}
+
+.pos-title {
+    font-size: 18px;
+    font-weight: bold;
+    color: #2C1E16;
+}
+
+.pos-page .pos {
+    flex: 1;
+    min-height: 0;
+    align-items: stretch;
+}
+
+/* ----- Cột trái: bộ lọc cố định, lưới sản phẩm cuộn ----- */
+.pos-page .products {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.pos-page .filter-box {
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    flex-shrink: 0;
+}
+
+.pos-page .input-group-text {
+    background-color: #FAF7F2;
+    border-color: #EAE2D6;
+}
+
+.pos-page .form-control,
+.pos-page .form-select {
+    border-color: #EAE2D6;
+}
+
+.pos-page .form-control:focus,
+.pos-page .form-select:focus {
+    border-color: #D97706;
+    box-shadow: 0 0 0 0.2rem rgba(217, 119, 6, 0.15);
+}
+
+.pos-page .form-check-input:checked {
+    background-color: #8B5A2B;
+    border-color: #8B5A2B;
+}
+
+.pos-page .filter-label {
+    width: auto;
+    margin-right: 2px;
+}
+
+.pos-page .chip {
+    padding: 3px 12px;
+    color: #2C1E16;
+    cursor: pointer;
+}
+
+.pos-page .chip.active {
+    color: #FFFFFF;
+}
+
+.pos-grid {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 10px;
+    align-content: start;
+    padding: 2px 4px 10px 2px;
+}
+
+/* ----- Thẻ sản phẩm ----- */
+.pos-card {
+    background-color: #FFFFFF;
+    border: 1px solid #EAE2D6;
+    border-radius: 12px;
+    padding: 10px;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.pos-card:hover {
+    border-color: #D9C4A8;
+    box-shadow: 0 4px 14px rgba(44, 30, 22, 0.06);
+}
+
+.pc-head {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.pc-img {
+    width: 52px;
+    height: 52px;
+    border-radius: 10px;
+    object-fit: cover;
+    flex-shrink: 0;
+    background-color: #F3EEEA;
+}
+
+.pc-img-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+}
+
+.pc-name {
+    font-size: 15px;
+    font-weight: bold;
+    line-height: 1.25;
+    color: #2C1E16;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pc-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin-top: 2px;
+    font-size: 12px;
+    color: #8C7B6E;
+}
+
+.pc-meta .text-truncate {
+    min-width: 0;
+}
+
+.pos-card .pkg-list {
+    padding-top: 4px;
+}
+
+.pos-card .pkg {
+    display: block;
+    padding: 8px 4px;
+}
+
+.pkg-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pkg-row + .pkg-row {
+    margin-top: 6px;
+}
+
+.pos-card .pkg-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+}
+
+.pos-card .pkg-price {
+    font-size: 14px;
+}
+
+.pos-card .pkg-stock {
+    padding: 1px 8px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: bold;
+    white-space: nowrap;
+}
+
+.stock-ok  { background-color: #E8F5EC; color: #1E7B3C; }
+.stock-low { background-color: #FEF3E2; color: #B45F04; }
+.stock-off { background-color: #F3EEEA; color: #A89A8E; }
+
+.pos-card .lot-select {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    font-size: 12px;
+}
+
+.pos-card .pkg-add {
+    width: auto;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    transition: transform 0.1s;
+}
+
+.pos-card .pkg-add:not(:disabled):active {
+    transform: scale(0.94);
+}
+
+.pos-card .pkg-note {
+    margin: 6px 0 0;
+}
+
+/* ----- Cột phải: đầu | dòng hàng cuộn | chân ghim đáy ----- */
+.pos-page .order {
+    position: static;
+    height: 100%;
+    min-height: 0;
+    padding: 12px;
+}
+
+.pos-page .order-head {
+    gap: 8px;
+    padding-bottom: 8px;
+}
+
+.pos-page .order-no {
+    font-size: 16px;
+}
+
+.pos-page .scan-bar {
+    margin: 8px 0 4px;
+}
+
+.pos-page .lines {
+    max-height: none;
+    min-height: 60px;
+    margin: 0 -4px;
+    padding: 0 4px;
+}
+
+.order-foot {
+    flex-shrink: 0;
+    padding-top: 8px;
+    margin-top: 4px;
+    border-top: 2px solid #EAE2D6;
+    background-color: #FFFFFF;
+}
+
+.pos-total {
+    font-size: 24px;
+    font-weight: bold;
+    color: #8B5A2B;
+}
+
+.order-foot .kv {
+    padding: 2px 0;
+}
+
+.order-foot .pay-methods {
+    margin: 8px 0;
+}
+
+.order-foot .pay-method {
+    padding: 8px;
+    font-size: 14px;
+}
+
+.order-foot .quick {
+    margin: 6px 0 2px;
+}
+
+.order-foot .quick .btn {
+    flex: 1;
+    padding: 4px 6px;
+    font-size: 12px;
+}
+
+.order-foot .btn-big {
+    padding: 12px 16px;
+}
+
+.min-w-0 {
+    min-width: 0;
+}
+
+/* Màn nhỏ: bỏ khung cố định, cuộn cả trang như bình thường */
+@media (max-width: 1100px) {
+    .pos-page {
+        height: auto;
+        overflow: visible;
+    }
+
+    .pos-grid {
+        overflow: visible;
+    }
+
+    .pos-page .order {
+        height: auto;
+    }
+
+    .pos-page .lines {
+        max-height: 320px;
+    }
+}
+/* ----- Cột phải: 3 tầng đầu đơn ----- */
+/* Tầng 1: 3 nút cao bằng nhau, chữ không xuống dòng */
+.order-quick .btn {
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 8px;
+}
+
+/* Tầng 2: vùng quét viền nét đứt nâu nhạt */
+.pos-page .scan-bar {
+    margin: 8px 0;
+    padding: 0;
+    border: 1px dashed #D9A86B;
+    border-radius: 8px;
+    background-color: #FFFBF5;
+    overflow: hidden;
+}
+
+.pos-page .scan-bar .input-group-text,
+.pos-page .scan-bar .form-control {
+    border: 0;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.pos-page .scan-bar .input-group-text {
+    color: #8B5A2B;
+}
+
+.pos-page .scan-bar:focus-within {
+    border-color: #D97706;
+    border-style: solid;
+}
+
+/* Tầng 3: khối thông tin hóa đơn trải hết chiều ngang */
+.order-info {
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    border-radius: 8px;
+    border-bottom: 2px solid #EAE2D6;
+    background-color: #F8F3EB;
+}
+
+.order-info .order-no {
+    font-size: 16px;
+    font-weight: bold;
+    color: #2C1E16;
+}
+
+.order-info .small {
+    margin-top: 2px;
+}
+/* ----- Thẻ sản phẩm: ảnh dọc bên trái | thông tin + quy cách bên phải ----- */
+.pos-grid {
+    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+}
+
+.pos-card {
+    display: flex;
+    padding: 0;
+    overflow: hidden;
+}
+
+/* Cột ảnh: cao đúng bằng thẻ, tỉ lệ đứng như túi cà phê */
+.pc-media {
+    width: 130px;
+    min-height: 150px;
+    flex-shrink: 0;
+    align-self: stretch;
+    display: block;
+    overflow: hidden;
+    background-color: #F6EFE6;
+    border-right: 1px solid #EAE2D6;
+}
+
+.pos-card .pc-img {
+    width: 100%;
+    height: 100%;
+    padding: 8px;
+    border-radius: 0;
+    object-fit: contain;          /* thấy trọn dáng túi, không cắt nhãn */
+    background-color: transparent;
+    transition: transform 0.3s ease;
+}
+
+.pos-card a.pc-media {
+    cursor: zoom-in;
+}
+
+.pos-card a.pc-media:hover .pc-img {
+    transform: scale(1.12);       /* rê chuột: phóng nhẹ để soi nhãn */
+}
+
+.pos-card .pc-img-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 40px;
+    color: #C9B49A;
+}
+
+/* Cột phải */
+.pc-body {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 12px 6px;
+}
+
+.pos-card .pc-head {
+    display: block;
+    margin-bottom: 4px;
+}
+
+/* Màn hẹp: lưới 1 cột, ảnh nhỏ lại */
+@media (max-width: 640px) {
+    .pos-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .pc-media {
+        width: 96px;
+    }
+}
