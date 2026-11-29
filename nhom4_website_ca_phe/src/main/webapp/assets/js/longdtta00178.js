@@ -134,6 +134,7 @@ function imgFallback(img) {
 }
 
 // Mỗi quy cách 2 dòng: [tên quy cách · giá · tồn] / [chọn lô + Thêm]. SKU chỉ hiện khi rê chuột
+// Mỗi quy cách 3 hàng: [quy cách · giá · tổng tồn] / [chọn mã lô + Thêm] / [HSD của lô đang chọn]
 function packageHtml(p) {
     const form = p.wholeBean ? "Nguyên hạt" : "Xay sẵn";
     let rowClass = "pkg";
@@ -158,12 +159,16 @@ function packageHtml(p) {
     const lots = p.lots || [];
     // Lô đang tìm không bán được (hết hàng / hết hạn): không chọn sẵn lô khác, bắt người bán tự chọn
     const selected = p.matchedLotNote ? null : (p.matchedLotId || (lots[0] && lots[0].lotId));
+    const selectedLot = lots.find(l => l.lotId === selected) || null;
+
     const lotBox = lots.length === 0
         ? '<span class="lot-none">Không có lô bán được</span>'
         : `<select class="lot-select form-select form-select-sm" title="Chọn đúng lô của túi giao cho khách">
              ${p.matchedLotNote ? '<option value="" selected disabled>— Chọn lô khác —</option>' : ""}
-             ${lots.map(l => `<option value="${l.lotId}" title="${esc(l.lotCode)}" ${l.lotId === selected ? "selected" : ""}>
-               HSD ${dateShort(l.expiryDate)} · còn ${l.qty} · ${esc(shortLot(l.lotCode, p.sku))}${l.nearExpiry ? " · cận hạn" : ""}
+             ${lots.map(l => `<option value="${l.lotId}" title="${esc(l.lotCode)}"
+                       data-expiry="${esc(l.expiryDate)}" data-qty="${l.qty}" data-near="${l.nearExpiry ? 1 : 0}"
+                       ${l.lotId === selected ? "selected" : ""}>
+               ${l.nearExpiry ? "⚠ " : ""}Lô ${esc(shortLot(l.lotCode, p.sku))}
              </option>`).join("")}
            </select>`;
 
@@ -180,7 +185,16 @@ function packageHtml(p) {
               <button class="pkg-add" title="Thêm 1 túi của lô đang chọn"
                       ${p.canSell && lots.length ? "" : "disabled"}>+ Thêm</button>
             </div>
+            ${lots.length ? lotInfoHtml(selectedLot) : ""}
           </div>`;
+}
+
+// Hàng 3: HSD + số túi của lô đang chọn
+function lotInfoHtml(lot) {
+    if (!lot) return '<div class="pkg-lot-info">📅 Chọn lô để xem HSD</div>';
+    return `<div class="pkg-lot-info${lot.nearExpiry ? " near" : ""}">
+              📅 HSD: <b>${dateShort(lot.expiryDate)}</b> (Còn ${lot.qty} túi)${lot.nearExpiry ? " · cận hạn" : ""}
+            </div>`;
 }
 
 // Mã lô = "L" + ngày rang + "-" + SKU -> bỏ phần SKU (đã hiện ở trên) cho gọn: L261108-CD-MOKA-WS-250-WB -> L261108
@@ -246,6 +260,19 @@ function bindFilters() {
             return;
         }
         addToOrder({ lotId: Number(select.value) });
+    });
+        // Đổi lô -> cập nhật dòng HSD bên dưới
+    document.getElementById("productGrid").addEventListener("change", e => {
+        const select = e.target.closest(".lot-select");
+        if (!select) return;
+        const o = select.selectedOptions[0];
+        const info = select.closest(".pkg").querySelector(".pkg-lot-info");
+        if (!o || !info || !o.value) return;
+        info.outerHTML = lotInfoHtml({
+            expiryDate: o.dataset.expiry,
+            qty: Number(o.dataset.qty),
+            nearExpiry: o.dataset.near === "1"
+        });
     });
 }
 

@@ -1834,33 +1834,39 @@ button.pay-method.active {
 }
 /* ----- Thẻ sản phẩm: ảnh dọc bên trái | thông tin + quy cách bên phải ----- */
 .pos-grid {
-    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    grid-auto-rows: max-content;     /* thẻ luôn cao đủ nội dung, không bị bóp khi lưới cuộn */
 }
 
 .pos-card {
     display: flex;
     padding: 0;
-    overflow: hidden;
+    overflow: visible;               /* KHÔNG dùng hidden: thẻ sẽ bị bóp mất phần quy cách */
 }
 
 /* Cột ảnh: cao đúng bằng thẻ, tỉ lệ đứng như túi cà phê */
 .pc-media {
-    width: 130px;
-    min-height: 150px;
+    position: relative;
+        width: 112px;
+    min-height: 140px;
     flex-shrink: 0;
     align-self: stretch;
     display: block;
-    overflow: hidden;
+    overflow: hidden;                /* chỉ cắt phần ảnh phóng to, không ảnh hưởng thẻ */
+    border-radius: 12px 0 0 12px;
     background-color: #F6EFE6;
     border-right: 1px solid #EAE2D6;
 }
 
+/* Ảnh phủ kín cột (absolute) -> không phụ thuộc chiều cao thẻ */
 .pos-card .pc-img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     padding: 8px;
     border-radius: 0;
-    object-fit: contain;          /* thấy trọn dáng túi, không cắt nhãn */
+    object-fit: contain;             /* thấy trọn dáng túi, không cắt nhãn */
     background-color: transparent;
     transition: transform 0.3s ease;
 }
@@ -1870,7 +1876,7 @@ button.pay-method.active {
 }
 
 .pos-card a.pc-media:hover .pc-img {
-    transform: scale(1.12);       /* rê chuột: phóng nhẹ để soi nhãn */
+    transform: scale(1.12);          /* rê chuột: phóng nhẹ để soi nhãn */
 }
 
 .pos-card .pc-img-empty {
@@ -1902,4 +1908,55 @@ button.pay-method.active {
     .pc-media {
         width: 96px;
     }
+}
+
+/* ----- Chống tràn ngang: thẻ không phình theo chữ trong ô chọn lô ----- */
+.pos-page .products,
+.pos-grid,
+.pos-card,
+.pc-body,
+.pos-card .pkg,
+.pkg-row {
+    min-width: 0;
+}
+
+.pos-card .lot-select {
+    flex: 1 1 0;
+    min-width: 0;
+    width: 100%;
+    padding-right: 1.85rem;          /* chừa chỗ cho mũi tên ⌄ */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;         /* chữ dài -> "…" trước khi chạm mũi tên */
+}
+
+.pos-card .pkg-add {
+    flex: 0 0 auto;                  /* nút Thêm giữ nguyên bề ngang */
+}
+
+.pos-card .pkg-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pos-card .pkg-price,
+.pos-card .pkg-stock {
+    flex-shrink: 0;
+}
+/* Hàng 3: HSD của lô đang chọn */
+.pkg-lot-info {
+    margin-top: 4px;
+    padding-left: 2px;
+    font-size: 12px;
+    color: #8C7B6E;
+}
+
+.pkg-lot-info b {
+    color: #5C4A3D;
+}
+
+.pkg-lot-info.near,
+.pkg-lot-info.near b {
+    color: #B45F04;
 }
