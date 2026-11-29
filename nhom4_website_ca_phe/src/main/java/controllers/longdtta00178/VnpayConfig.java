@@ -36,6 +36,9 @@ public final class VnpayConfig {
     private static final String ENV_SECRET = System.getenv("VNP_HASH_SECRET");
     private static final String ENV_URL = System.getenv("VNP_URL");
 
+    private static final String BANK_ACC = System.getenv("BANK_ACC");      // số tài khoản nhận tiền
+    private static final String BANK_CODE = System.getenv("BANK_CODE");    // vd MBBank, Vietcombank
+
     private static final String MOCK_TMN = "MOCK0001";
     private static final String MOCK_SECRET = "MOCKSECRETCHIDUNGDETESTKHONGPHAIKHOATHAT";
     
@@ -66,6 +69,25 @@ public final class VnpayConfig {
         return scheme + "://" + host + (defaultPort ? "" : ":" + port) + req.getContextPath();
     }
 
+        /** true = dùng QR chuyển khoản thật (SePay) thay cho VNPay */
+    public static boolean isBankQr() {
+        return BANK_ACC != null && !BANK_ACC.isBlank() && BANK_CODE != null && !BANK_CODE.isBlank();
+    }
+
+    /** Ảnh VietQR có sẵn số tiền + nội dung chuyển khoản = mã giao dịch */
+    public static String bankQrImage(java.math.BigDecimal amount, String txnRef) {
+        return "https://qr.sepay.vn/img?acc=" + encode(BANK_ACC.trim())
+                + "&bank=" + encode(BANK_CODE.trim())
+                + "&amount=" + amount.toBigInteger()
+                + "&des=" + encode(txnRef);
+    }
+
+    /** Khóa SePay gửi kèm header Authorization: Apikey <key> */
+    public static String sepayApiKey() {
+        String k = System.getenv("SEPAY_API_KEY");
+        return k == null ? "" : k.trim();
+    }
+    
     public static String payUrl(HttpServletRequest req) {
     if (isMock()) return baseUrl(req) + "/mock-vnpay/pay";
     return ENV_URL == null || ENV_URL.isBlank()

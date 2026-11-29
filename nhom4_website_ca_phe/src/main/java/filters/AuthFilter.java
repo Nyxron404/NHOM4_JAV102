@@ -67,6 +67,7 @@ public class AuthFilter implements Filter {
                 || path.equals("/api/auth")
                 || path.equals("/favicon.ico")
                 || path.equals("/api/vnpay/ipn")
+                || path.equals("/api/sepay/webhook")
                 || path.equals("/api/payment/vnpay-ipn")
                 || path.equals("/api/vnpay/return")
                 || path.equals("/api/vnpay/return")

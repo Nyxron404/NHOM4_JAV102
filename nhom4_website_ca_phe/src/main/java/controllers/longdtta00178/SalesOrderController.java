@@ -123,6 +123,19 @@ public class SalesOrderController extends HttpServlet {
             throws IOException, SQLException {
         Map<String, Object> payment = vnpayDao.createPayment(invoiceId);
         BigDecimal amount = (BigDecimal) payment.get("amount");
+        
+                // Có cấu hình tài khoản ngân hàng -> QR chuyển khoản thật, SePay báo về /api/sepay/webhook
+        if (VnpayConfig.isBankQr()) {
+            Map<String, Object> result = new LinkedHashMap<>(payment);
+            String qr = VnpayConfig.bankQrImage(amount, (String) payment.get("txnRef"));
+            result.put("qrImage", qr);
+            result.put("payUrl", qr);
+            result.put("bankQr", true);
+            result.put("expireMinutes", VnpayConfig.EXPIRE_MINUTES);
+            result.put("mock", false);
+            resp.getWriter().write(SalesJson.object(result));
+            return;
+        }
 
         Map<String, String> vnp = new LinkedHashMap<>();
         vnp.put("vnp_Version", "2.1.0");

@@ -766,12 +766,14 @@ async function openVnpay() {
     document.getElementById("vnpAmount").textContent = money(vnpPayment.amount);
     document.getElementById("vnpTxn").textContent = "Mã giao dịch: " + vnpPayment.txnRef;
     document.getElementById("vnpOpen").href = vnpPayment.payUrl;
-    // Ảnh QR chứa link thanh toán (dịch vụ tạo QR miễn phí, cần mạng)
-    document.getElementById("vnpQr").src = "https://api.qrserver.com/v1/create-qr-code/?size=200x200&data="
-        + encodeURIComponent(vnpPayment.payUrl);
-    document.getElementById("vnpHint").textContent = vnpPayment.mock
-        ? "Đang dùng CỔNG GIẢ LẬP (chưa cấu hình mã VNPay). Bấm \"Mở trang thanh toán\" rồi chọn Thành công / Thất bại."
-        : "Khách trả đủ tiền: đơn tự xác nhận và trừ kho. Sandbox: trả bằng thẻ test NCB.";
+        // QR chuyển khoản (SePay) dùng ảnh có sẵn; VNPay thì mã hóa link thanh toán thành QR
+    document.getElementById("vnpQr").src = vnpPayment.qrImage
+        || "https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=" + encodeURIComponent(vnpPayment.payUrl);
+    document.getElementById("vnpHint").textContent = vnpPayment.bankQr
+        ? "Khách quét QR bằng app ngân hàng, GIỮ NGUYÊN nội dung chuyển khoản. Nhận đủ tiền đơn tự xác nhận."
+        : vnpPayment.mock
+            ? "Đang dùng CỔNG GIẢ LẬP (chưa cấu hình mã VNPay). Bấm \"Mở trang thanh toán\" rồi chọn Thành công / Thất bại."
+            : "Khách trả đủ tiền: đơn tự xác nhận và trừ kho. Sandbox: trả bằng thẻ test NCB.";
     setVnpStatus("⏳ Đang chờ khách thanh toán…", "");
 
     location.hash = "#modal-vnpay";
