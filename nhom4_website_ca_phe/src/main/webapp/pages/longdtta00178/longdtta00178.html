@@ -22,9 +22,24 @@
     -->
         <div class="page pos-page">
       <!-- Thanh tiêu đề 1 dòng (Hóa đơn / Cấu hình đã có ở menu trái, chỉ số doanh thu xem ở Tổng quan) -->
-      <div class="pos-titlebar d-flex align-items-center gap-2">
-        <h1 class="pos-title mb-0">🛒 Bán hàng tại quầy</h1>
-        <span class="text-muted small d-none d-lg-inline">· Chọn gói → thu tiền → xác nhận đơn</span>
+            <!-- Banner trải ngang 2 cột: tiêu đề bên trái, thao tác nhanh bên phải (ngay trên cột hóa đơn) -->
+      <div class="page-hero pos-hero">
+        <div class="hero-icon">🛒</div>
+        <div class="hero-text">
+          <div class="hero-title">Bán hàng tại quầy</div>
+          <div class="hero-sub">Chọn gói · thu tiền · xác nhận đơn</div>
+        </div>
+
+        <div class="pos-hero-actions">
+          <!-- Ô bắn mã lô: máy quét USB gõ vào đây rồi tự Enter -->
+          <div class="input-group scan-bar">
+            <span class="input-group-text">▦</span>
+            <input type="text" class="form-control" id="scanInput" placeholder="Quét hoặc nhập mã lô rồi Enter" autocomplete="off" />
+          </div>
+          <button class="btn" id="btnCamera" title="Quét QR bằng camera">📷 Quét QR</button>
+          <button class="btn" id="btnPendingList" title="Mở lại đơn đang chờ">🕒 Chờ <span class="count-badge" id="pendingBadge">0</span></button>
+          <button class="btn btn-primary" id="btnNewOrder" title="Để đơn này chờ, bắt đầu đơn trống">+ Đơn mới</button>
+        </div>
       </div>
 
       <div class="pos">
@@ -85,19 +100,6 @@
 
         <!-- ========== CỘT PHẢI: ĐƠN ĐANG LẬP (đầu đơn | danh sách cuộn | chân thanh toán ghim đáy) ========== -->
         <div class="panel order d-flex flex-column">
-
-                    <!-- Tầng 1: thao tác nhanh, 3 nút chia đều -->
-          <div class="order-quick d-flex gap-2">
-            <button class="btn btn-sm flex-fill text-nowrap" id="btnNewOrder" title="Để đơn này chờ, bắt đầu đơn trống">+ Mới</button>
-            <button class="btn btn-sm flex-fill text-nowrap" id="btnPendingList" title="Mở lại đơn đang chờ">🕒 Chờ <span class="count-badge" id="pendingBadge">0</span></button>
-            <button class="btn btn-sm flex-fill text-nowrap" id="btnCamera" title="Quét QR bằng camera">📷 Quét QR</button>
-          </div>
-
-          <!-- Tầng 2: ô bắn mã lô (máy quét USB gõ vào đây rồi tự Enter) -->
-          <div class="input-group input-group-sm scan-bar">
-            <span class="input-group-text">▦</span>
-            <input type="text" class="form-control" id="scanInput" placeholder="Quét hoặc nhập mã lô rồi Enter" autocomplete="off" />
-          </div>
 
           <!-- Tầng 3: thông tin hóa đơn (130) -->
           <div class="order-info">

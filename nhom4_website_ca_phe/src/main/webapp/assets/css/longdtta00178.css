@@ -1960,3 +1960,88 @@ button.pay-method.active {
 .pkg-lot-info.near b {
     color: #B45F04;
 }
+
+/* ----- Banner bán hàng: 1 hàng gọn ~68px, cùng kiểu trang Hóa đơn ----- */
+.pos-page > .pos-hero {
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+    gap: 14px;
+    margin: 0 0 10px;
+    padding: 10px 16px;
+}
+
+.pos-hero .hero-icon {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+    font-size: 22px;
+    border-radius: 10px;
+}
+
+.pos-hero .hero-text {
+    min-width: 0;
+}
+
+.pos-hero .hero-title {
+    font-size: 20px;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.pos-hero .hero-sub {
+    margin-top: 2px;
+    white-space: nowrap;
+}
+
+/* Cụm thao tác bên phải: ô quét co giãn, các nút giữ nguyên */
+.pos-hero-actions {
+    margin-left: auto;
+    width: min(680px, 60%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pos-hero-actions .scan-bar {
+    flex: 1 1 auto;
+    min-width: 180px;
+    margin: 0;
+}
+
+.pos-hero-actions .scan-bar .form-control,
+.pos-hero-actions .scan-bar .input-group-text {
+    height: 40px;
+}
+
+.pos-hero-actions .btn {
+    height: 40px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 14px;
+    white-space: nowrap;
+}
+
+/* Cột hóa đơn giờ bắt đầu bằng thẻ mã đơn */
+.pos-page .order .order-info {
+    margin-top: 0;
+}
+
+/* Màn vừa: ẩn dòng mô tả cho đỡ chật */
+@media (max-width: 1350px) {
+    .pos-hero .hero-sub {
+        display: none;
+    }
+}
+
+/* Màn nhỏ: cụm thao tác xuống hàng 2, trải hết chiều ngang */
+@media (max-width: 1100px) {
+    .pos-page > .pos-hero {
+        flex-wrap: wrap;
+    }
+
+    .pos-hero-actions {
+        width: 100%;
+    }
+}
