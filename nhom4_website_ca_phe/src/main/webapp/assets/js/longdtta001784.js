@@ -8,12 +8,15 @@ const API_CONFIG = "../../api/cau-hinh-ban-hang";
 let config = null;       // {settings:[{key,label,value,updatedByName,updatedAt}], methods:[...], exceptions:[...]}
 
 const EXCEPTION_TEXT = {
-    PAID_NOT_CONFIRMED: "Đã nhận tiền, đơn chưa xác nhận (trả thiếu hoặc hết tồn lúc tự xác nhận)",
+    PAID_NOT_CONFIRMED: "Đã nhận tiền, đơn chưa xác nhận (chuyển thiếu hoặc hết tồn lúc tự xác nhận)",
     EXPIRED_QR: "QR quá 15 phút vẫn chờ",
-        OPEN_QR: "QR đang mở, chờ khách thanh toán",
-    PAID_BUT_CLOSED: "SePay báo đã trả, nhưng giao dịch đã bị hủy (khách quét QR cũ)"
-    
+    OPEN_QR: "QR đang mở, chờ khách thanh toán",
+    PAID_BUT_CLOSED: "Tiền đã về tài khoản, nhưng giao dịch đã bị hủy (khách quét QR cũ)"
 };
+
+// Phương thức luôn bật (dùng để thu / hoàn tiền)
+const LOCKED_METHODS = ["CASH", "BANK_TRANSFER_MANUAL"];
+const METHOD_ICON = { CASH: "💵", SEPAY: "🏦", BANK_TRANSFER_MANUAL: "🔁" };
 
 /* ---------- Tiện ích ---------- */
 function money(value) {
@@ -69,9 +72,11 @@ async function reload() {
     showMessage("pageMsg", "");
     document.getElementById("configBox").style.display = "";
     document.getElementById("exceptionBox").style.display = "";
+    document.getElementById("overpaidBox").style.display = "";
     renderSettings();
     renderMethods();
     renderExceptions();
+    renderOverpaid();
 }
 
 /* =====================================================================
@@ -140,18 +145,22 @@ async function saveSettings() {
    [163] BẬT / TẮT PHƯƠNG THỨC THANH TOÁN
    ===================================================================== */
 function renderMethods() {
-    document.getElementById("methodList").innerHTML = config.methods.map(m => `
+    document.getElementById("methodList").innerHTML = config.methods.map(m => {
+        const locked = LOCKED_METHODS.includes(m.code);
+        const sub = m.code === "BANK_TRANSFER_MANUAL" ? "Chỉ dùng để hoàn tiền"
+            : m.online ? "Chuyển khoản tự xác nhận" : "Tại quầy";
+        return `
         <div class="method-row">
           <div>
-            <b>${m.code === "CASH" ? "💵" : "📱"} ${esc(m.name)}</b>
-            <div class="sub">${m.online ? "Thanh toán online" : "Tại quầy"} · ${esc(m.code)}</div>
+            <b>${METHOD_ICON[m.code] || "💳"} ${esc(m.name)}</b>
+            <div class="sub">${sub} · ${esc(m.code)}</div>
           </div>
-          <label class="switch" title="${m.code === "CASH" ? "Tiền mặt luôn bật" : "Bật / tắt"}">
-            <input type="checkbox" data-method-id="${m.id}" ${m.active ? "checked" : ""}
-                   ${m.code === "CASH" ? "disabled" : ""} />
+          <label class="switch" title="${locked ? "Luôn bật (dùng để thu / hoàn tiền)" : "Bật / tắt"}">
+            <input type="checkbox" data-method-id="${m.id}" ${m.active ? "checked" : ""} ${locked ? "disabled" : ""} />
             <span>${m.active ? "Đang bật" : "Đang tắt"}</span>
           </label>
-        </div>`).join("");
+        </div>`;
+    }).join("");
 }
 
 async function toggleMethod(input) {
@@ -198,11 +207,12 @@ function exceptionRow(e) {
         action = '<span class="sub">Đơn đã ' + (e.invoiceStatus === "PAID" ? "xác nhận" : "hủy")
             + ": hoàn " + money(e.amount) + " cho khách ngoài hệ thống</span>";
     }
+    const bank = e.bankPaidAt ? `<div class="sub">Tiền về ${dateTimeText(e.bankPaidAt)}</div>` : "";
     return `
         <tr>
           <td><b>${esc(e.invoiceNo)}</b><div class="sub">${e.invoiceStatus === "PENDING" ? "Chờ thanh toán"
               : e.invoiceStatus === "PAID" ? "Đã xác nhận" : "Đã hủy"}</div></td>
-          <td>${esc(e.methodName)}<div class="sub">${esc(e.txnRef || "#" + e.paymentId)} · ${dateTimeText(e.createdAt)}</div></td>
+                    <td>${esc(e.methodName)}<div class="sub">${esc(e.txnRef || "#" + e.paymentId)} · ${dateTimeText(e.createdAt)}</div>${bank}</td>
           <td class="num">${money(e.amount)}</td>
           <td>${EXCEPTION_TEXT[e.kind]}</td>
           <td>${action}</td>
@@ -214,7 +224,7 @@ async function handleException(button) {
     const accept = button.dataset.accept;
     const question = close
         ? "Đóng giao dịch này? QR cũ sẽ không còn dùng được."
-        : "Ghi nhận khoản SePay này là đã thu? Sau đó mở đơn ở màn bán hàng để xác nhận.";
+        : "Ghi nhận khoản chuyển khoản này là đã thu? Sau đó mở đơn ở màn bán hàng để xác nhận.";
     if (!confirm(question)) return;
     button.disabled = true;
     try {
@@ -222,6 +232,50 @@ async function handleException(button) {
             ? { action: "closePayment", paymentId: close }
             : { action: "acceptPayment", paymentId: accept });
         renderExceptions();
+    } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+    }
+}
+
+/* =====================================================================
+   [177.4] ĐƠN THU DƯ · [177.5] HOÀN PHẦN DƯ
+   ===================================================================== */
+function renderOverpaid() {
+    const list = config.overpaid || [];
+    document.getElementById("overpaidCount").textContent = list.length;
+    document.getElementById("overpaidRows").innerHTML = list.length === 0
+        ? '<tr><td colspan="5" class="muted">Không có đơn thu dư.</td></tr>'
+        : list.map(o => `
+        <tr>
+          <td><b>${esc(o.invoiceNo)}</b></td>
+          <td class="num">${money(o.totalAmount)}</td>
+          <td class="num">${money(o.paidAmount)}</td>
+          <td class="num"><b>${money(o.overAmount)}</b></td>
+          <td>
+            <button class="btn btn-sm" data-refund="${o.salesInvoiceId}" data-method="CASH">Hoàn tiền mặt</button>
+            <button class="btn btn-sm btn-primary" data-refund="${o.salesInvoiceId}" data-method="BANK_TRANSFER_MANUAL">Đã chuyển khoản hoàn</button>
+          </td>
+        </tr>`).join("");
+}
+
+async function refundOverpaid(button) {
+    const item = config.overpaid.find(o => o.salesInvoiceId === Number(button.dataset.refund));
+    const cash = button.dataset.method === "CASH";
+    const question = cash
+        ? "Đưa lại khách " + money(item.overAmount) + " tiền mặt cho đơn " + item.invoiceNo + "?"
+        : "Đã tự chuyển khoản lại " + money(item.overAmount) + " cho khách (đơn " + item.invoiceNo + ")?";
+    if (!confirm(question)) return;
+    button.disabled = true;
+    try {
+        config = await postConfig({
+            action: "refundOverpaid",
+            invoiceId: item.salesInvoiceId,
+            methodCode: button.dataset.method
+        });
+        renderOverpaid();
+        renderExceptions();
+        alert(config.message);
     } catch (error) {
         alert(error.message);
         button.disabled = false;
@@ -242,6 +296,10 @@ function bindEvents() {
     document.getElementById("exceptionRows").addEventListener("click", e => {
         const button = e.target.closest("button[data-close], button[data-accept]");
         if (button) handleException(button);
+    });
+        document.getElementById("overpaidRows").addEventListener("click", e => {
+        const button = e.target.closest("button[data-refund]");
+        if (button) refundOverpaid(button);
     });
     document.getElementById("btnReload").addEventListener("click", reload);
 }

@@ -158,6 +158,8 @@ public class SalesConfigDAO {
                 }
                 if ("CASH".equals(code) && !active) {
                     throw new IllegalArgumentException("Không tắt được Tiền mặt (dùng để thu tiền và hoàn tiền)");
+                }                if ("BANK_TRANSFER_MANUAL".equals(code) && !active) {
+                    throw new IllegalArgumentException("Không tắt được Chuyển khoản thủ công (dùng để hoàn tiền)");
                 }
                 try (PreparedStatement ps = con.prepareStatement(
                         "UPDATE payment_methods SET is_active = ? WHERE payment_method_id = ?")) {
@@ -172,6 +174,7 @@ public class SalesConfigDAO {
                 con.rollback();
                 throw e;
             }
+            
         }
     }
 
@@ -217,7 +220,7 @@ public class SalesConfigDAO {
                 m.put("amount", rs.getBigDecimal("amount"));
                 m.put("paymentStatus", rs.getString("payment_status"));
                 m.put("txnRef", rs.getString("txn_ref"));
-                m.put("responseCode", rs.getString("response_code"));
+                m.put("bankPaidAt", rs.getObject("bank_paid_at", OffsetDateTime.class));
                 m.put("createdAt", rs.getObject("created_at", OffsetDateTime.class));
                 m.put("paidAt", rs.getObject("paid_at", OffsetDateTime.class));
                 m.put("kind", rs.getString("kind"));
@@ -267,7 +270,7 @@ public class SalesConfigDAO {
                     ps.setLong(1, paymentId);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy giao dịch");
-                        if (!"00".equals(rs.getString("response_code")) || "SUCCESS".equals(rs.getString("status"))) {
+                        if (rs.getObject("bank_paid_at") == null || "SUCCESS".equals(rs.getString("status"))) {
                             throw new IllegalArgumentException("Giao dịch này không cần ghi nhận");
                         }
                         if (!"PENDING".equals(rs.getString("invoice_status"))) {

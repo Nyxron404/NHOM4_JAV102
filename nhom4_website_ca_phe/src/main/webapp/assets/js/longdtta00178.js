@@ -604,9 +604,9 @@ function updatePayUI() {
     changeBox.parentElement.classList.toggle("kv-short", given > 0 && change < 0);
 
     document.getElementById("btnCancelOrder").disabled = !currentOrder;
-        const SepayOff = storeInfo.SepayActive === false;
-    document.getElementById("btnSepay").disabled = !hasLines || due <= 0 || SepayOff;
-    document.getElementById("btnSepay").title = SepayOff ? "Sepay đang tắt (trang Cấu hình)" : "";
+        const sepayOff = storeInfo.sepayActive === false;
+    document.getElementById("btnSepay").disabled = !hasLines || due <= 0 || sepayOff;
+    document.getElementById("btnSepay").title = sepayOff ? "SePay đang tắt (trang Cấu hình)" : "";
     document.getElementById("btnConfirm").disabled = !hasLines || (due > 0 && given < due);
 }
 
@@ -789,7 +789,7 @@ function bindPayEvents() {
    Khách trả đủ -> máy chủ tự xác nhận đơn (139, 140, 142); màn này hỏi trạng thái mỗi 3 giây.
    ===================================================================== */
 
-let sepPayment = null;       // {paymentId, invoiceId, payUrl, qrImage, amount, txnRef, invoiceNo, expireAt, bankQr, mock}
+let sepPayment = null;       // {paymentId, invoiceId, qrImage, amount, txnRef, invoiceNo, expireAt}
 let sepPollTimer = null;
 let sepCountdownTimer = null;
 const sep_KEY = "pos.sepPayments";    // QR đang chờ của từng đơn -> đổi đơn / tải lại trang vẫn đếm tiếp
@@ -812,7 +812,7 @@ async function createSepay() {
     if (!currentOrder || currentOrder.lines.length === 0) return;
     let data;
     try {
-        data = await postOrder({ action: "SepayCreate", invoiceId: currentOrder.invoice.salesInvoiceId });
+        data = await postOrder({ action: "sepayCreate", invoiceId: currentOrder.invoice.salesInvoiceId });
     } catch (error) {
         showOrderMessage(error.message);
         return;
@@ -843,7 +843,7 @@ function fillSepayModal() {
 }
 
 function showSepayModal() {
-    location.hash = "#modal-Sepay";
+    location.hash = "#modal-sepay";
     tickSepay();
 }
 
@@ -889,7 +889,7 @@ function updateSepayButton(time) {
     const waiting = !!sepPayment;
     btn.classList.toggle("active", waiting);
     if (cash) cash.classList.toggle("active", !waiting);
-    btn.textContent = waiting && time ? "📱 Sepay (QR) · " + time : "📱 Sepay (QR)";
+    btn.textContent = waiting && time ? "📱 SePay (QR) · " + time : "📱 SePay (QR)";
 }
 
 // Đọc / ghi danh sách QR đang chờ theo từng đơn: { "<invoiceId>": payment }
@@ -958,28 +958,22 @@ async function checkSepayStatus() {
         showConfirmModal();
         loadProducts();
         loadOverview();
-    } else if (status.paymentStatus === "SUCCESS") {
-        // Đã nhận tiền nhưng chưa xác nhận được (VD hết tồn): giữ đơn để nhân viên xử lý
+        } else if (status.paymentStatus === "SUCCESS") {
+        // Đã nhận tiền chuyển khoản nhưng đơn chưa xác nhận: chuyển thiếu hoặc hết tồn
         clearSepay();
-        setsepStatus("✅ Đã nhận tiền nhưng chưa xác nhận được đơn. Kiểm tra số lượng rồi bấm Xác nhận đơn.", "wait-fail");
+        const due = Number(status.due);
+        setsepStatus(due > 0
+            ? "⚠️ Khách chuyển thiếu " + money(due) + ". Thu thêm tiền mặt rồi bấm Xác nhận đơn."
+            : "✅ Đã nhận đủ tiền nhưng chưa xác nhận được đơn. Kiểm tra số lượng rồi bấm Xác nhận đơn.",
+            "wait-fail");
         saveOrder(await getJson(API_ORDER + "?id=" + status.salesInvoiceId));
-        location.hash = "#modal-Sepay";
+        location.hash = "#modal-sepay";
     } else if (status.paymentStatus === "FAILED") {
         clearSepay();
         setsepStatus("❌ Thanh toán không thành công hoặc QR đã bị đóng. Tạo lại QR hoặc thu tiền mặt.", "wait-fail");
     } else if (status.paymentStatus === "CANCELLED") {
         clearSepay();
         setsepStatus("QR này đã bị hủy (đã tạo QR mới hoặc đơn bị hủy).", "wait-fail");
-        } else if (status.paymentStatus === "SUCCESS") {
-        // Đã nhận tiền chuyển khoản nhưng đơn chưa xác nhận: thiếu tiền hoặc hết tồn
-        clearSepay();
-        const due = Number(status.due);
-        setSepStatus(due > 0
-            ? "⚠️ Khách chuyển thiếu " + money(due) + ". Thu thêm tiền mặt rồi bấm Xác nhận đơn."
-            : "✅ Đã nhận đủ tiền nhưng chưa xác nhận được đơn. Kiểm tra số lượng rồi bấm Xác nhận đơn.",
-            "wait-fail");
-        saveOrder(await getJson(API_ORDER + "?id=" + status.salesInvoiceId));
-        location.hash = "#modal-sepay";
     }
 }
 

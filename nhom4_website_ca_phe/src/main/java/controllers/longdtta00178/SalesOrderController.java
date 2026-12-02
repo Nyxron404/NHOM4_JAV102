@@ -72,7 +72,7 @@ public class SalesOrderController extends HttpServlet {
                         if ("create".equals(action)) {
                 invoiceId = dao.createInvoice(currentUserId(req));
             } else if ("sepayCreate".equals(action)) {
-                createSepayPayment(req, resp, Long.parseLong(req.getParameter("invoiceId")));
+                createSepayPayment(resp, Long.parseLong(req.getParameter("invoiceId")));
                 return;                                      // trả thông tin QR, không trả đơn
             } else {
                 invoiceId = Long.parseLong(req.getParameter("invoiceId"));

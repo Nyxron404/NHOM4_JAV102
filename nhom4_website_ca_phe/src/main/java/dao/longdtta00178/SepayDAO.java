@@ -6,23 +6,19 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Savepoint;
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import uri.DBConnect;
 
 /**
- * Thanh toán VNPay ở màn bán hàng.
- * 133 tạo giao dịch chờ (QR), 160 theo dõi trạng thái, 161 xử lý kết quả cổng (Return / IPN),
- * 139 ghi nhận chuyển khoản -> đủ tiền thì tự xác nhận đơn + trừ kho (140, 142).
+ * Thanh toán chuyển khoản SePay ở màn bán hàng.
+ * 145 tạo giao dịch chờ (VietQR), 174 theo dõi trạng thái, 175 xử lý webhook SePay,
+ * 152 ghi nhận chuyển khoản -> đủ tiền thì tự xác nhận đơn + trừ kho (153, 155).
  */
 public class SepayDAO {
 
-    private static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
     private final SalesOrderDAO orderDao = new SalesOrderDAO();
 
     /* =========================================================
@@ -72,13 +68,13 @@ public class SepayDAO {
                         paymentId = rs.getLong(1);
                     }
                 } catch (SQLException e) {
-                    if ("23502".equals(e.getSQLState())) {   // payment_method_id NULL = VNPay đang tắt
+                    if ("23502".equals(e.getSQLState())) {   // payment_method_id NULL = SePay đang tắt
                         throw new IllegalArgumentException("Phương thức SePay đang tắt");
                     }
                     throw e;
                 }
 
-                // 133.4 mã giao dịch gửi sang VNPay: chỉ chữ + số, không trùng. VD HD2611190002P15
+                // 145.4 mã giao dịch = nội dung chuyển khoản: chỉ chữ + số, không trùng. VD HD2611190002P15
                 String txnRef = invoiceNo.replace("-", "") + "P" + paymentId;
                 try (PreparedStatement ps = con.prepareStatement(
                         "INSERT INTO payment_gateway_transactions (payment_id, txn_ref) VALUES (?, ?)")) {
@@ -101,8 +97,9 @@ public class SepayDAO {
         }
     }
 
-    /* =========================================================
-       [160] TRẠNG THÁI THANH TOÁN (màn QR hỏi lại mỗi 3 giây)
+        /* =========================================================
+       [174] TRẠNG THÁI THANH TOÁN (màn QR hỏi lại mỗi 3 giây)
+       due > 0: còn thiếu | = 0: đủ | < 0: thu dư
        ========================================================= */
     public Map<String, Object> findPaymentStatus(long paymentId) throws SQLException {
         String sql = """
@@ -118,13 +115,15 @@ public class SepayDAO {
             ps.setLong(1, paymentId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy giao dịch");
+                long invoiceId = rs.getLong("sales_invoice_id");
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("paymentId", rs.getLong("payment_id"));
-                result.put("salesInvoiceId", rs.getLong("sales_invoice_id"));
+                result.put("salesInvoiceId", invoiceId);
                 result.put("paymentStatus", rs.getString("payment_status"));   // PENDING | SUCCESS | FAILED | CANCELLED
                 result.put("invoiceStatus", rs.getString("invoice_status"));   // PENDING | PAID | CANCELLED
-                result.put("bankPaidAt", rs.getString("response_code"));
+                result.put("bankPaidAt", rs.getObject("pay_date", OffsetDateTime.class));
                 result.put("amount", rs.getBigDecimal("amount"));
+                result.put("due", dueAmount(con, invoiceId));
                 return result;
             }
         }

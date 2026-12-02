@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261129a" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261129a" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261202a" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261202a" />
     <title>Cấu hình bán hàng</title>
-      <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261129a">
+      <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261202a">
 </head>
   <body>
     <div id="header"></div>
@@ -48,6 +48,26 @@
             <div id="methodList"></div>
             <div class="hint">Tắt SePay: màn bán hàng không tạo được QR mới. Tiền mặt luôn bật để thu và hoàn tiền.</div>
           </div>
+
+      <!-- [177.4] [177.5] Đơn thu dư: khách chuyển khoản dư / chuyển trùng -->
+      <div class="panel" id="overpaidBox" style="display: none">
+        <div class="list-head">
+          <span class="section-title">Đơn thu dư cần hoàn <span class="count-badge" id="overpaidCount">0</span></span>
+        </div>
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Đơn</th>
+              <th class="num">Tổng đơn</th>
+              <th class="num">Đã thu</th>
+              <th class="num">Thu dư</th>
+              <th>Hoàn cho khách</th>
+            </tr>
+          </thead>
+          <tbody id="overpaidRows"></tbody>
+        </table>
+        <div class="hint">Hoàn xong phần dư (đưa tiền mặt hoặc tự chuyển khoản lại cho khách) thì bấm nút tương ứng để ghi nhận. Tiền hoàn trừ vào thu của ngày hoàn.</div>
+      </div>
 
           <!-- Xem trước đầu hóa đơn -->
           <div class="panel">
@@ -91,7 +111,7 @@
       </div>
     </div>
 
-    <script src="../../assets/js/shared.js?v=20261129a"></script>
-    <script src="../../assets/js/longdtta001784.js?v=20261129a"></script>
+    <script src="../../assets/js/shared.js?v=20261202a"></script>
+    <script src="../../assets/js/longdtta001784.js?v=20261202a"></script>
   </body>
 </html>

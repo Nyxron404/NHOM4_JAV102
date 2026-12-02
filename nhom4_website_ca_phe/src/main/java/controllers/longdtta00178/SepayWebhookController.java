@@ -6,8 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -18,8 +16,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * SePay báo có tiền vào tài khoản -> tìm mã giao dịch (VD HD2611190002P15) trong nội dung CK
- * -> dùng lại VnpayDAO.handleResult: đúng số tiền thì tự xác nhận đơn + trừ kho.
+ * [175] SePay báo có tiền vào tài khoản -> tìm mã giao dịch (VD HD2611190002P15) trong nội dung CK
+ * -> SepayDAO.handleWebhook ghi đúng số tiền thực nhận; đủ tiền thì tự xác nhận đơn + trừ kho.
  */
 @WebServlet("/api/sepay/webhook")
 public class SepayWebhookController extends HttpServlet {
@@ -42,8 +40,6 @@ public class SepayWebhookController extends HttpServlet {
         // 2. Đọc dữ liệu giao dịch
         String body = new String(req.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         if (!"in".equals(str(body, "transferType"))) { ok(resp); return; }   // bỏ qua tiền ra
-
-        if (!"in".equals(str(body, "transferType"))) { ok(resp); return; }
         Matcher m = TXN.matcher(str(body, "content"));
         if (!m.find()) { ok(resp); return; }
 
@@ -66,7 +62,8 @@ public class SepayWebhookController extends HttpServlet {
         ok(resp);
     }
 
-private static OffsetDateTime parseDate(String s) {
+    /** "2026-12-02 08:30:15" (giờ VN) -> OffsetDateTime, lỗi thì null (DAO dùng now()) */
+    private static OffsetDateTime parseDate(String s) {
         try {
             return LocalDateTime.parse(s, SEPAY_DATE).atZone(SepayConfig.VIETNAM).toOffsetDateTime();
         } catch (Exception e) {

@@ -556,7 +556,7 @@ public class SalesOrderDAO {
             }
                         // SePay đang bật? (trang cấu hình 163) -> màn bán hàng khóa nút QR khi tắt
             try (PreparedStatement ps = con.prepareStatement(
-                    "SELECT COALESCE(bool_or(is_active), false) FROM payment_methods WHERE 'SEPAY'");
+                                        "SELECT COALESCE(bool_or(is_active), false) FROM payment_methods WHERE method_code = 'SEPAY'");
                  ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 result.put("sepayActive", rs.getBoolean(1));

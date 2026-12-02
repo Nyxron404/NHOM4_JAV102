@@ -66,13 +66,7 @@ public class AuthFilter implements Filter {
                 || path.equals("/pages/hieuttth08297/hieuttth08297.html")
                 || path.equals("/api/auth")
                 || path.equals("/favicon.ico")
-                || path.equals("/api/vnpay/ipn")
                 || path.equals("/api/sepay/webhook")
-                || path.equals("/api/payment/vnpay-ipn")
-                || path.equals("/api/vnpay/return")
-                || path.equals("/api/vnpay/return")
-                || path.equals("/mock-vnpay/pay")
-                || path.equals("/pages/longdtta00178/longdtta001783.html")
                 || path.equals("/lo.html");                 // trang thông tin lô khi quét QR bằng điện thoại
     }
 
