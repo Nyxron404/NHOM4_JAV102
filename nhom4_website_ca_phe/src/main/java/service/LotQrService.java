@@ -1,4 +1,4 @@
-package services;
+package service;
 
 import java.awt.Color;
 import java.awt.Font;

@@ -22,8 +22,8 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
-import services.LotQrService;
-import services.LotQrService.LotLabel;
+import service.LotQrService;
+import service.LotQrService.LotLabel;
 
 /**
  * Mã QR của lô (dùng chung cho trang Kho, Nhập kho, Bán hàng và trang công khai lo.html).
