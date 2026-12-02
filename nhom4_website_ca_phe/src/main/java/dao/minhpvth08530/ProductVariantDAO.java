@@ -81,10 +81,10 @@ public class ProductVariantDAO {
 
     /**
      * UC60 - Thêm biến thể. Đủ 4 thuộc tính chuyên môn (vùng trồng, giống, sơ chế, mức rang)
-     * và sản phẩm đang kinh doanh thì lưu ACTIVE, ngược lại lưu DRAFT.
+     * và biến thể đang kinh doanh thì lưu ACTIVE, ngược lại lưu DRAFT.
      */
     public int insert(ProductVariant variant) throws SQLException {
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên sản phẩm", 200);
+        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
         String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
         validateAltitude(variant.getAltitudeM());
         int displayOrder = displayOrder(variant.getDisplayOrder());
@@ -93,8 +93,8 @@ public class ProductVariantDAO {
                     SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND status = 'ACTIVE')
                     """, variant.getProductId());
             String status = productActive && variant.isComplete() ? "ACTIVE" : "DRAFT";
-            // Mã sản phẩm để trống -> tự tạo theo tên, thêm -2, -3... nếu trùng
-            String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), name, "Mã sản phẩm",
+            // Mã biến thể để trống -> tự tạo theo tên, thêm -2, -3... nếu trùng
+            String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), name, "Mã biến thể",
                     "SP", "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ?)");
             String sql = """
                     INSERT INTO product_variants
@@ -126,12 +126,12 @@ public class ProductVariantDAO {
 
     /** UC61 - Sửa thông tin mô tả biến thể (mã, tên, độ cao, mùa vụ, thứ tự hiển thị). */
     public boolean update(ProductVariant variant) throws SQLException {
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên sản phẩm", 200);
+        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
         String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
         validateAltitude(variant.getAltitudeM());
         int displayOrder = displayOrder(variant.getDisplayOrder());
         try (Connection connection = DaoSupport.openConnection()) {
-            String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), name, "Mã sản phẩm",
+            String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), name, "Mã biến thể",
                     "SP", "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ?)");
             checkTargetProduct(connection, variant.getProductId());
             try (PreparedStatement statement = connection.prepareStatement("""
@@ -153,11 +153,11 @@ public class ProductVariantDAO {
         }
     }
 
-    /** Nhóm đích khi chuyển sản phẩm sang nhóm khác: phải tồn tại. null = không đổi nhóm. */
+    /** Sản phẩm đích khi chuyển biến thể sang sản phẩm khác: phải tồn tại. null = không đổi sản phẩm. */
     private static void checkTargetProduct(Connection connection, Integer productId) throws SQLException {
         if (productId != null && !DaoSupport.exists(connection,
                 "SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ?)", productId)) {
-            throw new IllegalArgumentException("Không tìm thấy nhóm sản phẩm đã chọn");
+            throw new IllegalArgumentException("Không tìm thấy sản phẩm đã chọn");
         }
     }
 
@@ -171,7 +171,7 @@ public class ProductVariantDAO {
                 if (DaoSupport.exists(c,
                         "SELECT EXISTS (SELECT 1 FROM packages WHERE variant_id = ?)", variantId)) {
                     throw new IllegalStateException(
-                            "Sản phẩm đã có gói bán, không thể xóa. Hãy ngừng kinh doanh sản phẩm.");
+                            "Biến thể đã có gói bán, không thể xóa. Hãy ngừng kinh doanh biến thể.");
                 }
                 List<String> publicIds = new ArrayList<>();
                 try (PreparedStatement statement = c.prepareStatement(
@@ -197,7 +197,7 @@ public class ProductVariantDAO {
      * Biến thể vẫn DRAFT, kích hoạt để bán bằng UC64.
      */
     public boolean completeDraft(ProductVariant variant) throws SQLException {
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên sản phẩm", 200);
+        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
         String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
         validateAltitude(variant.getAltitudeM());
         if (!variant.isComplete()) {
@@ -208,7 +208,7 @@ public class ProductVariantDAO {
             // Mã nháp (DRAFT..., VAR_DRAFT_...) hoặc để trống -> đổi sang mã theo tên
             String input = variant.getVariantCode();
             if (input != null && isDraftCode(input)) input = null;
-            String code = DaoSupport.codeOrAuto(connection, input, name, "Mã sản phẩm", "SP",
+            String code = DaoSupport.codeOrAuto(connection, input, name, "Mã biến thể", "SP",
                     "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ? AND variant_id <> "
                             + variant.getVariantId() + ")");
             checkTargetProduct(connection, variant.getProductId());
@@ -234,7 +234,7 @@ public class ProductVariantDAO {
                 }
             }
         }
-        throw new IllegalStateException("Chỉ hoàn thiện được sản phẩm đang ở trạng thái nháp");
+        throw new IllegalStateException("Chỉ hoàn thiện được biến thể đang ở trạng thái nháp");
     }
 
     /** UC64 - Kích hoạt biến thể: cần đủ 4 thuộc tính và sản phẩm cha đang kinh doanh. */
@@ -245,10 +245,10 @@ public class ProductVariantDAO {
         }
         if (!variant.isComplete()) {
             throw new IllegalStateException(
-                    "Sản phẩm chưa đủ vùng trồng, giống, phương pháp sơ chế và mức rang");
+                    "Biến thể chưa đủ vùng trồng, giống, phương pháp sơ chế và mức rang");
         }
         if (isDraftCode(variant.getVariantCode())) {
-            throw new IllegalStateException("Sản phẩm còn mã nháp (" + variant.getVariantCode()
+            throw new IllegalStateException("Biến thể còn mã nháp (" + variant.getVariantCode()
                     + "). Bấm \"Hoàn thiện nháp\" hoặc \"Sửa\" để đặt mã chính thức trước khi mở bán.");
         }
         try (Connection connection = DaoSupport.openConnection()) {
@@ -256,8 +256,8 @@ public class ProductVariantDAO {
                     SELECT EXISTS (SELECT 1 FROM product_variants v JOIN products p ON p.product_id = v.product_id
                                    WHERE v.variant_id = ? AND p.product_code = ?)
                     """, variantId, HOLDING_PRODUCT_CODE)) {
-                throw new IllegalStateException("Sản phẩm đang nằm ở nhóm \"Hàng chờ phân loại\". "
-                        + "Chuyển sang đúng nhóm sản phẩm trước khi mở bán.");
+                throw new IllegalStateException("Biến thể đang nằm ở sản phẩm \"Hàng chờ phân loại\". "
+                        + "Chuyển sang đúng sản phẩm trước khi mở bán.");
             }
             if (DaoSupport.exists(connection, """
                     SELECT EXISTS (SELECT 1 FROM packages pk
@@ -275,13 +275,13 @@ public class ProductVariantDAO {
                     """, variantId);
             if (changed == 0 && variant.getStatus() != VariantStatus.ACTIVE) {
                 throw new IllegalStateException(
-                        "Sản phẩm đã ngừng kinh doanh, hãy kinh doanh lại sản phẩm trước");
+                        "Biến thể đã ngừng kinh doanh, hãy kinh doanh lại biến thể trước");
             }
             return true;
         }
     }
 
-    /** Nhóm chứa hàng tự tạo khi nhập kho (PurchaseInvoiceController) chờ chuyển sang đúng nhóm. */
+    /** Sản phẩm chứa hàng tự tạo khi nhập kho (PurchaseInvoiceController) chờ chuyển sang đúng sản phẩm. */
     public static final String HOLDING_PRODUCT_CODE = "CHO-PHAN-LOAI";
 
     /** Mã nháp do nhập kho tự sinh: DRAFT..., VAR_DRAFT_... */

@@ -29,14 +29,14 @@ const CMS_MENU = [
     ] },
     { group: "Kho hàng", items: [
         { icon: "📥", text: "Nhập kho & lô hàng", href: "pages/quangndth08631/nhap-kho.html", perm: "INVENTORY_MANAGE" },
-        { icon: "📦", text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html" },
-        { icon: "📝", text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html" },
+        { icon: "📦", text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE" },
+        { icon: "📝", text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE" },
         { icon: "🔔", text: "Thông báo kho", href: "pages/hieulnmth08470/thong-bao.html", perm: "INVENTORY_MANAGE" },
     ] },
     { group: "Sản phẩm", items: [
-        { icon: "📋", text: "Sản phẩm & giá bán", href: "pages/minhpvth08530/minhpvth08530.html" },
+        { icon: "📋", text: "Sản phẩm & giá bán", href: "pages/minhpvth08530/minhpvth08530.html", perm: "PRODUCT_MANAGE" },
         { icon: "🔳", text: "QR sản phẩm", href: "qr.html", perm: "PRODUCT_MANAGE" },
-        { icon: "🗂️", text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html" },
+        { icon: "🗂️", text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html", perm: "CATALOG_MANAGE" },
     ] },
     { group: "Báo cáo", items: [
         { icon: "📊", text: "Thống kê & báo cáo", href: "pages/quangndth08631/bao-cao.html", perm: "REPORT_VIEW" },

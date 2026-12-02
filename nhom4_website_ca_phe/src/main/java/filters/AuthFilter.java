@@ -15,6 +15,8 @@ import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @WebFilter("/*")
 public class AuthFilter implements Filter {
@@ -53,7 +55,64 @@ public class AuthFilter implements Filter {
             }
             return;
         }
+        String required = requiredPermission(path);
+        if (required != null && !AuthSession.can(session, required)) {
+            if (api) {
+                json(response, 403, "Bạn không có quyền truy cập chức năng này");
+            } else {
+                response.sendRedirect(request.getContextPath() + "/index.html");
+            }
+            return;
+        }
         chain.doFilter(req, res);
+    }
+
+    /**
+     * Phân quyền theo đường dẫn: trang / API -> mã quyền cần có (bảng permissions).
+     * Khóa kết thúc bằng "/" hoặc "*" = khớp theo tiền tố, còn lại khớp đúng đường dẫn (và cả "/..." bên dưới).
+     * Nhân viên quầy (STAFF) mặc định chỉ có SALES_POS, SALES_INVOICE_VIEW nên không vào được sản phẩm, danh mục, kho.
+     */
+    private static final Map<String, String> PATH_PERMISSIONS = new LinkedHashMap<>();
+    static {
+        // Sản phẩm & giá bán, QR sản phẩm
+        PATH_PERMISSIONS.put("/pages/minhpvth08530/minhpvth08530.html", "PRODUCT_MANAGE");
+        PATH_PERMISSIONS.put("/qr.html", "PRODUCT_MANAGE");
+        PATH_PERMISSIONS.put("/api/products", "PRODUCT_MANAGE");
+        PATH_PERMISSIONS.put("/api/variants", "PRODUCT_MANAGE");
+        PATH_PERMISSIONS.put("/api/packages", "PRODUCT_MANAGE");
+        PATH_PERMISSIONS.put("/api/variant-images", "PRODUCT_MANAGE");
+        PATH_PERMISSIONS.put("/api/product-lookups", "PRODUCT_MANAGE");
+        // Danh mục & nhà cung cấp
+        PATH_PERMISSIONS.put("/pages/hieulnmth08470/hieulnmth08470.html", "CATALOG_MANAGE");
+        PATH_PERMISSIONS.put("/danh-muc", "CATALOG_MANAGE");
+        PATH_PERMISSIONS.put("/api/danh-muc", "CATALOG_MANAGE");
+        // Kho hàng: nhập kho, tồn kho, kiểm kê, thông báo kho
+        PATH_PERMISSIONS.put("/pages/hieulnmth08470/kho-hang.html", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/pages/hieulnmth08470/kiem-ke.html", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/pages/hieulnmth08470/thong-bao.html", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/pages/quangndth08631/nhap-kho.html", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/pages/quangndth08631/ai-nhap-hang.jsp", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/quangndth08631/ai-stock-in", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/api/kho", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/api/kiem-ke", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/api/purchase-invoices", "INVENTORY_MANAGE");
+        // Báo cáo
+        PATH_PERMISSIONS.put("/pages/quangndth08631/bao-cao.html", "REPORT_VIEW");
+        PATH_PERMISSIONS.put("/api/reports", "REPORT_VIEW");
+        // Bán hàng
+        PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta00178.html", "SALES_POS");
+        PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001782.html", "SALES_INVOICE_VIEW");
+        PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001784.html", "SALES_CONFIG");
+    }
+
+    private static String requiredPermission(String path) {
+        for (Map.Entry<String, String> e : PATH_PERMISSIONS.entrySet()) {
+            String key = e.getKey();
+            if (path.equals(key) || path.startsWith(key + "/")) {
+                return e.getValue();
+            }
+        }
+        return null;
     }
 
     private static boolean isPublic(String path) {

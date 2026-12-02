@@ -89,7 +89,7 @@ public class ProductDAO {
 
     /** UC55 - Thêm sản phẩm; qr_token sinh ngẫu nhiên cho trang QR của sản phẩm. */
     public int insert(Product product) throws SQLException {
-        String name = DaoSupport.requiredText(product.getProductName(), "Tên nhóm sản phẩm", 200);
+        String name = DaoSupport.requiredText(product.getProductName(), "Tên sản phẩm", 200);
         String description = DaoSupport.optionalText(product.getDescription(), "Mô tả", 5000);
         String sql = """
                 INSERT INTO products (product_code, product_name, description, qr_token)
@@ -97,7 +97,7 @@ public class ProductDAO {
                 """;
         try (Connection connection = DaoSupport.openConnection()) {
           // Mã nhóm để trống -> tự tạo theo tên (VD "Cà phê Robusta Khe Sanh" -> "ROBUSTA-KHE-SANH")
-          String code = DaoSupport.codeOrAuto(connection, product.getProductCode(), name, "Mã nhóm sản phẩm",
+          String code = DaoSupport.codeOrAuto(connection, product.getProductCode(), name, "Mã sản phẩm",
                   "NHOM", "SELECT EXISTS (SELECT 1 FROM products WHERE product_code = ?)");
           try (PreparedStatement statement = connection.prepareStatement(sql,
                      Statement.RETURN_GENERATED_KEYS)) {
@@ -116,8 +116,8 @@ public class ProductDAO {
 
     /** UC56 - Sửa mã, tên, mô tả sản phẩm. */
     public boolean update(Product product) throws SQLException {
-        String code = DaoSupport.code(product.getProductCode(), "Mã nhóm sản phẩm");
-        String name = DaoSupport.requiredText(product.getProductName(), "Tên nhóm sản phẩm", 200);
+        String code = DaoSupport.code(product.getProductCode(), "Mã sản phẩm");
+        String name = DaoSupport.requiredText(product.getProductName(), "Tên sản phẩm", 200);
         String description = DaoSupport.optionalText(product.getDescription(), "Mô tả", 5000);
         try (Connection connection = DaoSupport.openConnection()) {
             return DaoSupport.update(connection, """
@@ -137,7 +137,7 @@ public class ProductDAO {
             if (DaoSupport.exists(connection,
                     "SELECT EXISTS (SELECT 1 FROM product_variants WHERE product_id = ?)", productId)) {
                 throw new IllegalStateException(
-                        "Nhóm đã có sản phẩm, không thể xóa. Hãy ngừng kinh doanh nhóm sản phẩm.");
+                        "Sản phẩm đã có biến thể, không thể xóa. Hãy ngừng kinh doanh sản phẩm.");
             }
             return DaoSupport.update(connection,
                     "DELETE FROM products WHERE product_id = ?", productId) == 1;

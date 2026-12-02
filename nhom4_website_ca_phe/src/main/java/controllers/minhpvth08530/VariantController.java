@@ -12,9 +12,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * API sản phẩm — UC59..UC71.
+ * API biến thể — UC59..UC71.
  * <pre>
- * GET  /api/variants?productId=&amp;status=   danh sách sản phẩm (UC59)
+ * GET  /api/variants?productId=&amp;status=   danh sách biến thể (UC59)
  * GET  /api/variants?id=                      chi tiết kèm cách pha, nốt hương, ảnh
  * POST /api/variants action=
  *      create (UC60) | update (UC61) | delete (UC62) | complete (UC63)
@@ -44,7 +44,7 @@ public class VariantController extends BaseController {
     protected Object handleGet(HttpServletRequest request) throws Exception {
         Integer id = optionalInt(request, "id");
         if (id != null) {
-            return found(variantDAO.findById(id), "sản phẩm");
+            return found(variantDAO.findById(id), "biến thể");
         }
         return variantDAO.findByProduct(optionalInt(request, "productId"),
                 enumValue(request, "status", VariantStatus.class));
@@ -63,44 +63,44 @@ public class VariantController extends BaseController {
             int id = variantDAO.insert(variant);
             ProductVariant created = variantDAO.findById(id);
             String message = created.getStatus() == VariantStatus.ACTIVE
-                    ? "Đã thêm sản phẩm và mở bán"
-                    : "Đã thêm sản phẩm ở trạng thái nháp";
+                    ? "Đã thêm biến thể và mở bán"
+                    : "Đã thêm biến thể ở trạng thái nháp";
             return ok(message, "id", id);
         }
 
-        int id = requiredInt(request, "id", "mã sản phẩm");
+        int id = requiredInt(request, "id", "mã biến thể");
         switch (action) {
             case "update" -> {
                 ProductVariant variant = read(request);
                 variant.setVariantId(id);
-                variant.setProductId(optionalInt(request, "productId"));   // chuyển nhóm (không bắt buộc)
-                found(variantDAO.update(variant), "sản phẩm");
-                return ok("Đã cập nhật sản phẩm");
+                variant.setProductId(optionalInt(request, "productId"));   // chuyển sản phẩm (không bắt buộc)
+                found(variantDAO.update(variant), "biến thể");
+                return ok("Đã cập nhật biến thể");
             }
             case "delete" -> {
-                List<String> publicIds = found(variantDAO.delete(id), "sản phẩm");
+                List<String> publicIds = found(variantDAO.delete(id), "biến thể");
                 ImageStorage storage = new ImageStorage(getServletContext());
                 publicIds.forEach(storage::delete);
-                return ok("Đã xóa sản phẩm");
+                return ok("Đã xóa biến thể");
             }
             case "complete" -> {
                 ProductVariant variant = read(request);
                 variant.setVariantId(id);
-                variant.setProductId(optionalInt(request, "productId"));   // chuyển khỏi nhóm "Hàng chờ phân loại"
+                variant.setProductId(optionalInt(request, "productId"));   // chuyển khỏi sản phẩm "Hàng chờ phân loại"
                 variant.setRegionId(optionalInt(request, "regionId"));
                 variant.setVarietyId(optionalInt(request, "varietyId"));
                 variant.setProcessId(optionalInt(request, "processId"));
                 variant.setRoastLevelId(optionalInt(request, "roastLevelId"));
                 variantDAO.completeDraft(variant);
-                return ok("Đã hoàn thiện thông tin sản phẩm nháp");
+                return ok("Đã hoàn thiện thông tin biến thể nháp");
             }
             case "activate" -> {
-                found(variantDAO.activate(id), "sản phẩm");
-                return ok("Đã kích hoạt sản phẩm");
+                found(variantDAO.activate(id), "biến thể");
+                return ok("Đã kích hoạt biến thể");
             }
             case "deactivate" -> {
-                found(variantDAO.deactivate(id), "sản phẩm đang kinh doanh");
-                return ok("Đã ngừng kinh doanh sản phẩm và các gói bán của nó");
+                found(variantDAO.deactivate(id), "biến thể đang kinh doanh");
+                return ok("Đã ngừng kinh doanh biến thể và các gói bán của nó");
             }
             case "assign" -> {
                 return assign(request, id);
@@ -114,7 +114,7 @@ public class VariantController extends BaseController {
                         notes.put(brewMethodId, text(request, "note_" + brewMethodId));
                     }
                 }
-                found(variantDAO.findById(id), "sản phẩm");
+                found(variantDAO.findById(id), "biến thể");
                 variantDAO.setBrewMethods(id, notes);
                 return ok("Đã lưu " + notes.size() + " phương pháp pha gợi ý");
             }
@@ -134,7 +134,7 @@ public class VariantController extends BaseController {
                         noteIds.add(Integer.parseInt(value.strip()));
                     }
                 }
-                found(variantDAO.updateFlavorProfile(scores, noteIds), "sản phẩm");
+                found(variantDAO.updateFlavorProfile(scores, noteIds), "biến thể");
                 return ok("Đã cập nhật hồ sơ hương vị");
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ: " + action);
@@ -165,8 +165,8 @@ public class VariantController extends BaseController {
             }
             default -> throw new IllegalArgumentException("Thuộc tính cần gán không hợp lệ");
         }
-        found(changed, "sản phẩm");
-        return ok("Đã gán " + label + " cho sản phẩm");
+        found(changed, "biến thể");
+        return ok("Đã gán " + label + " cho biến thể");
     }
 
     private static ProductVariant read(HttpServletRequest request) {
