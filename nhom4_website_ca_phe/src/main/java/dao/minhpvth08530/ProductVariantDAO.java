@@ -85,9 +85,6 @@ public class ProductVariantDAO {
      */
     public int insert(ProductVariant variant) throws SQLException {
         String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
-        String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
-        validateAltitude(variant.getAltitudeM());
-        int displayOrder = displayOrder(variant.getDisplayOrder());
         try (Connection connection = DaoSupport.openConnection()) {
             boolean productActive = DaoSupport.exists(connection, """
                     SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND status = 'ACTIVE')
@@ -99,8 +96,11 @@ public class ProductVariantDAO {
             String sql = """
                     INSERT INTO product_variants
                         (product_id, variant_code, variant_name, region_id, variety_id, process_id,
-                         roast_level_id, altitude_m, harvest_season, display_order, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         roast_level_id, display_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?,
+                            -- thứ tự hiển thị tự gán: cuối danh sách biến thể của sản phẩm
+                            (SELECT COALESCE(MAX(display_order), 0) + 1 FROM product_variants WHERE product_id = ?),
+                            ?)
                     """;
             try (PreparedStatement statement = connection.prepareStatement(sql,
                     Statement.RETURN_GENERATED_KEYS)) {
@@ -111,10 +111,8 @@ public class ProductVariantDAO {
                 DaoSupport.setNullableInt(statement, 5, variant.getVarietyId());
                 DaoSupport.setNullableInt(statement, 6, variant.getProcessId());
                 DaoSupport.setNullableInt(statement, 7, variant.getRoastLevelId());
-                DaoSupport.setNullableInt(statement, 8, variant.getAltitudeM());
-                statement.setString(9, season);
-                statement.setInt(10, displayOrder);
-                statement.setString(11, status);
+                statement.setInt(8, variant.getProductId());
+                statement.setString(9, status);
                 statement.executeUpdate();
                 try (ResultSet keys = statement.getGeneratedKeys()) {
                     keys.next();
@@ -124,30 +122,23 @@ public class ProductVariantDAO {
         }
     }
 
-    /** UC61 - Sửa thông tin mô tả biến thể (mã, tên, độ cao, mùa vụ, thứ tự hiển thị). */
+    /** UC61 - Sửa thông tin mô tả biến thể (mã, tên, chuyển sản phẩm). */
     public boolean update(ProductVariant variant) throws SQLException {
         String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
-        String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
-        validateAltitude(variant.getAltitudeM());
-        int displayOrder = displayOrder(variant.getDisplayOrder());
         try (Connection connection = DaoSupport.openConnection()) {
             String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), name, "Mã biến thể",
                     "SP", "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ?)");
             checkTargetProduct(connection, variant.getProductId());
             try (PreparedStatement statement = connection.prepareStatement("""
                      UPDATE product_variants
-                     SET variant_code = ?, variant_name = ?, altitude_m = ?,
-                         harvest_season = ?, display_order = ?,
+                     SET variant_code = ?, variant_name = ?,
                          product_id = COALESCE(?, product_id)
                      WHERE variant_id = ?
                      """)) {
                 statement.setString(1, code);
                 statement.setString(2, name);
-                DaoSupport.setNullableInt(statement, 3, variant.getAltitudeM());
-                statement.setString(4, season);
-                statement.setInt(5, displayOrder);
-                DaoSupport.setNullableInt(statement, 6, variant.getProductId());
-                statement.setInt(7, variant.getVariantId());
+                DaoSupport.setNullableInt(statement, 3, variant.getProductId());
+                statement.setInt(4, variant.getVariantId());
                 return statement.executeUpdate() == 1;
             }
         }
@@ -198,8 +189,6 @@ public class ProductVariantDAO {
      */
     public boolean completeDraft(ProductVariant variant) throws SQLException {
         String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
-        String season = DaoSupport.optionalText(variant.getHarvestSeason(), "Mùa vụ", 20);
-        validateAltitude(variant.getAltitudeM());
         if (!variant.isComplete()) {
             throw new IllegalArgumentException(
                     "Cần chọn đủ vùng trồng, giống, phương pháp sơ chế và mức rang");
@@ -215,7 +204,7 @@ public class ProductVariantDAO {
             try (PreparedStatement statement = connection.prepareStatement("""
                      UPDATE product_variants
                      SET variant_name = ?, region_id = ?, variety_id = ?, process_id = ?,
-                         roast_level_id = ?, altitude_m = ?, harvest_season = ?,
+                         roast_level_id = ?,
                          variant_code = ?, product_id = COALESCE(?, product_id)
                      WHERE variant_id = ? AND status = 'DRAFT'
                      """)) {
@@ -224,11 +213,9 @@ public class ProductVariantDAO {
                 statement.setInt(3, variant.getVarietyId());
                 statement.setInt(4, variant.getProcessId());
                 statement.setInt(5, variant.getRoastLevelId());
-                DaoSupport.setNullableInt(statement, 6, variant.getAltitudeM());
-                statement.setString(7, season);
-                statement.setString(8, code);
-                DaoSupport.setNullableInt(statement, 9, variant.getProductId());
-                statement.setInt(10, variant.getVariantId());
+                statement.setString(6, code);
+                DaoSupport.setNullableInt(statement, 7, variant.getProductId());
+                statement.setInt(8, variant.getVariantId());
                 if (statement.executeUpdate() == 1) {
                     return true;
                 }
@@ -483,20 +470,6 @@ public class ProductVariantDAO {
         }
     }
 
-    private static void validateAltitude(Integer altitude) {
-        if (altitude != null && (altitude < 0 || altitude > 5000)) {
-            throw new IllegalArgumentException("Độ cao phải trong khoảng 0 - 5000 m");
-        }
-    }
-
-    private static int displayOrder(Integer value) {
-        int order = value == null ? 0 : value;
-        if (order < 0 || order > 32767) {
-            throw new IllegalArgumentException("Thứ tự hiển thị phải từ 0 đến 32767");
-        }
-        return order;
-    }
-
     private static ProductVariant map(ResultSet resultSet) throws SQLException {
         ProductVariant variant = new ProductVariant();
         variant.setVariantId(resultSet.getInt("variant_id"));
@@ -507,8 +480,6 @@ public class ProductVariantDAO {
         variant.setVarietyId(DaoSupport.getNullableInt(resultSet, "variety_id"));
         variant.setProcessId(DaoSupport.getNullableInt(resultSet, "process_id"));
         variant.setRoastLevelId(DaoSupport.getNullableInt(resultSet, "roast_level_id"));
-        variant.setAltitudeM(DaoSupport.getNullableInt(resultSet, "altitude_m"));
-        variant.setHarvestSeason(resultSet.getString("harvest_season"));
         variant.setAromaScore(DaoSupport.getNullableInt(resultSet, "aroma_score"));
         variant.setAcidityScore(DaoSupport.getNullableInt(resultSet, "acidity_score"));
         variant.setSweetnessScore(DaoSupport.getNullableInt(resultSet, "sweetness_score"));

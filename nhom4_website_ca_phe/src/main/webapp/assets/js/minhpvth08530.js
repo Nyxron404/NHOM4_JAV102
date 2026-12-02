@@ -36,6 +36,8 @@
         variant: null,
         packages: [],
         tab: "info",
+        // Tầng 2 bảng gói bán: packageId -> { lots, sort: "new" | "old", showEmpty }
+        lotPanels: {},
     };
 
     const $ = (selector, root = document) => root.querySelector(selector);
@@ -60,6 +62,22 @@
             timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric",
             hour: "2-digit", minute: "2-digit",
         });
+    }
+
+    function shortDate(value) {
+        if (!value) return "—";
+        const [y, m, d] = String(value).slice(0, 10).split("-");
+        return `${d}/${m}/${y.slice(2)}`;
+    }
+
+    /** Tồn tối thiểu mặc định theo trọng lượng gói (~ lượng bán trung bình 1 tuần). */
+    function defaultMinStock(weight) {
+        const w = Number(weight);
+        if (!w) return "";
+        if (w <= 100) return 10;
+        if (w <= 250) return 6;
+        if (w < 900) return 4;
+        return 3;
     }
 
     function badge(status) {
@@ -386,8 +404,10 @@
                 api("variants", { params: { id: state.variantId } }),
                 api("packages", { params: { variantId: state.variantId } }),
             ]);
+            if (!state.variant || state.variant.variantId !== variant.variantId) state.lotPanels = {};
             state.variant = variant;
             state.packages = packages;
+            await reloadOpenLots();
         } catch (e) {
             toast(e.message, "error");
             state.variantId = null;
@@ -428,9 +448,6 @@
                 ${ATTRS.map((a) => `
                   <div class="field"><label>${a.label}</label>
                     <select name="${a.key}">${options(lk[a.list], null, "— Chưa chọn —")}</select></div>`).join("")}
-                <div class="field"><label>Độ cao (m)</label><input name="altitudeM" type="number" min="0" max="5000" placeholder="VD: 1500"></div>
-                <div class="field"><label>Mùa vụ</label><input name="harvestSeason" maxlength="20" placeholder="VD: 2025-2026"></div>
-                <div class="field"><label>Thứ tự hiển thị</label><input name="displayOrder" type="number" min="0" value="${state.variants.length + 1}"></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
@@ -461,9 +478,6 @@
                   <select name="productId">${state.products.map((p) =>
                       `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select>
                   <span class="hint">Chuyển sang sản phẩm khác nếu biến thể đang nằm nhầm sản phẩm (VD hàng tự tạo khi nhập kho).</span></div>
-                <div class="field"><label>Độ cao (m)</label><input name="altitudeM" type="number" min="0" max="5000" value="${esc(v.altitudeM)}"></div>
-                <div class="field"><label>Mùa vụ</label><input name="harvestSeason" maxlength="20" value="${esc(v.harvestSeason)}"></div>
-                <div class="field"><label>Thứ tự hiển thị</label><input name="displayOrder" type="number" min="0" value="${esc(v.displayOrder)}"></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
@@ -500,8 +514,6 @@
                 ${ATTRS.map((a) => `
                   <div class="field"><label>${a.label} <span class="req">*</span></label>
                     <select name="${a.key}">${options(lk[a.list], v[a.key], "— Chọn —")}</select></div>`).join("")}
-                <div class="field"><label>Độ cao (m)</label><input name="altitudeM" type="number" min="0" max="5000" value="${esc(v.altitudeM)}"></div>
-                <div class="field"><label>Mùa vụ</label><input name="harvestSeason" maxlength="20" value="${esc(v.harvestSeason)}"></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
@@ -586,15 +598,16 @@
                   <select name="grindSizeId">${options(state.lookups.grindSizes, pkg?.grindSizeId, "— Chọn —")}</select></div>
                 <div class="field"><label>Trọng lượng (gram) <span class="req">*</span></label>
                   <input name="weightG" type="number" min="1" value="${esc(pkg?.weightG ?? "")}" placeholder="VD: 250"></div>
-                <div class="field"><label>SKU <span class="req">*</span></label>
+                <div class="field"><label>Mã gói (SKU) <span class="req">*</span></label>
                   <input name="sku" maxlength="40" value="${esc(pkg?.sku ?? "")}" placeholder="Tự gợi ý theo biến thể">
                   <span class="hint">Mã gói in trên tem, không trùng</span></div>
                 <div class="field"><label>Tồn tối thiểu</label>
-                  <input name="minStockLevel" type="number" min="0" value="${esc(pkg?.minStockLevel ?? 5)}">
-                  <span class="hint">Dưới mức này sẽ báo tồn thấp</span></div>
+                  <input name="minStockLevel" type="number" min="0" value="${esc(pkg?.minStockLevel ?? "")}">
+                  <span class="hint">Tính theo gói, ~ lượng bán 1 tuần. Tự điền theo trọng lượng (≤100g: 10, 250g: 6, 500g: 4, ≥900g: 3), sửa được.</span></div>
                 ${editing ? "" : `
-                <div class="field full"><label>Giá bán (đồng) <span class="req">*</span></label>
-                  <input name="salePrice" type="number" min="0" step="1000" placeholder="VD: 185000"></div>`}
+                <div class="field full"><label>Giá bán ban đầu (đồng) <span class="req">*</span></label>
+                  <input name="salePrice" type="number" min="0" step="1000" placeholder="VD: 185000">
+                  <span class="hint">Dùng làm giá cho lô đầu tiên khi nhập kho; sau đó giá đặt theo từng lô.</span></div>`}
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
@@ -610,6 +623,13 @@
                 await afterVariantChange();
                 return result;
             },
+        });
+        // Tồn tối thiểu tự điền theo trọng lượng cho tới khi người dùng tự sửa ô này
+        const minStock = $("[name=minStockLevel]", form);
+        let minTouched = editing;
+        minStock.addEventListener("input", () => { minTouched = true; });
+        $("[name=weightG]", form).addEventListener("input", (e) => {
+            if (!minTouched) minStock.value = defaultMinStock(e.target.value);
         });
         if (!editing) {
             const sku = $("[name=sku]", form);
@@ -672,6 +692,130 @@
                     <td>${esc(h.changedByName || "—")}</td>
                     <td>${esc(h.note || "")}</td></tr>`).join("")}
                 </tbody></table></div>`,
+        });
+    }
+
+    // ------------------------------------------------------------------ giá bán theo lô
+
+    async function loadLots(packageId) {
+        const lots = await api("packages", { params: { lotsOf: packageId } });
+        const panel = state.lotPanels[packageId] || { sort: "new", showEmpty: false };
+        panel.lots = lots;
+        state.lotPanels[packageId] = panel;
+    }
+
+    async function toggleLots(pkg) {
+        if (state.lotPanels[pkg.packageId]) {
+            delete state.lotPanels[pkg.packageId];
+            renderMain();
+            return;
+        }
+        try {
+            await loadLots(pkg.packageId);
+        } catch (e) {
+            toast(e.message, "error");
+            return;
+        }
+        renderMain();
+    }
+
+    /** Tải lại các tầng lô đang mở (sau khi đổi giá / nhập thêm). */
+    async function reloadOpenLots() {
+        for (const id of Object.keys(state.lotPanels)) {
+            if (state.packages.some((p) => p.packageId === Number(id))) {
+                await loadLots(Number(id));
+            } else {
+                delete state.lotPanels[id];
+            }
+        }
+    }
+
+    function renderLotPanel(pkg) {
+        const panel = state.lotPanels[pkg.packageId];
+        let lots = panel.lots.filter((l) => panel.showEmpty || l.quantityOnHand > 0);
+        lots = lots.slice().sort((a, b) => {
+            const diff = String(a.importDate).localeCompare(String(b.importDate)) || (a.lotId - b.lotId);
+            return panel.sort === "old" ? diff : -diff;
+        });
+        const hidden = panel.lots.length - panel.lots.filter((l) => l.quantityOnHand > 0).length;
+        const rows = lots.map((l) => `
+            <tr class="${l.quantityOnHand <= 0 ? "lot-empty" : ""}">
+              <td><span class="chip-code">${esc(l.lotCode)}</span>${l.expired ? ' <span class="badge badge-LOW">hết hạn</span>' : ""}</td>
+              <td class="nowrap">${shortDate(l.importDate)}</td>
+              <td class="nowrap">${shortDate(l.expiryDate)}</td>
+              <td class="num"><b>${esc(l.quantityOnHand)}</b></td>
+              <td class="num">${l.salePrice != null ? `<b>${money(l.salePrice)}</b>` : '<span class="missing">chưa có giá</span>'}</td>
+              <td><div class="row-actions">
+                <button class="btn-link" data-lot="price" data-pkg-id="${pkg.packageId}" data-id="${l.lotId}">Đổi giá</button>
+                <button class="btn-link" data-lot="history" data-pkg-id="${pkg.packageId}" data-id="${l.lotId}">Lịch sử</button>
+              </div></td>
+            </tr>`).join("");
+        return `
+          <tr class="lot-panel-row"><td colspan="7">
+            <div class="lot-panel">
+              <div class="lot-panel-head">
+                <b>Lô của gói ${esc(pkg.sku)}</b>
+                <div class="seg">
+                  <button type="button" data-lotsort="new" data-pkg-id="${pkg.packageId}" class="${panel.sort === "new" ? "active" : ""}">Mới nhất trên cùng</button>
+                  <button type="button" data-lotsort="old" data-pkg-id="${pkg.packageId}" class="${panel.sort === "old" ? "active" : ""}">Cũ nhất trên cùng (FIFO)</button>
+                </div>
+                <label class="lot-empty-toggle"><input type="checkbox" data-lotempty="${pkg.packageId}" ${panel.showEmpty ? "checked" : ""}>
+                  Hiện lô đã hết${hidden ? ` (${hidden})` : ""}</label>
+              </div>
+              ${lots.length ? `
+                <table class="grid compact lot-table">
+                  <thead><tr><th>Mã lô</th><th>Ngày nhập</th><th>HSD</th><th class="num">Còn</th><th class="num">Giá bán</th><th></th></tr></thead>
+                  <tbody>${rows}</tbody></table>`
+                : `<div class="empty">${panel.lots.length ? "Các lô của gói đã bán hết." : "Gói chưa có lô nào. Lô được tạo khi nhập kho."}</div>`}
+            </div>
+          </td></tr>`;
+    }
+
+    function lotPriceForm(pkg, lot) {
+        openModal({
+            title: `Đổi giá bán — lô ${lot.lotCode}`,
+            submitText: "Cập nhật giá",
+            body: `
+              <div class="callout">Gói <b>${esc(pkg.sku)}</b> · giá hiện tại của lô: <b>${money(lot.salePrice)}</b>.
+                Giá mới áp dụng ngay; giá cũ được lưu trong lịch sử, không ghi đè.</div>
+              <div class="form-grid">
+                <div class="field"><label>Giá mới (đồng) <span class="req">*</span></label>
+                  <input name="salePrice" type="number" min="0" step="1000" value="${esc(lot.salePrice ?? "")}"></div>
+                <div class="field full"><label>Ghi chú</label>
+                  <input name="note" maxlength="500" placeholder="VD: Tăng giá vụ mới"></div>
+              </div>`,
+            onSubmit: async (formData) => {
+                const fields = formToObject(formData);
+                fields.id = lot.lotId;
+                const result = await post("packages", "lotPrice", fields);
+                await afterVariantChange();
+                return result;
+            },
+        });
+    }
+
+    async function lotPriceHistory(lot) {
+        let rows;
+        try {
+            rows = await api("packages", { params: { lotHistoryOf: lot.lotId } });
+        } catch (e) {
+            toast(e.message, "error");
+            return;
+        }
+        openModal({
+            title: `Lịch sử giá bán — lô ${lot.lotCode}`,
+            wide: true,
+            body: rows.length ? `
+              <div class="table-wrap"><table class="grid">
+                <thead><tr><th>Thời điểm</th><th class="num">Giá bán</th><th>Trạng thái</th><th>Người đổi</th><th>Ghi chú</th></tr></thead>
+                <tbody>${rows.map((h) => `
+                  <tr><td>${dateTime(h.changedAt)}</td>
+                    <td class="num"><b>${money(h.salePrice)}</b></td>
+                    <td>${h.current ? '<span class="badge badge-ACTIVE">Đang áp dụng</span>' : '<span class="badge badge-INACTIVE">Đã thay</span>'}</td>
+                    <td>${esc(h.changedByName || "Hệ thống")}</td>
+                    <td>${esc(h.note || "")}</td></tr>`).join("")}
+                </tbody></table></div>`
+              : '<div class="empty">Lô chưa có lịch sử giá.</div>',
         });
     }
 
@@ -849,9 +993,6 @@
               </div>`).join("")}
           </div>
           <div class="info-list">
-            <div><span>Độ cao</span><b>${v.altitudeM != null ? esc(v.altitudeM) + " m" : "—"}</b></div>
-            <div><span>Mùa vụ</span><b>${esc(v.harvestSeason || "—")}</b></div>
-            <div><span>Thứ tự hiển thị</span><b>${esc(v.displayOrder)}</b></div>
             <div><span>Ngày tạo</span><b>${dateTime(v.createdAt)}</b></div>
           </div>`;
     }
@@ -924,29 +1065,31 @@
     function renderPackageTab() {
         const canAdd = state.variant.status !== "INACTIVE";
         const rows = state.packages.map((p) => `
-            <tr>
+            <tr class="${state.lotPanels[p.packageId] ? "pkg-open" : ""}">
               <td><span class="chip-code">${esc(p.sku)}</span></td>
               <td class="nowrap">${esc(p.grindName)}</td>
               <td class="num">${esc(p.weightG)} g</td>
-              <td class="num"><b>${money(p.salePrice)}</b></td>
-              <td class="num nowrap">${p.lowStock ? '<span class="badge badge-LOW">thấp</span> ' : ""}<b>${esc(p.quantityOnHand)}</b><span class="muted"> / ${esc(p.minStockLevel)}</span></td>
+              <td class="num">${p.fifoPrice != null
+                  ? `<b>${money(p.fifoPrice)}</b>${p.otherPriceLots ? `<div class="price-note">+${esc(p.otherPriceLots)} lô giá khác</div>` : ""}`
+                  : '<span class="missing">Chưa có giá</span>'}</td>
+              <td class="num nowrap">${p.outOfStock ? '<span class="badge badge-LOW">hết hàng</span> '
+                  : p.lowStock ? '<span class="badge badge-LOW">thấp</span> ' : ""}<b>${esc(p.quantityOnHand)}</b><span class="muted"> / ${esc(p.minStockLevel)}</span></td>
               <td>${badge(p.status)}</td>
               <td><div class="row-actions">
-                <button class="btn-link" data-pkg="price" data-id="${p.packageId}">Đổi giá</button>
-                <button class="btn-link" data-pkg="history" data-id="${p.packageId}">Lịch sử</button>
+                <button class="btn-link" data-pkg="lots" data-id="${p.packageId}">${state.lotPanels[p.packageId] ? "Ẩn lô" : "Xem lô"}</button>
                 <button class="btn-link" data-pkg="edit" data-id="${p.packageId}">Sửa</button>
                 <button class="btn-link ${p.status === "ACTIVE" ? "danger" : "success"}" data-pkg="toggle" data-id="${p.packageId}">${p.status === "ACTIVE" ? "Ngừng bán" : "Mở bán"}</button>
                 <button class="btn-link danger" data-pkg="delete" data-id="${p.packageId}">Xóa</button>
               </div></td>
-            </tr>`).join("");
+            </tr>${state.lotPanels[p.packageId] ? renderLotPanel(p) : ""}`).join("");
         return `
           <div class="section-head">
-            <span class="muted">Mỗi gói bán là một SKU: trọng lượng + dạng hạt. Giá đổi theo lịch sử, không ghi đè.</span>
+            <span class="muted">Mỗi gói bán là một mã gói (SKU): trọng lượng + dạng hạt. Giá bán được đặt theo từng lô, lịch sử giá được lưu lại, không ghi đè.</span>
             <button class="btn btn-primary btn-sm" data-act="add-package" ${canAdd ? "" : "disabled"}>+ Thêm gói bán</button>
           </div>
           ${state.packages.length ? `
             <div class="table-wrap"><table class="grid compact">
-              <thead><tr><th>SKU</th><th>Dạng hạt</th><th class="num">Trọng lượng</th><th class="num">Giá hiện hành</th><th class="num" title="Tồn hiện tại / tồn tối thiểu">Tồn / tối thiểu</th><th>Trạng thái</th><th></th></tr></thead>
+              <thead><tr><th>Mã gói (SKU)</th><th>Dạng hạt</th><th class="num">Trọng lượng</th><th class="num" title="Giá của lô sẽ được bán trước (FIFO)">Giá bán</th><th class="num" title="Tồn hiện tại / tồn tối thiểu">Tồn / tối thiểu</th><th>Trạng thái</th><th></th></tr></thead>
               <tbody>${rows}</tbody></table></div>`
             : '<div class="empty">Biến thể chưa có gói bán.</div>'}`;
     }
@@ -1059,12 +1202,28 @@
         $$("[data-pkg]", body).forEach((btn) => {
             const pkg = state.packages.find((p) => p.packageId === Number(btn.dataset.id));
             btn.onclick = () => ({
-                price: () => priceForm(pkg),
-                history: () => priceHistory(pkg),
+                lots: () => toggleLots(pkg),
                 edit: () => packageForm(pkg),
                 toggle: () => togglePackage(pkg),
                 delete: () => deletePackage(pkg),
             })[btn.dataset.pkg]();
+        });
+        $$("[data-lot]", body).forEach((btn) => {
+            const pkg = state.packages.find((p) => p.packageId === Number(btn.dataset.pkgId));
+            const lot = state.lotPanels[pkg.packageId].lots.find((l) => l.lotId === Number(btn.dataset.id));
+            btn.onclick = () => (btn.dataset.lot === "price" ? lotPriceForm(pkg, lot) : lotPriceHistory(lot));
+        });
+        $$("[data-lotsort]", body).forEach((btn) => {
+            btn.onclick = () => {
+                state.lotPanels[btn.dataset.pkgId].sort = btn.dataset.lotsort;
+                renderMain();
+            };
+        });
+        $$("[data-lotempty]", body).forEach((box) => {
+            box.onchange = () => {
+                state.lotPanels[box.dataset.lotempty].showEmpty = box.checked;
+                renderMain();
+            };
         });
     }
 

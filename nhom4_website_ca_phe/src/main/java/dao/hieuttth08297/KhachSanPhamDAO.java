@@ -59,7 +59,7 @@ public class KhachSanPhamDAO {
         Map<Integer, List<String>> images = loadImages(con, productId);
 
         String sql = """
-                SELECT v.variant_id, v.variant_code, v.variant_name, v.altitude_m, v.harvest_season,
+                SELECT v.variant_id, v.variant_code, v.variant_name,
                        v.aroma_score, v.acidity_score, v.sweetness_score,
                        v.bitterness_score, v.body_score, v.aftertaste_score,
                        r.region_name, pr.province_name, r.altitude_min_m, r.altitude_max_m,
@@ -99,7 +99,6 @@ public class KhachSanPhamDAO {
                             nullableInt(rs, "bitterness_score"), nullableInt(rs, "body_score"),
                             nullableInt(rs, "aftertaste_score"));
                     result.add(new BienThe(id, rs.getString("variant_code"), rs.getString("variant_name"),
-                            nullableInt(rs, "altitude_m"), rs.getString("harvest_season"),
                             region, variety, process, roast, scores,
                             notes.getOrDefault(id, List.of()), brews.getOrDefault(id, List.of()),
                             images.getOrDefault(id, List.of())));

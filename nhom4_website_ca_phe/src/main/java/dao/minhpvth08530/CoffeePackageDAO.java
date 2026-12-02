@@ -10,11 +10,14 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-/** Truy cập bảng packages và package_price_histories — UC74..UC80. */
+/** Truy cập bảng packages, package_price_histories và giá bán theo lô (lots, lot_price_histories). */
 public class CoffeePackageDAO {
 
     private static final String SELECT = """
@@ -24,13 +27,27 @@ public class CoffeePackageDAO {
                    g.grind_name, g.is_whole_bean,
                    cp.sale_price, cp.effective_from,
                    COALESCE(ps.quantity_on_hand, 0) AS quantity_on_hand,
-                   COALESCE(ps.is_low_stock, false) AS is_low_stock
+                   COALESCE(ps.is_low_stock, false) AS is_low_stock,
+                   fifo.sale_price AS fifo_price, fifo.lot_code AS fifo_lot_code,
+                   (SELECT COUNT(*) FROM v_lot_stock s2 JOIN lots l2 ON l2.lot_id = s2.lot_id
+                    WHERE s2.package_id = pk.package_id AND s2.quantity_on_hand > 0
+                      AND l2.expiry_date >= CURRENT_DATE
+                      AND l2.sale_price IS DISTINCT FROM fifo.sale_price) AS other_price_lots
             FROM packages pk
             JOIN product_variants v ON v.variant_id = pk.variant_id
             JOIN products p ON p.product_id = v.product_id
             JOIN grind_sizes g ON g.grind_size_id = pk.grind_size_id
             LEFT JOIN v_package_current_price cp ON cp.package_id = pk.package_id
             LEFT JOIN v_package_stock ps ON ps.package_id = pk.package_id
+            -- Lô sẽ được bán trước (FIFO giống màn Bán hàng: còn hàng, chưa hết hạn, HSD sớm nhất)
+            LEFT JOIN LATERAL (
+                SELECT l.sale_price, l.lot_code
+                FROM v_lot_stock s JOIN lots l ON l.lot_id = s.lot_id
+                WHERE s.package_id = pk.package_id AND s.quantity_on_hand > 0
+                  AND l.expiry_date >= CURRENT_DATE
+                ORDER BY l.expiry_date, l.lot_id
+                LIMIT 1
+            ) fifo ON true
             """;
 
     /**
@@ -97,7 +114,7 @@ public class CoffeePackageDAO {
                     }
                 }
             }
-            String sku = DaoSupport.codeOrAuto(connection, pkg.getSku(), autoBase, "SKU", "SKU",
+            String sku = DaoSupport.codeOrAuto(connection, pkg.getSku(), autoBase, "Mã gói (SKU)", "SKU",
                     "SELECT EXISTS (SELECT 1 FROM packages WHERE sku = ?)");
             if (DaoSupport.exists(connection, """
                     SELECT EXISTS (SELECT 1 FROM product_variants
@@ -136,7 +153,7 @@ public class CoffeePackageDAO {
      * vì lô hàng và dòng hóa đơn cũ sẽ không còn khớp với gói.
      */
     public boolean update(CoffeePackage pkg) throws SQLException {
-        String sku = DaoSupport.code(pkg.getSku(), "SKU");
+        String sku = DaoSupport.code(pkg.getSku(), "Mã gói (SKU)");
         validateNumbers(pkg);
         CoffeePackage current = findById(pkg.getPackageId());
         if (current == null) {
@@ -253,6 +270,102 @@ public class CoffeePackageDAO {
         }
     }
 
+    // ------------------------------------------------------------------ giá bán theo lô
+
+    /** Danh sách lô của gói: mã lô, ngày nhập, HSD, tồn còn lại, giá bán hiện hành. */
+    public List<Map<String, Object>> findLots(int packageId) throws SQLException {
+        try (Connection connection = DaoSupport.openConnection();
+             PreparedStatement statement = connection.prepareStatement("""
+                     SELECT l.lot_id, l.lot_code, pi.invoice_date, l.roast_date, l.expiry_date,
+                            s.quantity_on_hand, l.sale_price,
+                            l.expiry_date < CURRENT_DATE AS is_expired
+                     FROM lots l
+                     JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
+                     JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
+                     JOIN v_lot_stock s ON s.lot_id = l.lot_id
+                     WHERE pil.package_id = ? AND pi.status <> 'CANCELLED'
+                     ORDER BY pi.invoice_date DESC, l.lot_id DESC
+                     """)) {
+            statement.setInt(1, packageId);
+            try (ResultSet rs = statement.executeQuery()) {
+                List<Map<String, Object>> lots = new ArrayList<>();
+                while (rs.next()) {
+                    Map<String, Object> lot = new LinkedHashMap<>();
+                    lot.put("lotId", rs.getLong("lot_id"));
+                    lot.put("lotCode", rs.getString("lot_code"));
+                    lot.put("importDate", rs.getObject("invoice_date", LocalDate.class));
+                    lot.put("roastDate", rs.getObject("roast_date", LocalDate.class));
+                    lot.put("expiryDate", rs.getObject("expiry_date", LocalDate.class));
+                    lot.put("quantityOnHand", rs.getInt("quantity_on_hand"));
+                    lot.put("salePrice", rs.getBigDecimal("sale_price"));
+                    lot.put("expired", rs.getBoolean("is_expired"));
+                    lots.add(lot);
+                }
+                return lots;
+            }
+        }
+    }
+
+    /** Đổi giá bán của lô: áp dụng ngay, ghi thêm 1 dòng lịch sử (không ghi đè giá cũ). */
+    public void updateLotPrice(long lotId, BigDecimal salePrice, int changedBy, String note)
+            throws SQLException {
+        BigDecimal price = DaoSupport.money(salePrice, "Giá bán");
+        String text = DaoSupport.optionalText(note, "Ghi chú", 500);
+        try (Connection connection = DaoSupport.openConnection()) {
+            DaoSupport.inTransaction(connection, c -> {
+                BigDecimal current;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT sale_price FROM lots WHERE lot_id = ? FOR UPDATE")) {
+                    ps.setLong(1, lotId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) {
+                            throw new IllegalArgumentException("Không tìm thấy lô");
+                        }
+                        current = rs.getBigDecimal(1);
+                    }
+                }
+                if (current != null && current.compareTo(price) == 0) {
+                    throw new IllegalArgumentException("Giá mới trùng với giá hiện tại của lô");
+                }
+                DaoSupport.update(c, "UPDATE lots SET sale_price = ? WHERE lot_id = ?", price, lotId);
+                DaoSupport.update(c, """
+                        INSERT INTO lot_price_histories (lot_id, sale_price, changed_by, note)
+                        VALUES (?, ?, ?, ?)
+                        """, lotId, price, changedBy, text);
+                return null;
+            });
+        }
+    }
+
+    /** Lịch sử giá của lô, mới nhất trước; dòng đầu là giá đang áp dụng. */
+    public List<Map<String, Object>> findLotPriceHistory(long lotId) throws SQLException {
+        try (Connection connection = DaoSupport.openConnection();
+             PreparedStatement statement = connection.prepareStatement("""
+                     SELECT h.lot_price_id, h.sale_price, h.changed_at, h.note, u.full_name
+                     FROM lot_price_histories h
+                     LEFT JOIN users u ON u.user_id = h.changed_by
+                     WHERE h.lot_id = ?
+                     ORDER BY h.changed_at DESC, h.lot_price_id DESC
+                     """)) {
+            statement.setLong(1, lotId);
+            try (ResultSet rs = statement.executeQuery()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                boolean first = true;
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("salePrice", rs.getBigDecimal("sale_price"));
+                    row.put("changedAt", DaoSupport.getTime(rs, "changed_at"));
+                    row.put("changedByName", rs.getString("full_name"));
+                    row.put("note", rs.getString("note"));
+                    row.put("current", first);
+                    first = false;
+                    rows.add(row);
+                }
+                return rows;
+            }
+        }
+    }
+
     /** UC80 - Ngừng bán gói; tồn kho và lịch sử vẫn giữ để báo cáo. */
     public boolean deactivate(int packageId) throws SQLException {
         try (Connection connection = DaoSupport.openConnection()) {
@@ -323,6 +436,10 @@ public class CoffeePackageDAO {
         pkg.setPriceEffectiveFrom(DaoSupport.getTime(resultSet, "effective_from"));
         pkg.setQuantityOnHand(resultSet.getInt("quantity_on_hand"));
         pkg.setLowStock(resultSet.getBoolean("is_low_stock"));
+        pkg.setOutOfStock(pkg.getQuantityOnHand() <= 0);
+        pkg.setFifoPrice(resultSet.getBigDecimal("fifo_price"));
+        pkg.setFifoLotCode(resultSet.getString("fifo_lot_code"));
+        pkg.setOtherPriceLots(resultSet.getInt("other_price_lots"));
         return pkg;
     }
 }

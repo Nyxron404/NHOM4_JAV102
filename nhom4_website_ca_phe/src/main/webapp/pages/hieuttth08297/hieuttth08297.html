@@ -200,8 +200,7 @@
     function renderVariant() {
       const v = current();
       $("khVariantName").textContent = v.variantName;
-      $("khVariantMeta").textContent = [v.variantCode, v.harvestSeason ? "Mùa vụ: " + v.harvestSeason : null,
-        v.altitudeM != null ? "Độ cao: " + v.altitudeM + " m" : null].filter(Boolean).join(" · ");
+      $("khVariantMeta").textContent = v.variantCode || "";
       renderGallery(v);
       renderRegion(v);
       renderVariety(v);
@@ -287,7 +286,6 @@
         ["Giống", (v) => v.variety?.varietyName],
         ["Sơ chế", (v) => v.process?.name],
         ["Mức rang", (v) => v.roast?.name],
-        ["Độ cao (m)", (v) => v.altitudeM],
         ...SCORES.map(([k, label]) => [label, (v) => v.scores[k]]),
         ["Nốt hương", (v) => (v.flavorNotes || []).map((n) => n.noteName).join(", ")],
       ];
