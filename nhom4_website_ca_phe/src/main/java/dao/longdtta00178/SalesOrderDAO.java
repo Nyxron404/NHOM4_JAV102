@@ -520,7 +520,13 @@ public class SalesOrderDAO {
     public void logExportInvoice(long invoiceId, int userId) throws SQLException {
         try (Connection con = connect()) {
             writeAudit(con, userId, "EXPORT_INVOICE", invoiceId, null);
+                        try (PreparedStatement ps = con.prepareStatement(
+                    "UPDATE sales_invoices SET print_count = print_count + 1 WHERE sales_invoice_id = ?")) {
+                ps.setLong(1, invoiceId);
+                ps.executeUpdate();
+            }
         }
+        
     }
 
     /* =========================================================

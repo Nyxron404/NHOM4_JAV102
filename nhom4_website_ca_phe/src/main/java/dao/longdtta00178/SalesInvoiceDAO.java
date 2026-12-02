@@ -166,6 +166,11 @@ public class SalesInvoiceDAO {
                 }
             }
             writeAudit(con, userId, "REPRINT_INVOICE", invoiceId, null);
+                        try (PreparedStatement ps = con.prepareStatement(
+                    "UPDATE sales_invoices SET print_count = print_count + 1 WHERE sales_invoice_id = ?")) {
+                ps.setLong(1, invoiceId);
+                ps.executeUpdate();
+            }
             try (PreparedStatement ps = con.prepareStatement("""
                     SELECT COUNT(*) FROM audit_logs
                     WHERE entity_type = 'sales_invoices' AND entity_id = ? AND action = 'REPRINT_INVOICE'

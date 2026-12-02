@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import models.longdtta00178.SalesInvoice;
+import dao.longdtta00178.InvoiceDetailDAO;
 
 /**
  * API trang hóa đơn (longdtta001782).
@@ -33,7 +34,7 @@ public class SalesInvoiceController extends HttpServlet {
     private static final String PERM_CANCEL = "SALES_INVOICE_CANCEL";
     private final SalesInvoiceDAO dao = new SalesInvoiceDAO();
     private final SalesOrderDAO orderDao = new SalesOrderDAO();
-
+    private final InvoiceDetailDAO detailDao = new InvoiceDetailDAO();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -116,9 +117,15 @@ public class SalesInvoiceController extends HttpServlet {
         }
         String order = SalesJson.order(invoice, orderDao.findLines(invoiceId),
                 orderDao.findPayments(invoiceId), orderDao.findAllocations(invoiceId));
-                        resp.getWriter().write("{\"order\":" + order
-                + ",\"extra\":" + SalesJson.object(dao.findExtra(invoiceId))
-                + ",\"canCancel\":" + canCancel(req) + "}");
+                        // order + extra: dùng cho in lại hóa đơn; general + các khối: màn chi tiết 4 khối
+        StringBuilder json = new StringBuilder("{\"order\":").append(order)
+                .append(",\"extra\":").append(SalesJson.object(dao.findExtra(invoiceId)))
+                .append(",\"canCancel\":").append(canCancel(req))
+                .append(",\"general\":").append(SalesJson.object(detailDao.findGeneral(invoiceId)));
+        for (Map.Entry<String, List<Map<String, Object>>> block : detailDao.findBlocks(invoiceId).entrySet()) {
+            json.append(",\"").append(block.getKey()).append("\":").append(array(block.getValue()));
+        }
+        resp.getWriter().write(json.append('}').toString());
     }
 
     private static boolean canCancel(HttpServletRequest req) {
