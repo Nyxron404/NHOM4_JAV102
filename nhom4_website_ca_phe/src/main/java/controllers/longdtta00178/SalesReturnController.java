@@ -101,8 +101,9 @@ public class SalesReturnController extends HttpServlet {
             return;
         }
         List<ReturnImageStorage.Stored> uploaded = new ArrayList<>();
-        ReturnImageStorage storage = new ReturnImageStorage(getServletContext());
+        ReturnImageStorage storage = null;
         try {
+            storage = new ReturnImageStorage(getServletContext());
             String action = req.getParameter("action");
             Map<String, Object> result = new LinkedHashMap<>();
             switch (action == null ? "" : action) {
@@ -179,7 +180,7 @@ public class SalesReturnController extends HttpServlet {
             e.printStackTrace();
             fail(resp, 500, "Lỗi xử lý đổi / trả: " + e.getMessage());
         } finally {
-            for (ReturnImageStorage.Stored s : uploaded) storage.delete(s.publicId());
+            if (storage != null) for (ReturnImageStorage.Stored s : uploaded) storage.delete(s.publicId());
         }
     }
 
