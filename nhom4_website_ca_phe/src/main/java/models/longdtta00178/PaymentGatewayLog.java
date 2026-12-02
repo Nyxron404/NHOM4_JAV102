@@ -5,7 +5,7 @@ import java.time.OffsetDateTime;
 import models.enums.GatewayLogSource;
 
 /**
- * Log thô IPN/Return từ VNPay (đối soát)
+ * Log thô IPN/Return từ SEPAY (đối soát)
  * <p>Bảng: payment_gateway_logs</p>
  */
 public class PaymentGatewayLog {

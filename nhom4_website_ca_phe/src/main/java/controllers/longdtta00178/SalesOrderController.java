@@ -5,7 +5,7 @@ import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import dao.longdtta00178.VnpayDAO;
+import dao.longdtta00178.SepayDAO;
 import dao.longdtta00178.SalesOrderDAO;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -35,7 +35,7 @@ import dao.longdtta00178.SalesLotDAO;
 public class SalesOrderController extends HttpServlet {
 
     private final SalesOrderDAO dao = new SalesOrderDAO();
-    private final VnpayDAO vnpayDao = new VnpayDAO();
+    private final SepayDAO sepayDao = new SepayDAO();
         private final SalesLotDAO lotDao = new SalesLotDAO();
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -47,7 +47,7 @@ public class SalesOrderController extends HttpServlet {
             }
                         if ("paymentStatus".equals(req.getParameter("action"))) {
                 long paymentId = Long.parseLong(req.getParameter("paymentId"));
-                resp.getWriter().write(SalesJson.object(vnpayDao.findPaymentStatus(paymentId)));
+                resp.getWriter().write(SalesJson.object(sepayDao.findPaymentStatus(paymentId)));
                 return;
             }
             long invoiceId = Long.parseLong(req.getParameter("id"));
@@ -71,8 +71,8 @@ public class SalesOrderController extends HttpServlet {
 
                         if ("create".equals(action)) {
                 invoiceId = dao.createInvoice(currentUserId(req));
-            } else if ("vnpayCreate".equals(action)) {
-                createVnpayPayment(req, resp, Long.parseLong(req.getParameter("invoiceId")));
+            } else if ("sepayCreate".equals(action)) {
+                createSepayPayment(req, resp, Long.parseLong(req.getParameter("invoiceId")));
                 return;                                      // trả thông tin QR, không trả đơn
             } else {
                 invoiceId = Long.parseLong(req.getParameter("invoiceId"));
@@ -115,47 +115,12 @@ public class SalesOrderController extends HttpServlet {
         }
     }
 
-        /**
-     * [133] Tạo giao dịch VNPay chờ thanh toán + link thanh toán đã ký.
-     * Trả: {paymentId, txnRef, amount, invoiceNo, payUrl, expireMinutes, mock}
-     */
-    private void createVnpayPayment(HttpServletRequest req, HttpServletResponse resp, long invoiceId)
-            throws IOException, SQLException {
-        Map<String, Object> payment = vnpayDao.createPayment(invoiceId);
-        BigDecimal amount = (BigDecimal) payment.get("amount");
-        
-                // Có cấu hình tài khoản ngân hàng -> QR chuyển khoản thật, SePay báo về /api/sepay/webhook
-        if (VnpayConfig.isBankQr()) {
-            Map<String, Object> result = new LinkedHashMap<>(payment);
-            String qr = VnpayConfig.bankQrImage(amount, (String) payment.get("txnRef"));
-            result.put("qrImage", qr);
-            result.put("payUrl", qr);
-            result.put("bankQr", true);
-            result.put("expireMinutes", VnpayConfig.EXPIRE_MINUTES);
-            result.put("mock", false);
-            resp.getWriter().write(SalesJson.object(result));
-            return;
-        }
-
-        Map<String, String> vnp = new LinkedHashMap<>();
-        vnp.put("vnp_Version", "2.1.0");
-        vnp.put("vnp_Command", "pay");
-        vnp.put("vnp_TmnCode", VnpayConfig.tmnCode());
-        vnp.put("vnp_Amount", amount.multiply(BigDecimal.valueOf(100)).toBigInteger().toString());   // x100
-        vnp.put("vnp_CurrCode", "VND");
-        vnp.put("vnp_TxnRef", (String) payment.get("txnRef"));
-        vnp.put("vnp_OrderInfo", "Thanh toan don " + payment.get("invoiceNo"));      // không dấu
-        vnp.put("vnp_OrderType", "other");
-        vnp.put("vnp_Locale", "vn");
-        vnp.put("vnp_ReturnUrl", VnpayConfig.returnUrl(req));
-        vnp.put("vnp_IpAddr", VnpayConfig.clientIp(req));
-        vnp.put("vnp_CreateDate", VnpayConfig.now());
-        vnp.put("vnp_ExpireDate", VnpayConfig.plusMinutes(VnpayConfig.EXPIRE_MINUTES));
-
-        Map<String, Object> result = new LinkedHashMap<>(payment);
-        result.put("payUrl", VnpayConfig.payUrl(req) + "?" + VnpayConfig.signedQuery(vnp));
-        result.put("expireMinutes", VnpayConfig.EXPIRE_MINUTES);
-        result.put("mock", VnpayConfig.isMock());
+        /** [145] Tạo giao dịch chờ + ảnh VietQR. Trả: {paymentId, txnRef, amount, invoiceNo, qrImage, expireMinutes} */
+    private void createSepayPayment(HttpServletResponse resp, long invoiceId) throws IOException, SQLException {
+        if (!SepayConfig.isConfigured()) throw new IllegalArgumentException("Chưa cấu hình tài khoản nhận tiền SePay");
+        Map<String, Object> result = new LinkedHashMap<>(sepayDao.createPayment(invoiceId));
+        result.put("qrImage", SepayConfig.qrImage((BigDecimal) result.get("amount"), (String) result.get("txnRef")));
+        result.put("expireMinutes", SepayConfig.EXPIRE_MINUTES);
         resp.getWriter().write(SalesJson.object(result));
     }
 

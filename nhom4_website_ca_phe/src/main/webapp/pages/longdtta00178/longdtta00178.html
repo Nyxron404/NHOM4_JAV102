@@ -135,7 +135,7 @@
             <!-- Phương thức thanh toán -->
             <div class="pay-methods">
               <span class="pay-method active">💵 Tiền mặt</span>
-              <button class="pay-method" id="btnVnpay" disabled>📱 VNPay (QR)</button>
+              <button class="pay-method" id="btnSepay" disabled>📱 SePay (QR)</button>
             </div>
 
             <!-- Tiền mặt (138): nhập tiền khách đưa, tính tiền thối -->
@@ -162,24 +162,24 @@
            HỘP THOẠI
            =================================================================== -->
 
-      <!-- QR VNPay (133, 160): QR cho số còn phải thu; nhận đủ tiền thì tự xác nhận đơn (139) -->
-            <div id="modal-vnpay" class="modal">
+      <!-- QR SePay (133, 160): QR cho số còn phải thu; nhận đủ tiền thì tự xác nhận đơn (139) -->
+            <div id="modal-sepay" class="modal">
         <div class="modal-box">
           <div class="modal-head">
-            <span id="vnpTitle">Thanh toán VNPay</span>
+            <span id="sepTitle">Thanh toán SePay</span>
             <a href="#ban-hang" class="icon-btn">✕</a>
           </div>
           <div class="qr-wrap">
-            <img class="qr" id="vnpQr" alt="QR thanh toán" />
-            <div class="qr-amount" id="vnpAmount">0đ</div>
-            <div class="muted" id="vnpTxn"></div>
-            <div class="wait" id="vnpStatus">⏳ Đang chờ khách thanh toán…</div>
+            <img class="qr" id="sepQr" alt="QR thanh toán" />
+            <div class="qr-amount" id="sepAmount">0đ</div>
+            <div class="muted" id="sepTxn"></div>
+            <div class="wait" id="sepStatus">⏳ Đang chờ khách thanh toán…</div>
           </div>
-          <div class="hint" id="vnpHint">Khách trả đủ tiền: đơn tự xác nhận và trừ kho.</div>
+          <div class="hint" id="sepHint">Khách trả đủ tiền: đơn tự xác nhận và trừ kho.</div>
           <div class="modal-actions">
             <a href="#ban-hang" class="btn">Đóng</a>
-            <button class="btn" id="btnVnpRenew">Tạo lại QR</button>
-            <a class="btn btn-primary" id="vnpOpen" href="#" target="_blank">Mở trang thanh toán</a>
+            <button class="btn" id="btnsepRenew">Tạo lại QR</button>
+            <a class="btn btn-primary" id="sepOpen" href="#" target="_blank">Mở trang thanh toán</a>
           </div>
         </div>
       </div>
@@ -238,7 +238,7 @@
             <input type="text" id="cancelNote" placeholder="Không bắt buộc" />
           </div>
           <div class="order-msg" id="cancelMsg"></div>
-          <div class="hint">Đơn chưa xác nhận nên kho và tiền thu không thay đổi. QR VNPay đang chờ (nếu có) sẽ bị hủy.</div>
+          <div class="hint">Đơn chưa xác nhận nên kho và tiền thu không thay đổi. QR SePay đang chờ (nếu có) sẽ bị hủy.</div>
           <div class="modal-actions">
             <a href="#ban-hang" class="btn">Quay lại</a>
             <button class="btn btn-danger" id="btnDoCancel">Hủy đơn</button>

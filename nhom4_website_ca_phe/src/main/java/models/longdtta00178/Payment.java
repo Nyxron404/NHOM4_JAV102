@@ -33,9 +33,9 @@ public class Payment {
     /** paid_at | TIMESTAMPTZ */
     private OffsetDateTime paidAt;
     // ---- Thông tin hiển thị (tính từ JOIN, không lưu DB) ----
-    /** payment_methods.method_code: CASH | VNPAY */
+    /** payment_methods.method_code: CASH | SEPAY */
     private String methodCode;
-    /** payment_methods.method_name: Tiền mặt, VNPay */
+    /** payment_methods.method_name: Tiền mặt, SEPAY */
     private String methodName;
 
     public Payment() {}

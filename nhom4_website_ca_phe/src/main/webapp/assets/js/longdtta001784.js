@@ -11,7 +11,7 @@ const EXCEPTION_TEXT = {
     PAID_NOT_CONFIRMED: "Đã nhận tiền, đơn chưa xác nhận (trả thiếu hoặc hết tồn lúc tự xác nhận)",
     EXPIRED_QR: "QR quá 15 phút vẫn chờ",
         OPEN_QR: "QR đang mở, chờ khách thanh toán",
-    PAID_BUT_CLOSED: "VNPay báo đã trả, nhưng giao dịch đã bị hủy (khách quét QR cũ)"
+    PAID_BUT_CLOSED: "SePay báo đã trả, nhưng giao dịch đã bị hủy (khách quét QR cũ)"
     
 };
 
@@ -214,7 +214,7 @@ async function handleException(button) {
     const accept = button.dataset.accept;
     const question = close
         ? "Đóng giao dịch này? QR cũ sẽ không còn dùng được."
-        : "Ghi nhận khoản VNPay này là đã thu? Sau đó mở đơn ở màn bán hàng để xác nhận.";
+        : "Ghi nhận khoản SePay này là đã thu? Sau đó mở đơn ở màn bán hàng để xác nhận.";
     if (!confirm(question)) return;
     button.disabled = true;
     try {

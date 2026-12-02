@@ -155,7 +155,7 @@ public class AuthController extends BaseController {
         if (configured != null && (localRequest || !configured.contains("://localhost"))) {
             return configured;
         }
-        return controllers.longdtta00178.VnpayConfig.baseUrl(request);
+        return controllers.longdtta00178.SepayConfig.baseUrl(request);
     }
 
     /** IP người dùng cho login_histories (bỏ phần "%zone" của IPv6 vì kiểu INET không nhận). */

@@ -71,6 +71,8 @@ public class SalesConfigController extends HttpServlet {
                     dao.acceptPaidPayment(Long.parseLong(req.getParameter("paymentId")), userId);
                     message = "Đã ghi nhận tiền. Mở đơn ở màn bán hàng để xác nhận.";
                 }
+                
+                
                 default -> {
                     fail(resp, 400, "Thao tác không hợp lệ: " + action);
                     return;

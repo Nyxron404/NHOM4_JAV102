@@ -360,7 +360,7 @@ public class SalesOrderDAO {
     /* =========================================================
        [138 + 140 + 142] THU TIỀN MẶT + XÁC NHẬN ĐƠN + TRỪ KHO FEFO
        Tất cả trong 1 transaction: lỗi ở bất kỳ bước nào thì không ghi gì cả.
-       cashGiven = tiền khách đưa (null nếu đã thu đủ bằng cách khác, VD VNPay).
+       cashGiven = tiền khách đưa (null nếu đã thu đủ bằng cách khác, VD SePay).
        ========================================================= */
         public void confirmOrder(long invoiceId, int userId, BigDecimal cashGiven) throws SQLException {
         try (Connection con = connect()) {
@@ -381,8 +381,8 @@ public class SalesOrderDAO {
 
     /**
      * Các bước xác nhận đơn, chạy trong transaction do nơi gọi mở (không commit ở đây).
-     * Dùng chung cho: nhân viên bấm Xác nhận (tiền mặt) và VNPay báo thanh toán thành công.
-     * userId = null khi hệ thống tự xác nhận (VNPay).
+     * Dùng chung cho: nhân viên bấm Xác nhận (tiền mặt) và SePay báo thanh toán thành công.
+     * userId = null khi hệ thống tự xác nhận (SePay).
      */
     public void confirmInTransaction(Connection con, long invoiceId, Integer userId, BigDecimal cashGiven)
             throws SQLException {
@@ -444,7 +444,7 @@ public class SalesOrderDAO {
             ps.executeUpdate();
         }
         
-        // 6. QR VNPay còn chờ của đơn (khách đổi sang trả tiền mặt) -> hủy, tránh treo giao dịch
+        // 6. QR SePay còn chờ của đơn (khách đổi sang trả tiền mặt) -> hủy, tránh treo giao dịch
         try (PreparedStatement ps = con.prepareStatement(
                 "UPDATE payments SET status = 'CANCELLED' WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
             ps.setLong(1, invoiceId);
@@ -454,7 +454,7 @@ public class SalesOrderDAO {
 
     /* =========================================================
        [135] HỦY ĐƠN CHƯA XÁC NHẬN
-       Chưa trừ kho nên không hoàn kho; QR VNPay đang chờ bị hủy theo.
+       Chưa trừ kho nên không hoàn kho; QR SePay đang chờ bị hủy theo.
        ========================================================= */
     public void cancelPendingOrder(long invoiceId, int userId, String reason) throws SQLException {
         if (reason == null || reason.isBlank()) throw new IllegalArgumentException("Chọn lý do hủy");
@@ -481,7 +481,7 @@ public class SalesOrderDAO {
                 }
                                 // Bỏ các lô đã chọn (chưa trừ kho)
                 lotDao.releaseLots(con, invoiceId);
-                // 135.2 hủy QR VNPay còn chờ
+                // 135.2 hủy QR SePay còn chờ
                 try (PreparedStatement ps = con.prepareStatement(
                         "UPDATE payments SET status = 'CANCELLED' WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
                     ps.setLong(1, invoiceId);
@@ -554,12 +554,12 @@ public class SalesOrderDAO {
                 rs.next();
                 result.put("pendingCount", rs.getInt(1));
             }
-                        // VNPay đang bật? (trang cấu hình 163) -> màn bán hàng khóa nút QR khi tắt
+                        // SePay đang bật? (trang cấu hình 163) -> màn bán hàng khóa nút QR khi tắt
             try (PreparedStatement ps = con.prepareStatement(
-                    "SELECT COALESCE(bool_or(is_active), false) FROM payment_methods WHERE method_code = 'VNPAY'");
+                    "SELECT COALESCE(bool_or(is_active), false) FROM payment_methods WHERE 'SEPAY'");
                  ResultSet rs = ps.executeQuery()) {
                 rs.next();
-                result.put("vnpayActive", rs.getBoolean(1));
+                result.put("sepayActive", rs.getBoolean(1));
             }
             // Thông tin in trên hóa đơn (C6)
             try (PreparedStatement ps = con.prepareStatement(

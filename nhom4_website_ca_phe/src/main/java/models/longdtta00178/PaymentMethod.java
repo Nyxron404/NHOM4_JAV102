@@ -1,7 +1,7 @@
 package models.longdtta00178;
 
 /**
- * Phương thức thanh toán (Tiền mặt, VNPay...)
+ * Phương thức thanh toán (Tiền mặt, SEPAY...)
  * <p>Bảng: payment_methods</p>
  */
 public class PaymentMethod {

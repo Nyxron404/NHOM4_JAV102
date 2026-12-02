@@ -20,7 +20,7 @@ import uri.DBConnect;
  * 133 tạo giao dịch chờ (QR), 160 theo dõi trạng thái, 161 xử lý kết quả cổng (Return / IPN),
  * 139 ghi nhận chuyển khoản -> đủ tiền thì tự xác nhận đơn + trừ kho (140, 142).
  */
-public class VnpayDAO {
+public class SepayDAO {
 
     private static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
     private final SalesOrderDAO orderDao = new SalesOrderDAO();
@@ -62,7 +62,7 @@ public class VnpayDAO {
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status, payment_kind)
                         VALUES (?, (SELECT payment_method_id FROM payment_methods
-                                    WHERE method_code = 'VNPAY' AND is_active), ?, 'PENDING', 'CHARGE')
+                                    WHERE method_code = 'SEPAY' AND is_active), ?, 'PENDING', 'CHARGE')
                         RETURNING payment_id
                         """)) {
                     ps.setLong(1, invoiceId);
@@ -73,7 +73,7 @@ public class VnpayDAO {
                     }
                 } catch (SQLException e) {
                     if ("23502".equals(e.getSQLState())) {   // payment_method_id NULL = VNPay đang tắt
-                        throw new IllegalArgumentException("Phương thức VNPay đang tắt");
+                        throw new IllegalArgumentException("Phương thức SePay đang tắt");
                     }
                     throw e;
                 }
@@ -107,7 +107,7 @@ public class VnpayDAO {
     public Map<String, Object> findPaymentStatus(long paymentId) throws SQLException {
         String sql = """
                 SELECT p.payment_id, p.sales_invoice_id, p.status AS payment_status, p.amount,
-                       g.response_code, si.status AS invoice_status
+                       g.pay_date, si.status AS invoice_status
                 FROM payments p
                 JOIN sales_invoices si ON si.sales_invoice_id = p.sales_invoice_id
                 LEFT JOIN payment_gateway_transactions g ON g.payment_id = p.payment_id
@@ -123,7 +123,7 @@ public class VnpayDAO {
                 result.put("salesInvoiceId", rs.getLong("sales_invoice_id"));
                 result.put("paymentStatus", rs.getString("payment_status"));   // PENDING | SUCCESS | FAILED | CANCELLED
                 result.put("invoiceStatus", rs.getString("invoice_status"));   // PENDING | PAID | CANCELLED
-                result.put("responseCode", rs.getString("response_code"));
+                result.put("bankPaidAt", rs.getString("response_code"));
                 result.put("amount", rs.getBigDecimal("amount"));
                 return result;
             }
@@ -131,16 +131,16 @@ public class VnpayDAO {
     }
 
     /* =========================================================
-       [161] XỬ LÝ KẾT QUẢ VNPAY (Return URL hoặc IPN), gọi nhiều lần vẫn an toàn
-       Trả về mã theo chuẩn IPN của VNPay:
-         00 xử lý xong | 01 không có giao dịch | 02 đã xử lý trước đó | 04 sai số tiền | 97 sai chữ ký
+       [175] XỬ LÝ WEBHOOK SEPAY, ghi nhận ĐÚNG số tiền thực nhận
+       Trả về: OK | UNDERPAID | OVERPAID | EXTRA | PAID_BUT_CLOSED | DUPLICATE | NOT_FOUND
        ========================================================= */
-    public String handleResult(Map<String, String> params, String source, boolean signatureValid, String payloadJson)
+    public String handleWebhook(String txnRef, BigDecimal received, String sepayId, String bankName,
+                                String referenceCode, OffsetDateTime payDate, String payloadJson)
             throws SQLException {
         try (Connection con = connect()) {
             con.setAutoCommit(false);
             try {
-                // 161.2 tìm giao dịch theo vnp_TxnRef, khóa dòng payments
+                // 175.1 tìm giao dịch theo mã trong nội dung CK, khóa dòng payments
                 Long paymentId = null;
                 long invoiceId = 0;
                 BigDecimal amount = null;
@@ -152,7 +152,7 @@ public class VnpayDAO {
                         WHERE g.txn_ref = ?
                         FOR UPDATE OF p
                         """)) {
-                    ps.setString(1, params.getOrDefault("vnp_TxnRef", ""));
+                    ps.setString(1, txnRef);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) {
                             paymentId = rs.getLong("payment_id");
@@ -163,87 +163,55 @@ public class VnpayDAO {
                     }
                 }
 
-                // 161.1 luôn lưu log thô để đối soát (kể cả sai chữ ký)
+                // 175.2 luôn lưu log thô để đối soát
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO payment_gateway_logs (payment_id, source, payload, signature_valid)
-                        VALUES (?, ?, CAST(? AS JSONB), ?)
+                        VALUES (?, 'WEBHOOK', CAST(? AS JSONB), true)
                         """)) {
                     ps.setObject(1, paymentId, java.sql.Types.BIGINT);
-                    ps.setString(2, source);
-                    ps.setString(3, payloadJson);
-                    ps.setBoolean(4, signatureValid);
+                    ps.setString(2, payloadJson);
                     ps.executeUpdate();
                 }
 
-                String code;
-                if (!signatureValid) {
-                    code = "97";
-                } else if (paymentId == null) {
-                    code = "01";
-                } else if (!amountMatches(params.get("vnp_Amount"), amount)) {
-                    code = "04";
-                                } else if (!"PENDING".equals(status)) {
-                    code = "02";
-                    // [162] Khách trả bằng QR đã bị hủy / đóng: lưu kết quả cổng để chủ xử lý ở trang cấu hình
-                    if (!"SUCCESS".equals(status) && "00".equals(params.get("vnp_ResponseCode"))
-                            && "00".equals(params.get("vnp_TransactionStatus"))) {
-                        try (PreparedStatement ps = con.prepareStatement("""
-                                UPDATE payment_gateway_transactions
-                                SET gateway_txn_no = ?, bank_code = ?, response_code = ?, pay_date = ?
-                                WHERE payment_id = ? AND response_code IS NULL
-                                """)) {
-                            ps.setString(1, params.get("vnp_TransactionNo"));
-                            ps.setString(2, params.get("vnp_BankCode"));
-                            ps.setString(3, params.get("vnp_ResponseCode"));
-                            ps.setObject(4, parsePayDate(params.get("vnp_PayDate")));
-                            ps.setLong(5, paymentId);
-                            ps.executeUpdate();
-                        }
-                    }
-                } else {
-                    code = "00";
-                    boolean success = "00".equals(params.get("vnp_ResponseCode"))
-                            && "00".equals(params.get("vnp_TransactionStatus"));
-
-                    // 161.3 lưu kết quả cổng trả về
+                String result;
+                if (paymentId == null) {
+                    result = "NOT_FOUND";
+                } else if (isProcessed(con, sepayId)) {
+                    result = "DUPLICATE";                                   // SePay gửi lại cùng giao dịch
+                } else if ("PENDING".equals(status)) {
+                    // 175.3 lần chuyển đầu tiên: ghi đúng số tiền thực nhận
+                    saveBankInfo(con, paymentId, sepayId, bankName, referenceCode, payDate);
                     try (PreparedStatement ps = con.prepareStatement("""
-                            UPDATE payment_gateway_transactions
-                            SET gateway_txn_no = ?, bank_code = ?, response_code = ?, pay_date = ?
+                            UPDATE payments SET amount = ?, status = 'SUCCESS', paid_at = COALESCE(?, now())
                             WHERE payment_id = ?
                             """)) {
-                        ps.setString(1, params.get("vnp_TransactionNo"));
-                        ps.setString(2, params.get("vnp_BankCode"));
-                        ps.setString(3, params.get("vnp_ResponseCode"));
-                        ps.setObject(4, parsePayDate(params.get("vnp_PayDate")));
-                        ps.setLong(5, paymentId);
-                        ps.executeUpdate();
-                    }
-
-                    // 161.4 cập nhật giao dịch
-                    try (PreparedStatement ps = con.prepareStatement(
-                            "UPDATE payments SET status = ?, paid_at = CASE WHEN ? THEN now() END WHERE payment_id = ?")) {
-                        ps.setString(1, success ? "SUCCESS" : "FAILED");
-                        ps.setBoolean(2, success);
+                        ps.setBigDecimal(1, received);
+                        ps.setObject(2, payDate);
                         ps.setLong(3, paymentId);
                         ps.executeUpdate();
                     }
-
-                    // 139 -> 140 + 142: đã thu đủ thì tự xác nhận đơn và trừ kho.
-                    // Không xác nhận được (VD hết tồn) thì vẫn giữ tiền đã thu, đơn còn PENDING để nhân viên xử lý.
-                    if (success) {
-                        Savepoint beforeConfirm = con.setSavepoint();
-                        try {
-                            orderDao.confirmInTransaction(con, invoiceId, null, null);
-                        } catch (SQLException | RuntimeException e) {
-                            con.rollback(beforeConfirm);
-                            System.err.println("VNPay: đã thu tiền nhưng chưa xác nhận được đơn "
-                                    + invoiceId + ": " + e.getMessage());
-                        }
+                    int cmp = received.compareTo(amount);
+                    result = cmp == 0 ? "OK" : cmp < 0 ? "UNDERPAID" : "OVERPAID";
+                    tryConfirm(con, invoiceId);
+                } else if ("SUCCESS".equals(status)) {
+                    // 175.4 khách chuyển thêm lần nữa (bù thiếu / chuyển trùng) -> thêm 1 dòng thu
+                    insertExtraPayment(con, invoiceId, txnRef, received, sepayId, bankName, referenceCode, payDate);
+                    result = "EXTRA";
+                    tryConfirm(con, invoiceId);
+                } else {
+                    // 175.5 QR đã hủy / hết hạn: lưu số thực nhận, chủ xử lý ở trang ngoại lệ (177)
+                    saveBankInfo(con, paymentId, sepayId, bankName, referenceCode, payDate);
+                    try (PreparedStatement ps = con.prepareStatement(
+                            "UPDATE payments SET amount = ? WHERE payment_id = ?")) {
+                        ps.setBigDecimal(1, received);
+                        ps.setLong(2, paymentId);
+                        ps.executeUpdate();
                     }
+                    result = "PAID_BUT_CLOSED";
                 }
 
                 con.commit();
-                return code;
+                return result;
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -251,24 +219,81 @@ public class VnpayDAO {
         }
     }
 
-    /** vnp_Amount = số tiền x 100 */
-    private static boolean amountMatches(String vnpAmount, BigDecimal amount) {
-        try {
-            return amount != null && new BigDecimal(vnpAmount).compareTo(amount.multiply(BigDecimal.valueOf(100))) == 0;
-        } catch (Exception e) {
-            return false;
+    /** Giao dịch SePay (theo id) đã được ghi trước đó chưa */
+    private boolean isProcessed(Connection con, String sepayId) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement(
+                "SELECT 1 FROM payment_gateway_transactions WHERE gateway_txn_no = ?")) {
+            ps.setString(1, sepayId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
         }
     }
 
-    /** "20261119153045" (giờ VN) -> OffsetDateTime */
-    private static OffsetDateTime parsePayDate(String value) {
-        try {
-            return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
-                    .atZone(VIETNAM).toOffsetDateTime();
-        } catch (Exception e) {
-            return null;
+    private void saveBankInfo(Connection con, long paymentId, String sepayId, String bankName,
+                              String referenceCode, OffsetDateTime payDate) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("""
+                UPDATE payment_gateway_transactions
+                SET gateway_txn_no = ?, bank_code = ?, reference_code = ?, pay_date = COALESCE(?, now())
+                WHERE payment_id = ?
+                """)) {
+            ps.setString(1, sepayId);
+            ps.setString(2, bankName);
+            ps.setString(3, referenceCode);
+            ps.setObject(4, payDate);
+            ps.setLong(5, paymentId);
+            ps.executeUpdate();
         }
     }
+
+    /**
+     * Thêm 1 khoản thu SePay cho lần chuyển sau. Trigger payment_rules bắt giao dịch online SUCCESS
+     * phải có bản ghi cổng -> tạo PENDING, thêm bản ghi cổng, rồi mới chuyển SUCCESS.
+     */
+    private void insertExtraPayment(Connection con, long invoiceId, String txnRef, BigDecimal received,
+                                    String sepayId, String bankName, String referenceCode,
+                                    OffsetDateTime payDate) throws SQLException {
+        long newId;
+        try (PreparedStatement ps = con.prepareStatement("""
+                INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status, payment_kind)
+                VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = 'SEPAY'),
+                        ?, 'PENDING', 'CHARGE')
+                RETURNING payment_id
+                """)) {
+            ps.setLong(1, invoiceId);
+            ps.setBigDecimal(2, received);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                newId = rs.getLong(1);
+            }
+        }
+        try (PreparedStatement ps = con.prepareStatement(
+                "INSERT INTO payment_gateway_transactions (payment_id, txn_ref) VALUES (?, ?)")) {
+            ps.setLong(1, newId);
+            ps.setString(2, txnRef + "-" + sepayId);          // txn_ref UNIQUE -> thêm id SePay
+            ps.executeUpdate();
+        }
+        saveBankInfo(con, newId, sepayId, bankName, referenceCode, payDate);
+        try (PreparedStatement ps = con.prepareStatement(
+                "UPDATE payments SET status = 'SUCCESS', paid_at = COALESCE(?, now()) WHERE payment_id = ?")) {
+            ps.setObject(1, payDate);
+            ps.setLong(2, newId);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Đã thu đủ thì tự xác nhận đơn + trừ kho; còn thiếu hoặc lỗi (hết tồn) thì giữ đơn chờ cho nhân viên */
+    private void tryConfirm(Connection con, long invoiceId) throws SQLException {
+        if (dueAmount(con, invoiceId).signum() > 0) return;
+        Savepoint beforeConfirm = con.setSavepoint();
+        try {
+            orderDao.confirmInTransaction(con, invoiceId, null, null);
+        } catch (SQLException | RuntimeException e) {
+            con.rollback(beforeConfirm);             // đơn đã xác nhận trước đó cũng rơi vào đây -> bỏ qua
+            System.err.println("SePay: chưa xác nhận được đơn " + invoiceId + ": " + e.getMessage());
+        }
+    }
+
 
     private BigDecimal dueAmount(Connection con, long invoiceId) throws SQLException {
         String sql = """

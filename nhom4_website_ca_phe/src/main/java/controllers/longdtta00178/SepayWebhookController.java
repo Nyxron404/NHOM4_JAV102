@@ -1,13 +1,17 @@
 package controllers.longdtta00178;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import dao.longdtta00178.VnpayDAO;
+import dao.longdtta00178.SepayDAO;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,16 +25,15 @@ import jakarta.servlet.http.HttpServletResponse;
 public class SepayWebhookController extends HttpServlet {
 
     private static final Pattern TXN = Pattern.compile("HD\\d+P\\d+", Pattern.CASE_INSENSITIVE);
-    private final VnpayDAO dao = new VnpayDAO();
+    private final SepayDAO dao = new SepayDAO();
+    private static final DateTimeFormatter SEPAY_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         resp.setContentType("application/json;charset=UTF-8");
 
         // 1. Kiểm tra request đến từ SePay
-        String key = VnpayConfig.sepayApiKey();
-        String auth = req.getHeader("Authorization");
-        if (key.isEmpty() || auth == null || !auth.trim().equals("Apikey " + key)) {
+        if (!SepayConfig.checkAuth(req.getHeader("Authorization"))) {
             resp.setStatus(401);
             resp.getWriter().write("{\"success\":false}");
             return;
@@ -40,22 +43,20 @@ public class SepayWebhookController extends HttpServlet {
         String body = new String(req.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         if (!"in".equals(str(body, "transferType"))) { ok(resp); return; }   // bỏ qua tiền ra
 
+        if (!"in".equals(str(body, "transferType"))) { ok(resp); return; }
         Matcher m = TXN.matcher(str(body, "content"));
-        if (!m.find()) { ok(resp); return; }   // CK không có mã đơn -> nhân viên tự đối chiếu
-
-        // 3. Đổi sang dạng tham số VNPay để dùng lại handleResult
-        Map<String, String> p = new LinkedHashMap<>();
-        p.put("vnp_TxnRef", m.group().toUpperCase());
-        p.put("vnp_Amount", num(body, "transferAmount") + "00");                   // handleResult so sánh x100
-        p.put("vnp_ResponseCode", "00");
-        p.put("vnp_TransactionStatus", "00");
-        p.put("vnp_TransactionNo", num(body, "id"));
-        p.put("vnp_BankCode", str(body, "gateway"));
-        p.put("vnp_PayDate", str(body, "transactionDate").replaceAll("\\D", "")); // yyyyMMddHHmmss
+        if (!m.find()) { ok(resp); return; }
 
         try {
-            String code = dao.handleResult(p, "IPN", true, body);
-            System.out.println("SePay " + p.get("vnp_TxnRef") + " -> " + code);   // 04 = sai số tiền, đơn vẫn chờ
+            String result = dao.handleWebhook(
+                    m.group().toUpperCase(),
+                    new BigDecimal(num(body, "transferAmount")),
+                    num(body, "id"),
+                    str(body, "gateway"),
+                    str(body, "referenceCode"),
+                    parseDate(str(body, "transactionDate")),
+                    body);
+            System.out.println("SePay " + m.group() + " -> " + result);
         } catch (Exception e) {
             e.printStackTrace();
             resp.setStatus(500);
@@ -63,6 +64,14 @@ public class SepayWebhookController extends HttpServlet {
             return;
         }
         ok(resp);
+    }
+
+private static OffsetDateTime parseDate(String s) {
+        try {
+            return LocalDateTime.parse(s, SEPAY_DATE).atZone(SepayConfig.VIETNAM).toOffsetDateTime();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static void ok(HttpServletResponse resp) throws IOException {

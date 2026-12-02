@@ -181,15 +181,15 @@ public class SalesConfigDAO {
          PAID_NOT_CONFIRMED  đã nhận tiền nhưng đơn còn chờ (trả thiếu, hết tồn lúc tự xác nhận)
                              -> mở đơn ở màn bán hàng để thu thêm / chỉnh rồi xác nhận
          EXPIRED_QR          QR quá 15 phút còn chờ -> đóng giao dịch (FAILED)
-         PAID_BUT_CLOSED     VNPay báo trả thành công nhưng giao dịch đã bị hủy (khách quét QR cũ)
+         PAID_BUT_CLOSED     SePay báo trả thành công nhưng giao dịch đã bị hủy (khách quét QR cũ)
                              -> đơn còn chờ: ghi nhận đã thu; đơn đã đóng: hoàn tiền cho khách
        ========================================================= */
     public List<Map<String, Object>> findPaymentExceptions() throws SQLException {
         String sql = """
                 SELECT p.payment_id, si.sales_invoice_id, si.invoice_no, si.status AS invoice_status,
-                       pm.method_name, p.amount, p.status AS payment_status, g.txn_ref, g.response_code,
+                       pm.method_name, p.amount, p.status AS payment_status, g.txn_ref, g.pay_date AS bank_paid_at,
                        p.created_at, p.paid_at,
-                                              CASE WHEN g.response_code = '00' AND p.status <> 'SUCCESS' THEN 'PAID_BUT_CLOSED'
+                                              CASE WHEN g.pay_date IS NOT NULL AND p.status <> 'SUCCESS' THEN 'PAID_BUT_CLOSED'
                             WHEN p.status = 'SUCCESS' THEN 'PAID_NOT_CONFIRMED'
                             WHEN p.created_at >= now() - INTERVAL '15 minutes' THEN 'OPEN_QR'
                             ELSE 'EXPIRED_QR' END AS kind
@@ -200,7 +200,7 @@ public class SalesConfigDAO {
                 WHERE p.payment_kind = 'CHARGE' AND (
                       (p.status = 'SUCCESS' AND si.status = 'PENDING')
                                       OR p.status = 'PENDING'
-                   OR (g.response_code = '00' AND p.status <> 'SUCCESS'))
+                   OR (g.pay_date IS NOT NULL AND p.status <> 'SUCCESS'))
                 ORDER BY p.created_at DESC
                 """;
         List<Map<String, Object>> list = new ArrayList<>();
@@ -249,7 +249,7 @@ public class SalesConfigDAO {
     }
 
     /**
-     * [162.3] Ghi nhận tiền VNPay đã về cho giao dịch đã bị hủy (khách quét QR cũ).
+     * [162.3] Ghi nhận tiền SePay đã về cho giao dịch đã bị hủy (khách quét QR cũ).
      * Chỉ khi cổng báo thành công (response 00) và đơn còn chờ. Sau đó mở đơn ở màn bán hàng để xác nhận.
      */
     public void acceptPaidPayment(long paymentId, int userId) throws SQLException {
@@ -257,7 +257,7 @@ public class SalesConfigDAO {
             con.setAutoCommit(false);
             try {
                 try (PreparedStatement ps = con.prepareStatement("""
-                        SELECT p.status, g.response_code, si.status AS invoice_status
+                        SELECT p.status, g.pay_date AS bank_paid_at, si.status AS invoice_status
                         FROM payments p
                         JOIN sales_invoices si ON si.sales_invoice_id = p.sales_invoice_id
                         LEFT JOIN payment_gateway_transactions g ON g.payment_id = p.payment_id
@@ -285,6 +285,84 @@ public class SalesConfigDAO {
                     ps.executeUpdate();
                 }
                 audit(con, userId, "ACCEPT_LATE_PAYMENT", "payments", paymentId, null);
+                con.commit();
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+        /** [177.4] Đơn đã xác nhận nhưng thu dư (khách chuyển dư / chuyển trùng) */
+    public List<Map<String, Object>> findOverpaidInvoices() throws SQLException {
+        String sql = """
+                SELECT si.sales_invoice_id, si.invoice_no, t.total_amount, p.paid_amount,
+                       p.paid_amount - t.total_amount AS over_amount
+                FROM sales_invoices si
+                JOIN v_sales_invoice_totals t ON t.sales_invoice_id = si.sales_invoice_id
+                JOIN (SELECT sales_invoice_id,
+                             SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END) AS paid_amount
+                      FROM payments WHERE status = 'SUCCESS'
+                      GROUP BY sales_invoice_id) p ON p.sales_invoice_id = si.sales_invoice_id
+                WHERE si.status = 'PAID' AND p.paid_amount > t.total_amount
+                ORDER BY si.created_at DESC
+                """;
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("salesInvoiceId", rs.getLong("sales_invoice_id"));
+                m.put("invoiceNo", rs.getString("invoice_no"));
+                m.put("totalAmount", rs.getBigDecimal("total_amount"));
+                m.put("paidAmount", rs.getBigDecimal("paid_amount"));
+                m.put("overAmount", rs.getBigDecimal("over_amount"));
+                list.add(m);
+            }
+        }
+        return list;
+    }
+
+    /** [177.5] Hoàn phần thu dư. methodCode: CASH | BANK_TRANSFER_MANUAL */
+    public void refundOverpaid(long invoiceId, String methodCode, int userId) throws SQLException {
+        if (!"CASH".equals(methodCode) && !"BANK_TRANSFER_MANUAL".equals(methodCode)) {
+            throw new IllegalArgumentException("Phương thức hoàn không hợp lệ");
+        }
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                BigDecimal over;
+                try (PreparedStatement ps = con.prepareStatement("""
+                        SELECT (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
+                                FROM payments WHERE sales_invoice_id = si.sales_invoice_id AND status = 'SUCCESS')
+                             - (SELECT COALESCE(SUM(quantity * unit_price), 0)
+                                FROM sales_invoice_lines WHERE sales_invoice_id = si.sales_invoice_id) AS over_amount
+                        FROM sales_invoices si
+                        WHERE si.sales_invoice_id = ? AND si.status = 'PAID'
+                        FOR UPDATE
+                        """)) {
+                    ps.setLong(1, invoiceId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) throw new IllegalArgumentException("Đơn không tồn tại hoặc chưa xác nhận");
+                        over = rs.getBigDecimal(1);
+                    }
+                }
+                if (over.signum() <= 0) throw new IllegalArgumentException("Đơn không còn tiền thu dư");
+
+                try (PreparedStatement ps = con.prepareStatement("""
+                        INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status,
+                                              payment_kind, confirmed_by, paid_at)
+                        VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = ?),
+                                ?, 'SUCCESS', 'REFUND', ?, now())
+                        """)) {
+                    ps.setLong(1, invoiceId);
+                    ps.setString(2, methodCode);
+                    ps.setBigDecimal(3, over);
+                    ps.setInt(4, userId);
+                    ps.executeUpdate();
+                }
+                audit(con, userId, "REFUND_OVERPAID", "sales_invoices", invoiceId, methodCode);
                 con.commit();
             } catch (SQLException | RuntimeException e) {
                 con.rollback();

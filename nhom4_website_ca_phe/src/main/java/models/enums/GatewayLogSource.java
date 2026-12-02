@@ -1,6 +1,6 @@
 package models.enums;
 
-/** Nguồn callback từ VNPay. Tên hằng trùng đúng giá trị lưu trong DB. */
+/** Nguồn dữ liệu từ cổng thanh toán. IPN/RETURN chỉ còn ở dữ liệu VNPay cũ. */
 public enum GatewayLogSource {
-    IPN, RETURN
+    WEBHOOK, API, IPN, RETURN
 }

@@ -315,8 +315,8 @@ function saveOrder(order) {
         renderOrder();
     updatePayUI();
     // Đổi sang đơn khác / đơn mới: thôi theo dõi QR của đơn cũ
-        if (vnpPayment && (!order || order.invoice.salesInvoiceId !== vnpPayment.invoiceId)) detachVnpay();
-    if (!vnpPayment && order && order.invoice.status === "PENDING") resumeVnpay(order.invoice.salesInvoiceId);
+        if (sepPayment && (!order || order.invoice.salesInvoiceId !== sepPayment.invoiceId)) detachSepay();
+    if (!sepPayment && order && order.invoice.status === "PENDING") resumeSepay(order.invoice.salesInvoiceId);
 }
 
 // Mở trang: lấy lại đơn đang lập (nếu có)
@@ -604,9 +604,9 @@ function updatePayUI() {
     changeBox.parentElement.classList.toggle("kv-short", given > 0 && change < 0);
 
     document.getElementById("btnCancelOrder").disabled = !currentOrder;
-        const vnpayOff = storeInfo.vnpayActive === false;
-    document.getElementById("btnVnpay").disabled = !hasLines || due <= 0 || vnpayOff;
-    document.getElementById("btnVnpay").title = vnpayOff ? "VNPay đang tắt (trang Cấu hình)" : "";
+        const SepayOff = storeInfo.SepayActive === false;
+    document.getElementById("btnSepay").disabled = !hasLines || due <= 0 || SepayOff;
+    document.getElementById("btnSepay").title = SepayOff ? "Sepay đang tắt (trang Cấu hình)" : "";
     document.getElementById("btnConfirm").disabled = !hasLines || (due > 0 && given < due);
 }
 
@@ -785,166 +785,161 @@ function bindPayEvents() {
 }
 
 /* =====================================================================
-   THANH TOÁN VNPAY (133 tạo QR, 160 theo dõi trạng thái)
+   THANH TOÁN Sepay (133 tạo QR, 160 theo dõi trạng thái)
    Khách trả đủ -> máy chủ tự xác nhận đơn (139, 140, 142); màn này hỏi trạng thái mỗi 3 giây.
    ===================================================================== */
 
-let vnpPayment = null;       // {paymentId, invoiceId, payUrl, qrImage, amount, txnRef, invoiceNo, expireAt, bankQr, mock}
-let vnpPollTimer = null;
-let vnpCountdownTimer = null;
-const VNP_KEY = "pos.vnpPayments";    // QR đang chờ của từng đơn -> đổi đơn / tải lại trang vẫn đếm tiếp
+let sepPayment = null;       // {paymentId, invoiceId, payUrl, qrImage, amount, txnRef, invoiceNo, expireAt, bankQr, mock}
+let sepPollTimer = null;
+let sepCountdownTimer = null;
+const sep_KEY = "pos.sepPayments";    // QR đang chờ của từng đơn -> đổi đơn / tải lại trang vẫn đếm tiếp
 
-// Bấm nút VNPay: đơn này còn QR đang chờ (chưa hết hạn, đúng số tiền) thì mở lại QR đó, không tạo mới
-async function openVnpay() {
+// Bấm nút Sepay: đơn này còn QR đang chờ (chưa hết hạn, đúng số tiền) thì mở lại QR đó, không tạo mới
+async function openSepay() {
     if (!currentOrder || currentOrder.lines.length === 0) return;
-    if (vnpPayment
-            && vnpPayment.invoiceId === currentOrder.invoice.salesInvoiceId
-            && Date.now() < vnpPayment.expireAt
-            && Number(vnpPayment.amount) === dueAmount()) {
-        showVnpayModal();
+    if (sepPayment
+            && sepPayment.invoiceId === currentOrder.invoice.salesInvoiceId
+            && Date.now() < sepPayment.expireAt
+            && Number(sepPayment.amount) === dueAmount()) {
+        showSepayModal();
         return;
     }
-    await createVnpay();
+    await createSepay();
 }
 
 // Tạo QR mới (máy chủ tự hủy QR cũ còn chờ của đơn)
-async function createVnpay() {
+async function createSepay() {
     if (!currentOrder || currentOrder.lines.length === 0) return;
     let data;
     try {
-        data = await postOrder({ action: "vnpayCreate", invoiceId: currentOrder.invoice.salesInvoiceId });
+        data = await postOrder({ action: "SepayCreate", invoiceId: currentOrder.invoice.salesInvoiceId });
     } catch (error) {
         showOrderMessage(error.message);
         return;
     }
     showOrderMessage("");
 
-    vnpPayment = Object.assign(data, {
+    sepPayment = Object.assign(data, {
         invoiceId: currentOrder.invoice.salesInvoiceId,
         expireAt: Date.now() + data.expireMinutes * 60 * 1000
     });
-    storeVnpay();
-    fillVnpayModal();
-    setVnpStatus("⏳ Đang chờ khách thanh toán…", "");
-    startVnpayPolling();
-    showVnpayModal();
+    storeSepay();
+    fillSepayModal();
+    setsepStatus("⏳ Đang chờ khách thanh toán…", "");
+    startSepayPolling();
+    showSepayModal();
 }
 
-function fillVnpayModal() {
-    const p = vnpPayment;
-    document.getElementById("vnpTitle").textContent = (p.bankQr ? "Chuyển khoản QR · " : "Thanh toán VNPay · ") + p.invoiceNo;
-    document.getElementById("vnpAmount").textContent = money(p.amount);
-    document.getElementById("vnpTxn").textContent = "Mã giao dịch: " + p.txnRef;
-    document.getElementById("vnpOpen").href = p.payUrl;
-    document.getElementById("vnpOpen").textContent = p.bankQr ? "Mở ảnh QR" : "Mở trang thanh toán";
-    // QR chuyển khoản (SePay) dùng ảnh có sẵn; VNPay thì mã hóa link thanh toán thành QR
-    document.getElementById("vnpQr").src = p.qrImage
-        || "https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=" + encodeURIComponent(p.payUrl);
-    document.getElementById("vnpHint").textContent = p.bankQr
-        ? "Khách quét QR bằng app ngân hàng, GIỮ NGUYÊN nội dung chuyển khoản. Nhận đủ tiền đơn tự xác nhận."
-        : p.mock
-            ? "Đang dùng CỔNG GIẢ LẬP (chưa cấu hình mã VNPay). Bấm \"Mở trang thanh toán\" rồi chọn Thành công / Thất bại."
-            : "Khách trả đủ tiền: đơn tự xác nhận và trừ kho. Sandbox: trả bằng thẻ test NCB.";
+function fillSepayModal() {
+    const p = sepPayment;
+    document.getElementById("sepTitle").textContent = "Chuyển khoản QR · " + p.invoiceNo;
+    document.getElementById("sepAmount").textContent = money(p.amount);
+    document.getElementById("sepTxn").textContent = "Nội dung CK: " + p.txnRef;
+    document.getElementById("sepQr").src = p.qrImage;
+    document.getElementById("sepOpen").href = p.qrImage;
+    document.getElementById("sepOpen").textContent = "Mở ảnh QR";
+    document.getElementById("sepHint").textContent =
+        "Khách quét QR bằng app ngân hàng, GIỮ NGUYÊN nội dung chuyển khoản. Nhận đủ tiền đơn tự xác nhận.";
 }
 
-function showVnpayModal() {
-    location.hash = "#modal-vnpay";
-    tickVnpay();
+function showSepayModal() {
+    location.hash = "#modal-Sepay";
+    tickSepay();
 }
 
-function setVnpStatus(text, cssClass) {
-    const box = document.getElementById("vnpStatus");
+function setsepStatus(text, cssClass) {
+    const box = document.getElementById("sepStatus");
     box.textContent = text;
     box.className = "wait " + cssClass;
 }
 
-function startVnpayPolling() {
-    stopVnpayPolling();
-    tickVnpay();
-    vnpCountdownTimer = setInterval(tickVnpay, 1000);
-    vnpPollTimer = setInterval(checkVnpayStatus, 3000);
+function startSepayPolling() {
+    stopSepayPolling();
+    tickSepay();
+    sepCountdownTimer = setInterval(tickSepay, 1000);
+    sepPollTimer = setInterval(checkSepayStatus, 3000);
 }
 
-function stopVnpayPolling() {
-    clearInterval(vnpPollTimer);
-    clearInterval(vnpCountdownTimer);
-    vnpPollTimer = null;
-    vnpCountdownTimer = null;
+function stopSepayPolling() {
+    clearInterval(sepPollTimer);
+    clearInterval(sepCountdownTimer);
+    sepPollTimer = null;
+    sepCountdownTimer = null;
 }
 
 // Đếm theo giờ hết hạn thật: đóng hộp thoại vẫn đếm ngầm, mở lại không bị đếm từ đầu
-function tickVnpay() {
-    if (!vnpPayment) { updateVnpayButton(""); return; }
-    const secondsLeft = Math.max(0, Math.round((vnpPayment.expireAt - Date.now()) / 1000));
+function tickSepay() {
+    if (!sepPayment) { updateSepayButton(""); return; }
+    const secondsLeft = Math.max(0, Math.round((sepPayment.expireAt - Date.now()) / 1000));
     if (secondsLeft <= 0) {
-        clearVnpay();
-        setVnpStatus("⌛ QR đã hết hạn, bấm Tạo lại QR", "wait-fail");
+        clearSepay();
+        setsepStatus("⌛ QR đã hết hạn, bấm Tạo lại QR", "wait-fail");
         return;
     }
     const time = Math.floor(secondsLeft / 60) + ":" + String(secondsLeft % 60).padStart(2, "0");
-    const box = document.getElementById("vnpStatus");
+    const box = document.getElementById("sepStatus");
     if (box.className === "wait ") box.textContent = "⏳ Đang chờ khách thanh toán… · hết hạn sau " + time;
-    updateVnpayButton(time);
+    updateSepayButton(time);
 }
 
-// Có QR đang chờ: nút VNPay sáng viền + hiện giờ còn lại; không có: quay về Tiền mặt
-function updateVnpayButton(time) {
-    const btn = document.getElementById("btnVnpay");
+// Có QR đang chờ: nút Sepay sáng viền + hiện giờ còn lại; không có: quay về Tiền mặt
+function updateSepayButton(time) {
+    const btn = document.getElementById("btnSepay");
     const cash = document.querySelector(".pay-methods span.pay-method");
-    const waiting = !!vnpPayment;
+    const waiting = !!sepPayment;
     btn.classList.toggle("active", waiting);
     if (cash) cash.classList.toggle("active", !waiting);
-    btn.textContent = waiting && time ? "📱 VNPay (QR) · " + time : "📱 VNPay (QR)";
+    btn.textContent = waiting && time ? "📱 Sepay (QR) · " + time : "📱 Sepay (QR)";
 }
 
 // Đọc / ghi danh sách QR đang chờ theo từng đơn: { "<invoiceId>": payment }
-function loadVnpMap() {
-    try { return JSON.parse(localStorage.getItem(VNP_KEY) || "{}") || {}; } catch (e) { return {}; }
+function loadsepMap() {
+    try { return JSON.parse(localStorage.getItem(sep_KEY) || "{}") || {}; } catch (e) { return {}; }
 }
 
-function saveVnpMap(map) {
-    try { localStorage.setItem(VNP_KEY, JSON.stringify(map)); } catch (e) { /* bỏ qua */ }
+function savesepMap(map) {
+    try { localStorage.setItem(sep_KEY, JSON.stringify(map)); } catch (e) { /* bỏ qua */ }
 }
 
 // Tạm thôi theo dõi QR (đổi sang đơn khác): QR vẫn được nhớ, quay lại đơn sẽ đếm tiếp
-function detachVnpay() {
-    stopVnpayPolling();
-    vnpPayment = null;
-    updateVnpayButton("");
+function detachSepay() {
+    stopSepayPolling();
+    sepPayment = null;
+    updateSepayButton("");
 }
 
 // Bỏ hẳn QR hiện tại (đã trả / hết hạn / bị hủy)
-function clearVnpay() {
-    if (vnpPayment) {
-        const map = loadVnpMap();
-        delete map[vnpPayment.invoiceId];
-        saveVnpMap(map);
+function clearSepay() {
+    if (sepPayment) {
+        const map = loadsepMap();
+        delete map[sepPayment.invoiceId];
+        savesepMap(map);
     }
-    detachVnpay();
+    detachSepay();
 }
 
-function storeVnpay() {
-    const map = loadVnpMap();
-    map[vnpPayment.invoiceId] = vnpPayment;
-    saveVnpMap(map);
+function storeSepay() {
+    const map = loadsepMap();
+    map[sepPayment.invoiceId] = sepPayment;
+    savesepMap(map);
 }
 
 // Đơn đang lập có QR còn hạn thì theo dõi tiếp (mở lại đơn chờ, tải lại trang)
-function resumeVnpay(invoiceId) {
-    const map = loadVnpMap();
+function resumeSepay(invoiceId) {
+    const map = loadsepMap();
     Object.keys(map).forEach(id => { if (Date.now() >= map[id].expireAt) delete map[id]; });   // dọn QR hết hạn
-    saveVnpMap(map);
+    savesepMap(map);
 
     const saved = map[invoiceId];
     if (!saved) return;
-    vnpPayment = saved;
-    fillVnpayModal();
-    setVnpStatus("⏳ Đang chờ khách thanh toán…", "");
-    startVnpayPolling();
+    sepPayment = saved;
+    fillSepayModal();
+    setsepStatus("⏳ Đang chờ khách thanh toán…", "");
+    startSepayPolling();
 }
 
-async function checkVnpayStatus() {
-    const payment = vnpPayment;
+async function checkSepayStatus() {
+    const payment = sepPayment;
     if (!payment) return;
     let status;
     try {
@@ -952,11 +947,11 @@ async function checkVnpayStatus() {
     } catch (error) {
         return;                                    // lỗi mạng tạm thời: lần sau hỏi lại
     }
-    if (vnpPayment !== payment) return;            // trong lúc hỏi đã tạo QR khác / đổi đơn
+    if (sepPayment !== payment) return;            // trong lúc hỏi đã tạo QR khác / đổi đơn
 
     if (status.invoiceStatus === "PAID") {
         // Đã thu đủ và hệ thống đã xác nhận đơn (kể cả khi hộp thoại QR đang đóng)
-        clearVnpay();
+        clearSepay();
         const order = await getJson(API_ORDER + "?id=" + status.salesInvoiceId);
         lastConfirmed = { order: order, cashGiven: 0, change: 0 };
         saveOrder(null);
@@ -965,29 +960,39 @@ async function checkVnpayStatus() {
         loadOverview();
     } else if (status.paymentStatus === "SUCCESS") {
         // Đã nhận tiền nhưng chưa xác nhận được (VD hết tồn): giữ đơn để nhân viên xử lý
-        clearVnpay();
-        setVnpStatus("✅ Đã nhận tiền nhưng chưa xác nhận được đơn. Kiểm tra số lượng rồi bấm Xác nhận đơn.", "wait-fail");
+        clearSepay();
+        setsepStatus("✅ Đã nhận tiền nhưng chưa xác nhận được đơn. Kiểm tra số lượng rồi bấm Xác nhận đơn.", "wait-fail");
         saveOrder(await getJson(API_ORDER + "?id=" + status.salesInvoiceId));
-        location.hash = "#modal-vnpay";
+        location.hash = "#modal-Sepay";
     } else if (status.paymentStatus === "FAILED") {
-        clearVnpay();
-        setVnpStatus("❌ Thanh toán không thành công hoặc QR đã bị đóng. Tạo lại QR hoặc thu tiền mặt.", "wait-fail");
+        clearSepay();
+        setsepStatus("❌ Thanh toán không thành công hoặc QR đã bị đóng. Tạo lại QR hoặc thu tiền mặt.", "wait-fail");
     } else if (status.paymentStatus === "CANCELLED") {
-        clearVnpay();
-        setVnpStatus("QR này đã bị hủy (đã tạo QR mới hoặc đơn bị hủy).", "wait-fail");
+        clearSepay();
+        setsepStatus("QR này đã bị hủy (đã tạo QR mới hoặc đơn bị hủy).", "wait-fail");
+        } else if (status.paymentStatus === "SUCCESS") {
+        // Đã nhận tiền chuyển khoản nhưng đơn chưa xác nhận: thiếu tiền hoặc hết tồn
+        clearSepay();
+        const due = Number(status.due);
+        setSepStatus(due > 0
+            ? "⚠️ Khách chuyển thiếu " + money(due) + ". Thu thêm tiền mặt rồi bấm Xác nhận đơn."
+            : "✅ Đã nhận đủ tiền nhưng chưa xác nhận được đơn. Kiểm tra số lượng rồi bấm Xác nhận đơn.",
+            "wait-fail");
+        saveOrder(await getJson(API_ORDER + "?id=" + status.salesInvoiceId));
+        location.hash = "#modal-sepay";
     }
 }
 
-function bindVnpayEvents() {
-    document.getElementById("btnVnpay").addEventListener("click", openVnpay);
-    document.getElementById("btnVnpRenew").addEventListener("click", createVnpay);
+function bindSepayEvents() {
+    document.getElementById("btnSepay").addEventListener("click", openSepay);
+    document.getElementById("btnsepRenew").addEventListener("click", createSepay);
     // Đóng hộp thoại (✕ / Đóng) chỉ ẩn QR: vẫn đếm giờ + hỏi trạng thái ngầm
 }
 
 /* =====================================================================
    MỞ LẠI ĐƠN CHỜ THANH TOÁN
    Đơn để chờ (bấm "+ Đơn mới") vẫn nằm ở DB với trạng thái PENDING.
-   Mở lại -> đơn thành đơn đang lập: thêm/bớt gói, thu tiền mặt / VNPay, xác nhận, hủy như bình thường.
+   Mở lại -> đơn thành đơn đang lập: thêm/bớt gói, thu tiền mặt / Sepay, xác nhận, hủy như bình thường.
    Danh sách lấy từ API trang hóa đơn: ../../api/hoa-don?action=list&status=PENDING
    ===================================================================== */
 
@@ -1235,7 +1240,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
     });
     loadOverview();
-    bindVnpayEvents();
+    bindSepayEvents();
         bindPendingEvents();
             bindScanEvents();
     try {

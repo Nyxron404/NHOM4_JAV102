@@ -1428,30 +1428,30 @@ button.pay-method.active {
     50%      { box-shadow: 0 0 0 7px rgba(217, 119, 6, 0.10); }
 }
 
-#modal-vnpay:target {
+#modal-sepay:target {
     backdrop-filter: blur(3px);
     animation: modalFade 0.2s ease-out;
 }
 
-#modal-vnpay .modal-box {
+#modal-sepay .modal-box {
     width: 380px;
     text-align: center;
 }
 
-#modal-vnpay:target .modal-box {
+#modal-sepay:target .modal-box {
     animation: modalPop 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.25);
 }
 
-#modal-vnpay img.qr {
+#modal-sepay img.qr {
     width: 240px;
     height: 240px;
 }
 
-#modal-vnpay:target img.qr {
+#modal-sepay:target img.qr {
     animation: qrZoom 0.35s ease-out 0.1s both;
 }
 
-#modal-vnpay .modal-actions {
+#modal-sepay .modal-actions {
     justify-content: center;
     flex-wrap: wrap;
 }

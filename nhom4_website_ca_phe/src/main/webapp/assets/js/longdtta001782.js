@@ -251,7 +251,7 @@ function renderDetail() {
         const online = paid.some(p => p.paymentKind === "CHARGE" && p.methodCode !== "CASH");
         document.getElementById("cRefundText").textContent =
             "Trừ tiền: trả lại khách " + money(inv.paidAmount) + " tiền mặt" +
-            (online ? " (đơn có trả VNPay, vẫn hoàn bằng tiền mặt tại quầy)" : "");
+            (online ? " (đơn có trả SePay, vẫn hoàn bằng tiền mặt tại quầy)" : "");
         document.getElementById("cRefund").disabled = Number(inv.paidAmount) <= 0;
     }
 }
