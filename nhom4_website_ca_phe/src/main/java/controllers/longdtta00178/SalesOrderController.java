@@ -82,7 +82,7 @@ public class SalesOrderController extends HttpServlet {
                     SalesLotDAO.AddResult r = lotDao.addLot(invoiceId,
                             lotId == null || lotId.isBlank() ? null : Long.valueOf(lotId),
                             // QR lô mới chứa link ".../lo.html?code=<mã lô>", QR cũ chỉ chứa mã lô -> tách lấy mã lô
-                            services.LotQrService.extractLotCode(req.getParameter("lotCode")),
+                            service.LotQrService.extractLotCode(req.getParameter("lotCode")),
                             "true".equals(req.getParameter("scanned")));
                     warning = r.warning();
                 } else if ("updateLotQty".equals(action)) {

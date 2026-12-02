@@ -128,7 +128,7 @@ public class PurchaseInvoiceController extends HttpServlet {
                     long invoiceId = Long.parseLong(req.getParameter("id"));
                     confirmInvoice(invoiceId, userId);
                     // UC101: tạo QR cho các lô của phiếu (sau commit; lỗi Cloudinary không làm hỏng phiếu nhập)
-                    services.LotQrService.afterPurchaseConfirmed(invoiceId, req);
+                    service.LotQrService.afterPurchaseConfirmed(invoiceId, req);
                     out.print("{\"success\":true,\"message\":\"Đã xác nhận nhập kho, cộng tồn và ghi nhận khoản chi!\"}");
                     break;
                 }
