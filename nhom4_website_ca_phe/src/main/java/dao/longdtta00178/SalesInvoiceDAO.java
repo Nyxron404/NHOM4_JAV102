@@ -5,8 +5,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -205,6 +205,18 @@ public class SalesInvoiceDAO {
                     }
                 }
 
+                                // 1b. Còn yêu cầu đổi / trả chờ duyệt -> xử lý yêu cầu trước
+                try (PreparedStatement ps = con.prepareStatement(
+                        "SELECT 1 FROM sales_returns WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
+                    ps.setLong(1, invoiceId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            throw new IllegalArgumentException(
+                                    "Đơn đang có yêu cầu đổi / trả chờ duyệt: duyệt hoặc từ chối yêu cầu trước khi hủy đơn");
+                        }
+                    }
+                }
+
                 // 2. [154.1] Hủy đơn
                 try (PreparedStatement ps = con.prepareStatement("""
                         UPDATE sales_invoices
@@ -222,12 +234,17 @@ public class SalesInvoiceDAO {
                 // 3. [158.1] Hoàn kho đúng lô, đúng số lượng đã trừ
                 int restockQty = 0;
                 if (restock) {
-                    try (PreparedStatement ps = con.prepareStatement("""
+                                        try (PreparedStatement ps = con.prepareStatement("""
                             INSERT INTO stock_movements (lot_id, movement_type, quantity_change, sales_invoice_id, performed_by)
-                            SELECT a.lot_id, 'SALE_RETURN', a.quantity, ?, ?
+                            SELECT a.lot_id, 'SALE_RETURN', a.quantity - COALESCE(rt.qty, 0), ?, ?
                             FROM sales_line_allocations a
                             JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
-                            WHERE l.sales_invoice_id = ?
+                            LEFT JOIN (SELECT rl.allocation_id, SUM(rl.quantity) AS qty
+                                       FROM sales_return_lines rl
+                                       JOIN sales_returns r ON r.sales_return_id = rl.sales_return_id
+                                                           AND r.status = 'APPROVED'
+                                       GROUP BY rl.allocation_id) rt ON rt.allocation_id = a.allocation_id
+                            WHERE l.sales_invoice_id = ? AND a.quantity - COALESCE(rt.qty, 0) > 0
                             """)) {
                         ps.setLong(1, invoiceId);
                         ps.setInt(2, userId);

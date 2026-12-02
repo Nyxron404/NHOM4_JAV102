@@ -24,6 +24,7 @@ const CMS_MENU = [
     { group: "Bán hàng", items: [
         { icon: "☕", text: "Bán hàng tại quầy", href: "pages/longdtta00178/longdtta00178.html", perm: "SALES_POS" },
         { icon: "🧾", text: "Hóa đơn", href: "pages/longdtta00178/longdtta001782.html", perm: "SALES_INVOICE_VIEW" },
+        { icon: "↩️", text: "Đổi / trả hàng", href: "pages/longdtta00178/longdtta001785.html", perm: "SALES_RETURN_REQUEST" },
         { icon: "⚙️", text: "Cấu hình bán hàng", href: "pages/longdtta00178/longdtta001784.html", perm: "SALES_CONFIG" },
     ] },
     { group: "Kho hàng", items: [

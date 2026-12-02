@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261202a" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261202a" />
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261202a" />
+    <title>Đổi / trả hàng</title>
+    <style>
+      /* Giao diện tạm, sẽ thiết kế lại sau */
+      .rt-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+      .rt-tabs .btn.active { border-color: #D97706; color: #D97706; }
+      .rt-warn { background: #FEF2F2; border: 1px solid #FCA5A5; color: #991B1B; padding: 8px 12px; border-radius: 8px; margin: 8px 0; }
+      .rt-row { display: flex; gap: 12px; flex-wrap: wrap; }
+      .rt-row .field { flex: 1; min-width: 200px; }
+      .rt-qty { width: 70px; }
+      .rt-thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+      .rt-thumbs div { position: relative; }
+      .rt-thumbs img { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; border: 1px solid #EAE2D6; }
+      .rt-thumbs button { position: absolute; top: 2px; right: 2px; }
+      .rt-video { width: 320px; max-width: 100%; border-radius: 8px; background: #2C1E16; }
+      .rt-total { font-size: 18px; font-weight: bold; color: #8B5A2B; margin: 8px 0; }
+      .rt-status-PENDING { color: #D97706; font-weight: bold; }
+      .rt-status-APPROVED { color: #166534; font-weight: bold; }
+      .rt-status-REJECTED { color: #991B1B; font-weight: bold; }
+      .rt-clickable { cursor: pointer; }
+      .rt-clickable:hover { background: #FAF7F2; }
+    </style>
+  </head>
+  <body>
+    <div id="header"></div>
+
+    <!--
+      TRANG ĐỔI / TRẢ HÀNG (longdtta001785)
+      169 hoàn/đổi tại quầy · 181 yêu cầu sau rời cửa hàng · 182 checklist + ảnh webcam · 183 ghi nhận từ chối
+      184 lịch sử + cảnh báo · 185 danh sách · 186 duyệt/từ chối · 187 hoàn tiền · 188 hàng lỗi
+      Dữ liệu: ../../api/doi-tra (assets/js/longdtta001785.js)
+    -->
+    <div class="page">
+      <div class="page-hero">
+        <div class="hero-icon">↩️</div>
+        <div class="hero-text">
+          <div class="hero-title">Đổi / trả hàng</div>
+          <div class="hero-sub">Hoàn tại quầy, yêu cầu đổi trả sau khi rời cửa hàng, duyệt và xử lý hàng lỗi</div>
+        </div>
+      </div>
+
+      <div class="rt-tabs">
+        <button class="btn active" data-tab="tabCreate">Tạo đổi / trả</button>
+        <button class="btn" data-tab="tabList">Danh sách phiếu <span class="count-badge" id="pendingBadge">0</span></button>
+        <button class="btn" data-tab="tabDefect" id="tabDefectBtn" style="display: none">Hàng lỗi đang giữ <span class="count-badge" id="defectBadge">0</span></button>
+      </div>
+      <div class="order-msg" id="pageMsg"></div>
+
+      <!-- ================= TẠO ĐỔI / TRẢ ================= -->
+      <div id="tabCreate">
+        <div class="panel">
+          <div class="rt-row">
+            <div class="field">
+              <label>Mã hóa đơn gốc</label>
+              <input type="text" id="invNo" placeholder="VD: HD261202-0001" />
+            </div>
+            <div class="field" style="flex: 0">
+              <label>&nbsp;</label>
+              <button class="btn btn-primary" id="btnFind">Tìm đơn</button>
+            </div>
+          </div>
+          <div class="order-msg" id="findMsg"></div>
+        </div>
+
+        <div id="formBox" style="display: none">
+          <!-- [184] Thông tin đơn + cảnh báo -->
+          <div class="panel">
+            <div class="section-title">Đơn <span id="iNo"></span></div>
+            <div class="muted" id="iInfo"></div>
+            <div id="iWarn"></div>
+            <div id="iHistory"></div>
+          </div>
+
+          <!-- Kênh + loại -->
+          <div class="panel">
+            <div class="section-title">1. Hình thức</div>
+            <div class="rt-row">
+              <div class="field">
+                <label>Khách đang ở đâu</label>
+                <select id="fChannel">
+                  <option value="COUNTER">Còn tại quầy (đơn vừa xác nhận)</option>
+                  <option value="AFTER_LEAVE">Đã rời cửa hàng, mang hàng quay lại</option>
+                </select>
+                <div class="hint" id="channelHint"></div>
+              </div>
+              <div class="field">
+                <label>Khách muốn</label>
+                <select id="fType">
+                  <option value="RETURN">Trả hàng, nhận lại tiền</option>
+                  <option value="EXCHANGE">Đổi sang gói khác</option>
+                </select>
+              </div>
+              <div class="field" id="newInvoiceBox" style="display: none">
+                <label>Mã đơn mua mới</label>
+                <input type="text" id="fNewInvoice" placeholder="Lập và thanh toán ở màn bán hàng trước" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Dòng hàng -->
+          <div class="panel">
+            <div class="section-title">2. Gói khách trả</div>
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Gói</th>
+                  <th>Lô</th>
+                  <th class="num">Đơn giá</th>
+                  <th class="num">Đã bán</th>
+                  <th class="num">Đã trả / chờ</th>
+                  <th class="num">Trả</th>
+                  <th>Tình trạng</th>
+                  <th>Ghi chú lỗi</th>
+                </tr>
+              </thead>
+              <tbody id="itemRows"></tbody>
+            </table>
+            <div class="rt-total" id="refundTotal">Tiền hoàn: 0đ</div>
+          </div>
+
+          <!-- [182] Kiểm tra bao bì + ảnh (chỉ sau khi rời cửa hàng) -->
+          <div class="panel" id="checkBox" style="display: none">
+            <div class="section-title">3. Kiểm tra bao bì (bắt buộc tick đủ 4 mục mới gửi được yêu cầu)</div>
+            <label class="check"><input type="checkbox" data-chk="tearNotch" /> Mép xé và khóa zip còn nguyên vẹn, chưa mở</label>
+            <label class="check"><input type="checkbox" data-chk="body" /> Thân túi không thủng, không vết kim, không trầy rách</label>
+            <label class="check"><input type="checkbox" data-chk="seal" /> Đường ép nhiệt các cạnh nguyên vẹn</label>
+            <label class="check"><input type="checkbox" data-chk="valve" /> Van một chiều nguyên trạng, không bị cạy / chọc</label>
+
+            <div class="section-title" style="margin-top: 12px">Ảnh bằng chứng (webcam, tối đa 4 ảnh)</div>
+            <div>
+              <video id="camVideo" class="rt-video" playsinline muted style="display: none"></video>
+              <canvas id="camCanvas" style="display: none"></canvas>
+            </div>
+            <div class="modal-actions" style="justify-content: flex-start">
+              <button class="btn" id="btnCamOn">📷 Bật webcam</button>
+              <button class="btn btn-primary" id="btnShot" disabled>Chụp</button>
+              <button class="btn" id="btnCamOff" disabled>Tắt webcam</button>
+            </div>
+            <div class="rt-thumbs" id="thumbs"></div>
+
+            <div class="section-title" style="margin-top: 12px">Thông tin khách (chủ cửa hàng liên hệ hoàn tiền)</div>
+            <div class="rt-row">
+              <div class="field">
+                <label>Họ tên</label>
+                <input type="text" id="fCustomerName" maxlength="200" />
+              </div>
+              <div class="field">
+                <label>Số điện thoại</label>
+                <input type="text" id="fCustomerPhone" maxlength="15" placeholder="VD: 0912345678" />
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="field">
+              <label>Lý do</label>
+              <input type="text" id="fReason" maxlength="500" placeholder="VD: Mua nhầm loại xay, túi còn nguyên seal" />
+            </div>
+            <div class="order-msg" id="submitMsg"></div>
+            <div class="modal-actions">
+              <button class="btn btn-danger" id="btnReject" style="display: none">Ghi nhận từ chối</button>
+              <button class="btn btn-primary" id="btnSubmit">Xác nhận</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= DANH SÁCH PHIẾU ================= -->
+      <div id="tabList" style="display: none">
+        <div class="panel filter-bar">
+          <div class="field field-grow">
+            <label>Mã phiếu / mã đơn / SĐT</label>
+            <input type="text" id="lKeyword" />
+          </div>
+          <div class="field">
+            <label>Trạng thái</label>
+            <select id="lStatus">
+              <option value="">Tất cả</option>
+              <option value="PENDING">Chờ duyệt</option>
+              <option value="APPROVED">Đã duyệt</option>
+              <option value="REJECTED">Từ chối</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Kênh</label>
+            <select id="lChannel">
+              <option value="">Tất cả</option>
+              <option value="COUNTER">Tại quầy</option>
+              <option value="AFTER_LEAVE">Sau khi rời cửa hàng</option>
+            </select>
+          </div>
+          <div class="filter-actions">
+            <button class="btn btn-primary" id="btnList">Lọc</button>
+          </div>
+        </div>
+        <div class="panel">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Phiếu</th>
+                <th>Đơn gốc</th>
+                <th>Kênh / loại</th>
+                <th>Khách</th>
+                <th class="num">Giá trị</th>
+                <th class="num">Đã hoàn</th>
+                <th>Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody id="listRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ================= HÀNG LỖI ================= -->
+      <div id="tabDefect" style="display: none">
+        <div class="panel">
+          <div class="hint">Hàng lỗi khách trả đã về đúng lô nhưng đang giữ riêng, không bán được. Xuất hủy (tính lỗ theo giá nhập) hoặc trả lại tồn bán nếu kiểm tra thấy dùng được.</div>
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Phiếu / đơn</th>
+                <th>Gói</th>
+                <th>Lô</th>
+                <th class="num">Số túi</th>
+                <th>Lỗi</th>
+                <th>Xử lý</th>
+              </tr>
+            </thead>
+            <tbody id="defectRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= CHI TIẾT PHIẾU ================= -->
+    <div id="modal-phieu" class="modal">
+      <div class="modal-box" style="max-width: 820px">
+        <div class="modal-head">
+          <span>Phiếu <span id="dNo"></span></span>
+          <a href="#" class="icon-btn">✕</a>
+        </div>
+        <div id="dBody"></div>
+        <div id="dActions"></div>
+        <div class="order-msg" id="dMsg"></div>
+      </div>
+    </div>
+
+    <script src="../../assets/js/shared.js?v=20261202a"></script>
+    <script src="../../assets/js/longdtta001785.js?v=20261202a"></script>
+  </body>
+</html>
