@@ -103,6 +103,7 @@ public class AuthFilter implements Filter {
         PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta00178.html", "SALES_POS");
         PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001782.html", "SALES_INVOICE_VIEW");
         PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001784.html", "SALES_CONFIG");
+                PATH_PERMISSIONS.put("/pages/longdtta00178/nhan-vien-quay.html", "OPERATOR_MANAGE");
     }
 
     private static String requiredPermission(String path) {

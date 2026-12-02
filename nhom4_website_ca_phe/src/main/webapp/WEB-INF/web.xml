@@ -18,7 +18,4 @@
     <url-pattern>/p/*</url-pattern>
     <url-pattern>/api/khach/*</url-pattern>
   </filter-mapping>
-  <filter><filter-name>OperatorFilter</filter-name><filter-class>filter.OperatorFilter</filter-class></filter>
-  <!-- đặt filter-mapping này SAU filter-mapping của filter đăng nhập -->
-  <filter-mapping><filter-name>OperatorFilter</filter-name><url-pattern>/*</url-pattern></filter-mapping>
 </web-app>

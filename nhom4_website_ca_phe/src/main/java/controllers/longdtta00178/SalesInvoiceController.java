@@ -74,14 +74,8 @@ public class SalesInvoiceController extends HttpServlet {
                 int count = dao.logReprint(invoiceId, userId);
                 resp.getWriter().write("{\"reprintCount\":" + count + "}");
             } else if ("cancel".equals(action)) {
-                if (!canCancel(req)) {
-                    fail(resp, 403, "Chỉ chủ cửa hàng được hủy đơn đã xác nhận");
-                    return;
-                }
-                dao.cancelPaidOrder(invoiceId, userId, req.getParameter("reason"),
-                        "true".equals(req.getParameter("restock")),
-                        "true".equals(req.getParameter("refund")));
-                writeDetail(req, resp, invoiceId);
+                // Chính sách 2026-12-02: đơn đã xác nhận không hủy nữa, muốn hủy thì tạo phiếu hoàn toàn bộ (/api/doi-tra)
+                fail(resp, 400, "Đơn đã xác nhận không hủy được. Hãy tạo phiếu hoàn hàng toàn bộ ở mục Đổi / trả hàng");
             } else {
                 fail(resp, 400, "Thao tác không hợp lệ: " + action);
             }
@@ -128,8 +122,7 @@ public class SalesInvoiceController extends HttpServlet {
     }
 
     private static boolean canCancel(HttpServletRequest req) {
-        HttpSession session = AuthSession.current(req);
-        return AuthSession.can(session, PERM_CANCEL);
+        return false;
     }
 
     /* ---------- Hàm phụ ---------- */

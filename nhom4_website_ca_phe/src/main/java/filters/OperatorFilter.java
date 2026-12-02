@@ -1,33 +1,79 @@
 package filters;
 
+import controllers.minhpvth08530.AuthSession;
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.annotation.WebFilter;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import models.CurrentOperator;
+import util.OperatorContext;
+
+import java.io.IOException;
+
+/**
+ * Màn khóa PIN cho tài khoản quầy dùng chung.
+ * - Đang khóa (chưa nhập PIN / rảnh quá pos.lock_idle_minutes): mọi API trả 423, trang vẫn tải khung,
+ *   shared.js hiện bàn phím PIN che màn hình.
+ * - Mỗi request gắn operator_id vào ThreadLocal -> DBConnect gửi xuống DB -> cột operator_id tự điền.
+ * Không phụ thuộc thứ tự với AuthFilter: chưa đăng nhập thì cho qua để AuthFilter xử lý.
+ */
+@WebFilter("/*")
 public class OperatorFilter implements Filter {
-    private static final String[] OPEN = {
-        "/login", "/logout", "/css/", "/js/", "/assets/", "/api/operator/", "/api/sepay/", "/p/"
-    };  // /p/ = trang QR công khai cho khách, đổi theo đường dẫn thật
-    private final SettingDAO settings = new SettingDAO();
+
+    /** API vẫn gọi được khi đang khóa. */
+    private static final String[] OPEN_API = {
+        "/api/operator", "/api/auth", "/api/sepay/", "/api/khach/"
+    };
 
     @Override
-    public void doFilter(ServletRequest rq, ServletResponse rs, FilterChain chain) throws IOException, ServletException {
+    public void doFilter(ServletRequest rq, ServletResponse rs, FilterChain chain)
+            throws IOException, ServletException {
         HttpServletRequest req = (HttpServletRequest) rq;
         HttpServletResponse resp = (HttpServletResponse) rs;
         String path = req.getRequestURI().substring(req.getContextPath().length());
-        for (String o : OPEN) if (path.startsWith(o)) { chain.doFilter(rq, rs); return; }
 
-        HttpSession s = req.getSession(false);
-        User user = s == null ? null : (User) s.getAttribute("user");
-        if (user == null || "OWNER".equals(user.getRoleCode())) { chain.doFilter(rq, rs); return; }
-
-        if (OperatorContext.checkIdle(s, settings) == null) {
-            if (path.startsWith("/api/")) {
-                resp.setStatus(423);
-                resp.setContentType("application/json;charset=UTF-8");
-                resp.getWriter().write("{\"locked\":true}");
-                return;
-            }
-            chain.doFilter(rq, rs);      // trang vẫn tải khung, lock.js che màn hình; dữ liệu đi qua API đã bị chặn
+        HttpSession s = AuthSession.current(req);
+        if (s == null) {                       // chưa đăng nhập / webhook / trang khách
+            OperatorContext.clear();
+            chain.doFilter(rq, rs);
             return;
         }
-        if (path.startsWith("/api/")) s.setAttribute("LAST_ACTIVITY", System.currentTimeMillis());
-        chain.doFilter(rq, rs);
+
+        CurrentOperator op = OperatorContext.checkIdle(s);
+        boolean api = path.startsWith("/api/");
+        boolean open = isOpen(path);
+        if (op == null && api && !open) {
+            resp.setStatus(423);
+            resp.setCharacterEncoding("UTF-8");
+            resp.setContentType("application/json;charset=UTF-8");
+            resp.setHeader("Cache-Control", "no-store");
+            resp.getWriter().write("{\"ok\":false,\"locked\":true,\"error\":\"Màn hình đang khóa, nhập PIN để tiếp tục\"}");
+            return;
+        }
+        // Thao tác ghi (POST) của người dùng tính là có hoạt động; GET tự động (thông báo, chờ SePay) thì không
+        if (op != null && api && !open && "POST".equals(req.getMethod())) {
+            s.setAttribute(OperatorContext.LAST, System.currentTimeMillis());
+        }
+
+        OperatorContext.bind(op == null ? null : op.getOperatorId());
+        try {
+            chain.doFilter(rq, rs);
+        } finally {
+            OperatorContext.clear();
+        }
+    }
+
+    private static boolean isOpen(String path) {
+        for (String p : OPEN_API) {
+            if (path.equals(p) || path.startsWith(p.endsWith("/") ? p : p + "/") || path.startsWith(p + "?")) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -1,5 +1,6 @@
 package models;
-
+import java.io.Serializable;
+/** Người đang giữ quầy, lưu trong session (CURRENT_OPERATOR). */
 public class CurrentOperator implements Serializable {
     private final int operatorId;
     private final String operatorCode;

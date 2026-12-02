@@ -13,7 +13,8 @@ public class DBConnect {
         Connection con = null;
         try {
             Class.forName("org.postgresql.Driver");
-            con = DriverManager.getConnection(URL, USER, PASSWORD);
+                        con = DriverManager.getConnection(URL, USER, PASSWORD);
+            util.OperatorContext.applyTo(con);   // gửi người đang giữ quầy xuống DB (app.operator_id)
         } catch (ClassNotFoundException e) {
             System.err.println("Không tìm thấy PostgreSQL JDBC Driver!");
             e.printStackTrace();

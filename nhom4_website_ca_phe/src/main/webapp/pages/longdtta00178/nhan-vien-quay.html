@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261202b" />
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261202b" />
+    <title>Nhân viên quầy & PIN</title>
+  </head>
+  <body>
+    <div id="header"></div>
+
+    <!-- Chủ cửa hàng (quyền OPERATOR_MANAGE): tạo nhân viên quầy, cấp lại PIN, ngừng hoạt động. API: ../../api/operator -->
+    <div class="page">
+      <h2>🔑 Nhân viên quầy & mã PIN</h2>
+      <p>Nhân viên dùng chung tài khoản quầy, mỗi người 1 PIN riêng. PIN do hệ thống tự sinh và <b>chỉ hiện 1 lần</b>.</p>
+
+      <div style="background:#fff;border:1px solid #EAE2D6;border-radius:8px;padding:12px;margin-bottom:12px">
+        <input id="newName" placeholder="Họ tên nhân viên" style="padding:6px;width:260px" />
+        <button type="button" onclick="createStaff()">Tạo nhân viên</button>
+        <div id="pinBox" style="margin-top:10px;font-size:18px"></div>
+      </div>
+
+      <table border="1" cellpadding="6" style="border-collapse:collapse;width:100%;background:#fff">
+        <thead><tr><th>Mã</th><th>Họ tên</th><th>Trạng thái</th><th>Đặt PIN lúc</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <script src="../../assets/js/shared.js?v=20261202b"></script>
+    <script>
+      const OP_API = "../../api/operator";
+      let staff = [];
+
+      async function call(params) {
+        const r = await fetch(OP_API, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+          body: new URLSearchParams(params).toString(),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || "Lỗi");
+        return d;
+      }
+
+      function showPin(name, pin) {
+        document.getElementById("pinBox").innerHTML =
+          "PIN của <b>" + cmsEsc(name) + "</b>: <code style='font-size:24px;background:#FAF7F2;padding:4px 10px;border:1px solid #D97706'>"
+          + cmsEsc(pin) + "</code> — ghi lại và đưa cho nhân viên, đóng trang là không xem lại được.";
+      }
+
+      async function load() {
+        const r = await fetch(OP_API + "?action=staff", { cache: "no-store" });
+        const list = await r.json();
+        if (!r.ok) { alert(list.error); return; }
+        staff = list;
+        document.getElementById("rows").innerHTML = list.map(function (o) {
+          return "<tr><td>" + cmsEsc(o.operatorCode) + "</td><td>" + cmsEsc(o.fullName) + "</td>"
+            + "<td>" + (o.active ? "Đang làm" : "Ngừng") + "</td><td>" + cmsEsc(o.pinSetAt) + "</td><td>"
+            + (o.active
+                ? "<button type='button' onclick='resetPin(" + o.operatorId + ")'>Cấp lại PIN</button> "
+                  + "<button type='button' onclick='deactivate(" + o.operatorId + ")'>Ngừng hoạt động</button>"
+                : "")
+            + "</td></tr>";
+        }).join("");
+      }
+
+      async function createStaff() {
+        const name = document.getElementById("newName").value.trim();
+        if (!name) { alert("Nhập họ tên nhân viên"); return; }
+        try {
+          const d = await call({ action: "createStaff", fullName: name });
+          showPin(name, d.pin);
+          document.getElementById("newName").value = "";
+          load();
+        } catch (e) { alert(e.message); }
+      }
+
+      async function resetPin(id) {
+        const name = (staff.find(function (o) { return o.operatorId === id; }) || {}).fullName || "";
+        if (!(await cmsConfirm("Cấp PIN mới cho " + name + "? PIN cũ hết hiệu lực ngay."))) return;
+        try { const d = await call({ action: "resetPin", operatorId: id }); showPin(name, d.pin); load(); }
+        catch (e) { alert(e.message); }
+      }
+
+      async function deactivate(id) {
+        if (!(await cmsConfirm("Ngừng hoạt động nhân viên này? PIN sẽ không dùng được nữa.", { danger: true }))) return;
+        try { await call({ action: "deactivate", operatorId: id }); load(); }
+        catch (e) { alert(e.message); }
+      }
+
+      load();
+    </script>
+  </body>
+</html>

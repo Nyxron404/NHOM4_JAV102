@@ -1,63 +1,108 @@
 package controllers;
 
-@WebServlet("/api/operator/*")
-public class OperatorApiServlet extends HttpServlet {
+import controllers.minhpvth08530.ApiException;
+import controllers.minhpvth08530.AuthSession;
+import controllers.minhpvth08530.BaseController;
+import dao.OperatorDAO;
+import dao.minhpvth08530.DBContext;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
+import models.CurrentOperator;
+import service.PinService;
+import util.OperatorContext;
+
+import java.sql.Connection;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * PIN người giữ quầy + quản lý nhân viên quầy.
+ * <pre>
+ * GET  /api/operator                        trạng thái khóa, người đang giữ quầy, bộ ký tự PIN
+ * GET  /api/operator?action=staff           (chủ) danh sách nhân viên quầy
+ * POST /api/operator action=unlock  pin     mở khóa / đổi người
+ * POST /api/operator action=lock            khóa ngay (nút "Khóa / Đổi người")
+ * POST /api/operator action=ping    active  giữ phiên; active=true mới tính là có thao tác
+ * POST /api/operator action=createStaff fullName   (chủ) tạo nhân viên, trả PIN 1 lần
+ * POST /api/operator action=resetPin operatorId    (chủ) cấp lại PIN
+ * POST /api/operator action=deactivate operatorId  (chủ) ngừng hoạt động
+ * </pre>
+ */
+@WebServlet("/api/operator")
+public class OperatorApiServlet extends BaseController {
+
+    private static final String PERM_MANAGE = "OPERATOR_MANAGE";
     private final PinService pinService = new PinService();
-    private final SettingDAO settings = new SettingDAO();
-    private final Gson gson = new Gson();
+    private final OperatorDAO dao = new OperatorDAO();
 
     @Override
-    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        HttpSession s = req.getSession(false);
-        User user = s == null ? null : (User) s.getAttribute("user");
-        if (user == null) { resp.setStatus(401); return; }
-        CurrentOperator op = OperatorContext.checkIdle(s, settings);
+    protected Object handleGet(HttpServletRequest request) throws Exception {
+        HttpSession s = session(request);
+        if ("staff".equals(request.getParameter("action"))) {
+            requireManage(s);
+            return dao.listStaff();
+        }
+        CurrentOperator op = OperatorContext.checkIdle(s);
         Map<String, Object> d = new LinkedHashMap<>();
-        d.put("isOwner", "OWNER".equals(user.getRoleCode()));
+        d.put("isOwner", OperatorContext.isOwner(s));
         d.put("locked", op == null);
         d.put("operatorName", op == null ? null : op.getFullName());
-        d.put("charset", settings.get("pin.charset"));
-        d.put("length", Integer.parseInt(settings.get("pin.length")));
-        json(resp, d);
+        d.put("operatorCode", op == null ? null : op.getOperatorCode());
+        d.put("charset", OperatorContext.setting("pin.charset"));
+        d.put("length", OperatorContext.settingInt("pin.length", 6));
+        d.put("idleMinutes", OperatorContext.settingInt("pos.lock_idle_minutes", 15));
+        return d;
     }
 
     @Override
-    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        HttpSession s = req.getSession(false);
-        User user = s == null ? null : (User) s.getAttribute("user");
-        if (user == null) { resp.setStatus(401); return; }
-        String action = req.getPathInfo() == null ? "" : req.getPathInfo();
-        try {
-            switch (action) {
-                case "/unlock": unlock(req, resp, s, user); break;
-                case "/lock": {
-                    CurrentOperator op = (CurrentOperator) s.getAttribute(OperatorContext.CUR);
-                    if (op != null && !"OWNER".equals(user.getRoleCode())) {
-                        s.setAttribute(OperatorContext.PREV, op.getOperatorId());
-                        s.removeAttribute(OperatorContext.CUR);
-                        AuditLogDAO.log(user.getUserId(), op.getOperatorId(), "OPERATOR_LOCK", "operators", (long) op.getOperatorId(), null);
+    protected Object handlePost(HttpServletRequest request) throws Exception {
+        HttpSession s = session(request);
+        int userId = (Integer) s.getAttribute(AuthSession.USER_ID);
+        switch (action(request)) {
+            case "unlock":
+                return unlock(request, s, userId);
+            case "lock": {
+                CurrentOperator op = (CurrentOperator) s.getAttribute(OperatorContext.CUR);
+                if (op != null && !OperatorContext.isOwner(s)) {
+                    s.setAttribute(OperatorContext.PREV, op.getOperatorId());
+                    s.removeAttribute(OperatorContext.CUR);
+                    try (Connection c = DBContext.getConnection()) {
+                        OperatorDAO.audit(c, userId, op.getOperatorId(), "OPERATOR_LOCK", "operators",
+                                (long) op.getOperatorId(), null);
                     }
-                    json(resp, Map.of("locked", true));
-                    break;
                 }
-                case "/ping": {   // giữ phiên; chỉ tính là có thao tác khi active=true
-                    CurrentOperator op = OperatorContext.checkIdle(s, settings);
-                    if (op != null && "true".equals(req.getParameter("active")))
-                        s.setAttribute(OperatorContext.LAST, System.currentTimeMillis());
-                    json(resp, Map.of("locked", op == null && !"OWNER".equals(user.getRoleCode())));
-                    break;
-                }
-                default: resp.setStatus(404);
+                return Map.of("locked", !OperatorContext.isOwner(s));
             }
-        } catch (SQLException e) {
-            resp.setStatus(500); json(resp, Map.of("error", "Lỗi hệ thống"));
+            case "ping": {
+                CurrentOperator op = OperatorContext.checkIdle(s);
+                if (op != null && "true".equals(request.getParameter("active"))) {
+                    s.setAttribute(OperatorContext.LAST, System.currentTimeMillis());
+                }
+                return Map.of("locked", op == null);
+            }
+            case "createStaff": {
+                requireManage(s);
+                String pin = pinService.createStaff(request.getParameter("fullName"), userId);
+                return ok("Đã tạo nhân viên. Đưa PIN cho nhân viên, PIN chỉ hiện 1 lần", "pin", pin);
+            }
+            case "resetPin": {
+                requireManage(s);
+                String pin = pinService.resetPin(requiredInt(request, "operatorId", "nhân viên"), userId);
+                return ok("Đã cấp PIN mới, PIN cũ hết hiệu lực", "pin", pin);
+            }
+            case "deactivate":
+                requireManage(s);
+                dao.deactivate(requiredInt(request, "operatorId", "nhân viên"), userId);
+                return ok("Đã ngừng hoạt động nhân viên");
+            default:
+                throw new IllegalArgumentException("Thao tác không hợp lệ");
         }
     }
 
-    private void unlock(HttpServletRequest req, HttpServletResponse resp, HttpSession s, User user)
-            throws SQLException, IOException {
-        if ("OWNER".equals(user.getRoleCode())) { resp.setStatus(400); return; }
-        PinService.Result r = pinService.verify(user.getUserId(), req.getParameter("pin"));
+    private Object unlock(HttpServletRequest request, HttpSession s, int userId) throws Exception {
+        if (OperatorContext.isOwner(s)) throw new IllegalArgumentException("Tài khoản chủ không cần nhập PIN");
+        PinService.Result r = pinService.verify(userId, request.getParameter("pin"));
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("status", r.status.name());
         if (r.status == PinService.Status.OK) {
@@ -65,9 +110,12 @@ public class OperatorApiServlet extends HttpServlet {
             boolean switched = prev != null && prev != r.operator.getOperatorId();
             s.setAttribute(OperatorContext.CUR, r.operator);
             s.setAttribute(OperatorContext.LAST, System.currentTimeMillis());
-            AuditLogDAO.log(user.getUserId(), r.operator.getOperatorId(),
-                    switched ? "OPERATOR_SWITCH" : "OPERATOR_UNLOCK", "operators",
-                    (long) r.operator.getOperatorId(), switched ? "{\"fromOperatorId\":" + prev + "}" : null);
+            s.setAttribute(OperatorContext.PREV, r.operator.getOperatorId());
+            try (Connection c = DBContext.getConnection()) {
+                OperatorDAO.audit(c, userId, r.operator.getOperatorId(),
+                        switched ? "OPERATOR_SWITCH" : "OPERATOR_UNLOCK", "operators",
+                        (long) r.operator.getOperatorId(), switched ? "{\"fromOperatorId\":" + prev + "}" : null);
+            }
             d.put("operatorName", r.operator.getFullName());
             d.put("switched", switched);
         } else if (r.status == PinService.Status.WRONG) {
@@ -75,11 +123,16 @@ public class OperatorApiServlet extends HttpServlet {
         } else {
             d.put("lockedSeconds", r.lockedSeconds);
         }
-        json(resp, d);
+        return d;
     }
 
-    private void json(HttpServletResponse resp, Object o) throws IOException {
-        resp.setContentType("application/json;charset=UTF-8");
-        resp.getWriter().write(gson.toJson(o));
+    private static HttpSession session(HttpServletRequest request) {
+        HttpSession s = AuthSession.current(request);
+        if (s == null) throw new ApiException(401, "Phiên đăng nhập đã hết, hãy đăng nhập lại");
+        return s;
+    }
+
+    private static void requireManage(HttpSession s) {
+        if (!AuthSession.can(s, PERM_MANAGE)) throw new ApiException(403, "Chỉ chủ cửa hàng quản lý nhân viên quầy");
     }
 }

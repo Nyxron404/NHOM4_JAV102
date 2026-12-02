@@ -43,6 +43,7 @@ const CMS_MENU = [
     ] },
     { group: "Hệ thống", items: [
         { icon: "👥", text: "Nhân viên & phân quyền", href: "pages/minhpvth08530/tai-khoan.html", perm: "USER_MANAGE" },
+                { icon: "🔑", text: "Nhân viên quầy & PIN", href: "pages/longdtta00178/nhan-vien-quay.html", perm: "OPERATOR_MANAGE" },
         { icon: "👤", text: "Hồ sơ cá nhân", href: "pages/minhpvth08530/ho-so.html" },
     ] },
 ];
@@ -365,4 +366,166 @@ renderHome();
             ok.focus();
         });
     };
+})();
+
+/* ================= MÀN KHÓA PIN (tài khoản quầy dùng chung) =================
+ * - Tài khoản quầy: vào trang là màn khóa, nhập PIN 6 ký tự trên bàn phím ảo (xáo vị trí mỗi lần).
+ * - Rảnh quá pos.lock_idle_minutes (server kiểm tra) hoặc bấm "Khóa / Đổi người" -> khóa lại.
+ * - Mọi API trả 423 -> hiện màn khóa. Giỏ hàng đang dở nằm trong JS của trang nên không mất.
+ * - Tài khoản chủ: không có màn khóa.
+ */
+(function () {
+    if (!document.getElementById("header")) return;      // chỉ trang quản trị
+    const API = APP_ROOT + "api/operator";
+    const baseFetch = window.fetch;                       // fetch đã bọc "Đang tải..." ở trên
+    let st = null, typed = "", active = false, busy = false, box = null;
+
+    function post(params) {
+        return baseFetch(API, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+            body: new URLSearchParams(params).toString(),
+        }).then(function (r) { return r.json(); });
+    }
+
+    function shuffle(a) {
+        for (let i = a.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const t = a[i]; a[i] = a[j]; a[j] = t;
+        }
+        return a;
+    }
+
+    function build() {
+        box = document.createElement("div");
+        box.id = "cmsLock";
+        box.hidden = true;
+        box.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(44,30,22,.92);"
+            + "display:flex;align-items:center;justify-content:center;";
+        box.innerHTML = '<div style="background:#fff;border:1px solid #EAE2D6;border-radius:10px;padding:20px;width:380px;max-width:94vw;text-align:center;color:#2C1E16">'
+            + '<h3 style="margin:0 0 6px">🔒 Nhập mã PIN nhân viên</h3>'
+            + '<div id="cmsLockDots" style="font-size:26px;letter-spacing:8px;min-height:34px"></div>'
+            + '<div id="cmsLockMsg" style="color:#B91C1C;min-height:22px;font-size:14px"></div>'
+            + '<div id="cmsLockKeys" style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:10px 0"></div>'
+            + '<div style="display:flex;gap:8px;justify-content:center">'
+            + '<button type="button" id="cmsLockBack">⌫ Xóa 1 ký tự</button>'
+            + '<button type="button" id="cmsLockClear">Xóa hết</button>'
+            + '<button type="button" id="cmsLockLogout">Đăng xuất</button></div></div>';
+        document.body.appendChild(box);
+        document.getElementById("cmsLockBack").onclick = function () { typed = typed.slice(0, -1); dots(); };
+        document.getElementById("cmsLockClear").onclick = function () { typed = ""; dots(); };
+        document.getElementById("cmsLockLogout").onclick = function () { window.logout(); };
+    }
+
+    function dots() {
+        document.getElementById("cmsLockDots").textContent =
+            "●".repeat(typed.length) + "○".repeat(Math.max(0, st.length - typed.length));
+    }
+
+    function keys() {
+        const wrap = document.getElementById("cmsLockKeys");
+        wrap.innerHTML = "";
+        shuffle(String(st.charset || "").split("")).forEach(function (ch) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = ch;
+            b.style.cssText = "padding:10px 0;font-size:18px;border:1px solid #EAE2D6;border-radius:6px;background:#FAF7F2;cursor:pointer";
+            b.onclick = function () {
+                if (busy || typed.length >= st.length) return;
+                typed += ch;
+                dots();
+                if (typed.length === st.length) submit();
+            };
+            wrap.appendChild(b);
+        });
+    }
+
+    function show(message) {
+        if (!st || st.isOwner) return;
+        if (!box) build();
+        typed = "";
+        document.getElementById("cmsLockMsg").textContent = message || "";
+        keys();
+        dots();
+        box.hidden = false;
+        box.style.display = "flex";
+    }
+
+    function hide(name) {
+        if (box) { box.hidden = true; box.style.display = "none"; }
+        showOperator(name);
+    }
+
+    function showOperator(name) {
+        let tag = document.getElementById("cmsOperator");
+        const right = document.querySelector(".header-right");
+        if (!tag && right) {
+            tag = document.createElement("div");
+            tag.id = "cmsOperator";
+            tag.style.cssText = "display:flex;align-items:center;gap:8px;margin-right:12px;font-size:14px";
+            right.insertBefore(tag, right.firstChild);
+        }
+        if (!tag) return;
+        tag.innerHTML = st && !st.isOwner && name
+            ? '<span>Đang giữ quầy: <b>' + cmsEsc(name) + '</b></span>'
+              + '<button type="button" id="cmsLockNow" style="border:1px solid #D97706;color:#D97706;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer">🔒 Khóa / Đổi người</button>'
+            : "";
+        const btn = document.getElementById("cmsLockNow");
+        if (btn) btn.onclick = window.lockNow;
+    }
+
+    async function submit() {
+        busy = true;
+        let d;
+        try {
+            d = await post({ action: "unlock", pin: typed });
+        } catch (e) {
+            d = { status: "ERROR" };
+        }
+        busy = false;
+        typed = "";
+        if (d.status === "OK") {
+            hide(d.operatorName);
+            document.dispatchEvent(new CustomEvent("cms:operator", { detail: d }));
+        } else if (d.status === "LOCKED") {
+            show("Nhập sai quá nhiều lần, thử lại sau " + d.lockedSeconds + " giây");
+        } else if (d.status === "WRONG") {
+            show("Sai PIN, còn " + d.remainingAttempts + " lần thử");
+        } else {
+            show(d.error || "Không kiểm tra được PIN, thử lại");
+        }
+    }
+
+    // Có thao tác thật của người dùng thì báo server (không tính các lệnh tự động chạy nền)
+    ["click", "keydown", "touchstart", "scroll"].forEach(function (ev) {
+        document.addEventListener(ev, function () {
+            if (!box || box.hidden) active = true;            // bấm trên màn khóa không tính
+        }, { passive: true, capture: true });
+    });
+    setInterval(function () {
+        if (!st || st.isOwner) return;
+        const wasActive = active;
+        active = false;
+        post({ action: "ping", active: String(wasActive) }).then(function (d) {
+            if (d.locked) show("Hết thời gian chờ, nhập PIN để tiếp tục");
+        }).catch(function () {});
+    }, 60000);
+
+    // API trả 423 -> hiện màn khóa
+    window.fetch = function () {
+        return baseFetch.apply(window, arguments).then(function (r) {
+            if (r.status === 423) show("Màn hình đã khóa, nhập PIN để tiếp tục");
+            return r;
+        });
+    };
+
+    window.lockNow = function () {
+        post({ action: "lock" }).finally(function () { show(); });
+    };
+
+    baseFetch(API, { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+        if (!d) return;
+        st = d;
+        if (!d.isOwner && d.locked) show(); else hide(d.operatorName);
+    }).catch(function () {});
 })();

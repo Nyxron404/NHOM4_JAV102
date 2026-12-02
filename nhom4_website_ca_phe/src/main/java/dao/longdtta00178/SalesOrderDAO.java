@@ -419,17 +419,20 @@ public class SalesOrderDAO {
                 throw new IllegalArgumentException("Khách đưa chưa đủ, còn thiếu " + money(due));
             }
             if (userId == null) throw new IllegalArgumentException("Thu tiền mặt phải có nhân viên xác nhận");
+            // (a) confirmInTransaction – bước 3, câu INSERT tiền mặt: lưu tiền khách đưa và tiền thối
             String sqlPay = """
                     INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status,
-                                          payment_kind, confirmed_by, paid_at)
+                                          payment_kind, confirmed_by, paid_at, cash_received, change_amount)
                     VALUES (?, (SELECT payment_method_id FROM payment_methods
                                 WHERE method_code = 'CASH' AND is_active),
-                            ?, 'SUCCESS', 'CHARGE', ?, now())
+                            ?, 'SUCCESS', 'CHARGE', ?, now(), ?, ?)
                     """;
             try (PreparedStatement ps = con.prepareStatement(sqlPay)) {
                 ps.setLong(1, invoiceId);
                 ps.setBigDecimal(2, due);
                 ps.setInt(3, userId);
+                ps.setBigDecimal(4, cashGiven);                 // tiền khách đưa
+                ps.setBigDecimal(5, cashGiven.subtract(due));   // tiền thối
                 ps.executeUpdate();
             }
         }
@@ -439,7 +442,8 @@ public class SalesOrderDAO {
 
         // 5. Chuyển đơn sang đã xác nhận (140.1)
         try (PreparedStatement ps = con.prepareStatement(
-                                "UPDATE sales_invoices SET status = 'PAID', confirmed_at = now() WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
+                                "UPDATE sales_invoices SET order_status = 'COMPLETED', confirmed_at = now() WHERE sales_invoice_id = ? AND order_status = 'DRAFT'")) {
+
             ps.setLong(1, invoiceId);
             ps.executeUpdate();
         }
@@ -491,9 +495,9 @@ public class SalesOrderDAO {
                 // 135.1 hủy đơn (chưa trừ kho -> is_restocked = false)
                 try (PreparedStatement ps = con.prepareStatement("""
                         UPDATE sales_invoices
-                        SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = now(),
+                        SET order_status = 'CANCELLED', cancelled_by = ?, cancelled_at = now(),
                             cancel_reason = ?, is_restocked = false
-                        WHERE sales_invoice_id = ? AND status = 'PENDING'
+                        WHERE sales_invoice_id = ? AND order_status = 'DRAFT'
                         """)) {
                     ps.setInt(1, userId);
                     ps.setString(2, reason.trim());
