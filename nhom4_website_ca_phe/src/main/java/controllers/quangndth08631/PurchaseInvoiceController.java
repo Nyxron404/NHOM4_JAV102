@@ -408,13 +408,38 @@ public class PurchaseInvoiceController extends HttpServlet {
                 }
                 String autoLot = (lotCode != null && !lotCode.trim().isEmpty())
                         ? lotCode.trim().toUpperCase() : "LOT_" + System.currentTimeMillis();
-                String sqlLot = "INSERT INTO lots (purchase_line_id, lot_code, roast_date, expiry_date) VALUES (?, ?, ?, ?)";
+                // Giá bán theo lô (phần Sản phẩm & giá bán): lô mới tự lấy giá của lô gần nhất cùng gói,
+                // gói chưa có lô nào thì lấy giá gói hiện hành. Chủ đổi lại trong trang Sản phẩm & giá bán.
+                String sqlLot = """
+                        INSERT INTO lots (purchase_line_id, lot_code, roast_date, expiry_date, sale_price)
+                        VALUES (?, ?, ?, ?, COALESCE(
+                            (SELECT lo.sale_price FROM lots lo
+                             JOIN purchase_invoice_lines pl ON pl.purchase_line_id = lo.purchase_line_id
+                             WHERE pl.package_id = ? AND lo.sale_price IS NOT NULL
+                             ORDER BY lo.lot_id DESC LIMIT 1),
+                            (SELECT cp.sale_price FROM v_package_current_price cp WHERE cp.package_id = ?)))
+                        RETURNING lot_id, sale_price
+                        """;
                 try (PreparedStatement ps = conn.prepareStatement(sqlLot)) {
                     ps.setLong(1, lineId);
                     ps.setString(2, autoLot);
                     if (roastDate != null) ps.setDate(3, roastDate); else ps.setNull(3, Types.DATE);
                     ps.setDate(4, expiryDate);
-                    ps.executeUpdate();
+                    ps.setInt(5, packageId);
+                    ps.setInt(6, packageId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        if (rs.getBigDecimal("sale_price") != null) {
+                            try (PreparedStatement ph = conn.prepareStatement("""
+                                    INSERT INTO lot_price_histories (lot_id, sale_price, changed_by, note)
+                                    VALUES (?, ?, NULL, 'Giá tự lấy khi nhập kho')
+                                    """)) {
+                                ph.setLong(1, rs.getLong("lot_id"));
+                                ph.setBigDecimal(2, rs.getBigDecimal("sale_price"));
+                                ph.executeUpdate();
+                            }
+                        }
+                    }
                 }
                 conn.commit();
             } catch (Exception ex) {

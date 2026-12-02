@@ -10,10 +10,13 @@ import models.minhpvth08530.CoffeePackage;
  * API gói bán và giá bán — UC74..UC80.
  * <pre>
  * GET  /api/packages?variantId=&amp;productId=&amp;status=   danh sách gói bán (UC74)
- * GET  /api/packages?historyOf=                          lịch sử giá (UC79)
+ * GET  /api/packages?historyOf=                          lịch sử giá gói (UC79)
+ * GET  /api/packages?lotsOf=                             danh sách lô của gói + giá bán từng lô
+ * GET  /api/packages?lotHistoryOf=                       lịch sử giá của lô
  * POST /api/packages action=
  *      create (UC75) | update (UC76) | delete (UC77)
  *      price salePrice=&amp;effectiveFrom=&amp;note= (UC78)
+ *      lotPrice id=&lt;lot_id&gt;&amp;salePrice=&amp;note=   đổi giá bán của lô
  *      deactivate (UC80) | activate
  * </pre>
  */
@@ -35,6 +38,15 @@ public class PackageController extends BaseController {
 
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
+        Integer lotsOf = optionalInt(request, "lotsOf");
+        if (lotsOf != null) {
+            found(packageDAO.findById(lotsOf), "gói bán");
+            return packageDAO.findLots(lotsOf);
+        }
+        String lotHistory = text(request, "lotHistoryOf");
+        if (lotHistory != null) {
+            return packageDAO.findLotPriceHistory(Long.parseLong(lotHistory));
+        }
         Integer historyOf = optionalInt(request, "historyOf");
         if (historyOf != null) {
             found(packageDAO.findById(historyOf), "gói bán");
@@ -77,6 +89,12 @@ public class PackageController extends BaseController {
                         currentUserId(request), text(request, "note"));
                 return ok(effectiveFrom == null ? "Đã cập nhật giá bán"
                         : "Đã hẹn giá mới, tự áp dụng khi đến ngày");
+            }
+            case "lotPrice" -> {
+                // id = mã lô (lot_id)
+                packageDAO.updateLotPrice(Long.parseLong(text(request, "id")),
+                        money(request, "salePrice", "Giá bán"), currentUserId(request), text(request, "note"));
+                return ok("Đã đổi giá bán của lô");
             }
             case "deactivate" -> {
                 found(packageDAO.deactivate(id), "gói bán đang bán");

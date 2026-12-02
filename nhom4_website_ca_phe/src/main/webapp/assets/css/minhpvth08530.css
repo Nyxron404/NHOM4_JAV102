@@ -466,3 +466,14 @@ table.grid td.num, table.grid th.num { text-align: right; }
 .product-head .stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 0; padding: 0; }
 .product-head .stats .stat { flex: 0 0 auto; min-width: 110px; padding: 8px 14px; display: flex; align-items: baseline; gap: 6px; }
 .product-head .stats .stat b { font-size: 20px; }
+
+/* ---------- Giá bán theo lô: tầng 2 của bảng gói bán ---------- */
+.price-note { font-size: 11.5px; font-weight: 500; color: var(--muted, #8a7a6d); margin-top: 2px; }
+tr.pkg-open > td { border-bottom-color: transparent; background: rgba(176, 124, 70, .06); }
+tr.lot-panel-row > td { padding: 0 8px 12px; background: rgba(176, 124, 70, .06); }
+.lot-panel { border: 1px dashed rgba(176, 124, 70, .45); border-radius: 10px; padding: 10px 12px; }
+.lot-panel-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.lot-panel-head .seg { margin: 0; }
+.lot-empty-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; margin-left: auto; }
+.lot-table { width: 100%; }
+.lot-table tr.lot-empty td { opacity: .55; }

@@ -32,6 +32,11 @@ public class CoffeePackage {
     private OffsetDateTime priceEffectiveFrom;
     private Integer quantityOnHand;
     private Boolean lowStock;
+    private Boolean outOfStock;
+    // Giá theo lô: giá của lô sẽ bán trước (FIFO) + số lô còn hàng có giá khác
+    private BigDecimal fifoPrice;
+    private String fifoLotCode;
+    private Integer otherPriceLots;
 
     public CoffeePackage() {}
 
@@ -74,4 +79,12 @@ public class CoffeePackage {
     public String toString() {
         return "CoffeePackage{" + "packageId=" + packageId + ", variantId=" + variantId + ", grindSizeId=" + grindSizeId + ", sku=" + sku + ", weightG=" + weightG + ", minStockLevel=" + minStockLevel + ", status=" + status + "}";
     }
+    public Boolean getOutOfStock() { return outOfStock; }
+    public void setOutOfStock(Boolean outOfStock) { this.outOfStock = outOfStock; }
+    public BigDecimal getFifoPrice() { return fifoPrice; }
+    public void setFifoPrice(BigDecimal fifoPrice) { this.fifoPrice = fifoPrice; }
+    public String getFifoLotCode() { return fifoLotCode; }
+    public void setFifoLotCode(String fifoLotCode) { this.fifoLotCode = fifoLotCode; }
+    public Integer getOtherPriceLots() { return otherPriceLots; }
+    public void setOtherPriceLots(Integer otherPriceLots) { this.otherPriceLots = otherPriceLots; }
 }

@@ -173,9 +173,6 @@ public class VariantController extends BaseController {
         ProductVariant variant = new ProductVariant();
         variant.setVariantCode(text(request, "variantCode"));
         variant.setVariantName(text(request, "variantName"));
-        variant.setAltitudeM(optionalInt(request, "altitudeM"));
-        variant.setHarvestSeason(text(request, "harvestSeason"));
-        variant.setDisplayOrder(optionalInt(request, "displayOrder"));
         return variant;
     }
 }
