@@ -229,17 +229,27 @@ public class AccountDAO {
             throw new IllegalArgumentException("Mật khẩu mới phải khác mật khẩu hiện tại");
         }
         try (Connection connection = DaoSupport.openConnection()) {
-            Map<String, Object> row = one(connection,
-                    "SELECT password_hash FROM users WHERE user_id = ? AND status = 'ACTIVE'", userId);
-            if (row == null) {
-                throw new IllegalStateException("Tài khoản không còn hoạt động");
-            }
-            if (!PasswordHasher.verify(currentPassword, (String) row.get("passwordHash"))) {
-                throw new IllegalArgumentException("Mật khẩu hiện tại không đúng");
-            }
-            exec(connection,
-                    "UPDATE users SET password_hash = ? WHERE user_id = ? AND status = 'ACTIVE'",
-                    PasswordHasher.hash(newPassword), userId);
+            DaoSupport.inTransaction(connection, c -> {
+                Map<String, Object> row = one(c,
+                        "SELECT password_hash FROM users WHERE user_id = ? AND status = 'ACTIVE'", userId);
+                if (row == null) {
+                    throw new IllegalStateException("Tài khoản không còn hoạt động");
+                }
+                if (!PasswordHasher.verify(currentPassword, (String) row.get("passwordHash"))) {
+                    throw new IllegalArgumentException("Mật khẩu hiện tại không đúng");
+                }
+                int updated = exec(c,
+                        "UPDATE users SET password_hash = ? WHERE user_id = ? AND status = 'ACTIVE'",
+                        PasswordHasher.hash(newPassword), userId);
+                if (updated != 1) {
+                    throw new IllegalStateException("Tài khoản không còn hoạt động");
+                }
+                exec(c, """
+                        UPDATE password_reset_tokens SET used_at = now()
+                        WHERE user_id = ? AND used_at IS NULL
+                        """, userId);
+                return null;
+            });
         }
     }
 
@@ -477,8 +487,9 @@ public class AccountDAO {
                                         String fullNameInput, String emailInput, String phoneInput,
                                         boolean active, boolean manager) throws SQLException {
         boolean creating = userId == null;
+        // Khi cập nhật: KHÔNG cho đổi tên đăng nhập, bỏ qua giá trị gửi lên
         String username = usernameInput == null ? null : usernameInput.strip().toLowerCase();
-        if (username == null || !username.matches(USERNAME)) {
+        if (creating && (username == null || !username.matches(USERNAME))) {
             throw new IllegalArgumentException(
                     "Tên đăng nhập 3–50 ký tự, chỉ gồm chữ thường không dấu, số, dấu _ và .");
         }
@@ -498,7 +509,7 @@ public class AccountDAO {
         }
         int excludeId = creating ? -1 : userId;
         try (Connection connection = DaoSupport.openConnection()) {
-            if (DaoSupport.exists(connection,
+            if (creating && DaoSupport.exists(connection,
                     "SELECT EXISTS (SELECT 1 FROM users WHERE username = ? AND user_id <> ?)", username, excludeId)) {
                 throw new IllegalArgumentException("Tên đăng nhập đã tồn tại");
             }
@@ -543,14 +554,14 @@ public class AccountDAO {
                     throw new IllegalArgumentException("Không tìm thấy tài khoản");
                 }
                 exec(c, """
-                        UPDATE users SET username = ?, full_name = ?, email = ?, phone = ?, role_id = ?, status = ?,
+                        UPDATE users SET full_name = ?, email = ?, phone = ?, role_id = ?, status = ?,
                                password_hash = COALESCE(?, password_hash)
                         WHERE user_id = ?
-                        """, username, fullName, email, phone, roleId, status, hash, userId);
+                        """, fullName, email, phone, roleId, status, hash, userId);
                 exec(c, """
                         INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
-                        VALUES (?, 'UPDATE_USER', 'users', ?, jsonb_build_object('old_username', CAST(? AS TEXT), 'username', CAST(? AS TEXT)))
-                        """, adminId, userId, old.get("username"), username);
+                        VALUES (?, 'UPDATE_USER', 'users', ?, jsonb_build_object('username', CAST(? AS TEXT)))
+                        """, adminId, userId, old.get("username"));
                 boolean statusChanged = !status.equals(old.get("status"));
                 boolean roleChanged = roleId != (Integer) old.get("roleId");
                 if (statusChanged) {

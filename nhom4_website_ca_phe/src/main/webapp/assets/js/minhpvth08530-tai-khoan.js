@@ -575,6 +575,10 @@
             editForm.reset();
             showError($("#staffError"), "");
             editForm.username.value = user?.username || "";
+            // Cập nhật: không cho sửa tên đăng nhập
+            editForm.username.readOnly = !!user;
+            editForm.username.style.opacity = user ? "0.6" : "";
+            editForm.username.style.cursor = user ? "not-allowed" : "";
             editForm.fullName.value = user?.fullName || "";
             editForm.email.value = user?.email || "";
             editForm.phone.value = user?.phone || "";
@@ -591,7 +595,7 @@
             $("#editView").hidden = false;
             $(".staff-side").style.visibility = "hidden";
             window.scrollTo(0, 0);
-            editForm.username.focus();
+            (user ? editForm.fullName : editForm.username).focus();
         }
 
         function hideEditor() {

@@ -35,7 +35,7 @@ public class CoffeePackageDAO {
 
     /**
      * UC74 - Danh sách gói bán kèm giá hiện hành và tồn kho.
-     * Lọc theo biến thể / sản phẩm / trạng thái (null = không lọc).
+     * Lọc theo sản phẩm / biến thể / trạng thái (null = không lọc).
      */
     public List<CoffeePackage> findAll(Integer variantId, Integer productId, ActiveStatus status)
             throws SQLException {
@@ -83,7 +83,7 @@ public class CoffeePackageDAO {
         validateNumbers(pkg);
         BigDecimal price = DaoSupport.money(salePrice, "Giá bán");
         try (Connection connection = DaoSupport.openConnection()) {
-            // SKU để trống -> <mã sản phẩm>-<gram>-<mã độ xay>, VD CD-MOKA-WS-250-WB
+            // SKU để trống -> <mã biến thể>-<gram>-<mã độ xay>, VD CD-MOKA-WS-250-WB
             String autoBase = null;
             if (pkg.getSku() == null || pkg.getSku().isBlank()) {
                 try (PreparedStatement ps = connection.prepareStatement("""
@@ -103,7 +103,7 @@ public class CoffeePackageDAO {
                     SELECT EXISTS (SELECT 1 FROM product_variants
                                    WHERE variant_id = ? AND status = 'INACTIVE')
                     """, pkg.getVariantId())) {
-                throw new IllegalStateException("Sản phẩm đã ngừng kinh doanh, không thêm gói bán được");
+                throw new IllegalStateException("Biến thể đã ngừng kinh doanh, không thêm gói bán được");
             }
             return DaoSupport.inTransaction(connection, c -> {
                 int packageId;
@@ -273,7 +273,7 @@ public class CoffeePackageDAO {
                       AND v.status = 'ACTIVE' AND pk.status = 'INACTIVE'
                     """, packageId);
             if (changed == 0) {
-                throw new IllegalStateException("Chỉ mở bán lại được khi sản phẩm đang kinh doanh");
+                throw new IllegalStateException("Chỉ mở bán lại được khi biến thể đang kinh doanh");
             }
             return true;
         }
@@ -288,7 +288,7 @@ public class CoffeePackageDAO {
 
     private static void validateNumbers(CoffeePackage pkg) {
         if (pkg.getVariantId() == null && pkg.getPackageId() == null) {
-            throw new IllegalArgumentException("Thiếu sản phẩm của gói bán");
+            throw new IllegalArgumentException("Thiếu biến thể của gói bán");
         }
         if (pkg.getGrindSizeId() == null) {
             throw new IllegalArgumentException("Chọn dạng hạt / độ xay");

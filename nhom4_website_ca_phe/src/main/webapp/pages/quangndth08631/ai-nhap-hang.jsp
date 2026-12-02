@@ -61,7 +61,7 @@
             <thead>
               <tr>
                 <th style="width:32px;"><input type="checkbox" checked onclick="toggleAll(this.checked)"></th>
-                <th>Sản phẩm</th>
+                <th>Biến thể</th>
                 <th>Biến thể</th>
                 <th>Mã lô</th>
                 <th>Ngày rang</th>

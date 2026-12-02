@@ -259,16 +259,16 @@
             $("#btnRetryProducts").onclick = () => loadProducts();
             return;
         }
-        $("#productCount").textContent = `${state.products.length} nhóm sản phẩm`;
+        $("#productCount").textContent = `${state.products.length} sản phẩm`;
         if (!state.products.length) {
-            list.innerHTML = `<div class="empty"><div class="big">☕</div>Không có nhóm sản phẩm phù hợp</div>`;
+            list.innerHTML = `<div class="empty"><div class="big">☕</div>Không có sản phẩm phù hợp</div>`;
             return;
         }
         list.innerHTML = state.products.map((p) => `
             <div class="product-item ${p.productId === state.productId ? "selected" : ""}" data-id="${p.productId}">
               <div class="row"><span class="name">${esc(p.productName)}</span>${badge(p.status)}</div>
               <div class="code">${esc(p.productCode)}</div>
-              <div class="counts">${p.variantCount} sản phẩm · ${p.activeVariantCount} đang bán</div>
+              <div class="counts">${p.variantCount} biến thể · ${p.activeVariantCount} đang bán</div>
             </div>`).join("");
         $$(".product-item", list).forEach((el) => {
             el.onclick = () => selectProduct(Number(el.dataset.id));
@@ -316,13 +316,13 @@
     function productForm(product) {
         const editing = !!product;
         const form = openModal({
-            title: editing ? "Sửa nhóm sản phẩm" : "Thêm nhóm sản phẩm",
-            submitText: editing ? "Lưu thay đổi" : "Thêm nhóm sản phẩm",
+            title: editing ? "Sửa sản phẩm" : "Thêm sản phẩm",
+            submitText: editing ? "Lưu thay đổi" : "Thêm sản phẩm",
             body: `
               <div class="form-grid">
-                <div class="field"><label>Tên nhóm sản phẩm <span class="req">*</span></label>
+                <div class="field"><label>Tên sản phẩm <span class="req">*</span></label>
                   <input name="productName" maxlength="200" required value="${esc(product?.productName)}" placeholder="VD: Cà phê Robusta Khe Sanh"></div>
-                <div class="field"><label>Mã nhóm</label>
+                <div class="field"><label>Mã sản phẩm</label>
                   <input name="productCode" maxlength="40" value="${esc(product?.productCode)}" placeholder="Tự tạo theo tên">
                   <span class="hint">Tự tạo theo tên (bỏ dấu, viết hoa). Có thể sửa lại nếu muốn.</span></div>
                 <div class="field full"><label>Mô tả</label>
@@ -342,8 +342,8 @@
 
     function deleteProduct() {
         const p = state.product;
-        confirmBox("Xóa nhóm sản phẩm", `Xóa nhóm <b>${esc(p.productName)}</b>? Chỉ xóa được khi nhóm chưa có sản phẩm.`,
-            "Xóa nhóm", async () => {
+        confirmBox("Xóa sản phẩm", `Xóa sản phẩm <b>${esc(p.productName)}</b>? Chỉ xóa được khi sản phẩm chưa có biến thể.`,
+            "Xóa sản phẩm", async () => {
                 const result = await post("products", "delete", { id: p.productId });
                 state.productId = null;
                 state.product = null;
@@ -357,8 +357,8 @@
     function toggleProduct() {
         const p = state.product;
         if (p.status === "ACTIVE") {
-            confirmBox("Ngừng kinh doanh nhóm sản phẩm",
-                `Ngừng kinh doanh <b>${esc(p.productName)}</b>? Toàn bộ sản phẩm và gói bán trong nhóm cũng ngừng bán. Tồn kho và lịch sử bán vẫn giữ nguyên.`,
+            confirmBox("Ngừng kinh doanh sản phẩm",
+                `Ngừng kinh doanh <b>${esc(p.productName)}</b>? Toàn bộ biến thể và gói bán của sản phẩm cũng ngừng bán. Tồn kho và lịch sử bán vẫn giữ nguyên.`,
                 "Ngừng kinh doanh", async () => {
                     const result = await post("products", "deactivate", { id: p.productId });
                     await refreshAll();
@@ -378,7 +378,7 @@
         await loadProductDetail();
     }
 
-    // ------------------------------------------------------------------ sản phẩm (UC59–UC71)
+    // ------------------------------------------------------------------ biến thể (UC59–UC71)
 
     async function loadVariant(render = true) {
         try {
@@ -413,16 +413,16 @@
     function variantCreateForm() {
         const lk = state.lookups;
         const form = openModal({
-            title: "Thêm sản phẩm",
-            submitText: "Thêm sản phẩm",
+            title: "Thêm biến thể",
+            submitText: "Thêm biến thể",
             wide: true,
             body: `
-              <div class="callout">Chọn đủ 4 thuộc tính chuyên môn thì sản phẩm được mở bán ngay;
+              <div class="callout">Chọn đủ 4 thuộc tính chuyên môn thì biến thể được mở bán ngay;
                 thiếu thuộc tính nào thì lưu <b>nháp</b> để hoàn thiện sau.</div>
               <div class="form-grid">
-                <div class="field"><label>Tên sản phẩm <span class="req">*</span></label>
+                <div class="field"><label>Tên biến thể <span class="req">*</span></label>
                   <input name="variantName" maxlength="200" placeholder="VD: Robusta Khe Sanh Honey"></div>
-                <div class="field"><label>Mã sản phẩm</label>
+                <div class="field"><label>Mã biến thể</label>
                   <input name="variantCode" maxlength="40" placeholder="Tự tạo theo tên">
                   <span class="hint">Tự tạo theo tên, có thể sửa lại.</span></div>
                 ${ATTRS.map((a) => `
@@ -449,18 +449,18 @@
     function variantEditForm() {
         const v = state.variant;
         openModal({
-            title: "Sửa sản phẩm",
+            title: "Sửa biến thể",
             submitText: "Lưu thay đổi",
             body: `
               <div class="form-grid">
-                <div class="field"><label>Mã sản phẩm <span class="req">*</span></label>
+                <div class="field"><label>Mã biến thể <span class="req">*</span></label>
                   <input name="variantCode" maxlength="40" value="${esc(v.variantCode)}"></div>
-                <div class="field"><label>Tên sản phẩm <span class="req">*</span></label>
+                <div class="field"><label>Tên biến thể <span class="req">*</span></label>
                   <input name="variantName" maxlength="200" value="${esc(v.variantName)}"></div>
-                <div class="field full"><label>Thuộc nhóm sản phẩm</label>
+                <div class="field full"><label>Thuộc sản phẩm</label>
                   <select name="productId">${state.products.map((p) =>
                       `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select>
-                  <span class="hint">Chuyển sang nhóm khác nếu sản phẩm đang nằm nhầm nhóm (VD hàng tự tạo khi nhập kho).</span></div>
+                  <span class="hint">Chuyển sang sản phẩm khác nếu biến thể đang nằm nhầm sản phẩm (VD hàng tự tạo khi nhập kho).</span></div>
                 <div class="field"><label>Độ cao (m)</label><input name="altitudeM" type="number" min="0" max="5000" value="${esc(v.altitudeM)}"></div>
                 <div class="field"><label>Mùa vụ</label><input name="harvestSeason" maxlength="20" value="${esc(v.harvestSeason)}"></div>
                 <div class="field"><label>Thứ tự hiển thị</label><input name="displayOrder" type="number" min="0" value="${esc(v.displayOrder)}"></div>
@@ -481,20 +481,20 @@
         const v = state.variant;
         const lk = state.lookups;
         openModal({
-            title: "Hoàn thiện sản phẩm nháp",
+            title: "Hoàn thiện biến thể nháp",
             submitText: "Hoàn thiện",
             wide: true,
             body: `
-              <div class="callout">Sản phẩm nháp thường do phiên nhập kho tự tạo. Bổ sung đủ thông tin
+              <div class="callout">Biến thể nháp thường do phiên nhập kho tự tạo. Bổ sung đủ thông tin
                 bên dưới rồi bấm <b>Kích hoạt</b> để mở bán.</div>
               <div class="form-grid">
-                <div class="field full"><label>Tên sản phẩm <span class="req">*</span></label>
+                <div class="field full"><label>Tên biến thể <span class="req">*</span></label>
                   <input name="variantName" maxlength="200" value="${esc(v.variantName)}"></div>
-                <div class="field"><label>Thuộc nhóm sản phẩm <span class="req">*</span></label>
+                <div class="field"><label>Thuộc sản phẩm <span class="req">*</span></label>
                   <select name="productId">${state.products.map((p) =>
                       `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select>
-                  <span class="hint">Hàng tự tạo từ nhập kho nằm ở nhóm "Hàng chờ phân loại" — chuyển sang đúng nhóm.</span></div>
-                <div class="field"><label>Mã sản phẩm</label>
+                  <span class="hint">Hàng tự tạo từ nhập kho nằm ở sản phẩm "Hàng chờ phân loại" — chuyển sang đúng sản phẩm.</span></div>
+                <div class="field"><label>Mã biến thể</label>
                   <input name="variantCode" maxlength="40" value="${/^(VAR_)?DRAFT/i.test(v.variantCode) ? "" : esc(v.variantCode)}" placeholder="Tự tạo theo tên">
                   <span class="hint">Mã nháp (DRAFT…) sẽ được thay bằng mã theo tên.</span></div>
                 ${ATTRS.map((a) => `
@@ -528,8 +528,8 @@
 
     function deactivateVariant() {
         const v = state.variant;
-        confirmBox("Ngừng kinh doanh sản phẩm",
-            `Ngừng kinh doanh <b>${esc(v.variantName)}</b>? Tất cả gói bán của sản phẩm cũng ngừng bán.`,
+        confirmBox("Ngừng kinh doanh biến thể",
+            `Ngừng kinh doanh <b>${esc(v.variantName)}</b>? Tất cả gói bán của biến thể cũng ngừng bán.`,
             "Ngừng kinh doanh", async () => {
                 const result = await post("variants", "deactivate", { id: v.variantId });
                 await afterVariantChange();
@@ -539,9 +539,9 @@
 
     function deleteVariant() {
         const v = state.variant;
-        confirmBox("Xóa sản phẩm",
-            `Xóa <b>${esc(v.variantName)}</b> cùng ảnh, nốt hương và gợi ý pha? Chỉ xóa được khi sản phẩm chưa có gói bán.`,
-            "Xóa sản phẩm", async () => {
+        confirmBox("Xóa biến thể",
+            `Xóa <b>${esc(v.variantName)}</b> cùng ảnh, nốt hương và gợi ý pha? Chỉ xóa được khi biến thể chưa có gói bán.`,
+            "Xóa biến thể", async () => {
                 const result = await post("variants", "delete", { id: v.variantId });
                 state.variantId = null;
                 state.variant = null;
@@ -587,7 +587,7 @@
                 <div class="field"><label>Trọng lượng (gram) <span class="req">*</span></label>
                   <input name="weightG" type="number" min="1" value="${esc(pkg?.weightG ?? "")}" placeholder="VD: 250"></div>
                 <div class="field"><label>SKU <span class="req">*</span></label>
-                  <input name="sku" maxlength="40" value="${esc(pkg?.sku ?? "")}" placeholder="Tự gợi ý theo sản phẩm">
+                  <input name="sku" maxlength="40" value="${esc(pkg?.sku ?? "")}" placeholder="Tự gợi ý theo biến thể">
                   <span class="hint">Mã gói in trên tem, không trùng</span></div>
                 <div class="field"><label>Tồn tối thiểu</label>
                   <input name="minStockLevel" type="number" min="0" value="${esc(pkg?.minStockLevel ?? 5)}">
@@ -719,7 +719,7 @@
     }
 
     function deleteImage(image) {
-        confirmBox("Xóa ảnh", "Xóa ảnh này khỏi sản phẩm?", "Xóa ảnh", async () => {
+        confirmBox("Xóa ảnh", "Xóa ảnh này khỏi biến thể?", "Xóa ảnh", async () => {
             const result = await post("variant-images", "delete", { id: image.imageId });
             await loadVariant();
             return result;
@@ -732,7 +732,7 @@
         const main = $("#mainPanel");
         if (!state.product) {
             main.innerHTML = `<div class="panel empty"><div class="big">☕</div>
-                Chọn một nhóm sản phẩm bên trái để xem sản phẩm và gói bán,<br>hoặc bấm <b>+ Thêm nhóm sản phẩm</b>.</div>`;
+                Chọn một sản phẩm bên trái để xem biến thể và gói bán,<br>hoặc bấm <b>+ Thêm sản phẩm</b>.</div>`;
             return;
         }
         main.innerHTML = renderProductHead() + renderVariantTable() + (state.variant ? renderVariantPanel() : "");
@@ -747,10 +747,10 @@
               <h2>${esc(p.productName)} ${badge(p.status)}</h2>
               <div class="meta"><span class="chip-code">${esc(p.productCode)}</span>
                 <span>Tạo lúc ${dateTime(p.createdAt)}</span>
-                <a class="link" href="../../qr.html" title="Xem / in mã QR của nhóm sản phẩm">🔳 Xem QR</a></div>
+                <a class="link" href="../../qr.html" title="Xem / in mã QR của sản phẩm">🔳 Xem QR</a></div>
               ${p.description ? `<div class="desc">${esc(p.description)}</div>` : ""}
               <div class="stats">
-                <div class="stat"><b>${p.variantCount}</b><span>sản phẩm</span></div>
+                <div class="stat"><b>${p.variantCount}</b><span>biến thể</span></div>
                 <div class="stat"><b>${p.activeVariantCount}</b><span>đang bán</span></div>
               </div>
             </div>
@@ -783,14 +783,14 @@
         return `
           <div class="panel">
             <div class="section-head">
-              <div class="left"><h3>Sản phẩm</h3><div class="seg">${seg}</div></div>
-              <button class="btn btn-primary btn-sm" data-act="add-variant" ${state.product.status !== "ACTIVE" ? "disabled title='Nhóm sản phẩm đã ngừng kinh doanh'" : ""}>+ Thêm sản phẩm</button>
+              <div class="left"><h3>Biến thể</h3><div class="seg">${seg}</div></div>
+              <button class="btn btn-primary btn-sm" data-act="add-variant" ${state.product.status !== "ACTIVE" ? "disabled title='Sản phẩm đã ngừng kinh doanh'" : ""}>+ Thêm biến thể</button>
             </div>
             ${list.length ? `
               <div class="table-wrap"><table class="grid grid-compact">
-                <thead><tr><th>Sản phẩm <span class="muted small">(vùng · giống · sơ chế · rang)</span></th><th>Mã</th><th class="num">Gói</th><th>Trạng thái</th></tr></thead>
+                <thead><tr><th>Biến thể <span class="muted small">(vùng · giống · sơ chế · rang)</span></th><th>Mã</th><th class="num">Gói</th><th>Trạng thái</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>`
-            : `<div class="empty">Chưa có sản phẩm${state.variantStatus ? " ở trạng thái này" : ""}.</div>`}
+            : `<div class="empty">Chưa có biến thể${state.variantStatus ? " ở trạng thái này" : ""}.</div>`}
           </div>`;
     }
 
@@ -822,7 +822,7 @@
                 <button class="btn btn-sm btn-danger" data-act="delete-variant">Xóa</button>
               </div>
             </div>
-            ${v.status === "DRAFT" ? `<div class="draft-hint"><b>Sản phẩm nháp</b>${missing}</div>` : ""}
+            ${v.status === "DRAFT" ? `<div class="draft-hint"><b>Biến thể nháp</b>${missing}</div>` : ""}
             <div class="tabs">${tabs}</div>
             <div id="tabBody">${renderTab()}</div>
           </div>`;
@@ -948,7 +948,7 @@
             <div class="table-wrap"><table class="grid compact">
               <thead><tr><th>SKU</th><th>Dạng hạt</th><th class="num">Trọng lượng</th><th class="num">Giá hiện hành</th><th class="num" title="Tồn hiện tại / tồn tối thiểu">Tồn / tối thiểu</th><th>Trạng thái</th><th></th></tr></thead>
               <tbody>${rows}</tbody></table></div>`
-            : '<div class="empty">Sản phẩm chưa có gói bán.</div>'}`;
+            : '<div class="empty">Biến thể chưa có gói bán.</div>'}`;
     }
 
     // ------------------------------------------------------------------ sự kiện
