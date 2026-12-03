@@ -75,6 +75,7 @@ async function findInvoice(params) {
         current = null;
         document.getElementById("formBox").style.display = "none";
         msg("findMsg", e.message);
+        renderSteps();
         return;
     }
     document.getElementById("invNo").value = current.invoice.invoiceNo;
@@ -89,6 +90,7 @@ function renderInvoice() {
     const minutes = inv.minutesSince;
     const since = minutes < 60 ? minutes + " phút" : minutes < 1440 ? Math.floor(minutes / 60) + " giờ"
         : Math.floor(minutes / 1440) + " ngày";
+    document.getElementById("iNo").innerHTML = `<a class="link" href="longdtta001782.html?id=${inv.salesInvoiceId}" target="_blank" title="Mở chi tiết hóa đơn">${esc(inv.invoiceNo)} ↗</a>`;
     document.getElementById("iInfo").textContent = "Xác nhận lúc " + dt(inv.confirmedAt) + " (" + since + " trước) · Tổng "
         + money(inv.totalAmount) + " · Đã thu thực tế " + money(inv.paidAmount);
 
@@ -166,9 +168,59 @@ function updateForm(e) {
 
     const allChecked = [...document.querySelectorAll("[data-chk]")].every(c => c.checked);
     const submit = document.getElementById("btnSubmit");
-    submit.textContent = afterLeave ? "Gửi yêu cầu cho chủ duyệt" : (type === "EXCHANGE" ? "Xác nhận đổi tại quầy" : "Xác nhận hoàn tại quầy");
+    submit.textContent = afterLeave
+        ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
+        : (type === "EXCHANGE" ? "Xác nhận đổi tại quầy" : "Xác nhận hoàn tại quầy");
     submit.disabled = !canAct || total <= 0 || (afterLeave && !allChecked);
     submit.title = afterLeave && !allChecked ? "Bao bì chưa đạt đủ 4 điều kiện: chỉ được Ghi nhận từ chối" : "";
+    renderSteps();
+}
+
+/* =====================================================================
+   THANH 4 BƯỚC: 1 Tra đơn · 2 Chọn hàng trả · 3 Kiểm bao bì + ảnh · 4 Xác nhận
+   Bước 3 chỉ cần khi khách đã rời cửa hàng (AFTER_LEAVE); tại quầy thì bỏ qua.
+   ===================================================================== */
+function stepState() {
+    const s = { step: 1, qty: 0, total: 0, afterLeave: false, checked: 0, photos: photos.length };
+    if (!current) return s;
+    s.afterLeave = document.getElementById("fChannel").value === "AFTER_LEAVE";
+    document.querySelectorAll("#itemRows input.rt-qty").forEach(input => {
+        const it = current.items[Number(input.dataset.i)];
+        const q = Math.min(Math.max(Math.floor(Number(input.value) || 0), 0), it.returnableQty);
+        s.qty += q;
+        s.total += q * Number(it.unitPrice);
+    });
+    s.checked = [...document.querySelectorAll("[data-chk]")].filter(c => c.checked).length;
+    s.step = s.qty === 0 ? 2 : s.afterLeave && (s.checked < 4 || s.photos === 0) ? 3 : 4;
+    return s;
+}
+
+function renderSteps() {
+    const s = stepState();
+    document.getElementById("st1").textContent = current ? current.invoice.invoiceNo : "Nhập / quét mã hóa đơn";
+    document.getElementById("st2").textContent = s.qty ? s.qty + " túi · " + money(s.total) : "Chưa chọn";
+    document.getElementById("st3").textContent = !current ? "Chỉ khi khách đã rời quầy"
+        : s.afterLeave ? s.checked + "/4 mục · " + s.photos + " ảnh" : "Không cần (khách còn tại quầy)";
+    document.getElementById("st4").textContent = s.afterLeave && me.canApprove ? "Chủ duyệt luôn, rồi hoàn tiền"
+        : s.afterLeave ? "Gửi chủ duyệt" : "Hoàn / đổi ngay tại quầy";
+    document.querySelectorAll("#rtSteps li").forEach(li => {
+        const n = Number(li.dataset.step);
+        const skip = n === 3 && current && !s.afterLeave;
+        li.classList.toggle("active", n === s.step);
+        li.classList.toggle("done", n < s.step && !skip);
+        li.classList.toggle("skip", !!skip);
+        li.classList.toggle("disabled", n > 1 && !current);
+    });
+}
+
+function goStep(n) {
+    if (n > 1 && !current) return;
+    if (n === 3 && document.getElementById("fChannel").value !== "AFTER_LEAVE") n = 4;   // tại quầy: không có bước 3
+    const target = document.getElementById(n === 3 ? "checkBox" : "rtStep" + n);
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (n === 1) document.getElementById("invNo").focus();
+    if (n === 2) { const q = document.querySelector("#itemRows input.rt-qty"); if (q) q.focus({ preventScroll: true }); }
+    if (n === 4) document.getElementById("fReason").focus({ preventScroll: true });
 }
 
 function resetForm() {
@@ -222,6 +274,7 @@ function takePhoto() {
     canvas.toBlob(blob => {
         photos.push({ blob: blob, url: URL.createObjectURL(blob) });
         renderThumbs();
+        renderSteps();
     }, "image/jpeg", 0.85);
 }
 
@@ -511,8 +564,13 @@ function bindEvents() {
         URL.revokeObjectURL(photos[i].url);
         photos.splice(i, 1);
         renderThumbs();
+        renderSteps();
     });
     document.getElementById("btnSubmit").addEventListener("click", () => submit("create"));
+    document.getElementById("rtSteps").addEventListener("click", e => {
+        const li = e.target.closest("li[data-step]");
+        if (li && !li.classList.contains("disabled")) goStep(Number(li.dataset.step));
+    });
     document.getElementById("btnReject").addEventListener("click", () => submit("reject"));
 
     document.getElementById("btnList").addEventListener("click", loadList);
@@ -542,6 +600,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     if (me.canResolveDefect) document.getElementById("tabDefectBtn").style.display = "";
     loadCounts();
+    renderSteps();
 
     // Mở từ trang hóa đơn: ?invoice=<id>  |  mở thẳng phiếu: ?return=<id>
     const params = new URLSearchParams(location.search);

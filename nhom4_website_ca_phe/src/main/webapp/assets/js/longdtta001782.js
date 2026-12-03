@@ -18,6 +18,7 @@ const STATUS_TEXT = {
 let page = 1;
 let totalPages = 1;
 let selectedId = null;
+let rowIds = [];          // thứ tự hóa đơn trên trang hiện tại -> nút ‹ › trong hộp thoại chi tiết
 let detail = null;        // {order:{invoice,lines,payments,allocations}, extra:{...}, canCancel}
 let storeInfo = {};       // system_settings invoice.* (storeName, address, phone, footerNote, vatRate)
 
@@ -123,6 +124,8 @@ async function loadList() {
     document.getElementById("btnPrev").disabled = data.page <= 1;
     document.getElementById("btnNext").disabled = data.page >= totalPages;
 
+    rowIds = data.rows.map(r => r.salesInvoiceId);
+    updateNav();
     document.getElementById("invRows").innerHTML = data.rows.length === 0
         ? `<tr><td colspan="6" class="muted">Không có hóa đơn phù hợp.</td></tr>`
         : data.rows.map(rowHtml).join("");
@@ -139,7 +142,7 @@ function rowHtml(r) {
     if (r.hasRejectedReturn) sub += '<span class="sub" style="color:#B91C1C">⚠ Từng bị từ chối đổi/trả</span>';
     return `
         <tr data-id="${r.salesInvoiceId}" class="${r.salesInvoiceId === selectedId ? "row-selected" : ""}">
-          <td><a href="#hoa-don" class="link">${esc(r.invoiceNo)}</a></td>
+          <td><span class="link">${esc(r.invoiceNo)}</span></td>
           <td>${dateTimeText(r.createdAt)}</td>
           <td>${esc(r.cashierName)}</td>
           <td class="num">${money(r.totalAmount)}</td>
@@ -153,19 +156,55 @@ function rowHtml(r) {
    ===================================================================== */
 let detailRequest = 0;    // số thứ tự lần bấm xem chi tiết, chỉ vẽ kết quả của lần bấm mới nhất
 
-async function loadDetail(id) {
+/**
+ * Mở hộp thoại chi tiết. refresh = true: chỉ tải lại dữ liệu (sau khi in lại), không đổi màn đang mở.
+ * Tài khoản quầy mở đơn ngoài phạm vi (quá hạn đổi/trả) -> server trả 403, hiện lời nhắn trong hộp thoại.
+ */
+async function loadDetail(id, refresh) {
     const requestNo = ++detailRequest;
     selectedId = id;
     document.querySelectorAll("#invRows tr").forEach(tr =>
         tr.classList.toggle("row-selected", Number(tr.dataset.id) === id));
+    updateNav();
+    if (!refresh) {
+        detail = null;
+        showDetailMessage("");
+        document.getElementById("detailBox").style.visibility = "hidden";   // giữ khung, tránh nháy dữ liệu đơn cũ
+        document.getElementById("dNo").textContent = "Đang tải…";
+        location.hash = "#modal-detail";
+    }
     try {
         const data = await getJson(API_INVOICE + "?id=" + id);
         if (requestNo !== detailRequest) return;          // đã bấm sang hóa đơn khác
         detail = data;
         renderDetail();
     } catch (error) {
-        if (requestNo === detailRequest) showDetailMessage(error.message);
+        if (requestNo !== detailRequest) return;
+        document.getElementById("dNo").textContent = "Không xem được hóa đơn";
+        ["dStatus", "dMeta", "dBadges", "dReprintCount"].forEach(x => { document.getElementById(x).textContent = ""; });
+        document.getElementById("dStatus").className = "";
+        document.getElementById("btnReprint").style.display = "none";
+        document.getElementById("btnReturn").style.display = "none";
+        showDetailMessage(error.message);
     }
+}
+
+/* Nút ‹ › trong hộp thoại: đi qua các hóa đơn của trang danh sách hiện tại */
+function updateNav() {
+    const i = rowIds.indexOf(selectedId);
+    document.getElementById("btnPrevInv").disabled = i <= 0;
+    document.getElementById("btnNextInv").disabled = i < 0 || i >= rowIds.length - 1;
+}
+
+function moveDetail(step) {
+    const i = rowIds.indexOf(selectedId);
+    const next = rowIds[i + step];
+    if (i >= 0 && next != null) loadDetail(next);
+}
+
+function showTab(name) {
+    document.querySelectorAll("#invTabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+    document.querySelectorAll(".inv-pane").forEach(p => { p.hidden = p.dataset.pane !== name; });
 }
 
 function showDetailMessage(text) {
@@ -206,12 +245,12 @@ function renderDetail() {
     const g = detail.general;
     const inv = detail.order.invoice;
 
-    document.getElementById("detailEmpty").style.display = "none";
-    document.getElementById("detailBox").style.display = "block";
+    document.getElementById("detailBox").style.visibility = "visible";
     showDetailMessage("");
 
     document.getElementById("dNo").textContent = g.invoiceNo;
-    document.getElementById("dMeta").textContent = dateTimeText(g.createdAt);
+    document.getElementById("dMeta").textContent = "Tạo lúc " + dateTimeText(g.createdAt)
+        + (g.confirmedOperatorName ? " · Thu tiền: " + g.confirmedOperatorName : "");
     const status = document.getElementById("dStatus");
     status.textContent = label(g.orderStatus);
     status.className = "status " + ({ DRAFT: "status-pending", COMPLETED: "status-paid", CANCELLED: "status-cancel" }[g.orderStatus] || "");
@@ -309,14 +348,19 @@ function renderDetail() {
             ${t.operatorName ? " · " + esc(t.operatorName) : ""}${t.accountUsername ? " (TK " + esc(t.accountUsername) + ")" : ""}</div>
         </div>`).join("");
 
+    // Số dòng trên từng tab
+    document.getElementById("cntGoods").textContent = detail.lines.length + (detail.returns.length ? " · " + detail.returns.length + " nhận về" : "");
+    document.getElementById("cntMoney").textContent = detail.payments.length;
+    document.getElementById("cntLog").textContent = detail.timeline.length;
+
     // In lại: đơn đã xác nhận
-        document.getElementById("dPrintBox").style.display = g.orderStatus === "COMPLETED" ? "flex" : "none";
-    document.getElementById("dReprintCount").textContent = "Đã in " + g.printCount + " lần";      // cập nhật số lần in + lịch sử thao tác
+    document.getElementById("btnReprint").style.display = g.orderStatus === "COMPLETED" ? "" : "none";
+    document.getElementById("dReprintCount").textContent = g.orderStatus === "COMPLETED" ? "Đã in " + g.printCount + " lần" : "";
 
     // Đổi / trả: đơn đã xác nhận, còn hạn
-    document.getElementById("dReturnBox").style.display =
-        g.orderStatus === "COMPLETED" && !deadlinePassed ? "flex" : "none";
-    document.getElementById("btnReturn").href = "longdtta001785.html?invoice=" + inv.salesInvoiceId;
+    const btnReturn = document.getElementById("btnReturn");
+    btnReturn.style.display = g.orderStatus === "COMPLETED" && !deadlinePassed ? "" : "none";
+    btnReturn.href = "longdtta001785.html?invoice=" + inv.salesInvoiceId;
 }
 
 
@@ -382,7 +426,7 @@ async function printReprint() {
         detail.extra.reprintCount = result.reprintCount;
         document.getElementById("billReprint").textContent = "(BẢN IN LẠI lần " + result.reprintCount + ")"
             + (detail.order.invoice.orderStatus === "CANCELLED" ? " - ĐÃ HỦY" : "");
-        loadDetail(detail.order.invoice.salesInvoiceId);      // cập nhật số lần in + lịch sử thao tác
+        loadDetail(detail.order.invoice.salesInvoiceId, true);  // cập nhật số lần in + lịch sử thao tác
     } catch (error) {
         alert(error.message);
         return;
@@ -415,6 +459,19 @@ function bindEvents() {
     });
 
     document.getElementById("btnReprint").addEventListener("click", showReprint);
+    document.getElementById("btnPrevInv").addEventListener("click", () => moveDetail(-1));
+    document.getElementById("btnNextInv").addEventListener("click", () => moveDetail(1));
+    document.getElementById("invTabs").addEventListener("click", e => {
+        const b = e.target.closest("button[data-tab]");
+        if (b) showTab(b.dataset.tab);
+    });
+    // Phím tắt khi đang mở chi tiết: ← → chuyển hóa đơn, Esc đóng
+    document.addEventListener("keydown", e => {
+        if (location.hash !== "#modal-detail" || e.target.closest("input, select, textarea")) return;
+        if (e.key === "ArrowLeft") moveDetail(-1);
+        if (e.key === "ArrowRight") moveDetail(1);
+        if (e.key === "Escape") location.hash = "#hoa-don";
+    });
     document.getElementById("btnDoPrint").addEventListener("click", printReprint);
 }
 
@@ -427,4 +484,8 @@ document.addEventListener("DOMContentLoaded", () => {
     loadMethods();
     loadStoreInfo();
     loadList();
+    // Mở thẳng 1 hóa đơn (?id=...), ví dụ từ trang Đổi / trả
+    const openId = new URLSearchParams(location.search).get("id");
+    if (openId) loadDetail(Number(openId));
+    else if (location.hash.startsWith("#modal")) location.hash = "#hoa-don";   // tải lại trang khi đang mở hộp thoại
 });

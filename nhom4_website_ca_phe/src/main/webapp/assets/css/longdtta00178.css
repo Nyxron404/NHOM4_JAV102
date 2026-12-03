@@ -2115,3 +2115,128 @@ button.pay-method.active {
 @media (max-width: 900px) {
     .pos-steps li small { display: none; }
 }
+
+
+/* =====================================================================
+   TRANG HÓA ĐƠN: DANH SÁCH TOÀN MÀN + HỘP THOẠI CHI TIẾT (2026-12-03)
+   ===================================================================== */
+.inv-list #invRows tr { cursor: pointer; }
+
+.inv-modal {
+    width: 1100px;
+    max-height: 92vh;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+}
+
+.inv-modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px 20px 10px;
+    border-bottom: 1px solid #EAE2D6;
+    background: #FAF7F2;
+}
+
+.inv-modal-title .detail-no { font-size: 20px; font-weight: bold; color: #2C1E16; }
+.inv-modal-title .detail-no .status { font-size: 12px; vertical-align: middle; }
+.inv-modal-title #dBadges { margin-top: 6px; }
+
+.inv-modal-nav { display: flex; align-items: center; gap: 6px; }
+.inv-modal-nav .btn:disabled { opacity: .4; cursor: default; }
+
+.inv-modal #detailMsg { margin: 10px 20px 0; }
+
+.inv-modal-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 340px 1fr;
+    gap: 14px;
+    padding: 14px 20px;
+    overflow: hidden;
+}
+
+.inv-card {
+    border: 1px solid #EAE2D6;
+    border-radius: 10px;
+    padding: 12px 14px;
+    background: #FFFFFF;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.inv-general .section-title { margin-top: 0; }
+
+.inv-tabs-wrap { display: flex; flex-direction: column; padding: 0; }
+
+.inv-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px 10px 0;
+    border-bottom: 1px solid #EAE2D6;
+    position: sticky;
+    top: 0;
+    background: #FFFFFF;
+    z-index: 1;
+}
+
+.inv-tabs button {
+    border: 1px solid transparent;
+    border-bottom: none;
+    background: none;
+    padding: 8px 14px;
+    border-radius: 8px 8px 0 0;
+    cursor: pointer;
+    color: #8C7B6E;
+    font-weight: bold;
+    font-size: 14px;
+}
+
+.inv-tabs button.active {
+    background: #FEF3C7;
+    border-color: #F59E0B;
+    color: #2C1E16;
+}
+
+.inv-tabs .tab-count {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: #EAE2D6;
+    font-size: 12px;
+    color: #2C1E16;
+}
+
+.inv-pane { padding: 10px 14px 14px; }
+.inv-pane .pane-title { font-weight: bold; color: #8B5A2B; margin: 6px 0; }
+
+.inv-modal-foot {
+    margin: 0;
+    padding: 12px 20px;
+    border-top: 1px solid #EAE2D6;
+    align-items: center;
+    background: #FAF7F2;
+}
+
+.inv-modal-foot .spacer { flex: 1; }
+
+@media (max-width: 900px) {
+    .inv-modal-body { grid-template-columns: 1fr; overflow-y: auto; }
+    .inv-card { overflow: visible; }
+}
+
+@media print {
+    #modal-detail { display: none !important; }
+}
+
+/* Trang Đổi / trả: dùng lại thanh bước của POS */
+.rt-steps { margin-bottom: 12px; position: sticky; top: var(--cms-top, 0); z-index: 5; background: #FAF7F2; padding: 4px 0; }
+.pos-steps li.skip { opacity: .55; border-style: dashed; }
+.pos-steps li.skip .no::after { content: "–"; font-size: 14px; }
+.pos-steps li.skip .no { font-size: 0; }
+#rtStep1, #rtStep2, #rtStep4, #checkBox { scroll-margin-top: 90px; }

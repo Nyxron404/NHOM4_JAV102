@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261202a" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261202a" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261203b" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261202a" />
     <title>Đổi / trả hàng</title>
     <style>
@@ -55,7 +55,15 @@
 
       <!-- ================= TẠO ĐỔI / TRẢ ================= -->
       <div id="tabCreate">
-        <div class="panel">
+        <!-- Thanh 4 bước: tự sáng theo dữ liệu đã nhập, bấm để cuộn tới phần tương ứng (renderSteps) -->
+        <ol class="pos-steps rt-steps" id="rtSteps">
+          <li data-step="1"><span class="no">1</span><span><b>Tra đơn</b><small id="st1">Nhập / quét mã hóa đơn</small></span></li>
+          <li data-step="2"><span class="no">2</span><span><b>Chọn hàng trả</b><small id="st2">Chưa chọn</small></span></li>
+          <li data-step="3"><span class="no">3</span><span><b>Kiểm bao bì + ảnh</b><small id="st3">Chỉ khi khách đã rời quầy</small></span></li>
+          <li data-step="4"><span class="no">4</span><span><b>Xác nhận</b><small id="st4">Lý do, gửi / hoàn tiền</small></span></li>
+        </ol>
+
+        <div class="panel" id="rtStep1">
           <div class="rt-row">
             <div class="field">
               <label>Mã hóa đơn gốc</label>
@@ -80,7 +88,7 @@
 
           <!-- Kênh + loại -->
           <div class="panel">
-            <div class="section-title">1. Hình thức</div>
+            <div class="section-title">Hình thức</div>
             <div class="rt-row">
               <div class="field">
                 <label>Khách đang ở đâu</label>
@@ -105,7 +113,7 @@
           </div>
 
           <!-- Dòng hàng -->
-          <div class="panel">
+          <div class="panel" id="rtStep2">
             <div class="section-title">2. Gói khách trả</div>
             <table class="table">
               <thead>
@@ -158,7 +166,8 @@
             </div>
           </div>
 
-          <div class="panel">
+          <div class="panel" id="rtStep4">
+            <div class="section-title">4. Lý do và xác nhận</div>
             <div class="field">
               <label>Lý do</label>
               <input type="text" id="fReason" maxlength="500" placeholder="VD: Mua nhầm loại xay, túi còn nguyên seal" />
@@ -252,7 +261,7 @@
       </div>
     </div>
 
-    <script src="../../assets/js/shared.js?v=20261202a"></script>
-    <script src="../../assets/js/longdtta001785.js?v=20261202a"></script>
+    <script src="../../assets/js/shared.js?v=20261203b"></script>
+    <script src="../../assets/js/longdtta001785.js?v=20261203b"></script>
   </body>
 </html>

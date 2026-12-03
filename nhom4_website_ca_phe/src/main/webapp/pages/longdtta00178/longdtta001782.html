@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261128d" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261128d" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261203b" />
     <title>Hóa đơn bán hàng</title>
       <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
 </head>
@@ -22,7 +22,7 @@
         <div class="hero-icon">🧾</div>
         <div class="hero-text">
           <div class="hero-title">Hóa đơn bán hàng</div>
-          <div class="hero-sub">Tra cứu, xem chi tiết, in lại và hủy hóa đơn</div>
+          <div class="hero-sub">Tra cứu, xem chi tiết, in lại và đổi / trả</div>
         </div>
       </div>
 
@@ -74,115 +74,124 @@
         </div>
       </div>
 
-      <div class="inv-layout">
-        <!-- Danh sách hóa đơn (148) -->
-        <div class="panel inv-list">
-          <div class="list-head">
-            <span id="listInfo">Đang tải…</span>
-            <span class="muted">Mới nhất trước</span>
-          </div>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Mã hóa đơn</th>
-                <th>Thời gian</th>
-                <th>Thu ngân</th>
-                <th class="num">Tổng tiền</th>
-                <th>Thanh toán</th>
-                <th>Trạng thái</th>
-              </tr>
-            </thead>
-            <tbody id="invRows"></tbody>
-          </table>
-          <div class="pager">
-            <button class="btn btn-sm" id="btnPrev" disabled>‹ Trước</button>
-            <span id="pageInfo">Trang 1 / 1</span>
-            <button class="btn btn-sm" id="btnNext" disabled>Sau ›</button>
-          </div>
+      <!-- Danh sách hóa đơn (148): chiếm toàn bộ chiều ngang, bấm 1 dòng mở hộp thoại chi tiết -->
+      <div class="panel inv-list">
+        <div class="list-head">
+          <span id="listInfo">Đang tải…</span>
+          <span class="muted">Mới nhất trước · bấm 1 dòng để xem chi tiết</span>
         </div>
-
-        <!-- Chi tiết hóa đơn đang chọn (153) -->
-        <div class="panel inv-detail">
-          <div id="detailEmpty" class="muted">Chọn 1 hóa đơn trong danh sách để xem chi tiết.</div>
-
-          <div id="detailBox" style="display: none">
-            <div class="detail-head">
-              <div>
-                <div class="detail-no" id="dNo"></div>
-                <div class="muted" id="dMeta"></div>
-              </div>
-              <span class="status" id="dStatus"></span>
-            </div>
-            <div class="order-msg" id="detailMsg"></div>
-
-                        <!-- Nhãn trạng thái các trục + cờ (đổi, trả, hàng lỗi, từng bị từ chối) -->
-            <div id="dBadges" style="margin:6px 0"></div>
-
-            <!-- KHỐI 1: thông tin chung + tiền -->
-            <div class="section-title">1. Thông tin chung</div>
-            <div id="dGeneral"></div>
-
-            <!-- KHỐI 2: hàng đã xuất theo lô + hàng nhận về -->
-            <div class="section-title">2. Hàng đã xuất</div>
-            <table class="table table-sm">
-              <thead>
-                <tr>
-                  <th>Gói · Lô</th>
-                  <th class="num">SL</th>
-                  <th class="num">Đã đổi/trả</th>
-                  <th class="num">Đơn giá</th>
-                  <th class="num">Thành tiền</th>
-                </tr>
-              </thead>
-              <tbody id="dLines"></tbody>
-            </table>
-            <div id="dReturnsBox" style="display: none">
-              <div class="section-title">Hàng nhận về (đổi / trả)</div>
-              <table class="table table-sm">
-                <thead>
-                  <tr>
-                    <th>Phiếu</th>
-                    <th>Gói · Lô</th>
-                    <th class="num">SL</th>
-                    <th>Kho đích</th>
-                  </tr>
-                </thead>
-                <tbody id="dReturns"></tbody>
-              </table>
-              <div id="dReturnImages"></div>
-            </div>
-
-            <!-- KHỐI 3: dòng tiền -->
-            <div class="section-title">3. Lịch sử thanh toán</div>
-            <div id="dPayments"></div>
-
-            <!-- KHỐI 4: lịch sử thao tác -->
-            <div class="section-title">4. Lịch sử thao tác</div>
-            <div id="dTimeline"></div>
-
-            <div class="detail-actions" id="dPrintBox">
-              <button class="btn" id="btnReprint">🖨 In lại hóa đơn</button>
-              <span class="muted" id="dReprintCount"></span>
-            </div>
-
-            
-                        <!-- [169][181] Đổi / trả: mở trang đổi trả với đơn này -->
-            <div class="detail-actions" id="dReturnBox" style="display: none">
-              <a class="btn" id="btnReturn" href="#">↩️ Đổi / trả hàng</a>
-            </div>
-
-          </div>
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Mã hóa đơn</th>
+              <th>Thời gian</th>
+              <th>Thu ngân</th>
+              <th class="num">Tổng tiền</th>
+              <th>Thanh toán</th>
+              <th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody id="invRows"></tbody>
+        </table>
+        <div class="pager">
+          <button class="btn btn-sm" id="btnPrev" disabled>‹ Trước</button>
+          <span id="pageInfo">Trang 1 / 1</span>
+          <button class="btn btn-sm" id="btnNext" disabled>Sau ›</button>
         </div>
       </div>
 
-      
+      <!-- CHI TIẾT HÓA ĐƠN (153): hộp thoại lớn. Trái = khối 1 (luôn hiện), phải = tab khối 2 / 3 / 4 -->
+      <div id="modal-detail" class="modal">
+        <div class="modal-box inv-modal">
+          <div class="inv-modal-head">
+            <div class="inv-modal-title">
+              <div class="detail-no"><span id="dNo">…</span> <span class="status" id="dStatus"></span></div>
+              <div class="muted" id="dMeta"></div>
+              <div id="dBadges"></div>
+            </div>
+            <div class="inv-modal-nav">
+              <button class="btn btn-sm" id="btnPrevInv" title="Hóa đơn trên (phím ←)">‹</button>
+              <button class="btn btn-sm" id="btnNextInv" title="Hóa đơn dưới (phím →)">›</button>
+              <a href="#hoa-don" class="icon-btn" title="Đóng (Esc)">✕</a>
+            </div>
+          </div>
+          <div class="order-msg" id="detailMsg"></div>
+
+          <div class="inv-modal-body" id="detailBox">
+            <!-- KHỐI 1: thông tin chung + tiền -->
+            <aside class="inv-card inv-general">
+              <div class="section-title">1. Thông tin chung</div>
+              <div id="dGeneral"></div>
+            </aside>
+
+            <div class="inv-card inv-tabs-wrap">
+              <div class="inv-tabs" id="invTabs">
+                <button type="button" data-tab="goods" class="active">2. Hàng <span class="tab-count" id="cntGoods"></span></button>
+                <button type="button" data-tab="money">3. Dòng tiền <span class="tab-count" id="cntMoney"></span></button>
+                <button type="button" data-tab="log">4. Lịch sử thao tác <span class="tab-count" id="cntLog"></span></button>
+              </div>
+
+              <!-- KHỐI 2: hàng đã xuất theo lô + hàng nhận về -->
+              <section class="inv-pane" data-pane="goods">
+                <div class="pane-title">Hàng đã xuất</div>
+                <table class="table table-sm">
+                  <thead>
+                    <tr>
+                      <th>Gói · Lô</th>
+                      <th class="num">SL</th>
+                      <th class="num">Đã đổi/trả</th>
+                      <th class="num">Đơn giá</th>
+                      <th class="num">Thành tiền</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dLines"></tbody>
+                </table>
+                <div id="dReturnsBox" style="display: none">
+                  <div class="pane-title">Hàng nhận về (đổi / trả)</div>
+                  <table class="table table-sm">
+                    <thead>
+                      <tr>
+                        <th>Phiếu</th>
+                        <th>Gói · Lô</th>
+                        <th class="num">SL</th>
+                        <th>Kho đích</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dReturns"></tbody>
+                  </table>
+                  <div id="dReturnImages"></div>
+                </div>
+              </section>
+
+              <!-- KHỐI 3: dòng tiền -->
+              <section class="inv-pane" data-pane="money" hidden>
+                <div id="dPayments"></div>
+              </section>
+
+              <!-- KHỐI 4: lịch sử thao tác -->
+              <section class="inv-pane" data-pane="log" hidden>
+                <div id="dTimeline"></div>
+              </section>
+            </div>
+          </div>
+
+          <div class="modal-actions inv-modal-foot">
+            <span class="muted" id="dReprintCount"></span>
+            <span class="spacer"></span>
+            <!-- [169][181] Đổi / trả: mở trang đổi trả với đơn này (đơn đã xác nhận, còn hạn) -->
+            <a class="btn" id="btnReturn" href="#" style="display: none">↩️ Đổi / trả hàng</a>
+            <button class="btn btn-primary" id="btnReprint" style="display: none">🖨 In lại hóa đơn</button>
+            <a href="#hoa-don" class="btn">Đóng</a>
+          </div>
+        </div>
+      </div>
 
       <!-- In lại hóa đơn (147). Thông tin cửa hàng: system_settings invoice.* -->
       <div id="modal-bill" class="modal">
         <div class="modal-box modal-bill">
           <div class="modal-head">
             <span>Xem trước hóa đơn</span>
-            <a href="#hoa-don" class="icon-btn">✕</a>
+            <a href="#modal-detail" class="icon-btn">✕</a>
           </div>
           <div class="bill" id="bill">
             <div class="bill-center">
@@ -204,14 +213,14 @@
             <div class="bill-center" id="billFooter"></div>
           </div>
           <div class="modal-actions">
-            <a href="#hoa-don" class="btn">Đóng</a>
+            <a href="#modal-detail" class="btn">Quay lại chi tiết</a>
             <button class="btn btn-primary" id="btnDoPrint">🖨 In</button>
           </div>
         </div>
       </div>
     </div>
 
-    <script src="../../assets/js/shared.js?v=20261128d"></script>
-    <script src="../../assets/js/longdtta001782.js?v=20261128d"></script>
+    <script src="../../assets/js/shared.js?v=20261203b"></script>
+    <script src="../../assets/js/longdtta001782.js?v=20261203b"></script>
   </body>
 </html>
