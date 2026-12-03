@@ -10,8 +10,8 @@ const API_INVOICE = "../../api/hoa-don";
 const API_OVERVIEW = "../../api/ban-hang/don?action=overview";
 
 const STATUS_TEXT = {
-    DRAFT: ["Chờ thanh toán", "status-DRAFT"],
-    COMPLETED: ["Đã xác nhận", "status-COMPLETED"],
+    DRAFT: ["Chờ thanh toán", "status-pending"],
+    COMPLETED: ["Đã xác nhận", "status-paid"],
     CANCELLED: ["Đã hủy", "status-cancel"]
 };
 
@@ -177,17 +177,17 @@ function showDetailMessage(text) {
 /* Nhãn tiếng Việt cho các mã trạng thái / thao tác */
 const LABEL = {
     DRAFT: "Đơn chờ", COMPLETED: "Hoàn thành", CANCELLED: "Đã hủy",
-    UNCOMPLETED: "Chưa thanh toán", PARTIALLY_COMPLETED: "Thanh toán thiếu", COMPLETED: "Đã thanh toán", OVERCOMPLETED: "Khách trả dư",
+    UNPAID: "Chưa thanh toán", PARTIALLY_PAID: "Thanh toán thiếu", PAID: "Đã thanh toán", OVERPAID: "Khách trả dư",
     CHARGE: "THU VÀO", REFUND: "CHI HOÀN",
     RETURN: "Hoàn hàng", EXCHANGE: "Đổi hàng", COUNTER: "Tại quầy", AFTER_LEAVE: "Sau khi rời quầy",
-    DRAFT: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối",
+    PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối",
     RESALABLE: "Cộng lại kho bán", DEFECTIVE: "Kho hàng lỗi",
     HOLD: "đang giữ", DISPOSED: "đã xuất hủy", RELEASED: "đã trả về kho bán",
     SUCCESS: "Thành công", FAILED: "Thất bại",
     CREATE_INVOICE: "Tạo đơn", PAYMENT_RECEIVED: "Nhận tiền", CONFIRM_INVOICE: "Xác nhận đơn",
     EXPORT_INVOICE: "In hóa đơn", REPRINT_INVOICE: "In lại hóa đơn",
-    CANCEL_DRAFT_INVOICE: "Hủy đơn chờ", CANCEL_COMPLETED_INVOICE: "Hủy đơn đã xác nhận (cũ)", EDIT_COMPLETED_INVOICE: "Sửa đơn (cũ)",
-    CLOSE_PAYMENT: "Đóng giao dịch", ACCEPT_LATE_PAYMENT: "Nhận tiền chuyển trễ", REFUND_OVERCOMPLETED: "Hoàn tiền trả dư",
+    CANCEL_PENDING_INVOICE: "Hủy đơn chờ", CANCEL_PAID_INVOICE: "Hủy đơn đã xác nhận (cũ)", EDIT_PAID_INVOICE: "Sửa đơn (cũ)",
+    CLOSE_PAYMENT: "Đóng giao dịch", ACCEPT_LATE_PAYMENT: "Nhận tiền chuyển trễ", REFUND_OVERPAID: "Hoàn tiền trả dư",
     CREATE_RETURN: "Tạo phiếu đổi/trả", APPROVE_RETURN: "Duyệt đổi/trả", REJECT_RETURN: "Từ chối đổi/trả tại quầy",
     REJECT_RETURN_REQUEST: "Chủ từ chối đổi/trả", REFUND_RETURN: "Hoàn tiền đổi/trả",
     DISPOSE_RETURN_DEFECT: "Xuất hủy hàng lỗi", RELEASE_RETURN_DEFECT: "Trả hàng lỗi về kho bán"
@@ -214,10 +214,10 @@ function renderDetail() {
     document.getElementById("dMeta").textContent = dateTimeText(g.createdAt);
     const status = document.getElementById("dStatus");
     status.textContent = label(g.orderStatus);
-    status.className = "status " + ({ DRAFT: "status-DRAFT", COMPLETED: "status-COMPLETED", CANCELLED: "status-cancel" }[g.orderStatus] || "");
+    status.className = "status " + ({ DRAFT: "status-pending", COMPLETED: "status-paid", CANCELLED: "status-cancel" }[g.orderStatus] || "");
 
     // Nhãn: trạng thái tiền + đổi/trả + cờ cảnh báo
-    let badges = badge(label(g.paymentStatus), g.paymentStatus === "COMPLETED" ? "#16A34A" : "#8B5A2B");
+    let badges = badge(label(g.paymentStatus), g.paymentStatus === "PAID" ? "#16A34A" : "#8B5A2B");
     if (g.returnStatus !== "NONE") badges += badge(g.returnStatus === "FULL" ? "Trả toàn bộ" : "Trả 1 phần", "#D97706");
     if (g.hasExchange) badges += badge("Có đổi hàng", "#D97706");
     if (g.hasReturn) badges += badge("Có hoàn hàng", "#D97706");
@@ -246,7 +246,7 @@ function renderDetail() {
         + '<div style="border-top:1px dashed #EAE2D6;margin:6px 0"></div>'
         + kv("Tổng tiền (gồm VAT)", "<b>" + money(g.totalAmount) + "</b>")
         + kv("Trong đó thuế GTGT", money(g.vatAmount))
-        + kv("Đã thu", money(g.COMPLETEDAmount))
+        + kv("Đã thu", money(g.paidAmount))
         + kv("Đã hoàn lại", money(g.refundedAmount))
         + kv("Doanh thu thực giữ", "<b>" + money(g.netRevenue) + "</b>");
 
@@ -269,7 +269,7 @@ function renderDetail() {
     document.getElementById("dReturnsBox").style.display = detail.returns.length ? "block" : "none";
     document.getElementById("dReturns").innerHTML = detail.returns.map(r => {
         const target = r.status === "REJECTED" ? "Không nhận hàng"
-            : r.status === "DRAFT" ? "Cửa hàng đang giữ, chờ chủ duyệt"
+            : r.status === "PENDING" ? "Cửa hàng đang giữ, chờ chủ duyệt"
             : label(r.itemCondition) + (r.defectStatus ? " (" + label(r.defectStatus) + ")" : "");
         return `
         <tr>
@@ -294,7 +294,7 @@ function renderDetail() {
         <div style="border-bottom:1px solid #EAE2D6;padding:4px 0">
           <div class="kv"><span><b>${label(p.paymentKind)}</b> · ${esc(p.methodName)} · ${label(p.status)}</span>
             <b>${p.paymentKind === "REFUND" ? "−" : ""}${money(p.amount)}</b></div>
-          <div class="sub">${dateTimeText(p.COMPLETEDAt || p.createdAt)}
+          <div class="sub">${dateTimeText(p.paidAt || p.createdAt)}
             ${p.operatorName ? " · " + esc(p.operatorName) : ""}
             ${p.returnNo ? " · Phiếu " + esc(p.returnNo) : ""}</div>
           ${p.cashReceived != null ? `<div class="sub">Khách đưa ${money(p.cashReceived)} · Thối lại ${money(p.changeAmount)}</div>` : ""}

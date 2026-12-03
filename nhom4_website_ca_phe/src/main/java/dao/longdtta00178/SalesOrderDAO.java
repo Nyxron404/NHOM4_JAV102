@@ -49,7 +49,7 @@ public class SalesOrderDAO {
        [130] TẠO ĐƠN
        ========================================================= */
 
-    /** Tạo đơn PENDING, mã dạng HDyyMMdd-0001. Trùng mã (2 quầy tạo cùng lúc) thì thử số tiếp theo. */
+    /** Tạo đơn DRAFT, mã dạng HDyyMMdd-0001. Trùng mã (2 quầy tạo cùng lúc) thì thử số tiếp theo. */
     public long createInvoice(int userId) throws SQLException {
         String prefix = "HD" + LocalDate.now(VIETNAM).format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
 
@@ -93,8 +93,9 @@ public class SalesOrderDAO {
     /** null nếu không có đơn */
     public SalesInvoice findInvoice(long invoiceId) throws SQLException {
         String sql = """
-                                SELECT si.sales_invoice_id, si.invoice_no, si.order_status, si.payment_status, si.return_status,
+                                    SELECT si.sales_invoice_id, si.invoice_no, si.order_status, si.payment_status, si.return_status,
                        si.refund_status, si.created_at, si.created_by,
+                       u.full_name AS cashier_name,
                        (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0)
                         FROM sales_invoice_lines l
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,

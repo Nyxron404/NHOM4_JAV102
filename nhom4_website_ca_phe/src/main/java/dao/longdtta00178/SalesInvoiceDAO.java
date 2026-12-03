@@ -30,9 +30,10 @@ public class SalesInvoiceDAO {
     public Map<String, Object> search(String keyword, String fromDate, String toDate,
                                       Integer methodId, String status, int page) throws SQLException {
         String sql = """
-                                SELECT si.sales_invoice_id, si.invoice_no, si.created_at, si.order_status, si.payment_status,
+                                    SELECT si.sales_invoice_id, si.invoice_no, si.created_at, si.order_status, si.payment_status,
                        si.return_status, si.refund_status, si.has_exchange, si.has_defect,
                        si.has_rejected_return, si.is_restocked,
+                       u.full_name AS cashier_name,
                        (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0)
                         FROM sales_invoice_lines l
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,
