@@ -143,6 +143,14 @@ public class SalesProductDAO {
             }
         }
                 attachLots(new ArrayList<>(cards.values()), keyword);
+        // Giá bán theo lô: giá hiện trên thẻ = giá lô có giá, hạn gần nhất (lô được chọn sẵn).
+        // Gói không còn lô bán được thì giữ giá gói để tham khảo (thẻ vẫn hiện Hết hàng).
+        for (SalesProductCard c : cards.values()) {
+            for (SellablePackage p : c.getPackages()) {
+                p.getLots().stream().map(l -> (java.math.BigDecimal) l.get("salePrice")).filter(java.util.Objects::nonNull)
+                        .findFirst().ifPresent(p::setSalePrice);
+            }
+        }
         return new ArrayList<>(cards.values());
     }
 
@@ -152,7 +160,7 @@ public class SalesProductDAO {
         for (SalesProductCard c : cards) for (SellablePackage p : c.getPackages()) byId.put(p.getPackageId(), p);
         if (byId.isEmpty()) return;
         String sql = """
-                SELECT pil.package_id, lo.lot_id, lo.lot_code, lo.expiry_date, SUM(m.quantity_change) AS qty,
+                SELECT pil.package_id, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price, SUM(m.quantity_change) AS qty,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
                                        WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_expiry
@@ -161,7 +169,7 @@ public class SalesProductDAO {
                 JOIN stock_movements m          ON m.lot_id = lo.lot_id
                 WHERE pil.package_id = ANY (?)
                   AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-                GROUP BY pil.package_id, lo.lot_id, lo.lot_code, lo.expiry_date
+                GROUP BY pil.package_id, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price
                 HAVING SUM(m.quantity_change) > 0
                 ORDER BY lo.expiry_date, lo.lot_id
                 """;
@@ -178,6 +186,7 @@ public class SalesProductDAO {
                     lot.put("expiryDate", rs.getObject("expiry_date", java.time.LocalDate.class));
                     lot.put("qty", rs.getInt("qty"));
                     lot.put("nearExpiry", rs.getBoolean("near_expiry"));
+                    lot.put("salePrice", rs.getBigDecimal("sale_price"));      // null = lô chưa có giá, không bán
                     p.getLots().add(lot);
                                         if (kw != null && !kw.isEmpty() && p.getMatchedLotId() == null
                             && rs.getString("lot_code").toUpperCase().contains(kw)) {

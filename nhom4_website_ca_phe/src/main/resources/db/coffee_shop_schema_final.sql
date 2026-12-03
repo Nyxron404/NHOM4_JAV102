@@ -459,7 +459,7 @@ CREATE TABLE sales_invoice_lines (
     package_id INT NOT NULL REFERENCES packages(package_id),
     quantity INT NOT NULL,
     unit_price NUMERIC(14,0) NOT NULL,
-    UNIQUE (sales_invoice_id, package_id),
+    UNIQUE (sales_invoice_id, package_id, unit_price),   -- dòng = gói + đơn giá (giá theo lô, 03/12)
     CHECK (quantity > 0),
     CHECK (unit_price >= 0)
 );

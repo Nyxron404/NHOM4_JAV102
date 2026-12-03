@@ -170,67 +170,11 @@ public class SalesOrderDAO {
     }
 
     /* =========================================================
-       [132] THÊM GÓI VÀO ĐƠN (gói đã có thì cộng dồn số lượng)
+       [132] THÊM GÓI VÀO ĐƠN - đã thay bằng thêm theo lô (giá bán theo lô, 03/12)
        ========================================================= */
     public void addPackage(long invoiceId, int packageId, int quantity) throws SQLException {
-        if (quantity < 1) throw new IllegalArgumentException("Số lượng phải từ 1 trở lên");
-
-        try (Connection con = connect()) {
-            requirePending(con, invoiceId);
-
-            // Gói còn bán + giá hiện hành (C1)
-            String sqlPrice = """
-                    SELECT pk.status AS pkg_status, v.status AS variant_status, cp.sale_price
-                    FROM packages pk
-                    JOIN product_variants v ON v.variant_id = pk.variant_id
-                    LEFT JOIN v_package_current_price cp ON cp.package_id = pk.package_id
-                    WHERE pk.package_id = ?
-                    """;
-            BigDecimal price;
-            try (PreparedStatement ps = con.prepareStatement(sqlPrice)) {
-                ps.setInt(1, packageId);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy gói bán");
-                    if (!"ACTIVE".equals(rs.getString("pkg_status")) || !"ACTIVE".equals(rs.getString("variant_status"))) {
-                        throw new IllegalArgumentException("Gói này đã ngừng bán");
-                    }
-                    price = rs.getBigDecimal("sale_price");
-                    if (price == null) throw new IllegalArgumentException("Gói này chưa có giá bán");
-                }
-            }
-
-            // Số đã có trong đơn + số thêm không được vượt tồn còn hạn (136)
-            int inOrder = 0;
-            try (PreparedStatement ps = con.prepareStatement(
-                    "SELECT quantity FROM sales_invoice_lines WHERE sales_invoice_id = ? AND package_id = ?")) {
-                ps.setLong(1, invoiceId);
-                ps.setInt(2, packageId);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) inOrder = rs.getInt(1);
-                }
-            }
-            int sellable = sellableQty(con, packageId);
-            if (inOrder + quantity > sellable) {
-                throw new IllegalArgumentException(sellable == 0
-                        ? "Gói này đã hết hàng"
-                        : "Chỉ còn " + sellable + " túi, trong đơn đã có " + inOrder);
-            }
-
-            // 132.1 thêm dòng, trùng gói thì cộng dồn
-            String sqlUpsert = """
-                    INSERT INTO sales_invoice_lines (sales_invoice_id, package_id, quantity, unit_price)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT (sales_invoice_id, package_id)
-                    DO UPDATE SET quantity = sales_invoice_lines.quantity + EXCLUDED.quantity
-                    """;
-            try (PreparedStatement ps = con.prepareStatement(sqlUpsert)) {
-                ps.setLong(1, invoiceId);
-                ps.setInt(2, packageId);
-                ps.setInt(3, quantity);
-                ps.setBigDecimal(4, price);
-                ps.executeUpdate();
-            }
-        }
+        // Giá bán theo LÔ (mỗi lô nhập có giá riêng): phải chọn lô hoặc quét mã lô -> SalesLotDAO.addLot
+        throw new IllegalArgumentException("Bán theo lô: chọn lô hoặc quét mã lô trên túi để thêm vào đơn");
     }
 
     /* =========================================================

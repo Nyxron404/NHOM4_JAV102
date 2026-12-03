@@ -155,11 +155,15 @@ function packageHtml(p) {
         stockText = "Sắp hết · " + p.sellableQty;
     }
 
-    // Ô chọn lô: lô còn hạn, còn hàng, hạn gần nhất đứng đầu (chọn sẵn); tìm theo mã lô thì chọn sẵn lô đó
+    // Ô chọn lô: lô còn hạn, còn hàng, hạn gần nhất đứng đầu (chọn sẵn); tìm theo mã lô thì chọn sẵn lô đó.
+    // Giá bán theo LÔ: mỗi lô hiện giá riêng; lô chưa có giá thì không chọn được.
     const lots = p.lots || [];
+    const firstPriced = lots.find(l => l.salePrice != null);
     // Lô đang tìm không bán được (hết hàng / hết hạn): không chọn sẵn lô khác, bắt người bán tự chọn
-    const selected = p.matchedLotNote ? null : (p.matchedLotId || (lots[0] && lots[0].lotId));
+    const selected = p.matchedLotNote ? null : (p.matchedLotId || (firstPriced && firstPriced.lotId));
     const selectedLot = lots.find(l => l.lotId === selected) || null;
+    const prices = [...new Set(lots.filter(l => l.salePrice != null).map(l => Number(l.salePrice)))];
+    const shownPrice = selectedLot && selectedLot.salePrice != null ? selectedLot.salePrice : p.salePrice;
 
     const lotBox = lots.length === 0
         ? '<span class="lot-none">Không có lô bán được</span>'
@@ -167,8 +171,9 @@ function packageHtml(p) {
              ${p.matchedLotNote ? '<option value="" selected disabled>— Chọn lô khác —</option>' : ""}
              ${lots.map(l => `<option value="${l.lotId}" title="${esc(l.lotCode)}"
                        data-expiry="${esc(l.expiryDate)}" data-qty="${l.qty}" data-near="${l.nearExpiry ? 1 : 0}"
-                       ${l.lotId === selected ? "selected" : ""}>
-               ${l.nearExpiry ? "⚠ " : ""}Lô ${esc(shortLot(l.lotCode, p.sku))}
+                       data-price="${l.salePrice == null ? "" : l.salePrice}"
+                       ${l.salePrice == null ? "disabled" : ""} ${l.lotId === selected ? "selected" : ""}>
+               ${l.nearExpiry ? "⚠ " : ""}Lô ${esc(shortLot(l.lotCode, p.sku))} · ${l.salePrice == null ? "chưa có giá" : money(l.salePrice)}
              </option>`).join("")}
            </select>`;
 
@@ -176,7 +181,7 @@ function packageHtml(p) {
           <div class="${rowClass}" title="SKU: ${esc(p.sku)}${p.grindName ? " · " + esc(p.grindName) : ""}">
             <div class="pkg-row">
               <span class="pkg-name">${weightText(p.weightG)} · ${form}</span>
-              <span class="pkg-price">${p.salePrice === null ? "—" : money(p.salePrice)}</span>
+              <span class="pkg-price" title="${prices.length > 1 ? "Các lô có giá khác nhau, giá theo lô đang chọn" : "Giá của lô đang chọn"}">${shownPrice == null ? "—" : money(shownPrice)}${prices.length > 1 ? '<small class="pkg-multi">nhiều giá</small>' : ""}</span>
               <span class="pkg-stock ${stockClass}">${stockText}</span>
             </div>
             ${p.matchedLotNote ? `<div class="pkg-note">⚠ ${esc(p.matchedLotNote)}</div>` : ""}
@@ -266,8 +271,14 @@ function bindFilters() {
         const select = e.target.closest(".lot-select");
         if (!select) return;
         const o = select.selectedOptions[0];
-        const info = select.closest(".pkg").querySelector(".pkg-lot-info");
+        const pkg = select.closest(".pkg");
+        const info = pkg.querySelector(".pkg-lot-info");
         if (!o || !info || !o.value) return;
+        // Giá theo lô vừa chọn
+        const priceBox = pkg.querySelector(".pkg-price");
+        const multi = priceBox.querySelector(".pkg-multi");
+        priceBox.textContent = o.dataset.price ? money(o.dataset.price) : "—";
+        if (multi) priceBox.appendChild(multi);
         info.outerHTML = lotInfoHtml({
             expiryDate: o.dataset.expiry,
             qty: Number(o.dataset.qty),

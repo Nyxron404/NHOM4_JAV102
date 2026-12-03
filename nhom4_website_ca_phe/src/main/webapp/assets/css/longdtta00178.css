@@ -2271,3 +2271,6 @@ button.pay-method.active {
     font-family: monospace;
     word-break: break-all;
 }
+
+/* Giá bán theo lô: gói có nhiều lô khác giá */
+.pkg-price .pkg-multi { display: block; font-size: 10px; font-weight: normal; color: #B45309; line-height: 1; }

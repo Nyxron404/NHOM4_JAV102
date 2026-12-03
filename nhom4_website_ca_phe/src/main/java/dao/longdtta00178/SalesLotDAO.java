@@ -44,17 +44,16 @@ public class SalesLotDAO {
             try {
                 requirePending(con, invoiceId);
 
-                // 1. Lô + gói + giá hiện hành
+                // 1. Lô + gói + giá bán của LÔ (mỗi lô nhập có giá riêng)
                 String sql = """
                         SELECT lo.lot_id, lo.lot_code, lo.expiry_date, pil.package_id,
-                               pk.status AS pkg_status, v.status AS variant_status, pk.sku, cp.sale_price,
+                               pk.status AS pkg_status, v.status AS variant_status, pk.sku, lo.sale_price,
                                (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                                 WHERE m.lot_id = lo.lot_id) AS stock
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         JOIN packages pk                ON pk.package_id = pil.package_id
                         JOIN product_variants v         ON v.variant_id = pk.variant_id
-                        LEFT JOIN v_package_current_price cp ON cp.package_id = pk.package_id
                         WHERE (CAST(? AS BIGINT) IS NOT NULL AND lo.lot_id = CAST(? AS BIGINT))
                            OR (CAST(? AS BIGINT) IS NULL AND upper(lo.lot_code) = upper(?))
                         """;
@@ -80,17 +79,19 @@ public class SalesLotDAO {
                         if (!"ACTIVE".equals(rs.getString("pkg_status")) || !"ACTIVE".equals(rs.getString("variant_status"))) {
                             throw new IllegalArgumentException("Gói " + rs.getString("sku") + " đã ngừng bán");
                         }
-                        if (price == null) throw new IllegalArgumentException("Gói " + rs.getString("sku") + " chưa có giá bán");
+                        if (price == null) throw new IllegalArgumentException("Lô " + rs.getString("lot_code") + " chưa có giá bán");
                         if (rs.getObject("expiry_date", LocalDate.class).isBefore(LocalDate.now(VIETNAM))) {
                             throw new IllegalArgumentException("Lô " + code + " đã hết hạn, không bán");
                         }
                     }
                 }
 
-                // 2. Số túi lô này đã có trong đơn
+                // 2. Số túi lô này đã có trong đơn + giá đã chốt (lô đã có trong đơn thì giữ giá lúc thêm lần đầu,
+                //    chủ đổi giá lô giữa chừng cũng không làm nhảy giá đơn đang chờ)
                 int inOrder = 0;
                 try (PreparedStatement ps = con.prepareStatement("""
-                        SELECT COALESCE(SUM(a.quantity), 0) FROM sales_line_allocations a
+                        SELECT COALESCE(SUM(a.quantity), 0), MIN(l.unit_price)
+                        FROM sales_line_allocations a
                         JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
                         WHERE l.sales_invoice_id = ? AND a.lot_id = ?
                         """)) {
@@ -99,6 +100,7 @@ public class SalesLotDAO {
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         inOrder = rs.getInt(1);
+                        if (rs.getBigDecimal(2) != null) price = rs.getBigDecimal(2);
                     }
                 }
                 String warning = null;
@@ -112,21 +114,36 @@ public class SalesLotDAO {
                             + "). Xác nhận đơn sẽ bán âm và gửi chủ cửa hàng duyệt điều chỉnh kho.";
                 }
 
-                // 3. Dòng hàng theo gói (giá lấy lúc thêm lần đầu), cộng 1 túi
-                long lineId;
+                // 3. Dòng hàng = gói + đơn giá: cùng gói cùng giá thì cộng vào dòng có sẵn, khác giá tách dòng mới
+                //    (UNIQUE (sales_invoice_id, package_id, unit_price); khóa dòng để 2 lần bấm nhanh không tạo trùng)
+                Long lineId = null;
                 try (PreparedStatement ps = con.prepareStatement("""
-                        INSERT INTO sales_invoice_lines (sales_invoice_id, package_id, quantity, unit_price)
-                        VALUES (?, ?, 1, ?)
-                        ON CONFLICT (sales_invoice_id, package_id)
-                        DO UPDATE SET quantity = sales_invoice_lines.quantity + 1
-                        RETURNING sales_line_id
+                        SELECT sales_line_id FROM sales_invoice_lines
+                        WHERE sales_invoice_id = ? AND package_id = ? AND unit_price = ?
+                        FOR UPDATE
                         """)) {
                     ps.setLong(1, invoiceId);
                     ps.setInt(2, packageId);
                     ps.setBigDecimal(3, price);
                     try (ResultSet rs = ps.executeQuery()) {
-                        rs.next();
-                        lineId = rs.getLong(1);
+                        if (rs.next()) lineId = rs.getLong(1);
+                    }
+                }
+                if (lineId != null) {
+                    exec(con, "UPDATE sales_invoice_lines SET quantity = quantity + 1 WHERE sales_line_id = ?", lineId);
+                } else {
+                    try (PreparedStatement ps = con.prepareStatement("""
+                            INSERT INTO sales_invoice_lines (sales_invoice_id, package_id, quantity, unit_price)
+                            VALUES (?, ?, 1, ?)
+                            RETURNING sales_line_id
+                            """)) {
+                        ps.setLong(1, invoiceId);
+                        ps.setInt(2, packageId);
+                        ps.setBigDecimal(3, price);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            rs.next();
+                            lineId = rs.getLong(1);
+                        }
                     }
                 }
 
