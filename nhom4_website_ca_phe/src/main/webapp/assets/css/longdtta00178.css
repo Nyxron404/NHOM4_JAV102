@@ -2240,3 +2240,34 @@ button.pay-method.active {
 .pos-steps li.skip .no::after { content: "–"; font-size: 14px; }
 .pos-steps li.skip .no { font-size: 0; }
 #rtStep1, #rtStep2, #rtStep4, #checkBox { scroll-margin-top: 90px; }
+
+/* =====================================================================
+   CẤU HÌNH: THAM SỐ VẬN HÀNH (2026-12-03)
+   ===================================================================== */
+.sys-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+    margin: 8px 0;
+}
+
+.sys-group {
+    border: 1px solid #EAE2D6;
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: #FFFFFF;
+}
+
+.sys-title { font-weight: bold; color: #8B5A2B; margin-bottom: 6px; }
+.sys-field { margin-bottom: 10px; }
+.sys-field input { max-width: 140px; text-align: right; font-weight: bold; }
+.sys-field input.sys-dirty { border-color: #D97706; background: #FFFBEB; }
+.sys-field input.sys-bad { border-color: #B91C1C; background: #FEF2F2; }
+.sys-readonly {
+    padding: 6px 10px;
+    background: #FAF7F2;
+    border: 1px dashed #EAE2D6;
+    border-radius: 6px;
+    font-family: monospace;
+    word-break: break-all;
+}

@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261202a" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261202a" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261203c" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261203c" />
     <title>Cấu hình bán hàng</title>
-      <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261202a">
+      <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261203c">
 </head>
   <body>
     <div id="header"></div>
@@ -90,6 +90,22 @@
         </div>
       </div>
 
+      <!-- Tham số vận hành (system_settings): đổi/trả, màn khóa, phiên, PIN. 3 khóa PIN cuối chỉ xem -->
+      <div class="panel" id="systemBox" style="display: none">
+        <div class="list-head">
+          <span class="section-title">Tham số vận hành</span>
+          <span class="muted" id="systemUpdated"></span>
+        </div>
+        <div class="sys-groups" id="systemFields"></div>
+        <div class="hint">Lưu xong có hiệu lực ngay (đổi/trả, màn khóa, số lần nhập sai PIN).
+          Thời hạn phiên đăng nhập áp dụng từ lần đăng nhập sau. Độ dài, bộ ký tự PIN và thời gian khóa PIN cố định, chỉ xem.</div>
+        <div class="order-msg" id="systemMsg"></div>
+        <div class="modal-actions">
+          <button class="btn" id="btnResetSystem">Hoàn tác</button>
+          <button class="btn btn-primary" id="btnSaveSystem" disabled>Lưu tham số</button>
+        </div>
+      </div>
+
       <!-- [162] Thanh toán ngoại lệ -->
       <div class="panel" id="exceptionBox" style="display: none">
         <div class="list-head">
@@ -111,7 +127,7 @@
       </div>
     </div>
 
-    <script src="../../assets/js/shared.js?v=20261202a"></script>
-    <script src="../../assets/js/longdtta001784.js?v=20261202a"></script>
+    <script src="../../assets/js/shared.js?v=20261203c"></script>
+    <script src="../../assets/js/longdtta001784.js?v=20261203c"></script>
   </body>
 </html>

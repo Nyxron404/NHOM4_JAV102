@@ -73,7 +73,9 @@ async function reload() {
     document.getElementById("configBox").style.display = "";
     document.getElementById("exceptionBox").style.display = "";
     document.getElementById("overpaidBox").style.display = "";
+    document.getElementById("systemBox").style.display = config.system ? "" : "none";
     renderSettings();
+    renderSystem();
     renderMethods();
     renderExceptions();
     renderOverpaid();
@@ -138,6 +140,89 @@ async function saveSettings() {
         showMessage("settingMsg", error.message);
     } finally {
         button.disabled = false;
+    }
+}
+
+/* =====================================================================
+   THAM SỐ VẬN HÀNH (system_settings): 6 khóa sửa được trong [min, max], 3 khóa PIN chỉ xem.
+   Chỉ gửi khóa đã đổi; server kiểm tra lại khoảng giá trị và ghi nhật ký UPDATE_SETTING.
+   ===================================================================== */
+const SYSTEM_GROUPS = [
+    { title: "Đổi / trả hàng", keys: ["return.counter_minutes", "return.max_days"] },
+    { title: "Màn khóa và phiên đăng nhập", keys: ["pos.lock_idle_minutes", "session.owner_timeout_minutes", "session.counter_timeout_hours"] },
+    { title: "Mã PIN nhân viên", keys: ["pin.max_failed", "pin.length", "pin.charset", "pin.lock_seconds"] }
+];
+
+function renderSystem() {
+    if (!config.system) return;
+    const byKey = {};
+    config.system.forEach(s => { byKey[s.key] = s; });
+    document.getElementById("systemFields").innerHTML = SYSTEM_GROUPS.map(g => `
+        <div class="sys-group">
+          <div class="sys-title">${esc(g.title)}</div>
+          ${g.keys.filter(k => byKey[k]).map(k => systemField(byKey[k])).join("")}
+        </div>`).join("");
+
+    const last = config.system.filter(s => s.updatedAt)
+        .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))[0];
+    document.getElementById("systemUpdated").textContent = last
+        ? "Sửa lần cuối: " + dateTimeText(last.updatedAt) + (last.updatedByName ? " · " + last.updatedByName : "")
+        : "";
+    checkSystem();
+}
+
+function systemField(s) {
+    if (!s.editable) {
+        const value = s.key === "pin.lock_seconds"
+            ? String(s.value).split(",").map(x => x.trim() + "s").join(" → ")
+            : s.value;
+        return `
+        <div class="field sys-field">
+          <label>${esc(s.label)} <span class="muted">(chỉ xem)</span></label>
+          <div class="sys-readonly">${esc(value)}</div>
+        </div>`;
+    }
+    return `
+        <div class="field sys-field">
+          <label for="sys_${s.key}">${esc(s.label)}</label>
+          <input type="number" id="sys_${s.key}" data-sys="${s.key}" data-old="${esc(s.value)}"
+                 min="${s.min}" max="${s.max}" step="1" inputmode="numeric" value="${esc(s.value)}" />
+          <div class="sub">Từ ${s.min} đến ${s.max}${s.updatedByName ? " · sửa bởi " + esc(s.updatedByName) : ""}</div>
+        </div>`;
+}
+
+/** Đánh dấu ô đã đổi / sai khoảng; trả về {changed:{key:value}, errors:[]} */
+function checkSystem() {
+    const changed = {};
+    const errors = [];
+    document.querySelectorAll("[data-sys]").forEach(input => {
+        const meta = config.system.find(s => s.key === input.dataset.sys);
+        const raw = input.value.trim();
+        const v = Number(raw);
+        const bad = raw === "" || !Number.isInteger(v) || v < meta.min || v > meta.max;
+        const dirty = raw !== String(input.dataset.old).trim();
+        input.classList.toggle("sys-bad", bad);
+        input.classList.toggle("sys-dirty", dirty && !bad);
+        if (bad) errors.push(meta.label + ": nhập số nguyên từ " + meta.min + " đến " + meta.max);
+        else if (dirty) changed[meta.key] = String(v);
+    });
+    document.getElementById("btnSaveSystem").disabled = errors.length > 0 || Object.keys(changed).length === 0;
+    return { changed: changed, errors: errors };
+}
+
+async function saveSystem() {
+    const { changed, errors } = checkSystem();
+    if (errors.length) { showMessage("systemMsg", errors[0]); return; }
+    if (!Object.keys(changed).length) return;
+    const button = document.getElementById("btnSaveSystem");
+    button.disabled = true;
+    try {
+        config = await postConfig(Object.assign({ action: "saveSystem" }, changed));
+        renderSystem();
+        showMessage("systemMsg", config.message, true);
+    } catch (error) {
+        showMessage("systemMsg", error.message);
+        checkSystem();
     }
 }
 
@@ -302,6 +387,15 @@ function bindEvents() {
         if (button) refundOverpaid(button);
     });
     document.getElementById("btnReload").addEventListener("click", reload);
+    document.getElementById("systemFields").addEventListener("input", () => {
+        showMessage("systemMsg", "");
+        checkSystem();
+    });
+    document.getElementById("btnSaveSystem").addEventListener("click", saveSystem);
+    document.getElementById("btnResetSystem").addEventListener("click", () => {
+        renderSystem();
+        showMessage("systemMsg", "");
+    });
 }
 
 document.addEventListener("DOMContentLoaded", () => {

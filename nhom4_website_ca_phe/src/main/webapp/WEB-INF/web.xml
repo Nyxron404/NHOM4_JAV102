@@ -4,6 +4,15 @@
          xsi:schemaLocation="https://jakarta.ee/xml/ns/jakartaee https://jakarta.ee/xml/ns/jakartaee/web-app_6_0.xsd"
          version="6.0">
 
+  <!-- Cookie phiên: JavaScript không đọc được (HttpOnly). Cờ Secure Tomcat tự gắn khi request là HTTPS
+       (xem META-INF/context.xml), SameSite=Lax cũng đặt ở context.xml -->
+  <session-config>
+    <cookie-config>
+      <http-only>true</http-only>
+    </cookie-config>
+    <tracking-mode>COOKIE</tracking-mode>
+  </session-config>
+
   <welcome-file-list>
     <welcome-file>index.html</welcome-file>
   </welcome-file-list>

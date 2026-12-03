@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Cấu hình Tomcat cho ứng dụng (áp dụng cả local và Render).
+  - SameSite=Lax cho cookie phiên JSESSIONID: trang web lạ không gửi kèm cookie khi POST sang -> chặn phần lớn CSRF.
+    Webhook SePay gọi server-to-server bằng khóa API nên không bị ảnh hưởng.
+  - RemoteIpValve: Render chạy HTTPS ở proxy rồi chuyển vào Tomcat bằng HTTP. Valve đọc X-Forwarded-Proto
+    để Tomcat biết request là HTTPS -> tự gắn cờ Secure cho cookie phiên. Chạy local bằng http thì không gắn
+    (vẫn đăng nhập bình thường). Chỉ tin header từ proxy nội bộ (mặc định: 10.x, 172.16-31.x, 192.168.x, 127.x).
+-->
+<Context>
+    <CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor" sameSiteCookies="lax" />
+    <Valve className="org.apache.catalina.valves.RemoteIpValve"
+           remoteIpHeader="X-Forwarded-For"
+           protocolHeader="X-Forwarded-Proto" />
+</Context>
