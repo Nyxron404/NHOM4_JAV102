@@ -88,8 +88,7 @@ function renderSettings() {
     document.getElementById("settingFields").innerHTML = config.settings.map(s => `
         <div class="field">
           <label for="set_${s.key}">${esc(s.label)}${s.key === "store_name" ? " *" : ""}</label>
-          <input type="${s.key === "vat_rate" ? "number" : "text"}" id="set_${s.key}" data-key="${s.key}"
-                 value="${esc(s.value)}" maxlength="200" ${s.key === "vat_rate" ? 'min="0" max="100" step="0.1"' : ""} />
+          <input type="text" id="set_${s.key}" data-key="${s.key}" value="${esc(s.value)}" maxlength="200" />
         </div>`).join("");
 
     // Lần sửa gần nhất
@@ -111,16 +110,8 @@ function renderPreview() {
     document.getElementById("pvStore").textContent = settingValue("store_name").toUpperCase();
     document.getElementById("pvAddress").textContent = settingValue("address");
     document.getElementById("pvPhone").textContent = settingValue("phone") ? "ĐT: " + settingValue("phone") : "";
-    document.getElementById("pvTax").textContent = settingValue("tax_code") ? "MST: " + settingValue("tax_code") : "";
     document.getElementById("pvFooter").textContent = settingValue("footer_note") || "Cảm ơn quý khách!";
 
-    const rate = Number(settingValue("vat_rate") || 0);
-    const total = 108000;
-    const beforeTax = Math.round(total / (1 + rate / 100));
-    document.getElementById("pvVat").innerHTML = rate > 0
-        ? `<div class="kv"><span>Tiền hàng chưa thuế</span><span>${money(beforeTax)}</span></div>
-           <div class="kv"><span>Thuế GTGT ${rate}%</span><span>${money(total - beforeTax)}</span></div>`
-        : "";
 }
 
 async function saveSettings() {

@@ -25,8 +25,6 @@ public class SalesConfigDAO {
         INVOICE_KEYS.put("store_name", "Tên cửa hàng");
         INVOICE_KEYS.put("address", "Địa chỉ");
         INVOICE_KEYS.put("phone", "Số điện thoại");
-        INVOICE_KEYS.put("tax_code", "Mã số thuế");
-        INVOICE_KEYS.put("vat_rate", "Thuế suất GTGT (%)");
         INVOICE_KEYS.put("footer_note", "Dòng cuối hóa đơn");
     }
 
@@ -215,14 +213,6 @@ public class SalesConfigDAO {
         // Kiểm tra dữ liệu
         String storeName = values.get("store_name");
         if (storeName == null || storeName.isBlank()) throw new IllegalArgumentException("Nhập tên cửa hàng");
-        String vat = values.get("vat_rate");
-        try {
-            BigDecimal rate = new BigDecimal(vat == null || vat.isBlank() ? "0" : vat.trim());
-            if (rate.signum() < 0 || rate.compareTo(BigDecimal.valueOf(100)) > 0) throw new NumberFormatException();
-            values.put("vat_rate", rate.stripTrailingZeros().toPlainString());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Thuế suất GTGT phải là số từ 0 đến 100");
-        }
         for (Map.Entry<String, String> e : values.entrySet()) {
             if (!INVOICE_KEYS.containsKey(e.getKey())) throw new IllegalArgumentException("Khóa không hợp lệ: " + e.getKey());
             if (e.getValue() != null && e.getValue().length() > 200) {

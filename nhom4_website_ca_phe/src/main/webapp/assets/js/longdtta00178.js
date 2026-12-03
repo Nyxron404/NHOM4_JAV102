@@ -765,14 +765,6 @@ async function cancelOrder() {
     }
 }
 
-/** Giá đã gồm VAT -> tách tiền chưa thuế + thuế theo invoice.vat_rate */
-function vatHtml(total) {
-    const rate = Number(storeInfo.vatRate || 0);
-    if (!rate) return "";
-    const beforeTax = Math.round(Number(total) / (1 + rate / 100));
-    return `<div class="kv"><span>Tiền hàng chưa thuế</span><span>${money(beforeTax)}</span></div>
-            <div class="kv"><span>Thuế GTGT ${rate}%</span><span>${money(Number(total) - beforeTax)}</span></div>`;
-}
 
 /* ---------- In hóa đơn ---------- */
 function showBill() {
@@ -783,8 +775,7 @@ function showBill() {
     document.getElementById("billStore").textContent = (storeInfo.storeName || "").toUpperCase();
     document.getElementById("billAddress").textContent = storeInfo.address || "";
         document.getElementById("billPhone").textContent = [
-        storeInfo.phone ? "ĐT: " + storeInfo.phone : "",
-        storeInfo.taxCode ? "MST: " + storeInfo.taxCode : ""
+        storeInfo.phone ? "ĐT: " + storeInfo.phone : ""
     ].filter(Boolean).join(" · ");
     document.getElementById("billNo").textContent = "Số: " + inv.invoiceNo;
     document.getElementById("billMeta").textContent =
@@ -796,7 +787,6 @@ function showBill() {
           <div class="kv"><span>${l.quantity} x ${Number(l.unitPrice).toLocaleString("vi-VN")}</span>
             <span>${Number(l.lineAmount).toLocaleString("vi-VN")}</span></div>
         </div>`).join("");
-            document.getElementById("billVat").innerHTML = vatHtml(inv.totalAmount);
     document.getElementById("billTotal").textContent = money(inv.totalAmount);
 
     // Các khoản đã thu; tiền mặt thì in số khách đưa + tiền thối

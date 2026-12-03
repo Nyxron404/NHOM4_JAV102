@@ -20,7 +20,7 @@ let totalPages = 1;
 let selectedId = null;
 let rowIds = [];          // thứ tự hóa đơn trên trang hiện tại -> nút ‹ › trong hộp thoại chi tiết
 let detail = null;        // {order:{invoice,lines,payments,allocations}, extra:{...}, canCancel}
-let storeInfo = {};       // system_settings invoice.* (storeName, address, phone, footerNote, vatRate)
+let storeInfo = {};       // system_settings invoice.* (storeName, address, phone, footerNote)
 
 /* ---------- Tiện ích ---------- */
 function money(value) {
@@ -283,8 +283,7 @@ function renderDetail() {
               + kv("Lý do hủy", esc(g.cancelReason))
             : "")
         + '<div style="border-top:1px dashed #EAE2D6;margin:6px 0"></div>'
-        + kv("Tổng tiền (gồm VAT)", "<b>" + money(g.totalAmount) + "</b>")
-        + kv("Trong đó thuế GTGT", money(g.vatAmount))
+        + kv("Tổng tiền", "<b>" + money(g.totalAmount) + "</b>")
         + kv("Đã thu", money(g.paidAmount))
         + kv("Đã hoàn lại", money(g.refundedAmount))
         + kv("Doanh thu thực giữ", "<b>" + money(g.netRevenue) + "</b>");
@@ -365,7 +364,7 @@ function renderDetail() {
 
 
 /* =====================================================================
-   [147] IN LẠI HÓA ĐƠN (giá đã gồm VAT, tách dòng thuế theo invoice.vat_rate)
+   [147] IN LẠI HÓA ĐƠN (không có thuế)
    ===================================================================== */
 async function loadStoreInfo() {
     try {
@@ -375,14 +374,6 @@ async function loadStoreInfo() {
     }
 }
 
-/** Tổng đã gồm VAT -> tiền chưa thuế + thuế (làm tròn đồng) */
-function vatHtml(total) {
-    const rate = Number(storeInfo.vatRate || 0);
-    if (!rate) return "";
-    const beforeTax = Math.round(Number(total) / (1 + rate / 100));
-    return `<div class="kv"><span>Tiền hàng chưa thuế</span><span>${money(beforeTax)}</span></div>
-            <div class="kv"><span>Thuế GTGT ${rate}%</span><span>${money(Number(total) - beforeTax)}</span></div>`;
-}
 
 function showReprint() {
     const { order, extra } = detail;
@@ -391,8 +382,7 @@ function showReprint() {
     document.getElementById("billStore").textContent = (storeInfo.storeName || "").toUpperCase();
     document.getElementById("billAddress").textContent = storeInfo.address || "";
         document.getElementById("billPhone").textContent = [
-        storeInfo.phone ? "ĐT: " + storeInfo.phone : "",
-        storeInfo.taxCode ? "MST: " + storeInfo.taxCode : ""
+        storeInfo.phone ? "ĐT: " + storeInfo.phone : ""
     ].filter(Boolean).join(" · ");
     document.getElementById("billReprint").textContent = "(BẢN IN LẠI lần " + (extra.reprintCount + 1) + ")"
         + (inv.orderStatus === "CANCELLED" ? " - ĐÃ HỦY" : "");
@@ -405,7 +395,6 @@ function showReprint() {
           <div>${esc(l.variantName)} ${weightText(l.weightG)} ${l.wholeBean ? "nguyên hạt" : "xay sẵn"}</div>
           <div class="kv"><span>${l.quantity} x ${number(l.unitPrice)}</span><span>${number(l.lineAmount)}</span></div>
         </div>`).join("");
-    document.getElementById("billVat").innerHTML = vatHtml(inv.totalAmount);
     document.getElementById("billTotal").textContent = money(inv.totalAmount);
 
     document.getElementById("billPayments").innerHTML = order.payments

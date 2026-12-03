@@ -16,7 +16,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * API trang cấu hình bán hàng (longdtta001784). Chỉ tài khoản có quyền SALES_CONFIG (chủ cửa hàng).
  *   POST action=refundOverpaid invoiceId, methodCode=CASH|BANK_TRANSFER_MANUAL             [177.5]
  *   GET  /api/cau-hinh-ban-hang                       -> {"settings":[...],"methods":[...],"exceptions":[...]}
- *   POST action=saveSettings  store_name, address, phone, tax_code, vat_rate, footer_note   [159]
+ *   POST action=saveSettings  store_name, address, phone, footer_note (không còn thuế, 03/12)   [159]
  *   POST action=saveSystem    return.counter_minutes, return.max_days, pos.lock_idle_minutes,
  *                             session.owner_timeout_minutes, session.counter_timeout_hours, pin.max_failed
  *                             (số nguyên trong min..max, gửi khóa nào xét khóa đó; GET trả thêm "system":[...])

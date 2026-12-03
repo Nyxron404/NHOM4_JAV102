@@ -33,7 +33,6 @@ public class InvoiceDetailDAO {
                    oc.full_name AS created_operator_name, ocf.full_name AS confirmed_operator_name,
                    ocn.full_name AS cancelled_operator_name,
                    t.total_amount,
-                   ROUND(t.total_amount * v.rate / (100 + v.rate)) AS vat_amount,
                    COALESCE(p.paid, 0) AS paid_amount, COALESCE(p.refunded, 0) AS refunded_amount,
                    COALESCE(p.paid, 0) - COALESCE(p.refunded, 0) AS net_revenue,
                    si.confirmed_at + make_interval(days => s.max_days) AS return_deadline,
@@ -54,8 +53,6 @@ public class InvoiceDetailDAO {
                    ON p.sales_invoice_id = si.sales_invoice_id
             CROSS JOIN (SELECT COALESCE(MAX(setting_value::int), 7) AS max_days
                         FROM system_settings WHERE setting_key = 'return.max_days') s
-            CROSS JOIN (SELECT COALESCE(MAX(setting_value::numeric), 0) AS rate
-                        FROM system_settings WHERE setting_key = 'invoice.vat_rate') v
             WHERE si.sales_invoice_id = ?
             """;
 
