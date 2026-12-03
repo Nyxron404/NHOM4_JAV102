@@ -26,6 +26,8 @@ import dao.longdtta00178.InvoiceDetailDAO;
  *        trả {"order":{invoice,lines,payments,allocations},"extra":{...},
  *             "general":{...},"lines":[..],"returns":[..],"returnImages":[..],"payments":[..],"timeline":[..]}
  *   POST /api/hoa-don  action=reprint  id                                       -> [147] trả {"reprintCount":n}
+ *   Phạm vi xem (8.4): chủ xem toàn bộ; tài khoản quầy chỉ đơn chờ, đơn hôm nay, đơn còn hạn đổi/trả
+ *   (danh sách tự lọc, chi tiết / in lại ngoài phạm vi trả 403).
  *   Hủy đơn đã xác nhận: đã bỏ (2026-12-02), thay bằng hoàn toàn bộ ở /api/doi-tra (SalesReturnController).
  */
 @WebServlet("/api/hoa-don")
@@ -45,7 +47,12 @@ public class SalesInvoiceController extends HttpServlet {
             } else if ("methods".equals(action)) {
                 resp.getWriter().write(array(dao.findPaymentMethods()));
             } else {
-                writeDetail(req, resp, Long.parseLong(req.getParameter("id")));
+                long id = Long.parseLong(req.getParameter("id"));
+                if (!canSee(req, id)) {
+                    fail(resp, 403, SalesAccess.OUT_OF_SCOPE);
+                    return;
+                }
+                writeDetail(req, resp, id);
             }
         } catch (NumberFormatException | java.time.format.DateTimeParseException e) {
             fail(resp, 400, "Tham số không hợp lệ");
@@ -70,6 +77,10 @@ public class SalesInvoiceController extends HttpServlet {
                 return;
             }
 
+            if (!canSee(req, invoiceId)) {
+                fail(resp, 403, SalesAccess.OUT_OF_SCOPE);
+                return;
+            }
             if ("reprint".equals(action)) {
                 int count = dao.logReprint(invoiceId, userId);
                 resp.getWriter().write("{\"reprintCount\":" + count + "}");
@@ -99,7 +110,8 @@ public class SalesInvoiceController extends HttpServlet {
                 date(req.getParameter("to")),
                 methodId == null ? null : Integer.valueOf(methodId),
                 status(req.getParameter("status")),
-                page == null || page.isBlank() ? 1 : Math.max(1, Integer.parseInt(page)));
+                page == null || page.isBlank() ? 1 : Math.max(1, Integer.parseInt(page)),
+                SalesAccess.viewAll(AuthSession.current(req)));
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) result.remove("rows");
@@ -127,6 +139,11 @@ public class SalesInvoiceController extends HttpServlet {
     }
 
     /* ---------- Hàm phụ ---------- */
+
+    /** Chủ xem mọi đơn; tài khoản quầy chỉ xem trong phạm vi (đơn chờ, hôm nay, còn hạn đổi/trả) */
+    private boolean canSee(HttpServletRequest req, long invoiceId) throws java.sql.SQLException {
+        return SalesAccess.viewAll(AuthSession.current(req)) || dao.isVisibleToStaff(invoiceId);
+    }
 
     private static String array(List<Map<String, Object>> list) {
         StringBuilder sb = new StringBuilder("[");

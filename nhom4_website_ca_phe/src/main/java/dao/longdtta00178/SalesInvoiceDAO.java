@@ -22,13 +22,38 @@ public class SalesInvoiceDAO {
 
     public static final int PAGE_SIZE = 15;
 
+    /**
+     * Phạm vi xem của tài khoản quầy (bí danh bảng: si): đơn chờ, đơn tạo hôm nay (giờ VN),
+     * đơn đã xác nhận còn trong hạn đổi/trả (return.max_days). Chủ cửa hàng xem toàn bộ.
+     */
+    public static final String STAFF_SCOPE = """
+            (si.order_status = 'DRAFT'
+             OR (si.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+             OR (si.order_status = 'COMPLETED'
+                 AND si.confirmed_at >= now() - make_interval(days => (
+                     SELECT COALESCE(MAX(setting_value::int), 7) FROM system_settings
+                     WHERE setting_key = 'return.max_days'))))
+            """;
+
+    /** Tài khoản quầy có được xem hóa đơn này không (chi tiết, in lại, đổi/trả) */
+    public boolean isVisibleToStaff(long invoiceId) throws SQLException {
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement(
+                     "SELECT 1 FROM sales_invoices si WHERE si.sales_invoice_id = ? AND " + STAFF_SCOPE)) {
+            ps.setLong(1, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
     /* =========================================================
        [148–152] DANH SÁCH ĐƠN + TÌM KIẾM + LỌC
        Tham số null = không lọc. fromDate / toDate dạng yyyy-MM-dd (giờ VN).
        Trả về: {total, page, pageSize, rows:[{...}]}
        ========================================================= */
     public Map<String, Object> search(String keyword, String fromDate, String toDate,
-                                      Integer methodId, String status, int page) throws SQLException {
+                                      Integer methodId, String status, int page, boolean viewAll) throws SQLException {
         String sql = """
                                     SELECT si.sales_invoice_id, si.invoice_no, si.created_at, si.order_status, si.payment_status,
                        si.return_status, si.refund_status, si.has_exchange, si.has_defect,
@@ -68,6 +93,8 @@ public class SalesInvoiceDAO {
                          WHEN 'DEFECT'         THEN si.has_defect
                          WHEN 'REJECTED'       THEN si.has_rejected_return
                          ELSE false END)
+                  AND (CAST(? AS BOOLEAN) OR """ + STAFF_SCOPE + """
+                  )
                 ORDER BY si.created_at DESC, si.sales_invoice_id DESC
                 LIMIT ? OFFSET ?
                 """;
@@ -86,8 +113,9 @@ public class SalesInvoiceDAO {
             ps.setString(8, method);
             ps.setString(9, status);
             ps.setString(10, status);
-            ps.setInt(11, PAGE_SIZE);
-            ps.setInt(12, (page - 1) * PAGE_SIZE);
+            ps.setBoolean(11, viewAll);                     // chủ: xem toàn bộ
+            ps.setInt(12, PAGE_SIZE);
+            ps.setInt(13, (page - 1) * PAGE_SIZE);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     total = rs.getInt("total_rows");

@@ -30,6 +30,145 @@ public class SalesConfigDAO {
         INVOICE_KEYS.put("footer_note", "Dòng cuối hóa đơn");
     }
 
+    /** Tham số hệ thống chủ được sửa: khóa -> {nhãn, min, max} (mục 9 nghiệp vụ) */
+    public static final Map<String, Object[]> SYSTEM_KEYS = new LinkedHashMap<>();
+    /** Chỉ hiển thị, không sửa qua API */
+    public static final List<String> SYSTEM_READONLY = List.of("pin.length", "pin.charset", "pin.lock_seconds");
+    static {
+        SYSTEM_KEYS.put("return.counter_minutes", new Object[]{"Đổi / trả tại quầy trong (phút)", 5, 120});
+        SYSTEM_KEYS.put("return.max_days", new Object[]{"Nhận đổi / trả tối đa (ngày)", 1, 30});
+        SYSTEM_KEYS.put("pos.lock_idle_minutes", new Object[]{"Khóa màn hình khi rảnh (phút)", 1, 120});
+        SYSTEM_KEYS.put("session.owner_timeout_minutes", new Object[]{"Phiên chủ cửa hàng (phút)", 5, 480});
+        SYSTEM_KEYS.put("session.counter_timeout_hours", new Object[]{"Phiên tài khoản quầy (giờ)", 1, 72});
+        SYSTEM_KEYS.put("pin.max_failed", new Object[]{"Số lần nhập sai PIN trước khi khóa", 3, 10});
+    }
+
+    /* =========================================================
+       THAM SỐ HỆ THỐNG: 6 khóa sửa được (có min/max) + 3 khóa PIN chỉ xem
+       ========================================================= */
+    public List<Map<String, Object>> findSystemSettings() throws SQLException {
+        Map<String, Map<String, Object>> found = new LinkedHashMap<>();
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement("""
+                     SELECT s.setting_key, s.setting_value, u.full_name AS updated_by_name, s.updated_at
+                     FROM system_settings s
+                     LEFT JOIN users u ON u.user_id = s.updated_by
+                     WHERE s.setting_key = ANY (?)
+                     """)) {
+            List<String> keys = new ArrayList<>(SYSTEM_KEYS.keySet());
+            keys.addAll(SYSTEM_READONLY);
+            ps.setArray(1, con.createArrayOf("text", keys.toArray()));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("value", rs.getString("setting_value"));
+                    m.put("updatedByName", rs.getString("updated_by_name"));
+                    m.put("updatedAt", rs.getObject("updated_at", OffsetDateTime.class));
+                    found.put(rs.getString("setting_key"), m);
+                }
+            }
+        }
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Map.Entry<String, Object[]> e : SYSTEM_KEYS.entrySet()) {
+            Map<String, Object> row = systemRow(e.getKey(), found);
+            row.put("label", e.getValue()[0]);
+            row.put("min", e.getValue()[1]);
+            row.put("max", e.getValue()[2]);
+            row.put("editable", true);
+            list.add(row);
+        }
+        for (String key : SYSTEM_READONLY) {
+            Map<String, Object> row = systemRow(key, found);
+            row.put("label", switch (key) {
+                case "pin.length" -> "Độ dài PIN";
+                case "pin.charset" -> "Bộ ký tự PIN";
+                default -> "Thời gian khóa PIN theo lần (giây)";
+            });
+            row.put("editable", false);
+            list.add(row);
+        }
+        return list;
+    }
+
+    private static Map<String, Object> systemRow(String key, Map<String, Map<String, Object>> found) {
+        Map<String, Object> db = found.getOrDefault(key, Map.of());
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("key", key);
+        row.put("value", db.getOrDefault("value", ""));
+        row.put("updatedByName", db.get("updatedByName"));
+        row.put("updatedAt", db.get("updatedAt"));
+        return row;
+    }
+
+    /**
+     * Lưu tham số hệ thống (chỉ khóa có gửi lên và đổi giá trị), 1 transaction, mỗi khóa đổi 1 dòng nhật ký.
+     * Giá trị phải là số nguyên trong [min, max]. Trả về số khóa đã đổi.
+     */
+    public int saveSystemSettings(Map<String, String> values, int userId) throws SQLException {
+        Map<String, Integer> clean = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : values.entrySet()) {
+            if (SYSTEM_READONLY.contains(e.getKey())) {
+                throw new IllegalArgumentException("Không được sửa " + e.getKey());
+            }
+            Object[] meta = SYSTEM_KEYS.get(e.getKey());
+            if (meta == null) throw new IllegalArgumentException("Khóa không hợp lệ: " + e.getKey());
+            if (e.getValue() == null || e.getValue().isBlank()) continue;
+            int min = (int) meta[1], max = (int) meta[2];
+            int v;
+            try {
+                v = Integer.parseInt(e.getValue().trim());
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException(meta[0] + " phải là số nguyên");
+            }
+            if (v < min || v > max) throw new IllegalArgumentException(meta[0] + " phải từ " + min + " đến " + max);
+            clean.put(e.getKey(), v);
+        }
+        int changed = 0;
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try (PreparedStatement old = con.prepareStatement(
+                         "SELECT setting_value FROM system_settings WHERE setting_key = ? FOR UPDATE");
+                 PreparedStatement up = con.prepareStatement("""
+                         INSERT INTO system_settings (setting_key, setting_value, description, updated_by, updated_at)
+                         VALUES (?, ?, ?, ?, now())
+                         ON CONFLICT (setting_key) DO UPDATE
+                         SET setting_value = EXCLUDED.setting_value, updated_by = EXCLUDED.updated_by, updated_at = now()
+                         """);
+                 PreparedStatement log = con.prepareStatement("""
+                         INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
+                         VALUES (?, 'UPDATE_SETTING', 'system_settings', NULL,
+                                 jsonb_build_object('key', CAST(? AS TEXT), 'old', CAST(? AS TEXT), 'new', CAST(? AS TEXT)))
+                         """)) {
+                for (Map.Entry<String, Integer> e : clean.entrySet()) {
+                    String before = null;
+                    old.setString(1, e.getKey());
+                    try (ResultSet rs = old.executeQuery()) {
+                        if (rs.next()) before = rs.getString(1);
+                    }
+                    String after = e.getValue().toString();
+                    if (after.equals(before == null ? null : before.trim())) continue;
+                    up.setString(1, e.getKey());
+                    up.setString(2, after);
+                    up.setString(3, (String) SYSTEM_KEYS.get(e.getKey())[0]);
+                    up.setInt(4, userId);
+                    up.executeUpdate();
+                    log.setInt(1, userId);
+                    log.setString(2, e.getKey());
+                    log.setString(3, before);
+                    log.setString(4, after);
+                    log.executeUpdate();
+                    changed++;
+                }
+                con.commit();
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+        if (changed > 0) util.OperatorContext.invalidateSettings();
+        return changed;
+    }
+
     /* =========================================================
        [164] XEM CẤU HÌNH THÔNG TIN HÓA ĐƠN
        Trả về đủ các khóa INVOICE_KEYS (khóa chưa có trong DB thì value rỗng)

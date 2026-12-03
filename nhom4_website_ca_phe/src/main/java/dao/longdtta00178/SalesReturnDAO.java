@@ -142,8 +142,10 @@ public class SalesReturnDAO {
     /* =========================================================
        [169] [181] [183] TẠO PHIẾU ĐỔI / TRẢ
        Trả về sales_return_id. Ảnh đã upload trước (controller), DAO chỉ lưu URL.
+       ownerApprove = chủ tự tạo phiếu AFTER_LEAVE -> APPROVED ngay (hoàn kho trong cùng transaction),
+       tiền hoàn chủ ghi nhận sau bằng refund() để chọn tiền mặt / chuyển khoản.
        ========================================================= */
-    public long create(CreateRequest r, int userId) throws SQLException {
+    public long create(CreateRequest r, int userId, boolean ownerApprove) throws SQLException {
         validateInput(r);
         try (Connection con = connect()) {
             con.setAutoCommit(false);
@@ -213,7 +215,9 @@ public class SalesReturnDAO {
                 }
 
                 // 5. Phiếu
-                String status = r.reject ? "REJECTED" : "COUNTER".equals(r.channel) ? "APPROVED" : "PENDING";
+                boolean autoApprove = ownerApprove && "AFTER_LEAVE".equals(r.channel) && !r.reject;
+                String status = r.reject ? "REJECTED"
+                        : "COUNTER".equals(r.channel) || autoApprove ? "APPROVED" : "PENDING";
                 boolean reviewedNow = !"PENDING".equals(status);
                 String returnNo = nextReturnNo(con);
                 long returnId;
@@ -272,7 +276,10 @@ public class SalesReturnDAO {
 
                 // 8. Theo trạng thái
                 BigDecimal refunded = BigDecimal.ZERO;
-                if ("APPROVED".equals(status)) {
+                if (autoApprove) {
+                    // [186] chủ tự duyệt: hoàn kho ngay, hoàn tiền ghi nhận ở bước sau (chọn phương thức)
+                    applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
+                } else if ("APPROVED".equals(status)) {
                     // [169] tại quầy: hoàn kho + hoàn tiền mặt ngay
                     applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
                     refunded = insertRefund(con, returnId, r.invoiceId, "CASH", userId);
@@ -286,6 +293,9 @@ public class SalesReturnDAO {
                 audit(con, userId, r.reject ? "REJECT_RETURN" : "CREATE_RETURN", returnId,
                         "{\"returnNo\":\"" + returnNo + "\",\"invoiceId\":" + r.invoiceId
                         + ",\"status\":\"" + status + "\",\"refund\":" + refunded.toPlainString() + "}");
+                if (autoApprove) {
+                    audit(con, userId, "APPROVE_RETURN", returnId, "{\"autoApproved\":true}");
+                }
 
                 con.commit();
                 return returnId;

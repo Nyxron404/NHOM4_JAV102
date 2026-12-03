@@ -17,6 +17,9 @@ import jakarta.servlet.http.HttpServletResponse;
  *   POST action=refundOverpaid invoiceId, methodCode=CASH|BANK_TRANSFER_MANUAL             [177.5]
  *   GET  /api/cau-hinh-ban-hang                       -> {"settings":[...],"methods":[...],"exceptions":[...]}
  *   POST action=saveSettings  store_name, address, phone, tax_code, vat_rate, footer_note   [159]
+ *   POST action=saveSystem    return.counter_minutes, return.max_days, pos.lock_idle_minutes,
+ *                             session.owner_timeout_minutes, session.counter_timeout_hours, pin.max_failed
+ *                             (số nguyên trong min..max, gửi khóa nào xét khóa đó; GET trả thêm "system":[...])
  *   POST action=toggleMethod  id, active=true|false                                       [163]
  *   POST action=closePayment  paymentId                                                   [162.2]
  *   POST action=acceptPayment paymentId                                                   [162.3]
@@ -57,6 +60,18 @@ public class SalesConfigController extends HttpServlet {
                     }
                     int changed = dao.saveInvoiceSettings(values, userId);
                     message = changed == 0 ? "Không có thay đổi" : "Đã lưu " + changed + " mục";
+                }
+                case "saveSystem" -> {
+                    // Chỉ khóa có gửi lên mới xét; pin.length / pin.charset / pin.lock_seconds bị từ chối
+                    Map<String, String> values = new LinkedHashMap<>();
+                    for (String key : req.getParameterMap().keySet()) {
+                        if (SalesConfigDAO.SYSTEM_KEYS.containsKey(key) || SalesConfigDAO.SYSTEM_READONLY.contains(key)) {
+                            values.put(key, req.getParameter(key));
+                        }
+                    }
+                    int changed = dao.saveSystemSettings(values, userId);
+                    message = changed == 0 ? "Không có thay đổi"
+                            : "Đã lưu " + changed + " tham số. Thời hạn phiên áp dụng từ lần đăng nhập sau.";
                 }
                 case "toggleMethod" -> {
                     boolean active = "true".equals(req.getParameter("active"));
@@ -102,6 +117,7 @@ public class SalesConfigController extends HttpServlet {
         String json = SalesJson.object(head);                       // {"message":"..."}
         resp.getWriter().write(json.substring(0, json.length() - 1)
                 + ",\"settings\":" + array(dao.findInvoiceSettings())
+                + ",\"system\":" + array(dao.findSystemSettings())
                 + ",\"methods\":" + array(dao.findPaymentMethods())
                 + ",\"exceptions\":" + array(dao.findPaymentExceptions())
                                 + ",\"overpaid\":" + array(dao.findOverpaidInvoices())

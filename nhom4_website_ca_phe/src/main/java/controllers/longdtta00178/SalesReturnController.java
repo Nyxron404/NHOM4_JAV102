@@ -30,6 +30,7 @@ import jakarta.servlet.http.Part;
  *                        chk_tearNotch, chk_body, chk_seal, chk_valve (true/false), customerName, customerPhone,
  *                        newInvoiceNo, itemAllocationId[], itemQty[], itemCondition[] (RESALABLE|DEFECTIVE),
  *                        itemNote[], images[] (file ảnh webcam)                   -> [169][181][182]
+ *                        Chủ cửa hàng (SALES_RETURN_APPROVE) tạo AFTER_LEAVE -> duyệt luôn, trả "autoApproved":true
  *   POST action=reject   giống create (không cần item), bắt buộc ảnh               -> [183]
  *   POST action=approve        id, note                                            -> [186]
  *   POST action=rejectRequest  id, note                                            -> [186]
@@ -46,6 +47,7 @@ public class SalesReturnController extends HttpServlet {
     private static final String PERM_DEFECT = "SALES_DEFECT_RESOLVE";
 
     private final SalesReturnDAO dao = new SalesReturnDAO();
+    private final dao.longdtta00178.SalesInvoiceDAO invoiceDao = new dao.longdtta00178.SalesInvoiceDAO();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -62,7 +64,14 @@ public class SalesReturnController extends HttpServlet {
                 case "invoice" -> {
                     if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
                     String id = blank(req.getParameter("id"));
-                    write(resp, dao.findInvoiceForReturn(id == null ? null : Long.valueOf(id), req.getParameter("no")));
+                    Map<String, Object> data = dao.findInvoiceForReturn(id == null ? null : Long.valueOf(id), req.getParameter("no"));
+                    @SuppressWarnings("unchecked")
+                    long invoiceId = ((Number) ((Map<String, Object>) data.get("invoice")).get("salesInvoiceId")).longValue();
+                    if (!SalesAccess.viewAll(session) && !invoiceDao.isVisibleToStaff(invoiceId)) {
+                        fail(resp, 403, SalesAccess.OUT_OF_SCOPE);
+                        return;
+                    }
+                    write(resp, data);
                 }
                 case "list" -> {
                     if (!canView(session)) { fail(resp, 403, "Không có quyền xem đổi / trả"); return; }
@@ -129,11 +138,16 @@ public class SalesReturnController extends HttpServlet {
                         uploaded.add(s);
                         r.images.add(new SalesReturnDAO.Image(s.url(), s.publicId()));
                     }
-                    long id = dao.create(r, userId);
+                    // Chủ tự tạo phiếu sau khi khách rời quầy -> duyệt luôn, không gửi yêu cầu (mục 6.1b)
+                    boolean ownerApprove = "AFTER_LEAVE".equals(r.channel) && !r.reject
+                            && AuthSession.can(session, PERM_APPROVE);
+                    long id = dao.create(r, userId, ownerApprove);
                     uploaded.clear();                     // đã lưu vào DB, không xóa nữa
                     result.put("id", id);
+                    result.put("autoApproved", ownerApprove);   // true -> giao diện mở ngay hộp thoại hoàn tiền
                     result.put("message", r.reject ? "Đã ghi nhận từ chối đổi / trả"
                             : "COUNTER".equals(r.channel) ? "Đã hoàn hàng, trả tiền mặt cho khách"
+                            : ownerApprove ? "Đã duyệt, hàng đã hoàn về kho. Chọn cách hoàn tiền cho khách."
                             : "Đã gửi yêu cầu cho chủ cửa hàng duyệt");
                 }
                 case "approve" -> {

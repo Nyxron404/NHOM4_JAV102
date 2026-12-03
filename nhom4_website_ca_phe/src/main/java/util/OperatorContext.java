@@ -98,6 +98,11 @@ public final class OperatorContext {
         return settings.get(key);
     }
 
+    /** Gọi sau khi chủ sửa cấu hình: lần đọc kế tiếp tải lại từ DB */
+    public static void invalidateSettings() {
+        loadedAt = 0;
+    }
+
     public static int settingInt(String key, int defaultValue) {
         String v = setting(key);
         try {

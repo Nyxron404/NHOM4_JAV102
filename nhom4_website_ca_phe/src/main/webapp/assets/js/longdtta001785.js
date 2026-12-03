@@ -266,7 +266,9 @@ async function submit(action) {
         ? "Ghi nhận TỪ CHỐI đổi / trả cho đơn này? Đơn sẽ bị gắn cảnh báo."
         : channel === "COUNTER"
             ? "Hoàn hàng tại quầy và trả khách " + document.getElementById("refundTotal").textContent.split(": ")[1] + " tiền mặt?"
-            : "Gửi yêu cầu cho chủ cửa hàng duyệt?";
+            : me.canApprove
+                ? "Duyệt luôn phiếu đổi / trả này và hoàn hàng về kho?"
+                : "Gửi yêu cầu cho chủ cửa hàng duyệt?";
     if (!confirm(question)) return;
 
     const buttons = [document.getElementById("btnSubmit"), document.getElementById("btnReject")];
@@ -276,6 +278,7 @@ async function submit(action) {
         alert(res.message);
         await findInvoice({ id: current.invoice.salesInvoiceId });
         loadCounts();
+        if (res.autoApproved) openDetail(res.id);      // chủ tự duyệt -> mở phiếu để chọn cách hoàn tiền
     } catch (e) {
         msg("submitMsg", e.message);
         buttons.forEach(b => { b.disabled = false; });
