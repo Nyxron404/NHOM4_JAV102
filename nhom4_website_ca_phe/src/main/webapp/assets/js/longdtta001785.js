@@ -93,7 +93,7 @@ function renderInvoice() {
         + money(inv.totalAmount) + " · Đã thu thực tế " + money(inv.paidAmount);
 
     let warn = "";
-    if (inv.status !== "PAID") warn += `<div class="rt-warn">Đơn ${inv.status === "CANCELLED" ? "đã hủy" : "chưa xác nhận"}, không đổi / trả được.</div>`;
+    if (inv.orderStatus !== "COMPLETED") warn += `<div class="rt-warn">Đơn ${inv.orderStatus === "CANCELLED" ? "đã hủy" : "chưa xác nhận"}, không đổi / trả được.</div>`;
     else if (!inv.afterLeaveAllowed) warn += `<div class="rt-warn">Đơn đã quá ${inv.maxDays} ngày, không nhận đổi / trả.</div>`;
     if (current.rejectedCount > 0) {
         warn += `<div class="rt-warn">⚠️ Đơn này đã từng bị TỪ CHỐI đổi / trả ${current.rejectedCount} lần. Xem lịch sử bên dưới trước khi xử lý.</div>`;
@@ -139,12 +139,12 @@ function updateForm() {
     const channel = document.getElementById("fChannel").value;
     const type = document.getElementById("fType").value;
     const afterLeave = channel === "AFTER_LEAVE";
-    const canAct = inv.status === "PAID" && (afterLeave ? inv.afterLeaveAllowed && me.canRequest
+    const canAct = inv.orderStatus === "COMPLETED" && (afterLeave ? inv.afterLeaveAllowed && me.canRequest
         : inv.counterAllowed && me.canCounter);
 
     document.getElementById("newInvoiceBox").style.display = type === "EXCHANGE" ? "" : "none";
     document.getElementById("checkBox").style.display = afterLeave ? "" : "none";
-    document.getElementById("btnReject").style.display = afterLeave && me.canRequest && inv.status === "PAID" ? "" : "none";
+    document.getElementById("btnReject").style.display = afterLeave && me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
     if (!afterLeave) stopCamera();
 
     // Tiền hoàn = Σ số túi trả x đơn giá

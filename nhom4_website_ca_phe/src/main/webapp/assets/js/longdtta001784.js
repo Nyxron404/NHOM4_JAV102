@@ -201,17 +201,17 @@ function exceptionRow(e) {
         action = openLink + ` <button class="btn btn-sm" data-close="${e.paymentId}">Đóng QR</button>`;
     } else if (e.kind === "EXPIRED_QR") {
         action = `<button class="btn btn-sm" data-close="${e.paymentId}">Đóng giao dịch</button>`;
-    } else if (e.invoiceStatus === "PENDING") {
+    } else if (e.invoiceStatus === "DRAFT") {
         action = `<button class="btn btn-sm btn-primary" data-accept="${e.paymentId}">Ghi nhận đã thu</button>`;
     } else {
-        action = '<span class="sub">Đơn đã ' + (e.invoiceStatus === "PAID" ? "xác nhận" : "hủy")
+        action = '<span class="sub">Đơn đã ' + (e.invoiceStatus === "COMPLETED" ? "xác nhận" : "hủy")
             + ": hoàn " + money(e.amount) + " cho khách ngoài hệ thống</span>";
     }
     const bank = e.bankPaidAt ? `<div class="sub">Tiền về ${dateTimeText(e.bankPaidAt)}</div>` : "";
     return `
         <tr>
-          <td><b>${esc(e.invoiceNo)}</b><div class="sub">${e.invoiceStatus === "PENDING" ? "Chờ thanh toán"
-              : e.invoiceStatus === "PAID" ? "Đã xác nhận" : "Đã hủy"}</div></td>
+          <td><b>${esc(e.invoiceNo)}</b><div class="sub">${e.invoiceStatus === "DRAFT" ? "Chờ thanh toán"
+              : e.invoiceStatus === "COMPLETED" ? "Đã xác nhận" : "Đã hủy"}</div></td>
                     <td>${esc(e.methodName)}<div class="sub">${esc(e.txnRef || "#" + e.paymentId)} · ${dateTimeText(e.createdAt)}</div>${bank}</td>
           <td class="num">${money(e.amount)}</td>
           <td>${EXCEPTION_TEXT[e.kind]}</td>

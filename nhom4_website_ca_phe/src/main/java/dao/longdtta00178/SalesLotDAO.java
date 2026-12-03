@@ -468,11 +468,11 @@ public class SalesLotDAO {
 
     private void requirePending(Connection con, long invoiceId) throws SQLException {
         try (PreparedStatement ps = con.prepareStatement(
-                "SELECT status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
+                "SELECT order_status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
             ps.setLong(1, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
-                if (!"PENDING".equals(rs.getString(1))) {
+                if (!"DRAFT".equals(rs.getString(1))) {
                     throw new IllegalArgumentException("Đơn đã xác nhận hoặc đã hủy, không sửa được");
                 }
             }

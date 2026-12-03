@@ -49,10 +49,23 @@
         <div class="field">
           <label>Trạng thái</label>
           <select id="fStatus">
-            <option value="">Tất cả</option>
-            <option value="PENDING">Chờ thanh toán</option>
-            <option value="PAID">Đã xác nhận</option>
-            <option value="CANCELLED">Đã hủy</option>
+                        <option value="">Tất cả</option>
+            <optgroup label="Trạng thái đơn">
+              <option value="DRAFT">Chờ thanh toán</option>
+              <option value="COMPLETED">Đã xác nhận</option>
+              <option value="CANCELLED">Đã hủy</option>
+            </optgroup>
+            <optgroup label="Thanh toán">
+              <option value="PARTIALLY_PAID">Thu thiếu</option>
+              <option value="OVERPAID">Khách trả dư</option>
+            </optgroup>
+            <optgroup label="Đổi / trả">
+              <option value="RETURNED">Có đổi / trả hàng</option>
+              <option value="EXCHANGED">Có đổi hàng</option>
+              <option value="REFUNDED">Có hoàn tiền</option>
+              <option value="DEFECT">Có hàng lỗi</option>
+              <option value="REJECTED">Từng bị từ chối đổi/trả</option>
+            </optgroup>
           </select>
         </div>
         <div class="filter-actions">

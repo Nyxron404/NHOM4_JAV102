@@ -11,7 +11,6 @@ import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 import models.longdtta00178.SalesInvoice;
 import dao.longdtta00178.InvoiceDetailDAO;
 
@@ -19,19 +18,19 @@ import dao.longdtta00178.InvoiceDetailDAO;
  * API trang hóa đơn (longdtta001782).
  *
  *   GET  /api/hoa-don?action=list&keyword=&from=&to=&methodId=&status=&page=1   -> [148–152]
+ *        status: DRAFT | COMPLETED | CANCELLED (order_status)
+ *              | PARTIALLY_PAID | OVERPAID (payment_status)
+ *              | RETURNED | EXCHANGED | REFUNDED | DEFECT | REJECTED (đổi / trả, hoàn tiền, cờ)
  *   GET  /api/hoa-don?action=methods                                            -> ô lọc thanh toán
- *   GET  /api/hoa-don?id=5                                                      -> [153] chi tiết
- *        trả {"order":{invoice,lines,payments,allocations},"extra":{...},"canCancel":true}
+ *   GET  /api/hoa-don?id=5                                                      -> [153] chi tiết 4 khối
+ *        trả {"order":{invoice,lines,payments,allocations},"extra":{...},
+ *             "general":{...},"lines":[..],"returns":[..],"returnImages":[..],"payments":[..],"timeline":[..]}
  *   POST /api/hoa-don  action=reprint  id                                       -> [147] trả {"reprintCount":n}
- *   POST /api/hoa-don  action=cancel   id, reason, restock(true/false), refund(true/false)
- *                                                                               -> [168 + 170/172 + 171]
- *   Đổi / trả hàng: /api/doi-tra (SalesReturnController).
- * Hủy đơn đã xác nhận cần quyền SALES_INVOICE_CANCEL (chủ cửa hàng).
+ *   Hủy đơn đã xác nhận: đã bỏ (2026-12-02), thay bằng hoàn toàn bộ ở /api/doi-tra (SalesReturnController).
  */
 @WebServlet("/api/hoa-don")
 public class SalesInvoiceController extends HttpServlet {
 
-    private static final String PERM_CANCEL = "SALES_INVOICE_CANCEL";
     private final SalesInvoiceDAO dao = new SalesInvoiceDAO();
     private final SalesOrderDAO orderDao = new SalesOrderDAO();
     private final InvoiceDetailDAO detailDao = new InvoiceDetailDAO();
@@ -120,16 +119,11 @@ public class SalesInvoiceController extends HttpServlet {
                         // order + extra: dùng cho in lại hóa đơn; general + các khối: màn chi tiết 4 khối
         StringBuilder json = new StringBuilder("{\"order\":").append(order)
                 .append(",\"extra\":").append(SalesJson.object(dao.findExtra(invoiceId)))
-                .append(",\"canCancel\":").append(canCancel(req))
                 .append(",\"general\":").append(SalesJson.object(detailDao.findGeneral(invoiceId)));
         for (Map.Entry<String, List<Map<String, Object>>> block : detailDao.findBlocks(invoiceId).entrySet()) {
             json.append(",\"").append(block.getKey()).append("\":").append(array(block.getValue()));
         }
         resp.getWriter().write(json.append('}').toString());
-    }
-
-    private static boolean canCancel(HttpServletRequest req) {
-        return false;
     }
 
     /* ---------- Hàm phụ ---------- */
@@ -153,10 +147,13 @@ public class SalesInvoiceController extends HttpServlet {
         return s == null ? null : LocalDate.parse(s).toString();
     }
 
-    private static String status(String s) {
+        private static String status(String s) {
         s = blankToNull(s);
         if (s == null) return null;
-        if (!List.of("PENDING", "PAID", "CANCELLED").contains(s)) throw new NumberFormatException();
+        if (!List.of("DRAFT", "COMPLETED", "CANCELLED", "PARTIALLY_PAID", "OVERPAID",
+                "RETURNED", "EXCHANGED", "REFUNDED", "DEFECT", "REJECTED").contains(s)) {
+            throw new NumberFormatException();
+        }
         return s;
     }
 

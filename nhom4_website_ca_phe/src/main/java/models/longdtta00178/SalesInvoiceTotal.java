@@ -17,8 +17,8 @@ public class SalesInvoiceTotal {
     private Long salesInvoiceId;
     /** invoice_no | d_code */
     private String invoiceNo;
-    /** status | VARCHAR | SalesInvoiceStatus */
-    private SalesInvoiceStatus status;
+    /** orderStatus | VARCHAR | SalesInvoiceorderStatus */
+    private SalesInvoiceStatus orderStatus;
     /** created_at | TIMESTAMPTZ */
     private OffsetDateTime createdAt;
     /** total_amount | NUMERIC */
@@ -30,8 +30,15 @@ public class SalesInvoiceTotal {
     public void setSalesInvoiceId(Long salesInvoiceId) { this.salesInvoiceId = salesInvoiceId; }
     public String getInvoiceNo() { return invoiceNo; }
     public void setInvoiceNo(String invoiceNo) { this.invoiceNo = invoiceNo; }
-    public SalesInvoiceStatus getStatus() { return status; }
-    public void setStatus(SalesInvoiceStatus status) { this.status = status; }
+    
+    public SalesInvoiceStatus getOrderStatus() {
+        return orderStatus;
+    }
+
+    public void setOrderStatus(SalesInvoiceStatus orderStatus) {
+        this.orderStatus = orderStatus;
+    }
+
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
     public BigDecimal getTotalAmount() { return totalAmount; }
@@ -39,6 +46,6 @@ public class SalesInvoiceTotal {
 
     @Override
     public String toString() {
-        return "SalesInvoiceTotal{" + "salesInvoiceId=" + salesInvoiceId + ", invoiceNo=" + invoiceNo + ", status=" + status + ", createdAt=" + createdAt + ", totalAmount=" + totalAmount + "}";
+        return "SalesInvoiceTotal{" + "salesInvoiceId=" + salesInvoiceId + ", invoiceNo=" + invoiceNo + ", orderStatus=" + orderStatus + ", createdAt=" + createdAt + ", totalAmount=" + totalAmount + "}";
     }
 }

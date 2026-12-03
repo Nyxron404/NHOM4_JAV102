@@ -10,8 +10,8 @@ const API_INVOICE = "../../api/hoa-don";
 const API_OVERVIEW = "../../api/ban-hang/don?action=overview";
 
 const STATUS_TEXT = {
-    PENDING: ["Chờ thanh toán", "status-pending"],
-    PAID: ["Đã xác nhận", "status-paid"],
+    DRAFT: ["Chờ thanh toán", "status-DRAFT"],
+    COMPLETED: ["Đã xác nhận", "status-COMPLETED"],
     CANCELLED: ["Đã hủy", "status-cancel"]
 };
 
@@ -129,10 +129,14 @@ async function loadList() {
 }
 
 function rowHtml(r) {
-    const [text, css] = STATUS_TEXT[r.status];
+        const [text, css] = STATUS_TEXT[r.orderStatus] || [r.orderStatus, ""];
     let sub = "";
-    if (r.status === "CANCELLED" && r.restocked) sub += '<span class="sub">Đã hoàn kho</span> ';
-    if (r.refunded) sub += '<span class="sub">Đã hoàn tiền</span>';
+    if (r.paymentStatus === "PARTIALLY_PAID") sub += '<span class="sub">Thu thiếu</span> ';
+    if (r.paymentStatus === "OVERPAID") sub += '<span class="sub">Thu dư</span> ';
+    if (r.returnStatus !== "NONE") sub += '<span class="sub">' + (r.returnStatus === "FULL" ? "Trả toàn bộ" : "Trả 1 phần") + '</span> ';
+    if (r.hasExchange) sub += '<span class="sub">Có đổi hàng</span> ';
+    if (r.refundStatus !== "NONE") sub += '<span class="sub">Đã hoàn tiền</span> ';
+    if (r.hasRejectedReturn) sub += '<span class="sub" style="color:#B91C1C">⚠ Từng bị từ chối đổi/trả</span>';
     return `
         <tr data-id="${r.salesInvoiceId}" class="${r.salesInvoiceId === selectedId ? "row-selected" : ""}">
           <td><a href="#hoa-don" class="link">${esc(r.invoiceNo)}</a></td>
@@ -147,15 +151,20 @@ function rowHtml(r) {
 /* =====================================================================
    [153] CHI TIẾT
    ===================================================================== */
+let detailRequest = 0;    // số thứ tự lần bấm xem chi tiết, chỉ vẽ kết quả của lần bấm mới nhất
+
 async function loadDetail(id) {
+    const requestNo = ++detailRequest;
     selectedId = id;
     document.querySelectorAll("#invRows tr").forEach(tr =>
         tr.classList.toggle("row-selected", Number(tr.dataset.id) === id));
     try {
-        detail = await getJson(API_INVOICE + "?id=" + id);
+        const data = await getJson(API_INVOICE + "?id=" + id);
+        if (requestNo !== detailRequest) return;          // đã bấm sang hóa đơn khác
+        detail = data;
         renderDetail();
     } catch (error) {
-        showDetailMessage(error.message);
+        if (requestNo === detailRequest) showDetailMessage(error.message);
     }
 }
 
@@ -168,17 +177,17 @@ function showDetailMessage(text) {
 /* Nhãn tiếng Việt cho các mã trạng thái / thao tác */
 const LABEL = {
     DRAFT: "Đơn chờ", COMPLETED: "Hoàn thành", CANCELLED: "Đã hủy",
-    UNPAID: "Chưa thanh toán", PARTIALLY_PAID: "Thanh toán thiếu", PAID: "Đã thanh toán", OVERPAID: "Khách trả dư",
+    UNCOMPLETED: "Chưa thanh toán", PARTIALLY_COMPLETED: "Thanh toán thiếu", COMPLETED: "Đã thanh toán", OVERCOMPLETED: "Khách trả dư",
     CHARGE: "THU VÀO", REFUND: "CHI HOÀN",
     RETURN: "Hoàn hàng", EXCHANGE: "Đổi hàng", COUNTER: "Tại quầy", AFTER_LEAVE: "Sau khi rời quầy",
-    PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối",
+    DRAFT: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối",
     RESALABLE: "Cộng lại kho bán", DEFECTIVE: "Kho hàng lỗi",
     HOLD: "đang giữ", DISPOSED: "đã xuất hủy", RELEASED: "đã trả về kho bán",
     SUCCESS: "Thành công", FAILED: "Thất bại",
     CREATE_INVOICE: "Tạo đơn", PAYMENT_RECEIVED: "Nhận tiền", CONFIRM_INVOICE: "Xác nhận đơn",
     EXPORT_INVOICE: "In hóa đơn", REPRINT_INVOICE: "In lại hóa đơn",
-    CANCEL_PENDING_INVOICE: "Hủy đơn chờ", CANCEL_PAID_INVOICE: "Hủy đơn đã xác nhận (cũ)", EDIT_PAID_INVOICE: "Sửa đơn (cũ)",
-    CLOSE_PAYMENT: "Đóng giao dịch", ACCEPT_LATE_PAYMENT: "Nhận tiền chuyển trễ", REFUND_OVERPAID: "Hoàn tiền trả dư",
+    CANCEL_DRAFT_INVOICE: "Hủy đơn chờ", CANCEL_COMPLETED_INVOICE: "Hủy đơn đã xác nhận (cũ)", EDIT_COMPLETED_INVOICE: "Sửa đơn (cũ)",
+    CLOSE_PAYMENT: "Đóng giao dịch", ACCEPT_LATE_PAYMENT: "Nhận tiền chuyển trễ", REFUND_OVERCOMPLETED: "Hoàn tiền trả dư",
     CREATE_RETURN: "Tạo phiếu đổi/trả", APPROVE_RETURN: "Duyệt đổi/trả", REJECT_RETURN: "Từ chối đổi/trả tại quầy",
     REJECT_RETURN_REQUEST: "Chủ từ chối đổi/trả", REFUND_RETURN: "Hoàn tiền đổi/trả",
     DISPOSE_RETURN_DEFECT: "Xuất hủy hàng lỗi", RELEASE_RETURN_DEFECT: "Trả hàng lỗi về kho bán"
@@ -205,10 +214,10 @@ function renderDetail() {
     document.getElementById("dMeta").textContent = dateTimeText(g.createdAt);
     const status = document.getElementById("dStatus");
     status.textContent = label(g.orderStatus);
-    status.className = "status " + ({ DRAFT: "status-pending", COMPLETED: "status-paid", CANCELLED: "status-cancel" }[g.orderStatus] || "");
+    status.className = "status " + ({ DRAFT: "status-DRAFT", COMPLETED: "status-COMPLETED", CANCELLED: "status-cancel" }[g.orderStatus] || "");
 
     // Nhãn: trạng thái tiền + đổi/trả + cờ cảnh báo
-    let badges = badge(label(g.paymentStatus), g.paymentStatus === "PAID" ? "#16A34A" : "#8B5A2B");
+    let badges = badge(label(g.paymentStatus), g.paymentStatus === "COMPLETED" ? "#16A34A" : "#8B5A2B");
     if (g.returnStatus !== "NONE") badges += badge(g.returnStatus === "FULL" ? "Trả toàn bộ" : "Trả 1 phần", "#D97706");
     if (g.hasExchange) badges += badge("Có đổi hàng", "#D97706");
     if (g.hasReturn) badges += badge("Có hoàn hàng", "#D97706");
@@ -237,7 +246,7 @@ function renderDetail() {
         + '<div style="border-top:1px dashed #EAE2D6;margin:6px 0"></div>'
         + kv("Tổng tiền (gồm VAT)", "<b>" + money(g.totalAmount) + "</b>")
         + kv("Trong đó thuế GTGT", money(g.vatAmount))
-        + kv("Đã thu", money(g.paidAmount))
+        + kv("Đã thu", money(g.COMPLETEDAmount))
         + kv("Đã hoàn lại", money(g.refundedAmount))
         + kv("Doanh thu thực giữ", "<b>" + money(g.netRevenue) + "</b>");
 
@@ -260,7 +269,7 @@ function renderDetail() {
     document.getElementById("dReturnsBox").style.display = detail.returns.length ? "block" : "none";
     document.getElementById("dReturns").innerHTML = detail.returns.map(r => {
         const target = r.status === "REJECTED" ? "Không nhận hàng"
-            : r.status === "PENDING" ? "Cửa hàng đang giữ, chờ chủ duyệt"
+            : r.status === "DRAFT" ? "Cửa hàng đang giữ, chờ chủ duyệt"
             : label(r.itemCondition) + (r.defectStatus ? " (" + label(r.defectStatus) + ")" : "");
         return `
         <tr>
@@ -285,7 +294,7 @@ function renderDetail() {
         <div style="border-bottom:1px solid #EAE2D6;padding:4px 0">
           <div class="kv"><span><b>${label(p.paymentKind)}</b> · ${esc(p.methodName)} · ${label(p.status)}</span>
             <b>${p.paymentKind === "REFUND" ? "−" : ""}${money(p.amount)}</b></div>
-          <div class="sub">${dateTimeText(p.paidAt || p.createdAt)}
+          <div class="sub">${dateTimeText(p.COMPLETEDAt || p.createdAt)}
             ${p.operatorName ? " · " + esc(p.operatorName) : ""}
             ${p.returnNo ? " · Phiếu " + esc(p.returnNo) : ""}</div>
           ${p.cashReceived != null ? `<div class="sub">Khách đưa ${money(p.cashReceived)} · Thối lại ${money(p.changeAmount)}</div>` : ""}
@@ -301,8 +310,8 @@ function renderDetail() {
         </div>`).join("");
 
     // In lại: đơn đã xác nhận
-    document.getElementById("dPrintBox").style.display = g.orderStatus === "COMPLETED" ? "flex" : "none";
-            loadDetail(detail.order.invoice.salesInvoiceId);      // cập nhật số lần in + lịch sử thao tác
+        document.getElementById("dPrintBox").style.display = g.orderStatus === "COMPLETED" ? "flex" : "none";
+    document.getElementById("dReprintCount").textContent = "Đã in " + g.printCount + " lần";      // cập nhật số lần in + lịch sử thao tác
 
     // Đổi / trả: đơn đã xác nhận, còn hạn
     document.getElementById("dReturnBox").style.display =
@@ -342,7 +351,7 @@ function showReprint() {
         storeInfo.taxCode ? "MST: " + storeInfo.taxCode : ""
     ].filter(Boolean).join(" · ");
     document.getElementById("billReprint").textContent = "(BẢN IN LẠI lần " + (extra.reprintCount + 1) + ")"
-        + (inv.status === "CANCELLED" ? " - ĐÃ HỦY" : "");
+        + (inv.orderStatus === "CANCELLED" ? " - ĐÃ HỦY" : "");
     document.getElementById("billNo").textContent = "Số: " + inv.invoiceNo;
     document.getElementById("billMeta").textContent =
         dateTimeText(inv.createdAt) + " · Thu ngân: " + (inv.cashierName || "");
@@ -372,8 +381,8 @@ async function printReprint() {
         const result = await postInvoice({ action: "reprint", id: detail.order.invoice.salesInvoiceId });
         detail.extra.reprintCount = result.reprintCount;
         document.getElementById("billReprint").textContent = "(BẢN IN LẠI lần " + result.reprintCount + ")"
-            + (detail.order.invoice.status === "CANCELLED" ? " - ĐÃ HỦY" : "");
-        document.getElementById("dReprintCount").textContent = "Đã in lại " + result.reprintCount + " lần";
+            + (detail.order.invoice.orderStatus === "CANCELLED" ? " - ĐÃ HỦY" : "");
+        loadDetail(detail.order.invoice.salesInvoiceId);      // cập nhật số lần in + lịch sử thao tác
     } catch (error) {
         alert(error.message);
         return;

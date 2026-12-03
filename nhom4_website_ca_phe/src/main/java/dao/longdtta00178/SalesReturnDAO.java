@@ -71,7 +71,7 @@ public class SalesReturnDAO {
     public Map<String, Object> findInvoiceForReturn(Long invoiceId, String invoiceNo) throws SQLException {
         try (Connection con = connect()) {
             Map<String, Object> invoice = one(con, """
-                    SELECT si.sales_invoice_id, si.invoice_no, si.status, si.created_at,
+                    SELECT si.sales_invoice_id, si.invoice_no, si.order_status, si.created_at,
                            COALESCE(si.confirmed_at, si.created_at) AS confirmed_at,
                            FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(si.confirmed_at, si.created_at)) / 60)::int
                                AS minutes_since,
@@ -87,7 +87,7 @@ public class SalesReturnDAO {
             int counterMinutes = setting(con, "return.counter_minutes", 30);
             int maxDays = setting(con, "return.max_days", 7);
             int minutes = ((Number) invoice.get("minutesSince")).intValue();
-            boolean paid = "PAID".equals(invoice.get("status"));
+            boolean paid = "COMPLETED".equals(invoice.get("orderStatus"));
             invoice.put("counterMinutes", counterMinutes);
             invoice.put("maxDays", maxDays);
             invoice.put("counterAllowed", paid && minutes <= counterMinutes);
@@ -150,13 +150,13 @@ public class SalesReturnDAO {
             try {
                 // 1. Khóa đơn gốc: mọi phiếu của cùng 1 đơn chạy lần lượt -> không trả vượt số đã bán
                 Map<String, Object> inv = one(con, """
-                        SELECT invoice_no, status,
+                        SELECT invoice_no, order_status,
                                FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(confirmed_at, created_at)) / 60)::int
                                    AS minutes_since
                         FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE
                         """, r.invoiceId);
                 if (inv == null) throw new IllegalArgumentException("Không tìm thấy hóa đơn");
-                if (!"PAID".equals(inv.get("status"))) {
+                if (!"COMPLETED".equals(inv.get("orderStatus"))) {
                     throw new IllegalArgumentException("Chỉ đổi / trả được đơn đã xác nhận");
                 }
                 String invoiceNo = (String) inv.get("invoiceNo");
@@ -180,10 +180,10 @@ public class SalesReturnDAO {
                 Long newInvoiceId = null;
                 if ("EXCHANGE".equals(r.requestType) && !r.reject) {
                     Map<String, Object> ni = one(con, """
-                            SELECT sales_invoice_id, status FROM sales_invoices WHERE upper(invoice_no) = upper(?)
+                            SELECT sales_invoice_id, order_status FROM sales_invoices WHERE upper(invoice_no) = upper(?)
                             """, r.newInvoiceNo.trim());
                     if (ni == null) throw new IllegalArgumentException("Không tìm thấy đơn mua mới " + r.newInvoiceNo);
-                    if (!"PAID".equals(ni.get("status"))) {
+                    if (!"COMPLETED".equals(ni.get("orderStatus"))) {
                         throw new IllegalArgumentException("Đơn mua mới phải được thanh toán, xác nhận trước");
                     }
                     newInvoiceId = ((Number) ni.get("salesInvoiceId")).longValue();
@@ -445,8 +445,8 @@ public class SalesReturnDAO {
                 Map<String, Object> r = lockPending(con, returnId);
                 long invoiceId = ((Number) r.get("salesInvoiceId")).longValue();
                 Map<String, Object> inv = one(con,
-                        "SELECT status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE", invoiceId);
-                if (!"PAID".equals(inv.get("status"))) {
+                        "SELECT order_status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE", invoiceId);
+                if (!"COMPLETED".equals(inv.get("orderStatus"))) {
                     throw new IllegalArgumentException("Đơn gốc không còn ở trạng thái đã xác nhận");
                 }
                 try (PreparedStatement ps = con.prepareStatement("""
@@ -718,7 +718,7 @@ public class SalesReturnDAO {
     private Map<String, Object> lockPending(Connection con, long returnId) throws SQLException {
         Map<String, Object> r = one(con, """
                 SELECT r.sales_return_id, r.return_no, r.status, r.sales_invoice_id,
-                       si.invoice_no, si.status AS invoice_status
+                       si.invoice_no, si.order_status AS invoice_status
                 FROM sales_returns r
                 JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
                 WHERE r.sales_return_id = ?

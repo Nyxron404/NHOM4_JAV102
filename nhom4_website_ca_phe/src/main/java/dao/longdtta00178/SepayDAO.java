@@ -32,11 +32,11 @@ public class SepayDAO {
             try {
                 String invoiceNo;
                 try (PreparedStatement ps = con.prepareStatement(
-                        "SELECT invoice_no, status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
+                        "SELECT invoice_no, order_status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
                     ps.setLong(1, invoiceId);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
-                        if (!"PENDING".equals(rs.getString("status"))) {
+                        if (!"DRAFT".equals(rs.getString("order_status"))) {
                             throw new IllegalArgumentException("Đơn đã xác nhận hoặc đã hủy");
                         }
                         invoiceNo = rs.getString("invoice_no");
@@ -104,7 +104,7 @@ public class SepayDAO {
     public Map<String, Object> findPaymentStatus(long paymentId) throws SQLException {
         String sql = """
                 SELECT p.payment_id, p.sales_invoice_id, p.status AS payment_status, p.amount,
-                       g.pay_date, si.status AS invoice_status
+                       g.pay_date, si.order_status AS invoice_status
                 FROM payments p
                 JOIN sales_invoices si ON si.sales_invoice_id = p.sales_invoice_id
                 LEFT JOIN payment_gateway_transactions g ON g.payment_id = p.payment_id

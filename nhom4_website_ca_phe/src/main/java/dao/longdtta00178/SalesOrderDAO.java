@@ -22,6 +22,8 @@ import models.longdtta00178.SalesInvoice;
 import models.longdtta00178.SalesInvoiceLine;
 import uri.DBConnect;
 import java.sql.Types;
+import models.enums.InvoicePaymentStatus;
+import models.enums.InvoiceReturnStatus;
 /**
  * Đơn đang lập ở màn bán hàng.
  * UC 130 tạo đơn, 132 thêm gói / đổi số lượng, 134 xóa gói, 136 giới hạn theo tồn còn hạn.
@@ -91,8 +93,8 @@ public class SalesOrderDAO {
     /** null nếu không có đơn */
     public SalesInvoice findInvoice(long invoiceId) throws SQLException {
         String sql = """
-                SELECT si.sales_invoice_id, si.invoice_no, si.status, si.created_at, si.created_by,
-                       u.full_name AS cashier_name,
+                                SELECT si.sales_invoice_id, si.invoice_no, si.order_status, si.payment_status, si.return_status,
+                       si.refund_status, si.created_at, si.created_by,
                        (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0)
                         FROM sales_invoice_lines l
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,
@@ -111,7 +113,10 @@ public class SalesOrderDAO {
                 SalesInvoice inv = new SalesInvoice();
                 inv.setSalesInvoiceId(rs.getLong("sales_invoice_id"));
                 inv.setInvoiceNo(rs.getString("invoice_no"));
-                inv.setStatus(SalesInvoiceStatus.valueOf(rs.getString("status")));
+                                inv.setOrderStatus(SalesInvoiceStatus.valueOf(rs.getString("order_status")));
+                inv.setPaymentStatus(InvoicePaymentStatus.valueOf(rs.getString("payment_status")));
+                inv.setReturnStatus(InvoiceReturnStatus.valueOf(rs.getString("return_status")));
+                inv.setRefundStatus(InvoiceReturnStatus.valueOf(rs.getString("refund_status")));
                 inv.setCreatedAt(rs.getObject("created_at", OffsetDateTime.class));
                 inv.setCreatedBy(rs.getInt("created_by"));
                 inv.setCashierName(rs.getString("cashier_name"));
@@ -388,11 +393,11 @@ public class SalesOrderDAO {
             throws SQLException {
         // 1. Khóa đơn để 2 máy không xác nhận cùng lúc, kiểm tra còn PENDING
         try (PreparedStatement ps = con.prepareStatement(
-                "SELECT status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
+                "SELECT order_status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
             ps.setLong(1, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
-                if (!"PENDING".equals(rs.getString(1))) {
+                if (!"DRAFT".equals(rs.getString(1))) {
                     throw new IllegalArgumentException("Đơn đã xác nhận hoặc đã hủy");
                 }
             }
@@ -467,11 +472,11 @@ public class SalesOrderDAO {
             con.setAutoCommit(false);
             try {
                 try (PreparedStatement ps = con.prepareStatement(
-                        "SELECT status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
+                        "SELECT order_status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
                     ps.setLong(1, invoiceId);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
-                        if (!"PENDING".equals(rs.getString(1))) {
+                        if (!"DRAFT".equals(rs.getString(1))) {
                             throw new IllegalArgumentException("Chỉ hủy được đơn chưa xác nhận");
                         }
                     }
@@ -541,7 +546,7 @@ public class SalesOrderDAO {
                        COALESCE(SUM(CASE WHEN p.payment_kind = 'CHARGE' THEN p.amount ELSE -p.amount END)
                                 FILTER (WHERE pm.method_code <> 'CASH'), 0) AS online_today,
                        COALESCE(SUM(CASE WHEN p.payment_kind = 'CHARGE' THEN p.amount ELSE -p.amount END), 0) AS income_today,
-                       COUNT(DISTINCT p.sales_invoice_id) FILTER (WHERE si.status = 'PAID') AS confirmed_today
+                       COUNT(DISTINCT p.sales_invoice_id) FILTER (WHERE si.order_status = 'COMPLETED') AS confirmed_today
                 FROM payments p
                 JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
                 JOIN sales_invoices si  ON si.sales_invoice_id = p.sales_invoice_id
@@ -559,7 +564,7 @@ public class SalesOrderDAO {
                 result.put("confirmedToday", rs.getInt("confirmed_today"));
             }
             try (PreparedStatement ps = con.prepareStatement(
-                    "SELECT COUNT(*) FROM sales_invoices WHERE status = 'PENDING'");
+                    "SELECT COUNT(*) FROM sales_invoices WHERE order_status = 'DRAFT'");
                  ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 result.put("pendingCount", rs.getInt(1));
@@ -612,11 +617,11 @@ public class SalesOrderDAO {
     /** C2: đơn phải tồn tại và còn PENDING thì mới được sửa */
     private void requirePending(Connection con, long invoiceId) throws SQLException {
         try (PreparedStatement ps = con.prepareStatement(
-                "SELECT status FROM sales_invoices WHERE sales_invoice_id = ?")) {
+                "SELECT order_status FROM sales_invoices WHERE sales_invoice_id = ?")) {
             ps.setLong(1, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
-                if (!"PENDING".equals(rs.getString(1))) {
+                if (!"DRAFT".equals(rs.getString(1))) {
                     throw new IllegalArgumentException("Đơn đã xác nhận hoặc đã hủy, không sửa được");
                 }
             }

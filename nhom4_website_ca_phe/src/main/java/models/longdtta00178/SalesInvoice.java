@@ -5,7 +5,8 @@ import java.time.OffsetDateTime;
 import models.enums.SalesInvoiceStatus;
 
 import java.math.BigDecimal;
-
+import models.enums.InvoicePaymentStatus;
+import models.enums.InvoiceReturnStatus;
 /**
  * Hóa đơn bán tại quầy
  * <p>Bảng: sales_invoices</p>
@@ -23,8 +24,14 @@ public class SalesInvoice {
     private Integer createdBy;
     /** created_at | TIMESTAMPTZ | NOT NULL */
     private OffsetDateTime createdAt;
-    /** status | VARCHAR(16) | NOT NULL */
-    private SalesInvoiceStatus status = SalesInvoiceStatus.PENDING;
+        /** order_status | VARCHAR(16) | NOT NULL | DRAFT -> COMPLETED | CANCELLED */
+    private SalesInvoiceStatus orderStatus = SalesInvoiceStatus.DRAFT;
+    /** payment_status | VARCHAR(16) | NOT NULL | DB tự tính (trigger) */
+    private InvoicePaymentStatus paymentStatus = InvoicePaymentStatus.UNPAID;
+    /** return_status | VARCHAR(8) | NOT NULL | DB tự tính (trigger) */
+    private InvoiceReturnStatus returnStatus = InvoiceReturnStatus.NONE;
+    /** refund_status | VARCHAR(8) | NOT NULL | DB tự tính (trigger) */
+    private InvoiceReturnStatus refundStatus = InvoiceReturnStatus.NONE;
     /** cancelled_by | INT | FK → users.user_id */
     private Integer cancelledBy;
     /** cancelled_at | TIMESTAMPTZ */
@@ -52,8 +59,14 @@ public class SalesInvoice {
     public void setCreatedBy(Integer createdBy) { this.createdBy = createdBy; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
-    public SalesInvoiceStatus getStatus() { return status; }
-    public void setStatus(SalesInvoiceStatus status) { this.status = status; }
+        public SalesInvoiceStatus getOrderStatus() { return orderStatus; }
+    public void setOrderStatus(SalesInvoiceStatus orderStatus) { this.orderStatus = orderStatus; }
+    public InvoicePaymentStatus getPaymentStatus() { return paymentStatus; }
+    public void setPaymentStatus(InvoicePaymentStatus paymentStatus) { this.paymentStatus = paymentStatus; }
+    public InvoiceReturnStatus getReturnStatus() { return returnStatus; }
+    public void setReturnStatus(InvoiceReturnStatus returnStatus) { this.returnStatus = returnStatus; }
+    public InvoiceReturnStatus getRefundStatus() { return refundStatus; }
+    public void setRefundStatus(InvoiceReturnStatus refundStatus) { this.refundStatus = refundStatus; }
     public Integer getCancelledBy() { return cancelledBy; }
     public void setCancelledBy(Integer cancelledBy) { this.cancelledBy = cancelledBy; }
     public OffsetDateTime getCancelledAt() { return cancelledAt; }
@@ -72,6 +85,6 @@ public class SalesInvoice {
     public BigDecimal getDueAmount() { return totalAmount.subtract(paidAmount); }
     @Override
     public String toString() {
-        return "SalesInvoice{" + "salesInvoiceId=" + salesInvoiceId + ", invoiceNo=" + invoiceNo + ", createdBy=" + createdBy + ", createdAt=" + createdAt + ", status=" + status + ", cancelledBy=" + cancelledBy + ", cancelledAt=" + cancelledAt + ", cancelReason=" + cancelReason + ", isRestocked=" + isRestocked + "}";
+        return "SalesInvoice{" + "salesInvoiceId=" + salesInvoiceId + ", invoiceNo=" + invoiceNo + ", createdBy=" + createdBy + ", createdAt=" + createdAt + ", orderStatus=" + orderStatus + ", paymentStatus=" + paymentStatus + ", cancelledBy=" + cancelledBy + ", cancelledAt=" + cancelledAt + ", cancelReason=" + cancelReason + ", isRestocked=" + isRestocked + "}";
     }
 }

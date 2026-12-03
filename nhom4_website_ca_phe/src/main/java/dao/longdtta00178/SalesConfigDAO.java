@@ -189,7 +189,7 @@ public class SalesConfigDAO {
        ========================================================= */
     public List<Map<String, Object>> findPaymentExceptions() throws SQLException {
         String sql = """
-                SELECT p.payment_id, si.sales_invoice_id, si.invoice_no, si.status AS invoice_status,
+                SELECT p.payment_id, si.sales_invoice_id, si.invoice_no, si.order_status AS invoice_status,
                        pm.method_name, p.amount, p.status AS payment_status, g.txn_ref, g.pay_date AS bank_paid_at,
                        p.created_at, p.paid_at,
                                               CASE WHEN g.pay_date IS NOT NULL AND p.status <> 'SUCCESS' THEN 'PAID_BUT_CLOSED'
@@ -260,7 +260,7 @@ public class SalesConfigDAO {
             con.setAutoCommit(false);
             try {
                 try (PreparedStatement ps = con.prepareStatement("""
-                        SELECT p.status, g.pay_date AS bank_paid_at, si.status AS invoice_status
+                        SELECT p.status, g.pay_date AS bank_paid_at, si.order_status AS invoice_status
                         FROM payments p
                         JOIN sales_invoices si ON si.sales_invoice_id = p.sales_invoice_id
                         LEFT JOIN payment_gateway_transactions g ON g.payment_id = p.payment_id
@@ -273,7 +273,7 @@ public class SalesConfigDAO {
                         if (rs.getObject("bank_paid_at") == null || "SUCCESS".equals(rs.getString("status"))) {
                             throw new IllegalArgumentException("Giao dịch này không cần ghi nhận");
                         }
-                        if (!"PENDING".equals(rs.getString("invoice_status"))) {
+                        if (!"DRAFT".equals(rs.getString("invoice_status"))) {
                             throw new IllegalArgumentException("Đơn đã đóng, không ghi thêm tiền. Hoàn tiền cho khách ngoài hệ thống.");
                         }
                     }
@@ -307,7 +307,7 @@ public class SalesConfigDAO {
                              SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END) AS paid_amount
                       FROM payments WHERE status = 'SUCCESS'
                       GROUP BY sales_invoice_id) p ON p.sales_invoice_id = si.sales_invoice_id
-                WHERE si.status = 'PAID' AND p.paid_amount > t.total_amount
+                WHERE si.order_status = 'COMPLETED' AND p.paid_amount > t.total_amount
                 ORDER BY si.created_at DESC
                 """;
         List<Map<String, Object>> list = new ArrayList<>();
@@ -342,7 +342,7 @@ public class SalesConfigDAO {
                              - (SELECT COALESCE(SUM(quantity * unit_price), 0)
                                 FROM sales_invoice_lines WHERE sales_invoice_id = si.sales_invoice_id) AS over_amount
                         FROM sales_invoices si
-                        WHERE si.sales_invoice_id = ? AND si.status = 'PAID'
+                        WHERE si.sales_invoice_id = ? AND si.order_status = 'COMPLETED'
                         FOR UPDATE
                         """)) {
                     ps.setLong(1, invoiceId);

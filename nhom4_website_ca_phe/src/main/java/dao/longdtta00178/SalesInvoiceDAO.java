@@ -30,8 +30,9 @@ public class SalesInvoiceDAO {
     public Map<String, Object> search(String keyword, String fromDate, String toDate,
                                       Integer methodId, String status, int page) throws SQLException {
         String sql = """
-                SELECT si.sales_invoice_id, si.invoice_no, si.created_at, si.status, si.is_restocked,
-                       u.full_name AS cashier_name,
+                                SELECT si.sales_invoice_id, si.invoice_no, si.created_at, si.order_status, si.payment_status,
+                       si.return_status, si.refund_status, si.has_exchange, si.has_defect,
+                       si.has_rejected_return, si.is_restocked,
                        (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0)
                         FROM sales_invoice_lines l
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,
@@ -54,7 +55,18 @@ public class SalesInvoiceDAO {
                          SELECT 1 FROM payments p
                          WHERE p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS'
                            AND p.payment_kind = 'CHARGE' AND p.payment_method_id = CAST(? AS INT)))
-                  AND (CAST(? AS TEXT) IS NULL OR si.status = CAST(? AS TEXT))                               -- 152
+                                    AND (CAST(? AS TEXT) IS NULL OR CASE CAST(? AS TEXT)                                       -- 152
+                         WHEN 'DRAFT'          THEN si.order_status = 'DRAFT'
+                         WHEN 'COMPLETED'      THEN si.order_status = 'COMPLETED'
+                         WHEN 'CANCELLED'      THEN si.order_status = 'CANCELLED'
+                         WHEN 'PARTIALLY_PAID' THEN si.payment_status = 'PARTIALLY_PAID'
+                         WHEN 'OVERPAID'       THEN si.payment_status = 'OVERPAID'
+                         WHEN 'RETURNED'       THEN si.return_status <> 'NONE'
+                         WHEN 'EXCHANGED'      THEN si.has_exchange
+                         WHEN 'REFUNDED'       THEN si.refund_status <> 'NONE'
+                         WHEN 'DEFECT'         THEN si.has_defect
+                         WHEN 'REJECTED'       THEN si.has_rejected_return
+                         ELSE false END)
                 ORDER BY si.created_at DESC, si.sales_invoice_id DESC
                 LIMIT ? OFFSET ?
                 """;
@@ -82,7 +94,13 @@ public class SalesInvoiceDAO {
                     row.put("salesInvoiceId", rs.getLong("sales_invoice_id"));
                     row.put("invoiceNo", rs.getString("invoice_no"));
                     row.put("createdAt", rs.getObject("created_at", OffsetDateTime.class));
-                    row.put("status", rs.getString("status"));
+                                        row.put("orderStatus", rs.getString("order_status"));        // DRAFT | COMPLETED | CANCELLED
+                    row.put("paymentStatus", rs.getString("payment_status"));
+                    row.put("returnStatus", rs.getString("return_status"));
+                    row.put("refundStatus", rs.getString("refund_status"));
+                    row.put("hasExchange", rs.getBoolean("has_exchange"));
+                    row.put("hasDefect", rs.getBoolean("has_defect"));
+                    row.put("hasRejectedReturn", rs.getBoolean("has_rejected_return"));
                     row.put("restocked", rs.getObject("is_restocked"));      // null | true | false
                     row.put("refunded", rs.getBoolean("refunded"));
                     row.put("cashierName", rs.getString("cashier_name"));
@@ -156,12 +174,12 @@ public class SalesInvoiceDAO {
     public int logReprint(long invoiceId, int userId) throws SQLException {
         try (Connection con = connect()) {
             try (PreparedStatement ps = con.prepareStatement(
-                    "SELECT status FROM sales_invoices WHERE sales_invoice_id = ?")) {
+                                        "SELECT order_status FROM sales_invoices WHERE sales_invoice_id = ?")) {
                 ps.setLong(1, invoiceId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
-                    if ("PENDING".equals(rs.getString(1))) {
-                        throw new IllegalArgumentException("Đơn chưa xác nhận, chưa có hóa đơn để in lại");
+                    if (!"COMPLETED".equals(rs.getString(1))) {
+                        throw new IllegalArgumentException("Chỉ in lại được đơn đã xác nhận");
                     }
                 }
             }
@@ -180,139 +198,6 @@ public class SalesInvoiceDAO {
                     rs.next();
                     return rs.getInt(1);
                 }
-            }
-        }
-    }
-
-    /* =========================================================
-       [154] HỦY ĐƠN ĐÃ XÁC NHẬN (chỉ chủ cửa hàng, controller kiểm quyền)
-       restock = true  -> [156/158] hoàn kho về đúng lô, đúng số đã trừ
-       refund  = true  -> [157] ghi khoản REFUND tiền mặt = số đã thu thực tế
-       Tất cả trong 1 transaction.
-       ========================================================= */
-    public void cancelPaidOrder(long invoiceId, int userId, String reason, boolean restock, boolean refund)
-            throws SQLException {
-        if (reason == null || reason.isBlank()) throw new IllegalArgumentException("Nhập lý do hủy");
-        reason = reason.trim();
-
-        try (Connection con = connect()) {
-            con.setAutoCommit(false);
-            try {
-                // 1. Khóa đơn, chỉ hủy được đơn đã xác nhận
-                try (PreparedStatement ps = con.prepareStatement(
-                        "SELECT status FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE")) {
-                    ps.setLong(1, invoiceId);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
-                        if (!"PAID".equals(rs.getString(1))) {
-                            throw new IllegalArgumentException("Chỉ hủy được đơn đã xác nhận");
-                        }
-                    }
-                }
-
-                                // 1b. Còn yêu cầu đổi / trả chờ duyệt -> xử lý yêu cầu trước
-                try (PreparedStatement ps = con.prepareStatement(
-                        "SELECT 1 FROM sales_returns WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
-                    ps.setLong(1, invoiceId);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        if (rs.next()) {
-                            throw new IllegalArgumentException(
-                                    "Đơn đang có yêu cầu đổi / trả chờ duyệt: duyệt hoặc từ chối yêu cầu trước khi hủy đơn");
-                        }
-                    }
-                }
-
-                // 2. [154.1] Hủy đơn
-                try (PreparedStatement ps = con.prepareStatement("""
-                        UPDATE sales_invoices
-                        SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = now(),
-                            cancel_reason = ?, is_restocked = ?
-                        WHERE sales_invoice_id = ? AND status = 'PAID'
-                        """)) {
-                    ps.setInt(1, userId);
-                    ps.setString(2, reason);
-                    ps.setBoolean(3, restock);
-                    ps.setLong(4, invoiceId);
-                    ps.executeUpdate();
-                }
-
-                // 3. [158.1] Hoàn kho đúng lô, đúng số lượng đã trừ
-                int restockQty = 0;
-                if (restock) {
-                                        try (PreparedStatement ps = con.prepareStatement("""
-                            INSERT INTO stock_movements (lot_id, movement_type, quantity_change, sales_invoice_id, performed_by)
-                            SELECT a.lot_id, 'SALE_RETURN', a.quantity - COALESCE(rt.qty, 0), ?, ?
-                            FROM sales_line_allocations a
-                            JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
-                            LEFT JOIN (SELECT rl.allocation_id, SUM(rl.quantity) AS qty
-                                       FROM sales_return_lines rl
-                                       JOIN sales_returns r ON r.sales_return_id = rl.sales_return_id
-                                                           AND r.status = 'APPROVED'
-                                       GROUP BY rl.allocation_id) rt ON rt.allocation_id = a.allocation_id
-                            WHERE l.sales_invoice_id = ? AND a.quantity - COALESCE(rt.qty, 0) > 0
-                            """)) {
-                        ps.setLong(1, invoiceId);
-                        ps.setInt(2, userId);
-                        ps.setLong(3, invoiceId);
-                        restockQty = ps.executeUpdate();
-                    }
-                }
-
-                // 4. [157] Trừ tiền: 1 khoản REFUND tiền mặt bằng số đã thu thực tế (thu - hoàn)
-                BigDecimal refundAmount = BigDecimal.ZERO;
-                if (refund) {
-                    refundAmount = paidAmount(con, invoiceId);
-                    if (refundAmount.signum() > 0) {
-                        try (PreparedStatement ps = con.prepareStatement("""
-                                INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status,
-                                                      payment_kind, confirmed_by, paid_at)
-                                VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = 'CASH'),
-                                        ?, 'SUCCESS', 'REFUND', ?, now())
-                                """)) {
-                            ps.setLong(1, invoiceId);
-                            ps.setBigDecimal(2, refundAmount);
-                            ps.setInt(3, userId);
-                            ps.executeUpdate();
-                        }
-                    }
-                }
-
-                // 5. [154.2] Nhật ký thao tác nhạy cảm
-                try (PreparedStatement ps = con.prepareStatement("""
-                        INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
-                        VALUES (?, 'CANCEL_PAID_INVOICE', 'sales_invoices', ?,
-                                jsonb_build_object('reason', CAST(? AS TEXT), 'restocked', ?,
-                                                   'restockRows', ?, 'refundAmount', ?))
-                        """)) {
-                    ps.setInt(1, userId);
-                    ps.setLong(2, invoiceId);
-                    ps.setString(3, reason);
-                    ps.setBoolean(4, restock);
-                    ps.setInt(5, restockQty);
-                    ps.setBigDecimal(6, refundAmount);
-                    ps.executeUpdate();
-                }
-
-                con.commit();
-            } catch (SQLException | RuntimeException e) {
-                con.rollback();
-                throw e;
-            }
-        }
-    }
-
-    /* ---------- Hàm phụ ---------- */
-
-    /** Đã thu thực tế = thu - hoàn (giao dịch SUCCESS) */
-    private BigDecimal paidAmount(Connection con, long invoiceId) throws SQLException {
-        try (PreparedStatement ps = con.prepareStatement("""
-                SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
-                FROM payments WHERE sales_invoice_id = ? AND status = 'SUCCESS'
-                """)) {
-            ps.setLong(1, invoiceId);
-            try (ResultSet rs = ps.executeQuery()) {
-                rs.next();
-                return rs.getBigDecimal(1);
             }
         }
     }

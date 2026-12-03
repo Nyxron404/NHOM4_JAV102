@@ -109,7 +109,8 @@ public final class SalesJson {
         StringBuilder sb = new StringBuilder("{\"invoice\":{");
         field(sb, "salesInvoiceId", inv.getSalesInvoiceId()).append(',');
         field(sb, "invoiceNo", inv.getInvoiceNo()).append(',');
-        field(sb, "status", inv.getStatus()).append(',');           // PENDING | PAID | CANCELLED
+                field(sb, "orderStatus", inv.getOrderStatus()).append(',');     // DRAFT | COMPLETED | CANCELLED
+        field(sb, "paymentStatus", inv.getPaymentStatus()).append(','); // UNPAID | PARTIALLY_PAID | PAID | OVERPAID
         field(sb, "createdAt", inv.getCreatedAt()).append(',');     // 2026-11-18T01:30:12+07:00
         field(sb, "cashierName", inv.getCashierName()).append(',');
         field(sb, "totalAmount", inv.getTotalAmount()).append(',');

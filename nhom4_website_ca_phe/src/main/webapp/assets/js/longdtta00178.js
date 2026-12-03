@@ -287,8 +287,8 @@ const ORDER_KEY = "pos.currentInvoiceId";
 let currentOrder = null;          // {invoice:{...}, lines:[...]} hoặc null = chưa có đơn
 
 const STATUS_TEXT = {
-    PENDING: ["Chờ thanh toán", "status-pending"],
-    PAID: ["Đã xác nhận", "status-paid"],
+    DRAFT: ["Chờ thanh toán", "status-pending"],
+    COMPLETED: ["Đã xác nhận", "status-paid"],
     CANCELLED: ["Đã hủy", "status-cancel"]
 };
 
@@ -307,7 +307,7 @@ async function postOrder(data) {
 
 function saveOrder(order) {
     currentOrder = order;
-    if (order && order.invoice.status === "PENDING") {
+    if (order && order.invoice.orderStatus === "DRAFT") {
         localStorage.setItem(ORDER_KEY, order.invoice.salesInvoiceId);
     } else {
         localStorage.removeItem(ORDER_KEY);
@@ -316,7 +316,7 @@ function saveOrder(order) {
     updatePayUI();
     // Đổi sang đơn khác / đơn mới: thôi theo dõi QR của đơn cũ
         if (sepPayment && (!order || order.invoice.salesInvoiceId !== sepPayment.invoiceId)) detachSepay();
-    if (!sepPayment && order && order.invoice.status === "PENDING") resumeSepay(order.invoice.salesInvoiceId);
+    if (!sepPayment && order && order.invoice.orderStatus === "DRAFT") resumeSepay(order.invoice.salesInvoiceId);
 }
 
 // Mở trang: lấy lại đơn đang lập (nếu có)
@@ -325,7 +325,7 @@ async function loadCurrentOrder() {
     if (!id) { saveOrder(null); return; }
     try {
         const order = await getJson(API_ORDER + "?id=" + id);
-        saveOrder(order.invoice.status === "PENDING" ? order : null);   // đơn đã đóng -> bắt đầu đơn mới
+        saveOrder(order.invoice.orderStatus === "DRAFT" ? order : null);   // đơn đã đóng -> bắt đầu đơn mới
     } catch (error) {
         saveOrder(null);
     }
@@ -434,7 +434,7 @@ function renderOrder() {
 
     const inv = currentOrder.invoice;
     const lines = currentOrder.lines;
-    const [statusText, statusClass] = STATUS_TEXT[inv.status] || [inv.status, ""];
+    const [statusText, statusClass] = STATUS_TEXT[inv.orderStatus] || [inv.orderStatus, ""];
 
     document.getElementById("orderNo").textContent = inv.invoiceNo;
         document.getElementById("orderTime").textContent = dateTimeText(inv.createdAt);
@@ -949,7 +949,7 @@ async function checkSepayStatus() {
     }
     if (sepPayment !== payment) return;            // trong lúc hỏi đã tạo QR khác / đổi đơn
 
-    if (status.invoiceStatus === "PAID") {
+    if (status.invoiceStatus === "COMPLETED") {
         // Đã thu đủ và hệ thống đã xác nhận đơn (kể cả khi hộp thoại QR đang đóng)
         clearSepay();
         const order = await getJson(API_ORDER + "?id=" + status.salesInvoiceId);
@@ -1005,7 +1005,7 @@ async function openPendingList() {
 async function loadPendingList(append) {
     const params = new URLSearchParams({
         action: "list",
-        status: "PENDING",
+        status: "DRAFT",
         keyword: document.getElementById("pendingSearch").value.trim(),
         page: pendingPage
     });
@@ -1049,7 +1049,7 @@ async function loadPendingList(append) {
 async function openPendingOrder(id) {
     try {
         const order = await getJson(API_ORDER + "?id=" + id);
-        if (order.invoice.status !== "PENDING") {
+        if (order.invoice.orderStatus !== "DRAFT") {
             alert("Đơn " + order.invoice.invoiceNo + " đã được xác nhận hoặc hủy ở máy khác.");
             loadPendingList(false);
             return;
