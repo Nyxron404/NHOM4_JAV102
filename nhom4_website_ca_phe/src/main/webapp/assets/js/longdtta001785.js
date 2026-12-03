@@ -124,8 +124,10 @@ function renderInvoice() {
           <td class="num">${money(it.unitPrice)}</td>
           <td class="num">${it.soldQty}</td>
           <td class="num">${it.returnedQty} / ${it.pendingQty}</td>
-          <td class="num"><input class="rt-qty" type="number" min="0" max="${it.returnableQty}" value="0"
-                 data-i="${i}" ${it.returnableQty <= 0 ? "disabled" : ""} /></td>
+          <td class="num">${it.returnableQty > 0
+                ? `<input class="rt-qty" type="number" inputmode="numeric" min="0" max="${it.returnableQty}" step="1"
+                          value="0" data-i="${i}" /><div class="sub">tối đa ${it.returnableQty}</div>`
+                : `<span class="sub">Đã trả hết</span>`}</td>
           <td><select data-cond="${i}"><option value="RESALABLE">Bán lại được</option><option value="DEFECTIVE">Hàng lỗi</option></select></td>
           <td><input type="text" data-note="${i}" maxlength="200" placeholder="Xì van, hở mép ép..." /></td>
         </tr>`).join("");
@@ -133,8 +135,10 @@ function renderInvoice() {
 }
 
 /* ---------- Form: hiện / ẩn theo kênh, loại; tính tiền hoàn ---------- */
-function updateForm() {
+function updateForm(e) {
     if (!current) return;
+    // Chỉ sửa lại ô số lượng khi rời ô (change); lúc đang gõ (input) không ghi đè, tránh xung đột bộ gõ tiếng Việt
+    const fixQty = !e || e.type !== "input";
     const inv = current.invoice;
     const channel = document.getElementById("fChannel").value;
     const type = document.getElementById("fType").value;
@@ -154,7 +158,7 @@ function updateForm() {
         let q = Math.floor(Number(input.value) || 0);
         if (q < 0) q = 0;
         if (q > it.returnableQty) q = it.returnableQty;
-        if (String(q) !== input.value) input.value = q;
+        if (fixQty && String(q) !== input.value) input.value = q;
         total += q * Number(it.unitPrice);
     });
     document.getElementById("refundTotal").textContent = (afterLeave ? "Tiền hoàn dự kiến (chủ duyệt rồi hoàn): " : "Tiền mặt trả lại khách: ")
@@ -495,6 +499,7 @@ function bindEvents() {
     });
     ["fChannel", "fType"].forEach(id => document.getElementById(id).addEventListener("change", updateForm));
     document.getElementById("itemRows").addEventListener("input", updateForm);
+    document.getElementById("itemRows").addEventListener("change", updateForm);   // rời ô: chỉnh về 0..tối đa
     document.getElementById("checkBox").addEventListener("change", updateForm);
     document.getElementById("btnCamOn").addEventListener("click", startCamera);
     document.getElementById("btnCamOff").addEventListener("click", stopCamera);
