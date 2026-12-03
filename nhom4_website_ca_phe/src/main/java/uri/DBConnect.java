@@ -4,16 +4,35 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 
+/**
+ * Kết nối PostgreSQL (Supabase) dùng chung của nhóm.
+ * Thông tin kết nối KHÔNG ghi trong code (repo công khai): đọc từ biến môi trường
+ * DB_URL, DB_USER, DB_PASSWORD (hoặc system property cùng tên, vd -DDB_URL=...).
+ * DBContext cũng đọc đúng 3 biến này nên mọi phần trong project dùng chung 1 cấu hình.
+ */
 public class DBConnect {
-    private static final String URL = "jdbc:postgresql://aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require";
-    private static final String USER = "postgres.relokaaarryqkpscddig";   // pooler: postgres.<mã project>
-    private static final String PASSWORD = "_6X44qE@*XB5U+8";
+
+    private DBConnect() {}
+
+    /** System property ưu tiên trước, sau đó tới biến môi trường; rỗng coi như chưa đặt. */
+    private static String setting(String key) {
+        String value = System.getProperty(key);
+        if (value == null || value.isBlank()) value = System.getenv(key);
+        return value == null || value.isBlank() ? null : value.trim();
+    }
 
     public static Connection getConnection() {
+        String url = setting("DB_URL");
+        String user = setting("DB_USER");
+        String password = setting("DB_PASSWORD");
+        if (url == null || user == null || password == null) {
+            System.err.println("Chưa cấu hình kết nối DB: đặt biến môi trường DB_URL, DB_USER, DB_PASSWORD");
+            return null;
+        }
         Connection con = null;
         try {
             Class.forName("org.postgresql.Driver");
-                        con = DriverManager.getConnection(URL, USER, PASSWORD);
+            con = DriverManager.getConnection(url, user, password);
             util.OperatorContext.applyTo(con);   // gửi người đang giữ quầy xuống DB (app.operator_id)
         } catch (ClassNotFoundException e) {
             System.err.println("Không tìm thấy PostgreSQL JDBC Driver!");

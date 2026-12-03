@@ -201,7 +201,7 @@ public class SalesConfigDAO {
                 JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
                 LEFT JOIN payment_gateway_transactions g ON g.payment_id = p.payment_id
                 WHERE p.payment_kind = 'CHARGE' AND (
-                      (p.status = 'SUCCESS' AND si.status = 'PENDING')
+                      (p.status = 'SUCCESS' AND si.order_status = 'DRAFT')
                                       OR p.status = 'PENDING'
                    OR (g.pay_date IS NOT NULL AND p.status <> 'SUCCESS'))
                 ORDER BY p.created_at DESC
