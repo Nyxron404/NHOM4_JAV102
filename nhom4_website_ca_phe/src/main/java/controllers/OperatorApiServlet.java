@@ -117,6 +117,7 @@ public class OperatorApiServlet extends BaseController {
                         (long) r.operator.getOperatorId(), switched ? "{\"fromOperatorId\":" + prev + "}" : null);
             }
             d.put("operatorName", r.operator.getFullName());
+            d.put("operatorCode", r.operator.getOperatorCode());
             d.put("switched", switched);
         } else if (r.status == PinService.Status.WRONG) {
             d.put("remainingAttempts", r.remainingAttempts);

@@ -451,12 +451,12 @@ renderHome();
         box.style.display = "flex";
     }
 
-    function hide(name) {
+    function hide(code, name) {
         if (box) { box.hidden = true; box.style.display = "none"; }
-        showOperator(name);
+        showOperator(code, name);
     }
 
-    function showOperator(name) {
+    function showOperator(code, name) {
         let tag = document.getElementById("cmsOperator");
         const right = document.querySelector(".header-right");
         if (!tag && right) {
@@ -466,10 +466,13 @@ renderHome();
             right.insertBefore(tag, right.firstChild);
         }
         if (!tag) return;
-        tag.innerHTML = st && !st.isOwner && name
-            ? '<span>Đang giữ quầy: <b>' + cmsEsc(name) + '</b></span>'
-              + '<button type="button" id="cmsLockNow" style="border:1px solid #D97706;color:#D97706;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer">🔒 Khóa / Đổi người</button>'
-            : "";
+        const label = (code ? code + " - " : "") + (name || "");
+        tag.innerHTML = !st || !name ? ""
+            : '<span class="cms-op-badge" title="Người đang thao tác: mọi đơn, phiếu ghi theo người này"'
+              + ' style="background:#FEF3C7;border:1px solid #F59E0B;color:#78350F;border-radius:999px;padding:3px 12px;white-space:nowrap">👤 <b>'
+              + cmsEsc(label) + '</b></span>'
+              + (st.isOwner ? ""
+                : '<button type="button" id="cmsLockNow" style="border:1px solid #D97706;color:#D97706;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer">🔒 Khóa / Đổi người</button>');
         const btn = document.getElementById("cmsLockNow");
         if (btn) btn.onclick = window.lockNow;
     }
@@ -485,7 +488,7 @@ renderHome();
         busy = false;
         typed = "";
         if (d.status === "OK") {
-            hide(d.operatorName);
+            hide(d.operatorCode, d.operatorName);
             document.dispatchEvent(new CustomEvent("cms:operator", { detail: d }));
         } else if (d.status === "LOCKED") {
             show("Nhập sai quá nhiều lần, thử lại sau " + d.lockedSeconds + " giây");
@@ -526,6 +529,6 @@ renderHome();
     baseFetch(API, { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
         if (!d) return;
         st = d;
-        if (!d.isOwner && d.locked) show(); else hide(d.operatorName);
+        if (!d.isOwner && d.locked) show(); else hide(d.operatorCode, d.operatorName);
     }).catch(function () {});
 })();

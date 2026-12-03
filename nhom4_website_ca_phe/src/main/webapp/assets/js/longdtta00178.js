@@ -429,6 +429,7 @@ function renderOrder() {
         document.getElementById("orderStatus").innerHTML = "";
         linesBox.innerHTML = '<div class="order-empty">Chưa có gói nào trong đơn</div>';
         setSummary(0, 0, 0, 0, 0);
+        renderSteps();
         return;
     }
 
@@ -448,6 +449,59 @@ function renderOrder() {
 
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
     setSummary(totalQty, lines.length, inv.totalAmount, inv.paidAmount, inv.dueAmount);
+    renderSteps();
+}
+
+/* =====================================================================
+   THANH 4 BƯỚC: 1 Chọn hàng · 2 Kiểm giỏ · 3 Thu tiền · 4 Hoàn tất
+   Bước hiện tại tính từ trạng thái đơn (không lưu riêng), nên đổi đơn / tải lại trang vẫn đúng.
+   ===================================================================== */
+function currentStep() {
+    const hash = location.hash;
+    if (lastConfirmed && (hash === "#modal-xac-nhan" || hash === "#modal-bill")) return 4;
+    if (!currentOrder || currentOrder.lines.length === 0) return 1;
+    const paid = Number(currentOrder.invoice.paidAmount) || 0;
+    const typingCash = document.getElementById("cashGiven").value.trim() !== "";
+    if (paid > 0 || typingCash || hash === "#modal-sepay") return 3;
+    return 2;
+}
+
+function renderSteps() {
+    const step = currentStep();
+    const hasLines = !!currentOrder && currentOrder.lines.length > 0;
+    document.querySelectorAll("#posSteps li").forEach(li => {
+        const n = Number(li.dataset.step);
+        li.classList.toggle("active", n === step);
+        li.classList.toggle("done", n < step);
+        // Bước 2, 3 cần đơn có hàng; bước 4 chỉ khi vừa xác nhận xong
+        li.classList.toggle("disabled", (n === 2 || n === 3) ? !hasLines : n === 4 ? !lastConfirmed : false);
+    });
+}
+
+function goStep(n) {
+    if (n === 1) {
+        if (location.hash.startsWith("#modal")) location.hash = "#ban-hang";
+        document.getElementById("searchInput").focus();
+    } else if (n === 2) {
+        const box = document.getElementById("orderLines");
+        box.scrollIntoView({ block: "nearest" });
+        box.classList.remove("flash");
+        void box.offsetWidth;                    // chạy lại hiệu ứng
+        box.classList.add("flash");
+    } else if (n === 3) {
+        document.getElementById("cashGiven").focus();
+    } else if (n === 4 && lastConfirmed) {
+        showConfirmModal();
+    }
+    renderSteps();
+}
+
+function bindStepEvents() {
+    document.getElementById("posSteps").addEventListener("click", e => {
+        const li = e.target.closest("li[data-step]");
+        if (li && !li.classList.contains("disabled")) goStep(Number(li.dataset.step));
+    });
+    window.addEventListener("hashchange", renderSteps);
 }
 
 function lineHtml(l) {
@@ -608,6 +662,7 @@ function updatePayUI() {
     document.getElementById("btnSepay").disabled = !hasLines || due <= 0 || sepayOff;
     document.getElementById("btnSepay").title = sepayOff ? "SePay đang tắt (trang Cấu hình)" : "";
     document.getElementById("btnConfirm").disabled = !hasLines || (due > 0 && given < due);
+    renderSteps();
 }
 
 /* ---------- Xác nhận đơn ---------- */
@@ -1225,6 +1280,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     bindFilters();
     bindOrderEvents();
     bindPayEvents();
+    bindStepEvents();
+    renderSteps();
         // Đến từ trang cấu hình (?open=id): mở đơn chờ đó
     const openId = new URLSearchParams(location.search).get("open");
         loadCurrentOrder().then(() => {
