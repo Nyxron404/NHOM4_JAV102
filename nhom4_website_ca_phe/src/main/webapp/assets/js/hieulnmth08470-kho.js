@@ -292,7 +292,6 @@
             state.open = null;
             $$("#mainTabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
             Object.entries(filters).forEach(([name, form]) => { form.hidden = name !== tab; });
-            $("#tiles").hidden = tab !== "packages";
             load();
         }
         // Gắn sự kiện cho nút tab và các form lọc
@@ -339,7 +338,6 @@
             // Giữ danh sách gói cho form khai báo tồn đầu kỳ
             state.packages = data.rows;
             // Vẽ các ô thống kê
-            renderTiles(data.summary);
             const head = `<th></th><th>SKU</th><th>Nhóm sản phẩm</th><th>Sản phẩm</th><th class="num">Trọng lượng</th>
                 <th>Dạng hạt</th><th class="num">Tồn</th><th class="num">Ngưỡng tồn thấp</th><th class="num">Giá trị tồn</th><th>Trạng thái</th>`;
             // Mỗi gói 1 dòng; dòng đang mở thì thêm khung chi tiết (giá trị tồn, số đang giữ...)
@@ -380,20 +378,6 @@
                     }
                     if (btn.dataset.act === "min") editMinStock(pkg);
                 };
-            });
-        }
-
-        // UC107 Ô thống kê: bấm ô nào thì lọc theo trạng thái đó
-        function renderTiles(s) {
-            const current = filters.packages.stockStatus.value;
-            const tile = (status, cls, n, text) => `<button type="button" class="stock-tile ${cls} ${current === status ? "active" : ""}"
-                data-status="${status}"><span class="n">${num(n)}</span><span class="t">${text}</span></button>`;
-            $("#tiles").innerHTML = tile("", "", s.total, "Tổng số gói đang bán")
-                + tile("OUT_OF_STOCK", "out", s.outOfStock, "Hết hàng")
-                + tile("LOW_STOCK", "low", s.lowStock, "Tồn thấp")
-                + tile("IN_STOCK", "in", s.inStock, "Còn hàng");
-            $$("button.stock-tile").forEach((t) => {
-                t.onclick = () => { filters.packages.stockStatus.value = t.dataset.status; state.open = null; load(); };
             });
         }
 
@@ -1053,11 +1037,7 @@
             const rows = data.rows.map((r) => `<tr><td>${esc(r.sku)}</td>
                 <td>${esc(r.variantName)} · ${num(r.weightG)} g · ${esc(r.grindName)}</td>${row(r)}</tr>`).join("");
             const foot = data.rows.length ? `<tr class="row-total"><td colspan="2"><b>Tổng cộng</b></td>${row(t)}</tr>` : "";
-            // Tiêu đề kèm kỳ báo cáo, giá trị đầu / cuối kỳ và công thức tính
-            box.innerHTML = `<div class="section-label" style="margin:12px 16px 0">Xuất – nhập – tồn từ ${day(data.from)} đến ${day(data.to)}
-                  · giá trị tồn đầu kỳ ${money(t.openingValue)} → cuối kỳ <b>${money(t.closingValue)}</b>
-                  <span class="acc-hint">(Tồn cuối = tồn đầu + nhập + khai báo − bán + khách trả ± hàng lỗi − hủy ± điều chỉnh − trả NCC)</span></div>`
-                + table(head, rows + foot, "Không có gói nào phát sinh trong kỳ.");
+            box.innerHTML = table(head, rows + foot, "Không có gói nào phát sinh trong kỳ.");
         }
 
         // ---------- Khai báo tồn đầu kỳ
