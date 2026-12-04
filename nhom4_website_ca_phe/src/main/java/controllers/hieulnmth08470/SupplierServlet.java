@@ -78,7 +78,7 @@ public class SupplierServlet extends CrudServlet<Supplier> {
         int n = dao.countUsage(id);
         // Trả lý do không xóa được, hoặc null
         return n > 0
-                ? "đã có " + n + " hóa đơn nhập / mã hàng liên kết. Hãy dùng \"Ngừng hợp tác\" thay vì xóa"
+                ? "đã có " + n + " hóa đơn nhập / phiếu trả NCC / mã hàng liên kết. Hãy dùng \"Ngừng hợp tác\" thay vì xóa"
                 : null;
     }
 
