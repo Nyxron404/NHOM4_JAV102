@@ -25,64 +25,82 @@ import java.util.Map;
  * POST action=adjust&lotId=&newQty=&reason=            UC124
  * </pre>
  */
+// Địa chỉ API kiểm kê
 @WebServlet("/api/kiem-ke")
+// Kế thừa InventoryBaseController: trả JSON, kiểm quyền kho
 public class StockCountController extends InventoryBaseController {
 
+    // DAO bảng stock_counts / stock_count_lines
     private final StockCountDAO counts = new StockCountDAO();
+    // Dùng để quét tồn thấp sau khi duyệt điều chỉnh
     private final NotificationDAO notifications = new NotificationDAO();
 
+    // Các yêu cầu GET
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
         String view = text(request, "view");
         return switch (view == null ? "list" : view) {
+            // UC120 Danh sách phiếu kiểm kê, lọc theo trạng thái và loại phiếu
             case "list" -> {
                 Map<String, Object> body = new LinkedHashMap<>();
                 body.put("rows", counts.search(text(request, "status"), text(request, "type")));
+                // canManage để trang biết có hiện nút Duyệt / Từ chối không
                 body.put("canManage", canManage(request));
+                // userId để trang biết phiếu nào do chính người này tạo
                 body.put("userId", currentUserId(request));
                 yield body;
             }
+            // UC121 Chi tiết phiếu + các dòng lô (dùng luôn để nhập số đếm UC118)
             case "detail" -> {
                 Map<String, Object> body = found(counts.detail(requiredLong(request, "id", "mã phiếu")), "phiếu kiểm kê");
                 body.put("canManage", canManage(request));
                 yield body;
             }
+            // UC117-B1 Xem trước các lô sẽ đưa vào phiếu (theo gói hoặc tất cả)
             case "preview" -> counts.lotsToCount(optionalInt(request, "packageId"));
             default -> throw new IllegalArgumentException("view không hợp lệ");
         };
     }
 
+    // Các yêu cầu POST
     @Override
     protected Object handlePost(HttpServletRequest request) throws Exception {
         String action = action(request);
         int userId = currentUserId(request);
         return switch (action) {
+            // UC117-B2 Tạo phiếu kiểm kê (DRAFT), chụp tồn hệ thống của từng lô
             case "create" -> {
                 long id = counts.createCount(optionalInt(request, "packageId"), text(request, "note"), userId);
                 yield ok("Đã tạo phiếu kiểm kê #" + id, "stockCountId", id);
             }
+            // UC118 Lưu số lượng đếm thực tế của các dòng
             case "save" -> {
                 int saved = counts.saveCounted(requiredLong(request, "id", "mã phiếu"), countedLines(request));
                 yield ok("Đã lưu " + saved + " dòng", "saved", saved);
             }
+            // UC119 Gửi báo cáo chênh lệch, phiếu chuyển sang chờ duyệt
             case "submit" -> {
                 long id = requiredLong(request, "id", "mã phiếu");
                 Map<String, Object> diff = counts.submit(id, userId);
                 yield ok("Đã gửi báo cáo chênh lệch phiếu #" + id + " (" + diff.get("diffLines")
                         + " dòng lệch), chờ chủ cửa hàng duyệt", "diff", diff);
             }
+            // UC122 Duyệt phiếu: ghi sổ ADJUSTMENT cho các lô lệch (chỉ chủ cửa hàng)
             case "approve" -> {
                 requireManager(request);
                 int movements = counts.approve(requiredLong(request, "id", "mã phiếu"), userId);
+                // Tồn vừa thay đổi -> quét lại tồn thấp
                 notifications.detectLowStock();
                 yield ok(movements == 0 ? "Đã xác nhận phiếu, không có lô nào lệch"
                         : "Đã xác nhận và điều chỉnh tồn " + movements + " lô", "movements", movements);
             }
+            // UC123 Từ chối phiếu, bắt buộc lý do (chỉ chủ cửa hàng)
             case "reject" -> {
                 requireManager(request);
                 counts.reject(requiredLong(request, "id", "mã phiếu"), text(request, "reason"), userId);
                 yield ok("Đã từ chối phiếu");
             }
+            // UC124 Điều chỉnh tồn 1 lô: tạo phiếu ADJUSTMENT chờ duyệt
             case "adjust" -> {
                 long id = counts.requestAdjustment(requiredLong(request, "lotId", "lô"),
                         optionalInt(request, "newQty"), text(request, "reason"), userId);
@@ -93,18 +111,22 @@ public class StockCountController extends InventoryBaseController {
     }
 
     /** Các ô lineId / countedQty / lineNote gửi lặp lại theo cùng thứ tự. */
+    // Đọc các ô lặp lại lineId / countedQty / lineNote thành danh sách dòng
     private static List<CountedLine> countedLines(HttpServletRequest request) {
         String[] ids = request.getParameterValues("lineId");
         String[] qtys = request.getParameterValues("countedQty");
         String[] notes = request.getParameterValues("lineNote");
         List<CountedLine> lines = new ArrayList<>();
+        // Không gửi dòng nào -> danh sách rỗng
         if (ids == null) {
             return lines;
         }
+        // Số ô số lượng phải bằng số dòng
         if (qtys == null || qtys.length != ids.length) {
             throw new IllegalArgumentException("Dữ liệu số lượng thực tế không khớp");
         }
         for (int i = 0; i < ids.length; i++) {
+            // Ô số lượng trống -> null (chưa đếm)
             String qty = qtys[i] == null ? "" : qtys[i].strip();
             lines.add(new CountedLine(Long.parseLong(ids[i].strip()),
                     qty.isEmpty() ? null : Integer.valueOf(qty),

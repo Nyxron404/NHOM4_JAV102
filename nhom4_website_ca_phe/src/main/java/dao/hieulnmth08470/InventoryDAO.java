@@ -21,14 +21,21 @@ import static dao.hieulnmth08470.InventorySupport.open;
  * v_lot_stock / v_package_stock. Câu SQL bám theo cột "Truy vấn SQL" trong file phân công.</p>
  */
 public class InventoryDAO {
+    // DAO kho hàng: tồn theo gói, lô, lịch sử, xuất hủy, ngưỡng cảnh báo (UC105-UC116)
 
     /** Quyền xuất hủy, đặt ngưỡng, duyệt / từ chối kiểm kê và xem thông báo (chủ cửa hàng). */
+    // Mã quyền của chủ cửa hàng trong bảng permissions
     public static final String MANAGE_PERMISSION = "INVENTORY_MANAGE";
+    // Lịch sử biến động chỉ trả tối đa 500 dòng mới nhất
     private static final int MAX_HISTORY_ROWS = 500;
 
     // ================================================================== UC105, UC106, UC107
 
     /** Tồn theo gói (đã gắn trạng thái tồn) — dùng chung cho UC105 / UC106 / UC107 / UC115-B1. */
+    // Câu SQL gốc của tồn theo gói, dùng lại cho UC105/106/107 và ô thống kê:
+    // tồn lấy từ v_package_stock (tính từ sổ cái), gắn trạng thái OUT_OF_STOCK / LOW_STOCK / IN_STOCK,
+    // đếm số lô còn hàng, giá trị tồn (v_stock_value) và số túi đang giữ cho đơn chờ (f_lot_reserved),
+    // chỉ lấy gói đang bán (ACTIVE)
     private static final String PACKAGE_STOCK = """
             SELECT p.package_id, p.sku, pr.product_name, v.variant_name, p.weight_g, g.grind_name,
                    s.quantity_on_hand, p.min_stock_level,
@@ -36,9 +43,13 @@ public class InventoryDAO {
                         WHEN s.is_low_stock THEN 'LOW_STOCK'
                         ELSE 'IN_STOCK' END AS stock_status,
                    (SELECT COUNT(*) FROM v_lot_stock ls
-                     WHERE ls.package_id = p.package_id AND ls.quantity_on_hand <> 0) AS lot_count
+                     WHERE ls.package_id = p.package_id AND ls.quantity_on_hand <> 0) AS lot_count,
+                   COALESCE(sv.stock_value, 0) AS stock_value,
+                   (SELECT COALESCE(SUM(f_lot_reserved(ls.lot_id)), 0) FROM v_lot_stock ls
+                     WHERE ls.package_id = p.package_id AND ls.quantity_on_hand > 0) AS reserved_qty
             FROM v_package_stock s
             JOIN packages p ON p.package_id = s.package_id
+            LEFT JOIN v_stock_value sv ON sv.package_id = p.package_id
             JOIN product_variants v ON v.variant_id = p.variant_id
             JOIN products pr ON pr.product_id = v.product_id
             JOIN grind_sizes g ON g.grind_size_id = p.grind_size_id
@@ -49,13 +60,18 @@ public class InventoryDAO {
      * UC105 xem tồn theo gói, UC106 tìm theo SKU / tên sản phẩm / tên biến thể (không dấu),
      * UC107 lọc theo trạng thái tồn. Từ khóa và trạng thái đều có thể bỏ trống.
      */
+    // UC105 Xem tồn theo gói, UC106 tìm kiếm, UC107 lọc theo trạng thái tồn
     public List<Map<String, Object>> packageStock(String keyword, String stockStatus) throws SQLException {
+        // Trạng thái lọc viết hoa, phải là 1 trong 3 giá trị
         String status = stockStatus == null ? null : stockStatus.strip().toUpperCase();
         if (status != null && !List.of("OUT_OF_STOCK", "LOW_STOCK", "IN_STOCK").contains(status)) {
             throw new IllegalArgumentException("Trạng thái tồn không hợp lệ");
         }
+        // Từ khóa: rỗng -> null (không lọc)
         String key = keyword == null || keyword.isBlank() ? null : keyword.strip();
         try (Connection connection = open()) {
+            // Bọc câu gốc thành bảng con t để lọc theo stock_status đã tính,
+            // tìm theo SKU hoặc tên nhóm / tên sản phẩm không dấu (f_search_key)
             return list(connection, "SELECT * FROM (" + PACKAGE_STOCK + """
                       AND (CAST(? AS TEXT) IS NULL
                            OR p.sku ILIKE '%' || ? || '%'
@@ -69,13 +85,16 @@ public class InventoryDAO {
     }
 
     /** Đếm số gói theo từng trạng thái tồn (ô thống kê đầu trang). */
+    // Ô thống kê đầu trang: đếm gói theo trạng thái, cộng giá trị tồn và số túi đang giữ
     public Map<String, Object> packageSummary() throws SQLException {
         try (Connection connection = open()) {
             return one(connection, """
                     SELECT COUNT(*) AS total,
                            COUNT(*) FILTER (WHERE stock_status = 'OUT_OF_STOCK') AS out_of_stock,
                            COUNT(*) FILTER (WHERE stock_status = 'LOW_STOCK') AS low_stock,
-                           COUNT(*) FILTER (WHERE stock_status = 'IN_STOCK') AS in_stock
+                           COUNT(*) FILTER (WHERE stock_status = 'IN_STOCK') AS in_stock,
+                           COALESCE(SUM(stock_value), 0) AS stock_value,
+                           COALESCE(SUM(reserved_qty), 0) AS reserved_qty
                     FROM (""" + PACKAGE_STOCK + ") t");
         }
     }
@@ -86,21 +105,27 @@ public class InventoryDAO {
      * UC108 danh sách lô còn tồn, UC109 lọc theo hạn sử dụng (EXPIRED / NEAR_EXPIRY / VALID)
      * và khoảng ngày hết hạn. Thêm lọc theo gói và từ khóa (mã lô / SKU) để mở từ trang tồn theo gói.
      */
+    // UC108 Danh sách lô còn tồn, UC109 lọc theo hạn sử dụng / khoảng ngày / gói / từ khóa
     public List<Map<String, Object>> lots(String expiryStatus, LocalDate from, LocalDate to,
                                           Integer packageId, String keyword) throws SQLException {
+        // Trạng thái hạn: EXPIRED (hết hạn), NEAR_EXPIRY (cận hạn), VALID (còn hạn)
         String status = expiryStatus == null ? null : expiryStatus.strip().toUpperCase();
         if (status != null && !List.of("EXPIRED", "NEAR_EXPIRY", "VALID").contains(status)) {
             throw new IllegalArgumentException("Trạng thái hạn sử dụng không hợp lệ");
         }
+        // Từ ngày phải trước hoặc bằng đến ngày
         if (from != null && to != null && from.isAfter(to)) {
             throw new IllegalArgumentException("Từ ngày phải trước hoặc bằng đến ngày");
         }
         String key = keyword == null || keyword.isBlank() ? null : keyword.strip();
         try (Connection connection = open()) {
+            // SQL: mỗi lô kèm SKU, ngày rang, hạn, tồn, giá nhập, số đang giữ, link QR,
+            // số ngày còn lại và trạng thái hạn (so với số ngày cận hạn trong system_settings),
+            // sau đó lọc theo các điều kiện, sắp theo hạn dùng gần nhất trước
             return list(connection, """
                     SELECT * FROM (
                       SELECT s.lot_id, s.lot_code, s.package_id, p.sku, s.roast_date, s.expiry_date,
-                             s.quantity_on_hand, s.unit_cost,
+                             s.quantity_on_hand, s.unit_cost, f_lot_reserved(s.lot_id) AS reserved_qty,
                              (SELECT x.qr_url FROM lots x WHERE x.lot_id = s.lot_id) AS qr_url,
                              s.expiry_date - CURRENT_DATE AS days_left,
                              CASE WHEN s.expiry_date < CURRENT_DATE THEN 'EXPIRED'
@@ -123,8 +148,11 @@ public class InventoryDAO {
     }
 
     /** UC110 chi tiết lô: mã lô, SKU, ngày rang, hạn, giá nhập, SL nhập, tồn hiện tại, hóa đơn nhập. */
+    // UC110 Chi tiết 1 lô
     public Map<String, Object> lotDetail(long lotId) throws SQLException {
         try (Connection connection = open()) {
+            // SQL: thông tin lô + sản phẩm + số lượng nhập ban đầu + tồn hiện tại
+            // + hóa đơn nhập và nhà cung cấp của lô
             return one(connection, """
                     SELECT s.lot_id, s.lot_code, l.qr_url, s.package_id, p.sku, pr.product_name, v.variant_name, p.weight_g,
                            s.roast_date, s.expiry_date, s.unit_cost,
@@ -150,12 +178,16 @@ public class InventoryDAO {
      * UC111 lịch sử biến động tồn: lọc theo lô, gói, khoảng ngày (đều có thể bỏ trống).
      * balance_after = tồn của lô sau dòng đó (cộng dồn theo thời gian). Tối đa 500 dòng mới nhất.
      */
+    // UC111 Lịch sử biến động tồn (sổ cái stock_movements)
     public List<Map<String, Object>> movements(Long lotId, Integer packageId, LocalDate from, LocalDate to)
             throws SQLException {
         if (from != null && to != null && from.isAfter(to)) {
             throw new IllegalArgumentException("Từ ngày phải trước hoặc bằng đến ngày");
         }
         try (Connection connection = open()) {
+            // SQL: mỗi biến động kèm mã lô, SKU, loại, số lượng thay đổi,
+            // balance_after = tồn của lô sau dòng đó (SUM cộng dồn theo thời gian),
+            // chứng từ liên quan: hóa đơn bán, phiếu hủy, phiếu kiểm, phiếu trả NCC, hóa đơn nhập / tồn đầu kỳ
             return list(connection, """
                     SELECT * FROM (
                       SELECT m.movement_id, m.occurred_at, l.lot_code, pil.package_id, p.sku,
@@ -163,12 +195,16 @@ public class InventoryDAO {
                              SUM(m.quantity_change) OVER (PARTITION BY m.lot_id
                                  ORDER BY m.occurred_at, m.movement_id) AS balance_after,
                              si.invoice_no, m.disposal_id, m.stock_count_id,
+                             m.supplier_return_id, sr.return_no AS supplier_return_no,
+                             pi.invoice_no AS purchase_invoice_no, pi.input_method AS purchase_input_method,
                              u.full_name AS performed_by_name, m.lot_id
                       FROM stock_movements m
                       JOIN lots l ON l.lot_id = m.lot_id
                       JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                       JOIN packages p ON p.package_id = pil.package_id
                       LEFT JOIN sales_invoices si ON si.sales_invoice_id = m.sales_invoice_id
+                      LEFT JOIN supplier_returns sr ON sr.supplier_return_id = m.supplier_return_id
+                      LEFT JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
                       LEFT JOIN users u ON u.user_id = m.performed_by
                     ) t
                     WHERE (CAST(? AS BIGINT) IS NULL OR t.lot_id = CAST(? AS BIGINT))
@@ -184,6 +220,7 @@ public class InventoryDAO {
     // ================================================================== UC112, UC114
 
     /** UC112-B1: lô đã hết hạn nhưng còn tồn (chờ xuất hủy). */
+    // UC112-B1 Lô đã hết hạn nhưng vẫn còn tồn, kèm giá trị lỗ nếu hủy
     public List<Map<String, Object>> expiredLots() throws SQLException {
         try (Connection connection = open()) {
             return list(connection, """
@@ -203,20 +240,31 @@ public class InventoryDAO {
      * và ghi sổ DISPOSAL. Lô chưa hết hạn hoặc đã hết tồn sẽ bị bỏ qua.
      * @return disposalId, lineCount, quantity
      */
+    // UC112-B2 Xuất hủy các lô hết hạn đã chọn
     public Map<String, Object> disposeExpired(List<Long> lotIds, String noteInput, int userId)
             throws SQLException {
+        // Phải chọn ít nhất 1 lô
         if (lotIds == null || lotIds.isEmpty()) {
             throw new IllegalArgumentException("Chọn ít nhất một lô hết hạn");
         }
+        // Ghi chú không bắt buộc
         String note = InventorySupport.note(noteInput, "Ghi chú", 500);
         try (Connection connection = open()) {
+            // Toàn bộ chạy trong 1 giao dịch
             return inTransaction(connection, c -> {
+                // Lấy mã lý do EXPIRED
                 Map<String, Object> reason = one(c,
                         "SELECT disposal_reason_id FROM disposal_reasons WHERE reason_code = 'EXPIRED'");
                 if (reason == null) {
                     throw new IllegalStateException("Chưa có lý do xuất hủy EXPIRED trong bảng disposal_reasons");
                 }
+                // Đổi danh sách mã lô thành mảng PostgreSQL để dùng = ANY(...)
                 Array ids = c.createArrayOf("bigint", lotIds.toArray(new Long[0]));
+                // SQL 1 câu nhiều bước (CTE):
+                // x  = các lô đã chọn mà thật sự hết hạn và còn tồn,
+                // d  = tạo 1 phiếu xuất hủy (chỉ khi x có dòng),
+                // dl = thêm 1 dòng phiếu cho mỗi lô, số lượng = toàn bộ tồn,
+                // cuối cùng ghi sổ DISPOSAL (số âm) cho từng lô
                 List<Map<String, Object>> rows = list(c, """
                         WITH x AS (
                           SELECT s.lot_id, CAST(s.quantity_on_hand AS INT) AS qty
@@ -237,9 +285,11 @@ public class InventoryDAO {
                         SELECT lot_id, 'DISPOSAL', -quantity, disposal_id, ? FROM dl
                         RETURNING disposal_id, lot_id, quantity_change
                         """, ids, userId, reason.get("disposalReasonId"), note, userId);
+                // Không lô nào hợp lệ -> báo lỗi
                 if (rows.isEmpty()) {
                     throw new IllegalStateException("Các lô đã chọn không còn hết hạn hoặc đã hết tồn");
                 }
+                // Cộng tổng số gói đã hủy (quantity_change âm nên lấy trừ)
                 long quantity = 0;
                 for (Map<String, Object> row : rows) {
                     quantity -= ((Number) row.get("quantityChange")).longValue();
@@ -256,9 +306,11 @@ public class InventoryDAO {
     // ================================================================== Xuất hủy lô hỏng một phần
 
     /** Lý do được phép dùng cho "Hủy hỏng" (lô còn hạn). EXPIRED chỉ dùng cho xuất hủy lô hết hạn. */
+    // Lý do được dùng cho hủy hàng hỏng (lô còn hạn)
     public static final List<String> DAMAGE_REASONS = List.of("DAMAGED", "DEFECTIVE");
 
     /** Danh sách lý do xuất hủy (lọc báo cáo + form hủy hỏng). forDamage = dùng được cho hủy hỏng. */
+    // Danh sách lý do xuất hủy, kèm cờ for_damage
     public List<Map<String, Object>> disposalReasons() throws SQLException {
         try (Connection connection = open()) {
             return list(connection, """
@@ -276,8 +328,10 @@ public class InventoryDAO {
      * Trong 1 giao dịch: disposals + disposal_lines + stock_movements (DISPOSAL, số âm) + audit_logs.
      * @return disposalId, lotId, lotCode, quantity, remaining, lossAmount
      */
+    // Hủy hàng hỏng: hủy 1 phần hoặc toàn bộ 1 lô CÒN HẠN
     public Map<String, Object> disposeDamaged(long lotId, Integer quantity, String reasonCodeInput,
                                               String noteInput, int userId) throws SQLException {
+        // Kiểm lý do: bắt buộc, không được là EXPIRED, phải thuộc DAMAGE_REASONS
         String reasonCode = reasonCodeInput == null ? null : reasonCodeInput.strip().toUpperCase();
         if (reasonCode == null || reasonCode.isEmpty()) {
             throw new IllegalArgumentException("Chọn lý do hủy");
@@ -288,12 +342,14 @@ public class InventoryDAO {
         if (!DAMAGE_REASONS.contains(reasonCode)) {
             throw new IllegalArgumentException("Lý do hủy chỉ được là Hỏng bao bì hoặc Sản phẩm lỗi");
         }
+        // Kiểm số lượng: bắt buộc và >= 1
         if (quantity == null) {
             throw new IllegalArgumentException("Nhập số lượng hủy");
         }
         if (quantity < 1) {
             throw new IllegalArgumentException("Số lượng hủy phải từ 1 gói trở lên");
         }
+        // Ghi chú bắt buộc
         String note = InventorySupport.requiredNote(noteInput, "Ghi chú", 500);
         try (Connection connection = open()) {
             return inTransaction(connection, c -> {
@@ -301,6 +357,7 @@ public class InventoryDAO {
                 if (one(c, "SELECT lot_id FROM lots WHERE lot_id = ? FOR UPDATE", lotId) == null) {
                     throw new IllegalArgumentException("Không tìm thấy lô #" + lotId);
                 }
+                // Đọc tồn, giá nhập và cờ hết hạn của lô
                 Map<String, Object> lot = one(c, """
                         SELECT s.lot_id, s.lot_code, s.expiry_date, s.unit_cost,
                                CAST(s.quantity_on_hand AS INT) AS qty,
@@ -309,10 +366,12 @@ public class InventoryDAO {
                         WHERE s.lot_id = ?
                         """, lotId);
                 String lotCode = String.valueOf(lot.get("lotCode"));
+                // Lô đã hết hạn -> phải dùng chức năng xuất hủy lô hết hạn
                 if (Boolean.TRUE.equals(lot.get("expired"))) {
                     throw new IllegalStateException("Lô " + lotCode + " đã hết hạn. Hãy dùng chức năng "
                             + "\"Xuất hủy lô hết hạn\" để hủy toàn bộ tồn còn lại.");
                 }
+                // Kiểm còn tồn và số lượng hủy không vượt tồn
                 int onHand = ((Number) lot.get("qty")).intValue();
                 if (onHand <= 0) {
                     throw new IllegalStateException("Lô " + lotCode + " đã hết tồn, không còn gì để hủy");
@@ -321,24 +380,29 @@ public class InventoryDAO {
                     throw new IllegalArgumentException("Số lượng hủy (" + quantity + ") vượt tồn hiện tại của lô "
                             + lotCode + " (" + onHand + " gói)");
                 }
+                // Lấy mã lý do; chưa có trong bảng thì báo chạy migration
                 Map<String, Object> reason = one(c,
                         "SELECT disposal_reason_id, reason_name FROM disposal_reasons WHERE reason_code = ?", reasonCode);
                 if (reason == null) {
                     throw new IllegalStateException("Chưa có lý do " + reasonCode
                             + " trong bảng disposal_reasons (hãy chạy file migration)");
                 }
+                // Tạo đầu phiếu xuất hủy
                 Map<String, Object> disposal = one(c, """
                         INSERT INTO disposals (created_by, disposal_reason_id, note)
                         VALUES (?, ?, ?)
                         RETURNING disposal_id
                         """, userId, reason.get("disposalReasonId"), note);
                 Object disposalId = disposal.get("disposalId");
+                // Thêm 1 dòng phiếu cho lô
                 exec(c, "INSERT INTO disposal_lines (disposal_id, lot_id, quantity) VALUES (?, ?, ?)",
                         disposalId, lotId, quantity);
+                // Ghi sổ DISPOSAL (số âm)
                 exec(c, """
                         INSERT INTO stock_movements (lot_id, movement_type, quantity_change, disposal_id, performed_by)
                         VALUES (?, 'DISPOSAL', ?, ?, ?)
                         """, lotId, -quantity, disposalId, userId);
+                // Ghi nhật ký audit_logs: lô, số lượng, lý do, tồn trước khi hủy
                 exec(c, """
                         INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
                         VALUES (?, 'DISPOSE_DAMAGED', 'disposals', ?,
@@ -347,6 +411,7 @@ public class InventoryDAO {
                                                    'stockBefore', CAST(? AS INT), 'note', CAST(? AS TEXT)))
                         """, userId, disposalId, lotId, lotCode, quantity, reasonCode, onHand, note);
 
+                // Trả kết quả kèm tồn còn lại và giá trị lỗ = SL x giá nhập
                 java.math.BigDecimal unitCost = (java.math.BigDecimal) lot.get("unitCost");
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("disposalId", disposalId);
@@ -367,6 +432,7 @@ public class InventoryDAO {
      * Thông tin đầy đủ của lô theo mã (không phân biệt hoa thường) cho trang lo.html.
      * Controller tự bỏ bớt các cột nội bộ khi người xem chưa đăng nhập.
      */
+    // Thông tin lô cho trang lo.html khi quét mã QR (chỉ lô của hóa đơn nhập đã xác nhận)
     public Map<String, Object> lotInfoByCode(String lotCode) throws SQLException {
         try (Connection connection = open()) {
             return one(connection, """
@@ -403,17 +469,21 @@ public class InventoryDAO {
     }
 
     /** UC114 danh sách phiếu xuất hủy + giá trị lỗ (SL hủy x giá nhập). Giữ hàm cũ (không lọc lý do). */
+    // UC114 Danh sách phiếu xuất hủy (bản cũ không lọc lý do, giữ để code cũ vẫn chạy)
     public List<Map<String, Object>> disposals(LocalDate from, LocalDate to) throws SQLException {
         return disposals(from, to, null);
     }
 
     /** UC114 danh sách phiếu xuất hủy, lọc thêm theo mã lý do (EXPIRED / DAMAGED / DEFECTIVE...). */
+    // UC114 Danh sách phiếu xuất hủy, lọc theo khoảng ngày và mã lý do
     public List<Map<String, Object>> disposals(LocalDate from, LocalDate to, String reasonCodeInput) throws SQLException {
         if (from != null && to != null && from.isAfter(to)) {
             throw new IllegalArgumentException("Từ ngày phải trước hoặc bằng đến ngày");
         }
         String reasonCode = reasonCodeInput == null || reasonCodeInput.isBlank() ? null : reasonCodeInput.strip().toUpperCase();
         try (Connection connection = open()) {
+            // SQL: mỗi phiếu kèm lý do, người lập, giá trị lỗ (v_disposal_losses),
+            // số lô và tổng số gói của phiếu
             return list(connection, """
                     SELECT d.disposal_id, d.disposed_at, r.reason_code, r.reason_name, d.note, d.created_by,
                            u.full_name AS created_by_name, lo.loss_amount,
@@ -432,6 +502,7 @@ public class InventoryDAO {
     }
 
     /** Các lô trong 1 phiếu xuất hủy (mở rộng dòng ở UC114). */
+    // UC114 Các lô trong 1 phiếu xuất hủy, giá trị lỗ = SL x giá nhập
     public List<Map<String, Object>> disposalLines(long disposalId) throws SQLException {
         try (Connection connection = open()) {
             return list(connection, """
@@ -450,7 +521,9 @@ public class InventoryDAO {
     // ================================================================== UC115, UC116
 
     /** UC115-B2: đặt ngưỡng tồn thấp cho 1 gói (>= 0). */
+    // UC115-B2 Đặt ngưỡng tồn thấp cho 1 gói
     public boolean updateMinStock(int packageId, Integer minStockLevel) throws SQLException {
+        // Ngưỡng bắt buộc, không âm
         int level = InventorySupport.nonNegative(minStockLevel, "Ngưỡng tồn thấp");
         try (Connection connection = open()) {
             return exec(connection, """
@@ -462,6 +535,7 @@ public class InventoryDAO {
     }
 
     /** UC116-B1: số ngày cận hạn hiện tại + ai sửa lần cuối. */
+    // UC116-B1 Số ngày cận hạn hiện tại và người sửa lần cuối
     public Map<String, Object> nearExpirySetting() throws SQLException {
         try (Connection connection = open()) {
             return one(connection, """
@@ -474,6 +548,7 @@ public class InventoryDAO {
     }
 
     /** UC116-B2: cập nhật số ngày cận hạn (1..365). */
+    // UC116-B2 Cập nhật số ngày cận hạn (1..365) trong system_settings
     public boolean updateNearExpiry(Integer days, int userId) throws SQLException {
         if (days == null) {
             throw new IllegalArgumentException("Nhập số ngày cận hạn");

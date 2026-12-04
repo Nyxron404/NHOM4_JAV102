@@ -12,26 +12,32 @@ import models.enums.ActiveStatus;
 import models.hieulnmth08470.Supplier;
 
 /** Nhà cung cấp (bảng suppliers) - UC 47-50. */
+// DAO bảng suppliers, phục vụ UC47-UC50
 public class SupplierDAO extends BaseDAO {
 
+    // Các cột dùng chung cho mọi câu SELECT
     private static final String COLUMNS =
             "supplier_id, supplier_code, supplier_name, tax_code, address, phone, email, status";
 
+    // UC47 Xem / tìm nhà cung cấp
     // 1. Xem danh sách: tìm theo tên (không dấu), mã, MST, SĐT; lọc theo trạng thái
     public List<Supplier> search(String keyword, ActiveStatus status) throws SQLException {
         StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM suppliers WHERE 1 = 1");
         List<Object> params = new ArrayList<>();
+        // Có từ khóa: khớp tên (không dấu) hoặc mã, mã số thuế, số điện thoại
         if (keyword != null) {
             String like = escapeLike(keyword);
             sql.append(" AND (").append(searchCondition("supplier_name"))
                .append(" OR supplier_code ILIKE '%' || ? || '%'")
                .append(" OR tax_code LIKE '%' || ? || '%'")
                .append(" OR phone LIKE '%' || ? || '%')");
+            // Cùng 1 từ khóa cho cả 4 dấu ?
             params.add(like);
             params.add(like);
             params.add(like);
             params.add(like);
         }
+        // Có chọn trạng thái -> lọc ACTIVE / INACTIVE
         if (status != null) {
             sql.append(" AND status = ?");
             params.add(status.name());
@@ -41,6 +47,7 @@ public class SupplierDAO extends BaseDAO {
         List<Supplier> list = new ArrayList<>();
         try (Connection con = open();
                 PreparedStatement ps = con.prepareStatement(sql.toString())) {
+            // Gán tham số rồi chạy câu
             bind(ps, params);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -51,6 +58,7 @@ public class SupplierDAO extends BaseDAO {
         return list;
     }
 
+    // UC49 Lấy 1 NCC theo mã để sửa
     // 2. Tìm theo ID
     public Supplier getById(int id) throws SQLException {
         try (Connection con = open();
@@ -63,6 +71,7 @@ public class SupplierDAO extends BaseDAO {
         }
     }
 
+    // UC48 Thêm NCC
     // 3. Thêm mới
     public int insert(Supplier s) throws SQLException {
         String sql = "INSERT INTO suppliers (supplier_code, supplier_name, tax_code, address, phone, email, status) "
@@ -74,6 +83,7 @@ public class SupplierDAO extends BaseDAO {
         }
     }
 
+    // UC49 Lưu thay đổi; tham số thứ 8 là mã NCC
     // 4. Cập nhật
     public boolean update(Supplier s) throws SQLException {
         String sql = "UPDATE suppliers SET supplier_code = ?, supplier_name = ?, tax_code = ?, address = ?, "
@@ -87,6 +97,7 @@ public class SupplierDAO extends BaseDAO {
     }
 
     /** Ngừng hợp tác / hợp tác lại (dùng khi NCC đã có hóa đơn nên không xóa được). */
+    // Đổi trạng thái hợp tác (ACTIVE / INACTIVE)
     public boolean updateStatus(int id, ActiveStatus status) throws SQLException {
         try (Connection con = open();
                 PreparedStatement ps = con.prepareStatement("UPDATE suppliers SET status = ? WHERE supplier_id = ?")) {
@@ -96,6 +107,7 @@ public class SupplierDAO extends BaseDAO {
         }
     }
 
+    // UC50 Xóa NCC
     // 5. Xóa (chỉ khi chưa có hóa đơn nhập / ánh xạ mã hàng)
     public boolean delete(int id) throws SQLException {
         try (Connection con = open();
@@ -106,16 +118,19 @@ public class SupplierDAO extends BaseDAO {
     }
 
     /** Số hóa đơn nhập + ánh xạ mã hàng đang tham chiếu NCC. */
+    // UC50 Kiểm tra trước khi xóa: số hóa đơn nhập + số mã hàng ánh xạ của NCC
     public int countUsage(int id) throws SQLException {
         return count("SELECT (SELECT count(*) FROM purchase_invoices WHERE supplier_id = ?)"
                 + " + (SELECT count(*) FROM supplier_item_mappings WHERE supplier_id = ?)", id, id);
     }
 
     /** supplier_id -> số hóa đơn nhập. */
+    // Số hóa đơn nhập theo từng NCC (cột "đang dùng")
     public Map<Integer, Integer> invoiceCountMap() throws SQLException {
         return countMap("SELECT supplier_id, count(*) FROM purchase_invoices GROUP BY supplier_id");
     }
 
+    // Câu đếm có 2 tham số (cùng là mã NCC)
     private int count(String sql, int id1, int id2) throws SQLException {
         try (Connection con = open();
                 PreparedStatement ps = con.prepareStatement(sql)) {
@@ -127,6 +142,7 @@ public class SupplierDAO extends BaseDAO {
         }
     }
 
+    // Gán 7 tham số chung cho INSERT và UPDATE
     private void setValues(PreparedStatement ps, Supplier s) throws SQLException {
         ps.setString(1, s.getSupplierCode());
         ps.setString(2, s.getSupplierName());
@@ -134,9 +150,11 @@ public class SupplierDAO extends BaseDAO {
         setString(ps, 4, s.getAddress());
         setString(ps, 5, s.getPhone());
         setString(ps, 6, s.getEmail());
+        // Trạng thái trống thì mặc định ACTIVE
         ps.setString(7, (s.getStatus() == null ? ActiveStatus.ACTIVE : s.getStatus()).name());
     }
 
+    // Đọc 1 dòng thành đối tượng Supplier
     private Supplier mapRow(ResultSet rs) throws SQLException {
         Supplier s = new Supplier();
         s.setSupplierId(rs.getInt("supplier_id"));

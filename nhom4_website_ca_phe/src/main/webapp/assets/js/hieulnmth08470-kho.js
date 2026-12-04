@@ -7,20 +7,32 @@
  * Gọi API: ../../api/kho, ../../api/kiem-ke, ../../api/thong-bao
  * Cách viết giống assets/js/minhpvth08530-tai-khoan.js (api(), openModal(), bảng mở dòng chi tiết).
  * ===================================================================== */
+// Bọc toàn bộ trong 1 hàm tự chạy để biến không lẫn với file JS khác
 (function () {
     "use strict";
 
+    // Gốc địa chỉ API: ../../api/kho, ../../api/kiem-ke, ../../api/thong-bao
     const API = "../../api";
+    // Viết tắt tìm 1 phần tử / nhiều phần tử
     const $ = (selector, root = document) => root.querySelector(selector);
     const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
+    // Nhãn tiếng Việt cho mã trạng thái tồn (UC107)
     const STOCK_TEXT = { OUT_OF_STOCK: "Hết hàng", LOW_STOCK: "Tồn thấp", IN_STOCK: "Còn hàng" };
+    // Nhãn trạng thái hạn sử dụng (UC109)
     const EXPIRY_TEXT = { EXPIRED: "Hết hạn", NEAR_EXPIRY: "Cận hạn", VALID: "Còn hạn" };
-    const MOVE_TEXT = { IMPORT: "Nhập hàng", SALE: "Bán hàng", SALE_RETURN: "Hoàn bán", DISPOSAL: "Xuất hủy", ADJUSTMENT: "Điều chỉnh" };
+    // Nhãn loại biến động trong lịch sử kho (UC111), gồm cả giữ / bỏ giữ hàng lỗi và trả NCC
+    const MOVE_TEXT = { IMPORT: "Nhập hàng", SALE: "Bán hàng", SALE_RETURN: "Hoàn bán", DEFECT_HOLD: "Giữ hàng lỗi", DEFECT_RELEASE: "Bỏ giữ hàng lỗi",
+        DISPOSAL: "Xuất hủy", ADJUSTMENT: "Điều chỉnh", SUPPLIER_RETURN: "Trả NCC" };
+    // Nhãn trạng thái thanh toán của phiếu trả NCC (UC-K05)
+    const SETTLE_TEXT = { WAITING: "Chờ NCC hoàn", REFUNDED: "NCC đã hoàn tiền", OFFSET: "Đã cấn trừ" };
+    // Nhãn trạng thái và loại phiếu kiểm kê (UC120)
     const COUNT_STATUS = { DRAFT: "Nháp", PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
     const COUNT_TYPE = { COUNT: "Kiểm kê", ADJUSTMENT: "Điều chỉnh lô" };
-    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp" };
+    // Nhãn loại thông báo (UC127)
+    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả" };
 
+    // Các biểu tượng SVG dùng trên nút
     const ICON = {
         edit: '<svg viewBox="0 0 24 24"><path d="M4 17.2V20h2.8l8.3-8.3-2.8-2.8L4 17.2Zm13.7-7.5a1 1 0 0 0 0-1.4L15.7 6.3a1 1 0 0 0-1.4 0l-1.1 1.1 2.8 2.8 1.7-1.5ZM14 18h6v2h-6v-2Z"/></svg>',
         history: '<svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.1 5l-1.4 1.4A9 9 0 1 0 13 3Zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8H12Z"/></svg>',
@@ -35,12 +47,14 @@
 
     // ------------------------------------------------------------------ tiện ích
 
+    // Thoát ký tự HTML để dữ liệu không chạy thành mã (chống XSS)
     function esc(value) {
         return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
             "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
         }[ch]));
     }
 
+    // Ngày giờ theo giờ Việt Nam, dạng dd/mm/yyyy hh:mm
     function dateTime(value) {
         if (!value) return "—";
         return new Date(value).toLocaleString("vi-VN", {
@@ -50,32 +64,38 @@
     }
 
     /** "2026-11-19" -> "19/11/2026" (không đổi múi giờ). */
+    // Ngày dạng dd/mm/yyyy, cắt chuỗi trực tiếp để không bị lệch múi giờ
     function day(value) {
         if (!value) return "—";
         const [y, m, d] = String(value).slice(0, 10).split("-");
         return `${d}/${m}/${y}`;
     }
 
+    // Số có dấu phân cách hàng nghìn
     function num(value) {
         if (value === null || value === undefined || value === "") return "—";
         return Number(value).toLocaleString("vi-VN");
     }
 
+    // Số tiền kèm đơn vị đ
     function money(value) {
         if (value === null || value === undefined) return "—";
         return Number(value).toLocaleString("vi-VN") + " đ";
     }
 
+    // Số lượng thay đổi: + xanh, - đỏ, 0 xám
     function signed(value) {
         const n = Number(value) || 0;
         if (n === 0) return '<span class="muted">0</span>';
         return n > 0 ? `<span class="qty-plus">+${num(n)}</span>` : `<span class="qty-minus">${num(n)}</span>`;
     }
 
+    // Nhãn màu theo mã trạng thái
     function badge(code, texts) {
         return code ? `<span class="badge badge-${esc(code)}">${esc(texts[code] || code)}</span>` : "";
     }
 
+    // Số ngày còn lại tới hạn: âm = quá hạn
     function daysLeft(n) {
         if (n === null || n === undefined) return "—";
         if (n < 0) return `<span class="qty-minus">quá ${-n} ngày</span>`;
@@ -83,8 +103,10 @@
         return `${n} ngày`;
     }
 
+    // Gọi API: params -> GET trên URL, form -> POST dạng form
     async function api(path, { params, form } = {}) {
         let url = `${API}/${path}`;
+        // Chỉ đưa tham số có giá trị lên URL
         if (params) {
             const query = new URLSearchParams();
             Object.entries(params).forEach(([key, value]) => {
@@ -93,32 +115,39 @@
             if (query.toString()) url += "?" + query;
         }
         const options = { method: form ? "POST" : "GET", headers: {} };
+        // POST gửi dạng x-www-form-urlencoded
         if (form) {
             options.body = form instanceof URLSearchParams ? form : new URLSearchParams(form);
             options.headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8";
         }
         let response;
+        // Lỗi mạng -> báo không kết nối được
         try {
             response = await fetch(url, options);
         } catch (e) {
             throw new Error("Không kết nối được máy chủ");
         }
         let data = null;
+        // Đọc JSON trả về (lỗi thì để null)
         try { data = await response.json(); } catch (e) { data = null; }
+        // 401 = hết phiên: chuyển sang trang đăng nhập, quay lại trang này sau khi đăng nhập
         if (response.status === 401) {
             location.href = "../minhpvth08530/dang-nhap.html?next=" + encodeURIComponent(location.pathname + location.search);
             throw new Error("Phiên đăng nhập đã hết");
         }
+        // Mã lỗi khác -> ném lỗi kèm câu báo của server
         if (!response.ok) throw new Error((data && data.error) || `Lỗi ${response.status}`);
         return data;
     }
 
+    // Đọc mọi ô của 1 form thành object, bỏ khoảng trắng 2 đầu
     function formData(form) {
         const data = {};
         new FormData(form).forEach((value, key) => { data[key] = typeof value === "string" ? value.trim() : value; });
         return data;
     }
 
+    // Hiện thông báo nhỏ ở góc màn hình, tự tắt sau 3,6 giây
     function toast(message, type = "ok") {
         const root = $("#toastRoot");
         if (!root) return;
@@ -129,11 +158,13 @@
         setTimeout(() => el.remove(), 3600);
     }
 
+    // Hiện / ẩn dòng lỗi trong hộp thoại
     function showError(box, message) {
         box.textContent = message || "";
         box.classList.toggle("show", !!message);
     }
 
+    // Mở hộp thoại dùng chung: tiêu đề, nội dung, nút xác nhận, hàm xử lý khi bấm
     function openModal({ title, body, submitText = "Lưu", onSubmit, danger = false, wide = false, onOpen }) {
         const root = $("#modalRoot");
         root.innerHTML = `
@@ -148,6 +179,7 @@
               </div>
             </form>
           </div>`;
+        // Gắn các cách đóng hộp thoại: nút X, nút Hủy, bấm ra ngoài
         const form = $("form", root);
         const close = () => { root.innerHTML = ""; };
         $(".modal-close", root).onclick = close;
@@ -155,6 +187,7 @@
         $(".modal-backdrop", root).addEventListener("mousedown", (e) => {
             if (e.target.classList.contains("modal-backdrop")) close();
         });
+        // Bấm nút xác nhận: khóa nút, gọi onSubmit, lỗi thì hiện trong hộp thoại
         form.addEventListener("submit", async (e) => {
             e.preventDefault();
             if (!onSubmit) return;
@@ -162,6 +195,7 @@
             button.disabled = true;
             showError($(".form-error", form), "");
             try {
+                // onSubmit trả true thì giữ hộp thoại mở
                 const keepOpen = await onSubmit(formData(form), form);
                 if (!keepOpen) close();
             } catch (err) {
@@ -169,18 +203,22 @@
                 button.disabled = false;
             }
         });
+        // Cho phép làm thêm việc khi vừa mở (VD gắn sự kiện cho ô nhập)
         if (onOpen) onOpen(form);
+        // Đặt con trỏ vào ô nhập đầu tiên
         const first = $("input:not([type=hidden]):not([readonly]), select, textarea", form);
         if (first) setTimeout(() => first.focus(), 30);
         return form;
     }
 
+    // Chờ người dùng ngừng gõ một lúc mới chạy (tránh gọi API mỗi phím)
     function debounce(fn, wait) {
         let timer;
         return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), wait); };
     }
 
     /** Lọc ngay khi gõ / đổi ô. */
+    // Bộ lọc: ô tìm kiếm lọc sau 300ms, ô khác lọc ngay khi đổi
     function bindFilter(form, reload) {
         const later = debounce(reload, 300);
         form.addEventListener("input", (e) => (e.target.type === "search" ? later() : null));
@@ -188,12 +226,14 @@
         form.addEventListener("submit", (e) => { e.preventDefault(); reload(); });
     }
 
+    // Vẽ bảng; không có dòng thì hiện câu báo trống
     function table(head, rows, empty) {
         return rows
             ? `<div class="scroll"><table class="staff"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`
             : `<div class="staff-empty">${esc(empty)}</div>`;
     }
 
+    // Khung chi tiết mở ra dưới 1 dòng của bảng
     function detailBox(title, rowsHtml, buttons) {
         return `<div class="detail-box">
             <div class="detail-tabs"><span class="active">${esc(title)}</span></div>
@@ -203,6 +243,7 @@
     }
 
     /** Bảng 4 cột "nhãn | giá trị | nhãn | giá trị" như chi tiết nhân viên. */
+    // Bảng chi tiết 4 cột: nhãn | giá trị | nhãn | giá trị
     function pairs(items) {
         let html = '<table class="detail-table">';
         for (let i = 0; i < items.length; i += 2) {
@@ -213,29 +254,39 @@
         return html + "</table>";
     }
 
+    // Nút lớn có data-act để gắn sự kiện
     function button(act, cls, icon, text, extra = "") {
         return `<button type="button" class="btn-big ${cls}" data-act="${act}" ${extra}>${icon} ${esc(text)}</button>`;
     }
 
     // ================================================================== TRANG KHO HÀNG (UC105..UC116)
 
+    // TRANG KHO HÀNG (kho-hang.html): UC105-UC116 và UC-K01..K09
     function initStock() {
+        // Tham số trên địa chỉ trang (mở từ link khác)
         const params = new URLSearchParams(location.search);
+        // Vùng vẽ bảng chính
         const box = $("#tableBox");
+        // Form lọc của từng tab
         const filters = {
             packages: $("#packageFilter"),
             lots: $("#lotFilter"),
             movements: $("#movementFilter"),
             disposals: $("#disposalFilter"),
+            supplierReturns: $("#supplierReturnFilter"),
+            ledger: $("#ledgerFilter"),
         };
+        // Trạng thái trang: tab đang mở, dòng đang mở chi tiết, quyền, nhãn mã lô / SKU
         const state = { tab: "packages", open: null, canManage: false, labels: {} };
 
         // Mở từ link khác: ?tab=lots&keyword=LOT01 | ?keyword=SKU | ?tab=disposals
+        // Tab mở đầu tiên và các bộ lọc điền sẵn lấy từ địa chỉ
         const startTab = filters[params.get("tab")] ? params.get("tab") : "packages";
         if (params.get("keyword") && filters[startTab].keyword) filters[startTab].keyword.value = params.get("keyword");
         if (params.get("expiryStatus")) filters.lots.expiryStatus.value = params.get("expiryStatus");
         if (params.get("stockStatus")) filters.packages.stockStatus.value = params.get("stockStatus");
 
+        // Đổi tab: tô nút tab, hiện đúng form lọc, ô thống kê chỉ hiện ở tab Tồn theo gói
         function setTab(tab) {
             state.tab = tab;
             state.open = null;
@@ -244,10 +295,12 @@
             $("#tiles").hidden = tab !== "packages";
             load();
         }
+        // Gắn sự kiện cho nút tab và các form lọc
         $$("#mainTabs button").forEach((b) => { b.onclick = () => setTab(b.dataset.tab); });
         Object.values(filters).forEach((form) => bindFilter(form, () => { state.open = null; load(); }));
 
         // Chip "đang lọc theo gói / lô" cho tab Lô hàng và Lịch sử
+        // Chip "Đang xem riêng gói / lô ..." kèm nút bỏ lọc
         function renderChip() {
             const chip = $("#chipBox");
             const form = filters[state.tab];
@@ -263,22 +316,33 @@
             };
         }
 
+        // Tải lại tab hiện tại
         function load() {
             renderChip();
             $("#expiredBox").innerHTML = "";
             box.innerHTML = '<div class="staff-empty">Đang tải...</div>';
-            const run = { packages: loadPackages, lots: loadLots, movements: loadMovements, disposals: loadDisposals }[state.tab];
+            // Chọn hàm tải theo tab
+            const run = { packages: loadPackages, lots: loadLots, movements: loadMovements, disposals: loadDisposals,
+                supplierReturns: loadSupplierReturns, ledger: loadLedger }[state.tab];
             run().catch((err) => { box.innerHTML = `<div class="staff-empty">${esc(err.message)}</div>`; });
         }
 
+        // UC105, UC106, UC107: tồn theo gói
         // ---------- UC105, UC106, UC107: tồn theo gói
         async function loadPackages() {
+            // GET /api/kho?view=packages + từ khóa + trạng thái
             const data = await api("kho", { params: { view: "packages", ...formData(filters.packages) } });
             state.canManage = data.canManage;
             $("#btnSettings").hidden = !data.canManage;
+            // Nút Tồn đầu kỳ chỉ hiện với chủ cửa hàng (UC-K08)
+            $("#btnOpening").hidden = !data.canManage;
+            // Giữ danh sách gói cho form khai báo tồn đầu kỳ
+            state.packages = data.rows;
+            // Vẽ các ô thống kê
             renderTiles(data.summary);
             const head = `<th></th><th>SKU</th><th>Nhóm sản phẩm</th><th>Sản phẩm</th><th class="num">Trọng lượng</th>
-                <th>Dạng hạt</th><th class="num">Tồn</th><th class="num">Ngưỡng tồn thấp</th><th>Trạng thái</th>`;
+                <th>Dạng hạt</th><th class="num">Tồn</th><th class="num">Ngưỡng tồn thấp</th><th class="num">Giá trị tồn</th><th>Trạng thái</th>`;
+            // Mỗi gói 1 dòng; dòng đang mở thì thêm khung chi tiết (giá trị tồn, số đang giữ...)
             const rows = data.rows.map((p) => {
                 state.labels["pkg" + p.packageId] = p.sku;
                 const open = state.open === p.packageId;
@@ -286,23 +350,28 @@
                     <td class="caret"><span>▶</span></td>
                     <td>${esc(p.sku)}</td><td>${esc(p.productName)}</td><td>${esc(p.variantName)}</td>
                     <td class="num">${num(p.weightG)} g</td><td>${esc(p.grindName)}</td>
-                    <td class="num"><b>${num(p.quantityOnHand)}</b></td><td class="num">${num(p.minStockLevel)}</td>
+                    <td class="num"><b>${num(p.quantityOnHand)}</b>${Number(p.reservedQty) > 0 ? `<br><span class="acc-hint">giữ ${num(p.reservedQty)}</span>` : ""}</td>
+                    <td class="num">${num(p.minStockLevel)}</td><td class="num">${money(p.stockValue)}</td>
                     <td>${badge(p.stockStatus, STOCK_TEXT)}</td>
                   </tr>
-                  ${open ? `<tr class="row-detail"><td colspan="9">${detailBox("Chi tiết gói", pairs([
+                  ${open ? `<tr class="row-detail"><td colspan="10">${detailBox("Chi tiết gói", pairs([
                         ["SKU", esc(p.sku)], ["Trạng thái tồn", badge(p.stockStatus, STOCK_TEXT)],
                         ["Nhóm sản phẩm", esc(p.productName)], ["Tồn hiện tại", `<b>${num(p.quantityOnHand)}</b> gói`],
                         ["Sản phẩm", `${esc(p.variantName)} · ${num(p.weightG)} g · ${esc(p.grindName)}`],
                         ["Ngưỡng tồn thấp", num(p.minStockLevel)],
                         ["Số lô còn hàng", num(p.lotCount)],
+                        ["Giá trị tồn (theo giá nhập)", money(p.stockValue)],
+                        ["Đang giữ cho đơn chờ", `${num(p.reservedQty)} gói · bán được ${num(p.quantityOnHand - p.reservedQty)}`],
                     ]), button("lots", "light", ICON.box, "Xem các lô")
                         + button("history", "light", ICON.history, "Lịch sử biến động")
                         + `<a class="btn-big light" href="kiem-ke.html?create=${p.packageId}">${ICON.count} Kiểm kê gói này</a>`
                         + (data.canManage ? button("min", "primary", ICON.edit, "Đặt ngưỡng tồn thấp") : ""))}</td></tr>` : ""}`;
             }).join("");
+            // Vẽ bảng và cho phép bấm dòng để mở chi tiết
             box.innerHTML = table(head, rows, "Không có gói nào phù hợp.");
             bindRows(() => loadPackages());
             const pkg = data.rows.find((p) => p.packageId === state.open);
+            // Nút trong chi tiết gói: xem lô, xem lịch sử, đặt ngưỡng
             $$("[data-act]", box).forEach((btn) => {
                 btn.onclick = () => {
                     if (btn.dataset.act === "lots") { filters.lots.packageId.value = pkg.packageId; setTab("lots"); }
@@ -314,6 +383,7 @@
             });
         }
 
+        // UC107 Ô thống kê: bấm ô nào thì lọc theo trạng thái đó
         function renderTiles(s) {
             const current = filters.packages.stockStatus.value;
             const tile = (status, cls, n, text) => `<button type="button" class="stock-tile ${cls} ${current === status ? "active" : ""}"
@@ -322,12 +392,13 @@
                 + tile("OUT_OF_STOCK", "out", s.outOfStock, "Hết hàng")
                 + tile("LOW_STOCK", "low", s.lowStock, "Tồn thấp")
                 + tile("IN_STOCK", "in", s.inStock, "Còn hàng");
-            $$(".stock-tile").forEach((t) => {
+            $$("button.stock-tile").forEach((t) => {
                 t.onclick = () => { filters.packages.stockStatus.value = t.dataset.status; state.open = null; load(); };
             });
         }
 
         /** Bấm dòng để mở / đóng chi tiết. */
+        // Bấm 1 dòng: mở chi tiết, bấm lại thì đóng
         function bindRows(rerender) {
             $$("tr.row-main", box).forEach((tr) => {
                 tr.onclick = () => {
@@ -339,6 +410,7 @@
         }
 
         // ---------- UC115: đặt ngưỡng tồn thấp
+        // UC115 Hộp thoại đặt ngưỡng tồn thấp
         function editMinStock(pkg) {
             openModal({
                 title: "Đặt ngưỡng tồn thấp — " + pkg.sku,
@@ -347,6 +419,7 @@
                        <div class="acc-field"><label>Ngưỡng tồn thấp (gói)</label>
                          <input name="minStockLevel" type="number" min="0" step="1" value="${pkg.minStockLevel}"></div>`,
                 onSubmit: async (data) => {
+                    // POST action=minStock rồi tải lại bảng và số thông báo
                     const result = await api("kho", { form: { action: "minStock", packageId: pkg.packageId, ...data } });
                     toast(result.message);
                     load();
@@ -356,6 +429,7 @@
         }
 
         // ---------- UC116: ngưỡng cận hạn
+        // UC116 Nút Ngưỡng cận hạn: đọc giá trị hiện tại rồi mở hộp thoại sửa
         $("#btnSettings").onclick = async () => {
             let setting;
             try { setting = await api("kho", { params: { view: "settings" } }); } catch (err) { toast(err.message, "error"); return; }
@@ -366,6 +440,7 @@
                        <div class="acc-field"><label>Số ngày cận hạn (1 – 365)</label>
                          <input name="days" type="number" min="1" max="365" step="1" value="${setting.nearExpiryDays}"></div>`,
                 onSubmit: async (data) => {
+                    // POST action=nearExpiry
                     const result = await api("kho", { form: { action: "nearExpiry", ...data } });
                     toast(result.message);
                     load();
@@ -374,8 +449,10 @@
             });
         };
 
+        // UC108, UC109, UC110: lô hàng
         // ---------- UC108, UC109, UC110: lô hàng
         // Ảnh QR của lô: dùng ảnh Cloudinary nếu có, chưa có thì lấy ảnh tạo trực tiếp từ /api/lot-qr
+        // Khung ảnh QR trong chi tiết lô
         function qrBlock(d) {
             const src = d.qrUrl || `${API}/lot-qr?lotId=${d.lotId}`;
             // QR chứa link trang thông tin lô (lo.html?code=...), không chỉ mã lô
@@ -383,33 +460,38 @@
             return `<div class="lot-qr-box">
                 <img src="${esc(src)}" alt="QR ${esc(d.lotCode)}">
                 <div><b>Mã QR lô ${esc(d.lotCode)}</b><br><span class="acc-hint">Quét mở trang:
-                <a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a><br>
-                ${d.qrUrl ? "Đã lưu trên Cloudinary" : "Chưa lưu trên Cloudinary (ảnh tạo trực tiếp)"}</span></div>
+                <a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a></span></div>
               </div>`;
         }
 
         // Lô đang tick chọn (giữ qua các lần tải lại bảng) để "Tải ZIP QR" / "In tem"
+        // Các lô đang tick chọn (để tải ZIP / in tem nhiều lô)
         state.picked = state.picked || new Set();
 
+        // Đường dẫn ảnh QR: ảnh Cloudinary nếu có, không thì ảnh tạo trực tiếp
         function qrSrc(lot, bust) {
             if (lot.qrUrl) return lot.qrUrl;
             return `${API}/lot-qr?lotId=${lot.lotId}${bust ? "&t=" + Date.now() : ""}`;
         }
 
+        // UC108, UC109 Tải danh sách lô theo bộ lọc
         async function loadLots() {
             const data = await api("kho", { params: { view: "lots", ...formData(filters.lots) } });
             state.canManage = data.canManage;
             $("#btnSettings").hidden = !data.canManage;
             const nearDays = data.setting ? data.setting.nearExpiryDays : "";
+            // Bỏ khỏi danh sách tick các lô không còn hiện
             const visibleIds = new Set(data.rows.map((l) => l.lotId));
             state.picked.forEach((id) => { if (!visibleIds.has(id)) state.picked.delete(id); });
             const head = `<th class="pick"><input type="checkbox" id="lotPickAll" title="Chọn tất cả"></th>
                 <th></th><th>Mã lô</th><th>SKU</th><th>Ngày rang</th><th>Hạn sử dụng</th>
                 <th class="num">Còn lại</th><th class="num">Tồn</th><th>Hạn (cận hạn: ${esc(nearDays)} ngày)</th><th>Thao tác</th>`;
+            // UC110 Đang mở 1 lô thì tải thêm chi tiết lô đó
             let detail = null;
             if (state.open) {
                 try { detail = await api("kho", { params: { view: "lot", id: state.open } }); } catch (err) { toast(err.message, "error"); }
             }
+            // Mỗi lô 1 dòng; nút QR, Hủy hỏng (lô còn hạn), Hủy hết hạn (lô hết hạn)
             const rows = data.rows.map((l) => {
                 state.labels["lot" + l.lotId] = l.lotCode;
                 const open = state.open === l.lotId && detail;
@@ -423,7 +505,7 @@
                     <td class="pick"><input type="checkbox" class="lot-pick" value="${l.lotId}" ${state.picked.has(l.lotId) ? "checked" : ""}></td>
                     <td class="caret"><span>▶</span></td>
                     <td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.roastDate)}</td><td>${day(l.expiryDate)}</td>
-                    <td class="num">${daysLeft(l.daysLeft)}</td><td class="num"><b>${num(l.quantityOnHand)}</b></td>
+                    <td class="num">${daysLeft(l.daysLeft)}</td><td class="num"><b>${num(l.quantityOnHand)}</b>${Number(l.reservedQty) > 0 ? `<br><span class="acc-hint">giữ ${num(l.reservedQty)}</span>` : ""}</td>
                     <td>${badge(l.expiryStatus, EXPIRY_TEXT)}</td>
                     <td class="row-actions">${actions}</td>
                   </tr>
@@ -441,6 +523,7 @@
                         + (state.canManage && !detail.qrUrl ? button("qr-create", "light", ICON.check, "Lưu QR lên Cloudinary") : ""))}</td></tr>` : ""}`;
             }).join("");
 
+            // Thanh công cụ: tải ZIP QR, in tem, tạo lại tất cả QR
             const toolbar = `<div class="lot-toolbar">
                   <span class="lot-picked" id="lotPicked"></span>
                   <button type="button" class="btn-big light" id="btnLotZip" disabled>${ICON.box} Tải ZIP QR</button>
@@ -451,7 +534,9 @@
             bindRows(() => loadLots());
 
             // --- checkbox chọn nhiều lô
+            // Checkbox chọn nhiều lô
             const picks = $$("input.lot-pick", box);
+            // Cập nhật số lô đã chọn và bật / tắt nút
             const refreshPicked = () => {
                 const n = state.picked.size;
                 $("#lotPicked").textContent = n ? `Đã chọn ${n} lô` : "Tick ô đầu dòng để chọn nhiều lô";
@@ -469,6 +554,7 @@
                     refreshPicked();
                 };
             });
+            // Ô chọn tất cả
             const pickAll = $("#lotPickAll");
             if (pickAll) {
                 pickAll.onchange = () => {
@@ -480,16 +566,19 @@
                 };
             }
             refreshPicked();
+            // Tải ZIP ảnh QR các lô đã chọn
             $("#btnLotZip").onclick = () => {
                 const ids = Array.from(state.picked).join(",");
                 toast(`Đang tạo file ZIP cho ${state.picked.size} lô...`);
                 location.href = `${API}/lot-qr?download=zip&lotIds=${ids}`;
             };
+            // Mở trang in tem các lô đã chọn
             $("#btnLotPrint").onclick = () => {
                 const ids = Array.from(state.picked).join(",");
                 const w = window.open(`${API}/lot-qr?print=1&lotIds=${ids}`, "_blank");
                 if (!w) toast("Trình duyệt chặn cửa sổ mới, hãy cho phép popup để in tem", "error");
             };
+            // Tạo lại QR cho mọi lô (chủ cửa hàng)
             const qrAll = $("#btnLotQrAll");
             if (qrAll) {
                 qrAll.onclick = () => openModal({
@@ -506,6 +595,7 @@
             }
 
             // --- nút trên từng dòng
+            // Nút trên từng dòng: QR / Hủy hỏng / Hủy hết hạn
             $$("[data-row-act]", box).forEach((btn) => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
@@ -518,6 +608,7 @@
             });
 
             // --- mở từ trang lo.html (?action=damage|qr): tự mở form của đúng lô
+            // Mở từ trang lo.html kèm ?action=damage|qr: tự mở đúng form của lô đó
             if (state.pendingAction) {
                 const act = state.pendingAction;
                 state.pendingAction = null;
@@ -533,6 +624,7 @@
             }
 
             // --- nút trong chi tiết lô
+            // Nút trong chi tiết lô: lịch sử, điều chỉnh tồn, tải / in / tạo QR
             $$("[data-act]", box).forEach((btn) => {
                 btn.onclick = () => {
                     if (btn.dataset.act === "history") {
@@ -557,13 +649,13 @@
         }
 
         // ---------- Popup xem QR của lô: ảnh Cloudinary (nếu có) + Tải PNG + Tạo lại
+        // Hộp thoại xem QR của 1 lô: ảnh, in tem, tạo lại
         function showLotQr(lot) {
             const form = openModal({
                 title: "Mã QR lô " + lot.lotCode,
                 body: `<div class="qr-popup">
                         <div class="qr-img-wrap"><div class="qr-loading">Đang tải ảnh QR...</div>
                           <img id="qrPopupImg" alt="QR ${esc(lot.lotCode)}" hidden></div>
-                        <div class="acc-hint" id="qrPopupSource">${lot.qrUrl ? "Ảnh lưu trên Cloudinary" : "Chưa lưu trên Cloudinary — ảnh tạo trực tiếp"}</div>
                         <div class="acc-hint">Quét bằng điện thoại sẽ mở trang thông tin lô. ${esc(lot.sku)} · HSD ${day(lot.expiryDate)}</div>
                         <div class="qr-popup-buttons">
                           <a class="btn-big light" href="${API}/lot-qr?lotId=${lot.lotId}&download=1">${ICON.box} Tải PNG</a>
@@ -574,6 +666,7 @@
             });
             const img = $("#qrPopupImg", form);
             const loading = $(".qr-loading", form);
+            // Hiện ảnh; ảnh Cloudinary lỗi thì chuyển sang ảnh tạo trực tiếp
             const show = (src) => {
                 img.hidden = true;
                 loading.hidden = false;
@@ -585,20 +678,23 @@
                 };
                 img.src = src;
             };
+            // Hiện ảnh QR ban đầu
             show(qrSrc(lot));
+            // In tem QR của lô này
             $("#qrPopupPrint", form).onclick = () => {
                 const w = window.open(`${API}/lot-qr?print=1&lotIds=${lot.lotId}`, "_blank");
                 if (!w) toast("Trình duyệt chặn cửa sổ mới, hãy cho phép popup để in tem", "error");
             };
+            // Nút Tạo lại (chỉ chủ cửa hàng có)
             const regen = $("#qrPopupRegen", form);
             if (regen) {
                 regen.onclick = async () => {
                     regen.disabled = true;
                     regen.textContent = "Đang tạo lại...";
                     try {
+                        // Gọi API tạo lại QR, thêm ?t= để trình duyệt không dùng ảnh cũ
                         const r = await api("lot-qr", { form: { action: "regenerate", lotId: lot.lotId } });
                         lot.qrUrl = r.qrUrl;
-                        $("#qrPopupSource", form).textContent = "Ảnh lưu trên Cloudinary (vừa tạo lại)";
                         show(r.qrUrl + (r.qrUrl.includes("?") ? "&" : "?") + "t=" + Date.now());
                         toast(r.message);
                     } catch (err) {
@@ -612,15 +708,19 @@
         }
 
         // ---------- Hủy hỏng một phần lô còn hạn
+        // Hủy hàng hỏng: hủy 1 phần lô còn hạn
         async function disposeDamaged(lot) {
             let reasons;
             try {
+                // Lấy các lý do dùng được cho hủy hỏng (DAMAGED, DEFECTIVE)
                 reasons = (await api("kho", { params: { view: "disposalReasons" } })).filter((r) => r.forDamage);
             } catch (err) { toast(err.message, "error"); return; }
+            // Chưa có lý do trong CSDL -> nhắc chạy migration
             if (!reasons.length) {
                 toast("Chưa có lý do DAMAGED / DEFECTIVE, hãy chạy file migration SQL", "error");
                 return;
             }
+            // Hộp thoại nhập số lượng, lý do, ghi chú
             openModal({
                 title: "Hủy hàng hỏng — lô " + lot.lotCode,
                 submitText: "Xác nhận hủy",
@@ -636,6 +736,7 @@
                          <select name="reasonCode">${reasons.map((r) => `<option value="${esc(r.reasonCode)}">${esc(r.reasonName)}</option>`).join("")}</select></div>
                        <div class="acc-field"><label>Ghi chú <span class="req">*</span></label>
                          <textarea name="note" maxlength="500" placeholder="VD: 3 gói rách bao bì khi xếp kệ"></textarea></div>`,
+                // Khi gõ số lượng: báo tồn còn lại sau hủy và giá trị lỗ
                 onOpen: (form) => {
                     const qty = $("input[name=quantity]", form);
                     qty.addEventListener("input", () => {
@@ -647,11 +748,13 @@
                             + (lot.unitCost != null ? ` · giá trị lỗ ${money(n * lot.unitCost)}` : "");
                     });
                 },
+                // Kiểm tra ở trình duyệt trước khi gửi: số nguyên >= 1, không vượt tồn, có ghi chú
                 onSubmit: async (data) => {
                     const n = Number(data.quantity);
                     if (!data.quantity || !Number.isInteger(n) || n < 1) throw new Error("Số lượng hủy phải là số nguyên từ 1 trở lên");
                     if (n > lot.quantityOnHand) throw new Error(`Số lượng hủy vượt tồn hiện tại (${num(lot.quantityOnHand)} gói)`);
                     if (!data.note) throw new Error("Nhập ghi chú lý do hủy");
+                    // POST action=disposeDamaged rồi tải lại bảng
                     const result = await api("kho", { form: { action: "disposeDamaged", lotId: lot.lotId, ...data } });
                     toast(result.message);
                     load();
@@ -661,7 +764,9 @@
         }
 
         // ---------- Hủy toàn bộ tồn 1 lô hết hạn (dùng chung action dispose / disposeExpired)
+        // UC112 Xuất hủy toàn bộ tồn của 1 lô hết hạn
         function disposeExpiredLot(lot) {
+            // Giá trị lỗ = tồn x giá nhập
             const loss = lot.unitCost != null ? lot.unitCost * lot.quantityOnHand : null;
             openModal({
                 title: "Xuất hủy lô hết hạn " + lot.lotCode,
@@ -671,6 +776,7 @@
                          còn lại (lý do: Hết hạn sử dụng)${loss != null ? `, giá trị lỗ <b>${money(loss)}</b>` : ""}.</div>
                        <div class="acc-field"><label>Ghi chú</label><textarea name="note" maxlength="500"></textarea></div>`,
                 onSubmit: async (data) => {
+                    // POST action=dispose với 1 lô
                     const result = await api("kho", { form: { action: "dispose", lotIds: String(lot.lotId), ...data } });
                     toast(result.message);
                     state.picked.delete(lot.lotId);
@@ -681,9 +787,11 @@
         }
 
         // Mở thẳng form từ trang lo.html: kho-hang.html?tab=lots&keyword=LOT01&action=damage
+        // Ghi nhớ thao tác cần mở sẵn khi trang được mở từ lo.html
         state.pendingAction = params.get("action");
 
         // ---------- UC124: điều chỉnh tồn theo lô (tạo phiếu chờ duyệt)
+        // UC124 Hộp thoại điều chỉnh tồn 1 lô (tạo phiếu chờ duyệt)
         function adjustLot(lot) {
             openModal({
                 title: "Điều chỉnh tồn lô " + lot.lotCode,
@@ -696,6 +804,7 @@
                        <div class="acc-field"><label>Lý do <span class="req">*</span></label>
                          <textarea name="reason" maxlength="500" placeholder="VD: rách bao bì 2 gói, đếm thiếu..."></textarea></div>`,
                 onSubmit: async (data) => {
+                    // POST /api/kiem-ke action=adjust
                     const result = await api("kiem-ke", { form: { action: "adjust", lotId: lot.lotId, ...data } });
                     toast(result.message);
                 },
@@ -703,41 +812,56 @@
         }
 
         // ---------- UC111: lịch sử biến động
+        // UC111 Lịch sử biến động tồn
         async function loadMovements() {
+            // GET view=movements theo khoảng ngày / lô / gói
             const rowsData = await api("kho", { params: { view: "movements", ...formData(filters.movements) } });
             const head = `<th>Thời gian</th><th>Lô</th><th>SKU</th><th>Loại</th><th class="num">Thay đổi</th>
                 <th class="num">Tồn lô sau</th><th>Chứng từ</th><th>Người thực hiện</th>`;
+            // Mỗi biến động 1 dòng
             const rows = rowsData.map((m) => {
+                // Chứng từ: hóa đơn bán, phiếu trả NCC, hóa đơn nhập / tồn đầu kỳ, phiếu hủy, phiếu kiểm
                 const doc = m.invoiceNo ? `Hóa đơn ${esc(m.invoiceNo)}`
+                    : m.supplierReturnId ? `Phiếu trả NCC ${esc(m.supplierReturnNo)}`
+                    : m.movementType === "IMPORT" ? (m.purchaseInputMethod === "OPENING"
+                        ? `Tồn đầu kỳ ${esc(m.purchaseInvoiceNo)}` : `Hóa đơn nhập ${esc(m.purchaseInvoiceNo)}`)
                     : m.disposalId ? `Phiếu xuất hủy #${m.disposalId}`
                     : m.stockCountId ? `<a href="kiem-ke.html?id=${m.stockCountId}">Phiếu kiểm #${m.stockCountId}</a>` : "";
                 return `<tr><td>${dateTime(m.occurredAt)}</td><td>${esc(m.lotCode)}</td><td>${esc(m.sku)}</td>
                     <td>${badge(m.movementType, MOVE_TEXT)}</td><td class="num">${signed(m.quantityChange)}</td>
                     <td class="num">${num(m.balanceAfter)}</td><td>${doc}</td><td>${esc(m.performedByName || "")}</td></tr>`;
             }).join("");
+            // Chỉ hiện tối đa 500 dòng mới nhất
             box.innerHTML = table(head, rows, "Chưa có biến động tồn nào phù hợp.")
                 + (rowsData.length >= 500 ? '<div class="staff-empty">Chỉ hiện 500 dòng mới nhất — hãy lọc theo ngày, gói hoặc lô.</div>' : "");
         }
 
         // ---------- UC112, UC114: lô hết hạn chờ xuất + danh sách phiếu xuất hủy
+        // UC112, UC114 Tab Xuất hủy: lô hết hạn chờ hủy + danh sách phiếu xuất hủy
         async function loadDisposals() {
+            // Tải song song 2 danh sách
             const [expired, list] = await Promise.all([
                 api("kho", { params: { view: "expired" } }),
                 api("kho", { params: { view: "disposals", ...formData(filters.disposals) } }),
             ]);
+            // Chưa biết quyền thì hỏi qua view=settings
             if (!state.canManage) {
                 try { state.canManage = (await api("kho", { params: { view: "settings" } })).canManage; } catch (e) { /* giữ nguyên */ }
             }
+            // Vẽ khung lô hết hạn chờ xuất hủy
             renderExpired(expired);
 
+            // Đang mở 1 phiếu thì tải các lô của phiếu
             let lines = null;
             if (state.open) {
                 try { lines = await api("kho", { params: { view: "disposal", id: state.open } }); } catch (err) { toast(err.message, "error"); }
             }
+            // Tổng giá trị lỗ và tổng số gói của các phiếu đang hiện
             const totalLoss = list.reduce((sum, d) => sum + Number(d.lossAmount || 0), 0);
             const totalQty = list.reduce((sum, d) => sum + Number(d.quantity || 0), 0);
             const head = `<th></th><th>Mã phiếu</th><th>Ngày xuất</th><th>Lý do</th><th class="num">Số lô</th>
                 <th class="num">Số gói</th><th class="num">Giá trị lỗ</th><th>Người lập</th><th>Ghi chú</th>`;
+            // Mỗi phiếu 1 dòng, mở ra thấy các lô
             const rows = list.map((d) => {
                 const open = state.open === d.disposalId && lines;
                 return `<tr class="row-main ${open ? "open" : ""}" data-id="${d.disposalId}">
@@ -751,6 +875,7 @@
                             <td class="num">${num(l.quantity)}</td><td class="num">${money(l.unitCost)}</td><td class="num">${money(l.lossAmount)}</td></tr>`).join(""),
                         "Phiếu không có dòng nào."))}</td></tr>` : ""}`;
             }).join("");
+            // Dòng tiêu đề ghi lý do đang lọc và các tổng
             const reasonSel = filters.disposals.reasonCode;
             const reasonText = reasonSel && reasonSel.value ? " · lý do: " + reasonSel.options[reasonSel.selectedIndex].text : "";
             box.innerHTML = `<div class="section-label" style="margin:12px 16px 0">Danh sách phiếu xuất hủy${esc(reasonText)}
@@ -759,13 +884,227 @@
             bindRows(() => loadDisposals());
         }
 
+        // ---------- Trả hàng cho nhà cung cấp
+        // UC-K03 Tab Trả NCC: danh sách phiếu trả nhà cung cấp
+        async function loadSupplierReturns() {
+            const data = await api("kho", { params: { view: "supplierReturns", ...formData(filters.supplierReturns) } });
+            state.canManage = data.canManage;
+            let lines = null;
+            // UC-K04 Đang mở 1 phiếu thì tải các dòng của phiếu
+            if (state.open) {
+                try { lines = await api("kho", { params: { view: "supplierReturn", id: state.open } }); } catch (err) { toast(err.message, "error"); }
+            }
+            // Tổng tiền NCC còn phải hoàn (phiếu WAITING)
+            const waiting = data.rows.filter((r) => r.settlement === "WAITING")
+                .reduce((sum, r) => sum + Number(r.returnAmount || 0), 0);
+            const head = `<th></th><th>Mã phiếu</th><th>Ngày trả</th><th>Nhà cung cấp</th><th class="num">Số gói</th>
+                <th class="num">Giá trị NCC phải hoàn</th><th>Thanh toán</th><th>Người lập</th><th>Lý do</th>`;
+            // Mỗi phiếu 1 dòng; mở ra thấy các lô và nút ghi nhận thanh toán
+            const rows = data.rows.map((r) => {
+                const open = state.open === r.supplierReturnId && lines;
+                return `<tr class="row-main ${open ? "open" : ""}" data-id="${r.supplierReturnId}">
+                    <td class="caret"><span>▶</span></td><td>${esc(r.returnNo)}</td><td>${dateTime(r.createdAt)}</td>
+                    <td>${esc(r.supplierName)}</td><td class="num">${num(r.quantity)}</td><td class="num">${money(r.returnAmount)}</td>
+                    <td>${badge(r.settlement, SETTLE_TEXT)}</td><td>${esc(r.createdByName || "")}</td><td>${esc(r.reason || "")}</td>
+                  </tr>
+                  ${open ? `<tr class="row-detail"><td colspan="9">${detailBox("Các lô trả trong phiếu", table(
+                        "<th>Mã lô</th><th>SKU</th><th>Hạn sử dụng</th><th>Nguồn</th><th class='num'>Số lượng</th><th class='num'>Giá nhập</th><th class='num'>Thành tiền</th>",
+                        lines.map((l) => `<tr><td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
+                            <td>${l.fromCustomerReturn ? `Hàng lỗi khách trả (${esc(l.customerReturnNo || "")})` : "Trong kho"}</td>
+                            <td class="num">${num(l.quantity)}</td><td class="num">${money(l.unitCost)}</td><td class="num">${money(l.amount)}</td></tr>`).join(""),
+                        "Phiếu không có dòng nào."),
+                    data.canManage && r.settlement === "WAITING"
+                        ? button("refunded", "primary", ICON.check, "NCC đã hoàn tiền") + button("offset", "light", ICON.check, "Đã cấn trừ vào lần mua sau")
+                        : (r.settledAt ? `<span class="acc-hint">Ghi nhận lúc ${dateTime(r.settledAt)}</span>` : ""))}</td></tr>` : ""}`;
+            }).join("");
+            // Thanh trên bảng: tổng còn phải hoàn + nút Lập phiếu trả NCC
+            box.innerHTML = `<div class="lot-toolbar">
+                  <span class="section-label">${num(data.rows.length)} phiếu · NCC còn phải hoàn <b>${money(waiting)}</b></span>
+                  ${data.canManage ? `<button type="button" class="btn-big primary" id="btnNewReturn">${ICON.send} Lập phiếu trả NCC</button>` : ""}
+                </div>` + table(head, rows, "Chưa có phiếu trả hàng nhà cung cấp nào.");
+            bindRows(() => loadSupplierReturns());
+            // Nút Lập phiếu (UC-K01)
+            if ($("#btnNewReturn")) $("#btnNewReturn").onclick = () => createSupplierReturn();
+            // UC-K05 Nút NCC đã hoàn tiền / Đã cấn trừ
+            $$("[data-act]", box).forEach((btn) => {
+                btn.onclick = async () => {
+                    const settlement = btn.dataset.act === "refunded" ? "REFUNDED" : "OFFSET";
+                    btn.disabled = true;
+                    try {
+                        // POST action=settleReturn
+                        const result = await api("kho", { form: { action: "settleReturn", id: state.open, settlement } });
+                        toast(result.message);
+                        loadSupplierReturns();
+                    } catch (err) { toast(err.message, "error"); btn.disabled = false; }
+                };
+            });
+        }
+
+        // UC-K01, K02 Hộp thoại lập phiếu trả NCC
+        async function createSupplierReturn() {
+            let suppliers;
+            // Lấy danh sách NCC đã từng nhập hàng
+            try { suppliers = await api("kho", { params: { view: "returnSuppliers" } }); } catch (err) { toast(err.message, "error"); return; }
+            if (!suppliers.length) { toast("Chưa có nhà cung cấp nào đã nhập hàng", "error"); return; }
+            openModal({
+                title: "Lập phiếu trả hàng cho nhà cung cấp",
+                submitText: "Lập phiếu và trừ kho",
+                danger: true,
+                wide: true,
+                body: `<div class="callout">Hàng trả bị <b>trừ khỏi kho ngay</b> và ghi sổ "Trả NCC" (không tính vào lỗ như xuất hủy).
+                         Hàng lỗi khách trả đang giữ riêng đã bị trừ tồn từ trước nên chỉ chuyển trạng thái sang "Đã trả NCC".</div>
+                       <div class="acc-field"><label>Nhà cung cấp <span class="req">*</span></label>
+                         <select name="supplierId"><option value="">— Chọn nhà cung cấp —</option>
+                           ${suppliers.map((s) => `<option value="${s.supplierId}">${esc(s.supplierName)}</option>`).join("")}</select></div>
+                       <div id="returnItems"><div class="acc-hint">Chọn nhà cung cấp để hiện các lô nhập từ NCC đó.</div></div>
+                       <div class="acc-field"><label>Lý do trả <span class="req">*</span></label>
+                         <textarea name="reason" maxlength="500" placeholder="VD: 3 gói rách van khi mở thùng, NCC giao nhầm loại"></textarea></div>
+                       <div class="acc-hint" id="returnSum"></div>`,
+                onOpen: (form) => {
+                    const holder = $("#returnItems", form);
+                    // Tính tổng gói và tiền NCC phải hoàn mỗi khi đổi số lượng / tick hàng lỗi
+                    const updateSum = () => {
+                        let qty = 0, amount = 0;
+                        $$("input.ret-qty", form).forEach((i) => { const n = Number(i.value) || 0; qty += n; amount += n * Number(i.dataset.cost); });
+                        $$("input.ret-defect:checked", form).forEach((i) => { qty += Number(i.dataset.qty); amount += Number(i.dataset.qty) * Number(i.dataset.cost); });
+                        $("#returnSum", form).innerHTML = qty ? `Tổng trả <b>${num(qty)}</b> gói · NCC phải hoàn <b>${money(amount)}</b>` : "";
+                    };
+                    // Chọn NCC -> tải các lô còn tồn và hàng lỗi khách trả của NCC đó
+                    form.supplierId.onchange = async () => {
+                        if (!form.supplierId.value) { holder.innerHTML = ""; updateSum(); return; }
+                        holder.innerHTML = '<div class="acc-hint">Đang tải...</div>';
+                        try {
+                            const d = await api("kho", { params: { view: "returnable", supplierId: form.supplierId.value } });
+                            const lotRows = d.lots.map((l) => {
+                                // Trả tối đa = tồn - số đơn chờ đang giữ
+                                const max = Math.max(l.quantityOnHand - l.reservedQty, 0);
+                                return `<tr><td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
+                                    <td>${esc(l.invoiceNo)}</td><td class="num">${num(l.quantityOnHand)}${l.reservedQty > 0 ? ` <span class="acc-hint">(giữ ${num(l.reservedQty)})</span>` : ""}</td>
+                                    <td class="num">${money(l.unitCost)}</td>
+                                    <td class="num"><input type="number" class="ret-qty" data-lot="${l.lotId}" data-cost="${l.unitCost}"
+                                         min="0" max="${max}" step="1" placeholder="0" style="width:80px" ${max ? "" : "disabled"}></td></tr>`;
+                            }).join("");
+                            // Hàng lỗi khách trả: tick để trả nguyên dòng
+                            const defectRows = d.defects.map((x) => `<tr><td><input type="checkbox" class="ret-defect" value="${x.returnLineId}"
+                                    data-qty="${x.quantity}" data-cost="${x.unitCost}"></td><td>${esc(x.lotCode)}</td><td>${esc(x.sku)}</td>
+                                    <td>${esc(x.returnNo)}</td><td class="num">${num(x.quantity)}</td><td>${esc(x.defectNote || "")}</td></tr>`).join("");
+                            // Vẽ 2 bảng: lô trong kho và hàng lỗi khách trả
+                            holder.innerHTML = `<div class="section-label">Lô đang trong kho</div>`
+                                + table("<th>Mã lô</th><th>SKU</th><th>HSD</th><th>Hóa đơn nhập</th><th class='num'>Tồn</th><th class='num'>Giá nhập</th><th class='num'>SL trả</th>",
+                                    lotRows, "NCC này không còn lô nào tồn.")
+                                + `<div class="section-label">Hàng lỗi khách trả đang giữ riêng</div>`
+                                + table("<th></th><th>Mã lô</th><th>SKU</th><th>Phiếu đổi/trả</th><th class='num'>SL</th><th>Mô tả lỗi</th>",
+                                    defectRows, "Không có hàng lỗi khách trả nào của NCC này.");
+                            // Gắn sự kiện tính lại tổng
+                            $$("input.ret-qty, input.ret-defect", holder).forEach((i) => { i.oninput = updateSum; i.onchange = updateSum; });
+                            updateSum();
+                        } catch (err) { holder.innerHTML = `<div class="form-error show">${esc(err.message)}</div>`; }
+                    };
+                },
+                // Bấm Lập phiếu: kiểm tra rồi gửi
+                onSubmit: async (data, form) => {
+                    if (!data.supplierId) throw new Error("Chọn nhà cung cấp");
+                    // Gom các lô có nhập số lượng thành chuỗi mãLô:sốLượng
+                    const lots = [];
+                    for (const i of $$("input.ret-qty", form)) {
+                        if (!i.value) continue;
+                        const n = Number(i.value);
+                        if (!Number.isInteger(n) || n < 0) throw new Error("Số lượng trả phải là số nguyên không âm");
+                        if (n > Number(i.max)) throw new Error(`Số lượng trả vượt số trả được của lô (${i.max} gói)`);
+                        if (n > 0) lots.push(`${i.dataset.lot}:${n}`);
+                    }
+                    // Gom mã các dòng hàng lỗi đã tick
+                    const defects = $$("input.ret-defect:checked", form).map((i) => i.value);
+                    if (!lots.length && !defects.length) throw new Error("Nhập số lượng trả cho ít nhất một lô hoặc chọn hàng lỗi");
+                    if (!data.reason) throw new Error("Nhập lý do trả hàng");
+                    // POST action=supplierReturn
+                    const result = await api("kho", { form: { action: "supplierReturn", supplierId: data.supplierId,
+                        lots: lots.join(","), defects: defects.join(","), reason: data.reason } });
+                    toast(result.message);
+                    state.open = null;
+                    load();
+                    window.refreshNotifyCount && window.refreshNotifyCount();
+                },
+            });
+        }
+
+        // ---------- Báo cáo xuất – nhập – tồn theo kỳ
+        // UC-K09 Tab Xuất – nhập – tồn
+        async function loadLedger() {
+            const f = filters.ledger;
+            // GET view=ledger theo khoảng ngày (mặc định đầu tháng đến hôm nay)
+            const data = await api("kho", { params: { view: "ledger", ...formData(f) } });
+            // Lần đầu: điền ngày server đã dùng vào ô lọc
+            if (!f.from.value) f.from.value = data.from;
+            if (!f.to.value) f.to.value = data.to;
+            // Dòng tổng cộng do server tính
+            const t = data.total;
+            // Ô số: 0 hiện xám cho dễ nhìn
+            const cell = (n, cls = "") => `<td class="num ${cls}">${Number(n) ? num(n) : '<span class="muted">0</span>'}</td>`;
+            const head = `<th>SKU</th><th>Sản phẩm</th><th class="num">Tồn đầu</th><th class="num">Nhập mua</th>
+                <th class="num" title="Khai báo tồn đầu kỳ">Khai báo đầu kỳ</th><th class="num">Bán</th><th class="num">Khách trả</th>
+                <th class="num" title="Giữ hàng lỗi (-) và bỏ giữ (+)">Hàng lỗi</th><th class="num">Xuất hủy</th>
+                <th class="num">Điều chỉnh</th><th class="num">Trả NCC</th><th class="num">Tồn cuối</th><th class="num">Giá trị tồn cuối</th>`;
+            // Các cột của 1 dòng: tồn đầu, nhập mua, khai báo, bán, khách trả, hàng lỗi, hủy, điều chỉnh, trả NCC, tồn cuối, giá trị
+            const row = (r) => `${cell(r.openingQty)}${cell(r.purchased, "qty-plus")}${cell(r.declared, "qty-plus")}${cell(r.sold, "qty-minus")}
+                ${cell(r.customerReturned, "qty-plus")}${cell(r.defectNet)}${cell(r.disposed, "qty-minus")}${cell(r.adjusted)}
+                ${cell(r.supplierReturned, "qty-minus")}<td class="num"><b>${num(r.closingQty)}</b></td><td class="num">${money(r.closingValue)}</td>`;
+            // Mỗi gói 1 dòng, cuối bảng là dòng Tổng cộng
+            const rows = data.rows.map((r) => `<tr><td>${esc(r.sku)}</td>
+                <td>${esc(r.variantName)} · ${num(r.weightG)} g · ${esc(r.grindName)}</td>${row(r)}</tr>`).join("");
+            const foot = data.rows.length ? `<tr class="row-total"><td colspan="2"><b>Tổng cộng</b></td>${row(t)}</tr>` : "";
+            // Tiêu đề kèm kỳ báo cáo, giá trị đầu / cuối kỳ và công thức tính
+            box.innerHTML = `<div class="section-label" style="margin:12px 16px 0">Xuất – nhập – tồn từ ${day(data.from)} đến ${day(data.to)}
+                  · giá trị tồn đầu kỳ ${money(t.openingValue)} → cuối kỳ <b>${money(t.closingValue)}</b>
+                  <span class="acc-hint">(Tồn cuối = tồn đầu + nhập + khai báo − bán + khách trả ± hàng lỗi − hủy ± điều chỉnh − trả NCC)</span></div>`
+                + table(head, rows + foot, "Không có gói nào phát sinh trong kỳ.");
+        }
+
+        // ---------- Khai báo tồn đầu kỳ
+        // UC-K08 Nút Tồn đầu kỳ: hộp thoại khai báo hàng có sẵn trên kệ
+        $("#btnOpening").onclick = () => {
+            // Danh sách gói lấy từ lần tải tab Tồn theo gói
+            const pkgs = state.packages || [];
+            openModal({
+                title: "Khai báo tồn đầu kỳ",
+                submitText: "Khai báo",
+                body: `<div class="callout">Dùng khi bắt đầu đưa hàng <b>đang có sẵn trên kệ</b> vào hệ thống. Hệ thống tạo 1 lô mới
+                         (hóa đơn nhập loại "Tồn đầu kỳ") và cộng tồn. Khoản này <b>không</b> tính là tiền mua hàng trong báo cáo chi phí.</div>
+                       <div class="acc-field"><label>Gói <span class="req">*</span></label>
+                         <select name="packageId"><option value="">— Chọn gói —</option>
+                           ${pkgs.map((p) => `<option value="${p.packageId}">${esc(p.sku)} · ${esc(p.variantName)}</option>`).join("")}</select></div>
+                       <div class="acc-field"><label>Số lượng (gói) <span class="req">*</span></label><input name="quantity" type="number" min="1" step="1"></div>
+                       <div class="acc-field"><label>Giá vốn mỗi gói (giá nhập) <span class="req">*</span></label><input name="unitCost" type="number" min="0" step="1000"></div>
+                       <div class="acc-field"><label>Giá bán mỗi gói</label><input name="salePrice" type="number" min="0" step="1000">
+                         <span class="acc-hint">Bỏ trống = lấy giá gói hiện hành</span></div>
+                       <div class="acc-field"><label>Ngày rang</label><input name="roastDate" type="date"></div>
+                       <div class="acc-field"><label>Hạn sử dụng <span class="req">*</span></label><input name="expiryDate" type="date"></div>
+                       <div class="acc-field"><label>Mã lô</label><input name="lotCode" maxlength="40" placeholder="Bỏ trống = tự tạo TDK-…"></div>`,
+                // Kiểm tra ở trình duyệt: có gói, SL >= 1, giá vốn >= 0, có hạn sử dụng
+                onSubmit: async (data) => {
+                    if (!data.packageId) throw new Error("Chọn gói");
+                    const n = Number(data.quantity);
+                    if (!Number.isInteger(n) || n < 1) throw new Error("Số lượng phải là số nguyên từ 1 trở lên");
+                    if (data.unitCost === "" || Number(data.unitCost) < 0) throw new Error("Nhập giá vốn từ 0 trở lên");
+                    if (!data.expiryDate) throw new Error("Nhập hạn sử dụng");
+                    // POST action=opening
+                    const result = await api("kho", { form: { action: "opening", ...data } });
+                    toast(result.message);
+                    load();
+                },
+            });
+        };
+
+        // UC112-B1 Khung lô hết hạn còn tồn, có tick chọn để xuất hủy
         function renderExpired(expired) {
             const holder = $("#expiredBox");
+            // Không có lô hết hạn -> báo trống
             if (!expired.length) {
                 holder.innerHTML = '<div class="expired-box"><div class="expired-head"><h2>Không có lô hết hạn nào còn tồn</h2></div></div>';
                 return;
             }
             const manage = state.canManage;
+            // Tổng giá trị lỗ nếu hủy hết
             const totalLoss = expired.reduce((sum, l) => sum + Number(l.lossAmount || 0), 0);
             holder.innerHTML = `<div class="expired-box">
                 <div class="expired-head"><h2>Lô hết hạn chờ xuất hủy: ${expired.length} lô · ${money(totalLoss)}</h2>
@@ -779,16 +1118,20 @@
                         <td class="num qty-minus">${num(l.daysOver)} ngày</td><td class="num"><b>${num(l.quantityOnHand)}</b></td>
                         <td class="num">${money(l.unitCost)}</td><td class="num">${money(l.lossAmount)}</td></tr>`).join(""), "")}
               </div>`;
+            // Nhân viên không có quyền: chỉ xem, không gắn sự kiện
             if (!manage) return;
             const picks = $$("td.pick input", holder);
             const btn = $("#btnDispose");
+            // Bật nút Xuất hủy khi có ít nhất 1 lô được chọn
             const refresh = () => {
                 const n = picks.filter((p) => p.checked).length;
                 btn.disabled = n === 0;
                 $("#pickAll").checked = n === picks.length;
             };
             picks.forEach((p) => { p.onchange = refresh; });
+            // Ô chọn tất cả
             $("#pickAll").onchange = (e) => { picks.forEach((p) => { p.checked = e.target.checked; }); refresh(); };
+            // UC112-B2 Bấm Xuất hủy: xác nhận số gói và giá trị lỗ rồi gửi
             btn.onclick = () => {
                 const chosen = expired.filter((l) => picks.find((p) => p.checked && Number(p.value) === l.lotId));
                 const qty = chosen.reduce((s, l) => s + Number(l.quantityOnHand), 0);
@@ -802,6 +1145,7 @@
                              Sổ kho chỉ được ghi thêm, không xóa được, nên hãy kiểm tra kỹ.</div>
                            <div class="acc-field"><label>Ghi chú</label><textarea name="note" maxlength="500"></textarea></div>`,
                     onSubmit: async (data) => {
+                        // POST action=dispose với danh sách lô đã chọn
                         const result = await api("kho", { form: { action: "dispose", lotIds: chosen.map((l) => l.lotId).join(","), ...data } });
                         toast(result.message);
                         state.open = null;
@@ -813,6 +1157,7 @@
         }
 
         // Lý do xuất hủy cho ô lọc báo cáo phiếu xuất hủy
+        // Nạp danh sách lý do vào ô lọc của tab Xuất hủy
         api("kho", { params: { view: "disposalReasons" } }).then((reasons) => {
             const select = filters.disposals.reasonCode;
             if (!select) return;
@@ -823,31 +1168,41 @@
         }).catch(() => { /* không có lý do thì giữ "Tất cả" */ });
 
         // mở tab ban đầu
+        // Mở tab ban đầu khi vào trang
         setTab(startTab);
     }
 
     // ================================================================== TRANG KIỂM KÊ (UC117..UC124)
 
+    // TRANG KIỂM KÊ (kiem-ke.html): UC117-UC124
     function initCounts() {
         const params = new URLSearchParams(location.search);
         const box = $("#tableBox");
+        // Form lọc danh sách phiếu
         const filter = $("#countFilter");
+        // Quyền và mã người dùng (server trả về cùng danh sách)
         let me = { canManage: false };
+        // Phiếu đang mở
         let current = null;   // phiếu đang mở
 
+        // Đổi bộ lọc thì tải lại danh sách
         bindFilter(filter, loadList);
 
         // ---------- UC120: danh sách phiếu
+        // UC120 Danh sách phiếu kiểm kê
         async function loadList() {
             box.innerHTML = '<div class="staff-empty">Đang tải...</div>';
             let data;
+            // GET /api/kiem-ke?view=list theo trạng thái / loại phiếu
             try { data = await api("kiem-ke", { params: { view: "list", ...formData(filter) } }); } catch (err) {
                 box.innerHTML = `<div class="staff-empty">${esc(err.message)}</div>`;
                 return;
             }
+            // Ghi nhớ quyền để hiện nút Duyệt / Từ chối
             me = { canManage: data.canManage, userId: data.userId };
             const head = `<th>Mã phiếu</th><th>Loại</th><th>Trạng thái</th><th>Ngày tạo</th><th>Người tạo</th>
                 <th class="num">Số lô</th><th class="num">Dòng lệch</th><th class="num">Tổng lệch</th><th>Người duyệt</th><th>Ghi chú</th>`;
+            // Mỗi phiếu 1 dòng, bấm vào để mở chi tiết
             const rows = data.rows.map((c) => `<tr class="row-main" data-id="${c.stockCountId}">
                 <td><b>#${c.stockCountId}</b></td><td>${badge(c.countType, COUNT_TYPE)}</td><td>${badge(c.status, COUNT_STATUS)}</td>
                 <td>${dateTime(c.createdAt)}</td><td>${esc(c.createdByName)}</td><td class="num">${num(c.lineCount)}</td>
@@ -859,8 +1214,10 @@
         }
 
         // ---------- UC117: tạo phiếu kiểm kê
+        // UC117 Hộp thoại tạo phiếu kiểm kê (chọn 1 gói hoặc tất cả)
         async function createCount(packageId) {
             let packages = [];
+            // Lấy danh sách gói cho ô chọn
             try { packages = (await api("kho", { params: { view: "packages" } })).rows; } catch (err) { toast(err.message, "error"); return; }
             openModal({
                 title: "Tạo phiếu kiểm kê",
@@ -874,6 +1231,7 @@
                          <span class="acc-hint" id="previewHint"></span></div>
                        <div class="acc-field"><label>Ghi chú</label><textarea name="note" maxlength="500" placeholder="VD: kiểm kê cuối tháng 11"></textarea></div>`,
                 onOpen: (form) => {
+                    // UC117-B1 Xem trước số lô, số gói sẽ kiểm mỗi khi đổi gói
                     const preview = async () => {
                         try {
                             const lots = await api("kiem-ke", { params: { view: "preview", packageId: form.packageId.value } });
@@ -884,6 +1242,7 @@
                     form.packageId.onchange = preview;
                     preview();
                 },
+                // UC117-B2 POST action=create rồi mở luôn phiếu vừa tạo
                 onSubmit: async (data) => {
                     const result = await api("kiem-ke", { form: { action: "create", ...data } });
                     toast(result.message);
@@ -891,14 +1250,18 @@
                 },
             });
         }
+        // Nút Tạo phiếu kiểm kê
         $("#btnCreate").onclick = () => createCount("");
 
         // ---------- UC121 chi tiết + UC118 nhập SL thực tế
+        // UC121 Mở chi tiết phiếu (và UC118 nhập số đếm nếu phiếu còn nháp)
         async function openCount(id) {
             let data;
             try { data = await api("kiem-ke", { params: { view: "detail", id } }); } catch (err) { toast(err.message, "error"); return; }
             current = data;
+            // Ghi ?id= lên địa chỉ để F5 vẫn mở đúng phiếu
             history.replaceState(null, "", "?id=" + id);
+            // Ẩn danh sách, hiện màn hình phiếu
             $("#listView").hidden = true;
             $("#editView").hidden = false;
             $(".staff-side").style.visibility = "hidden";
@@ -906,6 +1269,7 @@
             window.scrollTo(0, 0);
         }
 
+        // Đóng phiếu, quay về danh sách
         function closeCount() {
             current = null;
             history.replaceState(null, "", location.pathname);
@@ -916,8 +1280,10 @@
         }
         $("#btnBack").onclick = closeCount;
 
+        // Vẽ màn hình phiếu: đầu phiếu, các dòng, nút theo trạng thái
         function renderCount() {
             const c = current;
+            // Phiếu nháp thì sửa được số đếm; phiếu chờ duyệt thì chủ cửa hàng duyệt / từ chối
             const draft = c.status === "DRAFT";
             const pending = c.status === "PENDING";
             $("#countTitle").textContent = `${COUNT_TYPE[c.countType] || "Phiếu"} #${c.stockCountId}`;
@@ -927,12 +1293,14 @@
                 ["Người duyệt", c.reviewedByName ? `${esc(c.reviewedByName)} · ${dateTime(c.reviewedAt)}` : "—"],
                 ["Ghi chú", esc(c.note || "")],
             ];
+            // Phiếu bị từ chối: hiện lý do
             if (c.rejectReason) items.push(["Lý do từ chối", `<span class="qty-minus">${esc(c.rejectReason)}</span>`]);
             $("#countHead").innerHTML = pairs(items);
 
             const head = `<th>Mã lô</th><th>SKU</th><th>Hạn sử dụng</th><th class="num">SL hệ thống</th>
                 <th class="num">SL thực tế</th><th class="num">Chênh lệch</th><th class="num">Giá trị lệch</th><th>Ghi chú</th>
                 ${pending ? '<th class="num">Tồn hiện tại</th>' : ""}`;
+            // Mỗi lô 1 dòng: SL hệ thống, ô nhập SL thực tế (khi nháp), chênh lệch, giá trị lệch
             const rows = c.lines.map((l) => `<tr data-line="${l.countLineId}" class="${l.diffQty ? "diff" : ""}">
                 <td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
                 <td class="num">${num(l.systemQty)}</td>
@@ -945,6 +1313,7 @@
               </tr>`).join("");
             $("#lineBox").innerHTML = table(head, rows, "Phiếu không có dòng nào.");
 
+            // Thanh nút: Lưu nháp / Gửi (phiếu nháp), Duyệt / Từ chối (chủ cửa hàng, phiếu chờ duyệt)
             const bar = $("#countBar");
             const buttons = draft
                 ? button("save", "light", ICON.save, "Lưu nháp") + button("submit", "primary", ICON.send, "Gửi báo cáo chênh lệch")
@@ -954,15 +1323,18 @@
             bar.innerHTML = `<div class="sum" id="diffSum"></div><div class="title-actions">${buttons}</div>`;
             updateSum();
 
+            // Phiếu nháp: gõ số đếm thì tính lại chênh lệch và giá trị lệch ngay trên dòng
             if (draft) {
                 $$("#lineBox tr[data-line]").forEach((tr) => {
                     const input = $(".qty-input", tr);
                     input.addEventListener("input", () => {
                         const line = c.lines.find((l) => String(l.countLineId) === tr.dataset.line);
+                        // Ô trống coi như bằng SL hệ thống (không lệch)
                         const counted = input.value === "" ? line.systemQty : Number(input.value);
                         const diff = counted - line.systemQty;
                         line.countedQty = counted;
                         line.diffQty = diff;
+                        // Giá trị lệch = chênh lệch x giá nhập của lô
                         line.diffValue = diff * Number(line.unitCost || 0);
                         $("[data-diff]", tr).innerHTML = signed(diff);
                         $("[data-value]", tr).innerHTML = money(line.diffValue);
@@ -971,11 +1343,13 @@
                     });
                 });
             }
+            // Gắn hàm cho các nút: Lưu nháp / Gửi / Duyệt / Từ chối
             $$("[data-act]", bar).forEach((btn) => {
                 btn.onclick = () => ({ save: saveDraft, submit: submitCount, approve: approveCount, reject: rejectCount })[btn.dataset.act](btn);
             });
         }
 
+        // Dòng tổng: số lô, số lô lệch, tổng SL lệch, tổng giá trị lệch
         function updateSum() {
             const lines = current.lines;
             const diffLines = lines.filter((l) => Number(l.diffQty) !== 0);
@@ -985,6 +1359,7 @@
         }
 
         /** UC118: gửi toàn bộ SL thực tế + ghi chú của phiếu nháp. */
+        // UC118 Gửi số đếm + ghi chú của mọi dòng (các ô lặp lại lineId / countedQty / lineNote)
         async function saveLines() {
             const body = new URLSearchParams({ action: "save", id: current.stockCountId });
             $$("#lineBox tr[data-line]").forEach((tr) => {
@@ -995,6 +1370,7 @@
             return api("kiem-ke", { form: body });
         }
 
+        // Nút Lưu nháp: lưu rồi mở lại phiếu
         async function saveDraft(btn) {
             btn.disabled = true;
             try {
@@ -1005,6 +1381,7 @@
         }
 
         // ---------- UC119: gửi báo cáo chênh lệch
+        // UC119 Gửi báo cáo chênh lệch: lưu số đếm trước rồi chuyển phiếu sang chờ duyệt
         function submitCount() {
             const diffLines = current.lines.filter((l) => Number(l.diffQty) !== 0).length;
             openModal({
@@ -1013,6 +1390,7 @@
                 body: `<div class="callout">Phiếu #${current.stockCountId} có <b>${diffLines}</b> dòng lệch.
                          Sau khi gửi, phiếu chuyển sang <b>Chờ duyệt</b> và không sửa được nữa.</div>`,
                 onSubmit: async () => {
+                    // Lưu số đếm, sau đó POST action=submit
                     await saveLines();
                     const result = await api("kiem-ke", { form: { action: "submit", id: current.stockCountId } });
                     toast(result.message);
@@ -1022,8 +1400,10 @@
         }
 
         // ---------- UC122: xác nhận điều chỉnh
+        // UC122 Xác nhận điều chỉnh (chủ cửa hàng)
         function approveCount() {
             const diffLines = current.lines.filter((l) => Number(l.diffQty) !== 0);
+            // Đếm lô có tồn đã thay đổi kể từ lúc kiểm để cảnh báo trước khi duyệt
             const changed = current.lines.filter((l) => Number(l.currentQty) !== Number(l.systemQty)).length;
             openModal({
                 title: "Xác nhận điều chỉnh tồn",
@@ -1032,6 +1412,7 @@
                          Sổ kho chỉ được ghi thêm, không xóa được.
                          ${changed ? `<br><span class="qty-minus">Có ${changed} lô đã thay đổi tồn từ lúc kiểm — chênh lệch vẫn được cộng/trừ vào tồn hiện tại.</span>` : ""}</div>`,
                 onSubmit: async () => {
+                    // POST action=approve: ghi sổ ADJUSTMENT cho các lô lệch
                     const result = await api("kiem-ke", { form: { action: "approve", id: current.stockCountId } });
                     toast(result.message);
                     openCount(current.stockCountId);
@@ -1041,6 +1422,7 @@
         }
 
         // ---------- UC123: từ chối
+        // UC123 Từ chối phiếu, bắt buộc nhập lý do
         function rejectCount() {
             openModal({
                 title: "Từ chối phiếu #" + current.stockCountId,
@@ -1049,6 +1431,7 @@
                 body: `<div class="acc-field"><label>Lý do từ chối <span class="req">*</span></label>
                          <textarea name="reason" maxlength="500" placeholder="VD: đếm lại khu kệ B"></textarea></div>`,
                 onSubmit: async (data) => {
+                    // POST action=reject
                     const result = await api("kiem-ke", { form: { action: "reject", id: current.stockCountId, ...data } });
                     toast(result.message);
                     openCount(current.stockCountId);
@@ -1056,6 +1439,7 @@
             });
         }
 
+        // Vào trang: tải danh sách; có ?id= thì mở phiếu, có ?create= thì mở form tạo phiếu
         loadList();
         if (params.get("id")) openCount(Number(params.get("id")));
         else if (params.has("create")) createCount(params.get("create"));
@@ -1063,29 +1447,37 @@
 
     // ================================================================== TRANG THÔNG BÁO (UC127..UC129)
 
+    // TRANG THÔNG BÁO (thong-bao.html): UC127-UC129
     function initNotifications() {
         const box = $("#tableBox");
         const filter = $("#notifyFilter");
+        // Trang hiện tại, số dòng mỗi trang, thông báo đang mở
         const state = { page: 1, size: 20, open: null };
 
+        // Đổi bộ lọc thì về trang 1
         bindFilter(filter, () => { state.page = 1; state.open = null; load(); });
 
+        // UC127 Tải danh sách thông báo theo bộ lọc và trang
         async function load() {
             let data;
             try {
                 data = await api("thong-bao", { params: { view: "list", ...formData(filter), page: state.page, size: state.size } });
+            // Lỗi (VD không có quyền) -> báo lỗi, ẩn các nút
             } catch (err) {
                 box.innerHTML = `<div class="staff-empty">${esc(err.message)}</div>`;
                 $("#btnReadAll").hidden = true;
                 $("#btnScan").hidden = true;
                 return;
             }
+            // Số chưa đọc cạnh tiêu đề
             $("#unreadText").textContent = data.unread ? `(${data.unread} chưa đọc)` : "";
             let detail = null;
+            // UC128 Đang mở 1 thông báo thì tải chi tiết
             if (state.open) {
                 try { detail = await api("thong-bao", { params: { view: "detail", id: state.open } }); } catch (err) { toast(err.message, "error"); }
             }
             const head = "<th></th><th>Loại</th><th>Nội dung</th><th>Thời gian</th>";
+            // Mỗi thông báo 1 dòng; chưa đọc thì in đậm
             const rows = data.rows.map((n) => {
                 const open = state.open === n.notificationId && detail;
                 return `<tr class="row-main ${n.isRead ? "" : "unread"} ${open ? "open" : ""}" data-id="${n.notificationId}">
@@ -1095,7 +1487,9 @@
                   ${open ? `<tr class="row-detail"><td colspan="4">${notifyDetail(detail)}</td></tr>` : ""}`;
             }).join("");
             box.innerHTML = table(head, rows, "Không có thông báo nào.");
+            // Thanh phân trang dưới bảng
             box.appendChild(pager(data));
+            // Bấm 1 thông báo: mở / đóng chi tiết
             $$("tr.row-main", box).forEach((tr) => {
                 tr.onclick = async () => {
                     const id = Number(tr.dataset.id);
@@ -1111,15 +1505,23 @@
         }
 
         /** UC128: thông tin lô / gói tại thời điểm xem. */
+        // UC128 Nội dung chi tiết thông báo theo loại
         function notifyDetail(d) {
             const items = [["Loại", badge(d.notificationType, NOTIFY_TYPE)], ["Thời gian", dateTime(d.createdAt)]];
             let link = "";
-            if (d.lotId) {
+            // Thông báo đổi/trả (RETURN_REQ, DEFECT_ITEM): mã phiếu, trạng thái, nút mở phiếu đổi/trả
+            if (d.salesReturnId) {
+                const RETURN_STATUS = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
+                items.push(["Mã phiếu đổi/trả", esc(d.returnNo || "")], ["Trạng thái phiếu", badge(d.returnStatus, RETURN_STATUS)]);
+                link = `<a class="btn-big primary" href="../longdtta00178/longdtta001785.html?return=${encodeURIComponent(d.salesReturnId)}">${ICON.box} Mở phiếu đổi/trả</a>`;
+            // Thông báo về lô (hết hạn / cận hạn): hạn, tồn lô; lô hết hạn còn tồn thì có nút xuất hủy
+            } else if (d.lotId) {
                 items.push(["Mã lô", esc(d.lotCode)], ["Hạn sử dụng", `${day(d.expiryDate)} (${daysLeft(d.daysLeft)})`],
                     ["Tồn lô hiện tại", `<b>${num(d.lotQty)}</b>`], ["Gói", esc(d.sku || "")]);
                 link = d.notificationType === "EXPIRED" && Number(d.lotQty) > 0
                     ? `<a class="btn-big danger" href="kho-hang.html?tab=disposals">${ICON.trash} Xuất hủy lô hết hạn</a>`
                     : `<a class="btn-big primary" href="kho-hang.html?tab=lots&keyword=${encodeURIComponent(d.lotCode || "")}">${ICON.box} Xem lô trong kho</a>`;
+            // Thông báo tồn thấp: gói, ngưỡng, tồn hiện tại
             } else {
                 items.push(["Gói", esc(d.sku || "")], ["Ngưỡng tồn thấp", num(d.minStockLevel)],
                     ["Tồn gói hiện tại", `<b>${num(d.packageQty)}</b>`]);
@@ -1129,6 +1531,7 @@
             return detailBox("Chi tiết thông báo", pairs(items), link);
         }
 
+        // Thanh phân trang: trang trước / sau và chọn số dòng mỗi trang
         function pager(result) {
             const pages = Math.max(1, Math.ceil(result.total / result.size));
             const from = result.total ? (result.page - 1) * result.size + 1 : 0;
@@ -1149,6 +1552,7 @@
             return wrap;
         }
 
+        // Nút đánh dấu tất cả đã đọc
         $("#btnReadAll").onclick = async () => {
             try {
                 const result = await api("thong-bao", { form: { action: "readAll" } });
@@ -1159,6 +1563,7 @@
         };
 
         // Chạy ngay UC113 + UC125 + UC126 (bình thường job nền tự chạy mỗi giờ)
+        // Nút Quét ngay
         $("#btnScan").onclick = async (e) => {
             const btn = e.currentTarget;
             btn.disabled = true;
@@ -1172,12 +1577,15 @@
             btn.disabled = false;
         };
 
+        // Vào trang thì tải danh sách
         load();
     }
 
     // ------------------------------------------------------------------ khởi động
 
+    // Bấm Esc thì đóng hộp thoại
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#modalRoot").innerHTML = ""; });
+    // Chọn hàm khởi động theo data-page trên thẻ body
     const page = document.body.dataset.page;
     if (page === "stock") initStock();
     if (page === "counts") initCounts();
