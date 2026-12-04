@@ -23,19 +23,22 @@
                 <div class="title-actions">
                     <a class="btn-big light" href="kiem-ke.html">
                         <svg viewBox="0 0 24 24"><path d="M9 2h6v2h4v18H5V4h4V2Zm0 4H7v14h10V6h-2v2H9V6Zm1.5 8.6 4.6-4.6 1.4 1.4-6 6-3.5-3.5 1.4-1.4 2.1 2.1Z"/></svg> Kiểm kê</a>
+                    <button type="button" class="btn-big light" id="btnOpening" hidden title="Đưa hàng đang có sẵn trên kệ vào hệ thống">
+                        <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2Z"/></svg> Tồn đầu kỳ</button>
                     <button type="button" class="btn-big light" id="btnSettings" hidden>
                         <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.4 5.5.1-1.5-.1-1.5 2.1-1.6-2-3.5-2.5 1a8 8 0 0 0-2.6-1.5L15 2h-4l-.4 2.6A8 8 0 0 0 8 6.1l-2.5-1-2 3.5L5.6 10.2 5.5 12l.1 1.5-2.1 1.6 2 3.5 2.5-1a8 8 0 0 0 2.6 1.5L11 22h4l.4-2.6a8 8 0 0 0 2.6-1.5l2.5 1 2-3.5-2.1-1.6Z"/></svg> Ngưỡng cận hạn</button>
                 </div>
             </div>
 
             <!-- Ô thống kê theo trạng thái tồn (UC107) -->
-            <div class="stock-tiles" id="tiles"></div>
 
             <div class="staff-tabs" id="mainTabs">
                 <button type="button" class="active" data-tab="packages">Tồn theo gói</button>
                 <button type="button" data-tab="lots">Lô hàng</button>
                 <button type="button" data-tab="movements">Lịch sử biến động</button>
                 <button type="button" data-tab="disposals">Xuất hủy</button>
+                <button type="button" data-tab="supplierReturns">Trả NCC</button>
+                <button type="button" data-tab="ledger">Xuất – nhập – tồn</button>
             </div>
             <!-- Bộ lọc (trước đây là cột trái) -->
         <aside class="staff-side">
@@ -75,6 +78,23 @@
                 <div class="acc-field"><label>Lý do</label>
                     <select name="reasonCode"><option value="">Tất cả lý do</option></select></div>
             </form>
+
+            <!-- Trả hàng nhà cung cấp -->
+            <form id="supplierReturnFilter" data-tab="supplierReturns" hidden>
+                <div class="acc-field"><label>Ngày trả từ</label><input name="from" type="date"></div>
+                <div class="acc-field"><label>Đến ngày</label><input name="to" type="date"></div>
+                <div class="acc-field"><label>Thanh toán</label>
+                    <select name="settlement"><option value="">Tất cả</option><option value="WAITING">Chờ NCC hoàn</option>
+                        <option value="REFUNDED">NCC đã hoàn tiền</option><option value="OFFSET">Đã cấn trừ</option></select></div>
+            </form>
+
+            <!-- Báo cáo xuất – nhập – tồn theo kỳ -->
+            <form id="ledgerFilter" data-tab="ledger" hidden>
+                <div class="acc-field"><input name="keyword" type="search" placeholder="SKU, tên nhóm hoặc tên sản phẩm"></div>
+                <div class="acc-field"><label>Từ ngày</label><input name="from" type="date"></div>
+                <div class="acc-field"><label>Đến ngày</label><input name="to" type="date"></div>
+                <span class="acc-hint">Mặc định: từ đầu tháng đến hôm nay.</span>
+            </form>
         </aside>
             <div id="chipBox"></div>
             <div id="expiredBox"></div>
@@ -85,6 +105,6 @@
     <div id="modalRoot"></div>
     <div id="toastRoot" class="toast-root"></div>
     <script src="../../assets/js/shared.js?v=20261128d"></script>
-    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261128d"></script>
+    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261204"></script>
 </body>
 </html>

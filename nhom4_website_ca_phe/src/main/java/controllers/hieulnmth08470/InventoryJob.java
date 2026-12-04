@@ -18,27 +18,36 @@ import java.util.logging.Logger;
  * vẫn không sinh trùng vì câu INSERT có NOT EXISTS và unique index ux_notif_once_per_day.
  * Dừng thread khi tắt ứng dụng để Tomcat không báo rò rỉ.</p>
  */
+// Tomcat tự gọi lớp này khi ứng dụng khởi động / tắt
 @WebListener
 public class InventoryJob implements ServletContextListener {
 
+    // Ghi log ra console của server
     private static final Logger LOG = Logger.getLogger(InventoryJob.class.getName());
+    // Chạy lần đầu sau 1 phút, sau đó cứ 60 phút một lần
     private static final long FIRST_DELAY_MINUTES = 1;
     private static final long PERIOD_MINUTES = 60;
 
+    // Bộ hẹn giờ chạy nền
     private ScheduledExecutorService scheduler;
 
+    // Khi ứng dụng khởi động: tạo 1 thread nền và đặt lịch chạy
     @Override
     public void contextInitialized(ServletContextEvent event) {
         scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "inventory-alert-job");
+            // Thread daemon: không giữ JVM lại khi tắt server
             thread.setDaemon(true);
             return thread;
         });
+        // Lịch chạy lặp: mỗi lần xong thì chờ 60 phút rồi chạy tiếp
         scheduler.scheduleWithFixedDelay(InventoryJob::runOnce, FIRST_DELAY_MINUTES, PERIOD_MINUTES, TimeUnit.MINUTES);
     }
 
+    // UC113 + UC125 + UC126: quét lô hết hạn, cận hạn, tồn thấp và tạo thông báo
     static void runOnce() {
         try {
+            // detectAll trả số thông báo mới của từng loại
             Map<String, Object> created = new NotificationDAO().detectAll();
             LOG.info("Quét cảnh báo kho: " + created);
         } catch (Exception exception) {
@@ -47,6 +56,7 @@ public class InventoryJob implements ServletContextListener {
         }
     }
 
+    // Khi tắt ứng dụng: dừng thread nền
     @Override
     public void contextDestroyed(ServletContextEvent event) {
         if (scheduler != null) {

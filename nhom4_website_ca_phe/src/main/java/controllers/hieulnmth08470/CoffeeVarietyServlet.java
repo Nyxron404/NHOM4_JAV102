@@ -13,48 +13,69 @@ import models.hieulnmth08470.catalog.CoffeeSpecies;
 import models.hieulnmth08470.catalog.CoffeeVariety;
 
 /** UC 26-29: Xem / Thêm / Sửa / Xóa giống cà phê (mỗi giống thuộc 1 loài). */
+// Địa chỉ API cho tab Giống cà phê
 @WebServlet("/api/danh-muc/giong-ca-phe")
+// Kế thừa CrudServlet: GET/POST, kiểm quyền, trả JSON
 public class CoffeeVarietyServlet extends CrudServlet<CoffeeVariety> {
 
+    // DAO bảng coffee_varieties
     private final CoffeeVarietyDAO dao = new CoffeeVarietyDAO();
+    // DAO bảng coffee_species, dùng để đổ ô chọn loài
     private final CoffeeSpeciesDAO speciesDao = new CoffeeSpeciesDAO();
 
+    // Tên dùng trong câu thông báo
     @Override protected String label() { return "giống cà phê"; }
 
+    // UC26 Xem danh sách giống, lọc theo từ khóa và theo loài
     @Override
     protected void loadList(HttpServletRequest req, Map<String, Object> data) throws SQLException {
+        // Mã loài đang lọc (null = tất cả loài)
         Integer speciesId = Form.parseId(req.getParameter("speciesId"));
+        // items = danh sách giống khớp từ khóa + loài
         data.put("items", dao.search(Form.clean(req.getParameter("q")), speciesId));
+        // usage = {mã giống: số sản phẩm đang dùng}
         data.put("usage", dao.usageMap());
+        // Trả lại loài đang lọc để trang giữ lựa chọn
         data.put("speciesId", speciesId);
 
+        // Danh sách loài cho ô chọn trên form và bộ lọc
         List<CoffeeSpecies> species = speciesDao.getAll();
+        // Map {mã loài: tên loài} để bảng hiện tên loài theo mã
         Map<Integer, String> speciesNames = new LinkedHashMap<>();
         for (CoffeeSpecies s : species) speciesNames.put(s.getSpeciesId(), s.getSpeciesName());
         data.put("speciesList", species);
         data.put("speciesNames", speciesNames);
     }
 
+    // UC27 Thêm: form trống
     @Override protected CoffeeVariety newItem() { return new CoffeeVariety(); }
+    // UC28 Sửa: lấy 1 giống theo mã
     @Override protected CoffeeVariety findById(int id) throws SQLException { return dao.getById(id); }
 
+    // Đọc form thành đối tượng CoffeeVariety
     @Override
     protected CoffeeVariety bind(Form f, Integer id) {
         CoffeeVariety v = new CoffeeVariety();
         v.setVarietyId(id);
+        // Loài cà phê: bắt buộc chọn
         v.setSpeciesId(f.select("speciesId", "loài cà phê"));
+        // Tên giống: bắt buộc
         v.setVarietyName(f.name("varietyName", "Tên giống"));
+        // Mô tả: không bắt buộc
         v.setDescription(f.optionalText("description", "Mô tả", 0));
         return v;
     }
 
+    // UC27 thêm / UC28 sửa / UC29 xóa: gọi DAO
     @Override protected void insert(CoffeeVariety v) throws SQLException { dao.insert(v); }
     @Override protected boolean update(CoffeeVariety v) throws SQLException { return dao.update(v); }
     @Override protected boolean delete(int id) throws SQLException { return dao.delete(id); }
 
+    // UC29 Xóa: chặn nếu còn sản phẩm dùng giống này
     @Override
     protected String usageMessage(int id) throws SQLException {
         int n = dao.countUsage(id);
+        // Trả lý do không xóa được, hoặc null
         return n > 0 ? "đang được dùng bởi " + n + " sản phẩm" : null;
     }
 }

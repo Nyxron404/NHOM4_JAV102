@@ -28,15 +28,18 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * @param <T> model của danh mục (GrowingRegion, Supplier...)
  */
+// Lớp cha trừu tượng cho 8 API danh mục + nhà cung cấp; <T> là model của từng danh mục
 public abstract class CrudServlet<T> extends HttpServlet {
 
     /** Quyền quản lý danh mục và nhà cung cấp (bảng permissions). */
+    // Mã quyền trong bảng permissions; chỉ ai có quyền này mới thêm / sửa / xóa
     public static final String MANAGE_PERMISSION = "CATALOG_MANAGE";
 
     /**
      * Tên ràng buộc UNIQUE trong schema -> {ô bị lỗi, thông báo}.
      * Tên index ux_* lấy từ file schema; *_key là tên PostgreSQL tự đặt cho cột UNIQUE.
      */
+    // Bảng tra: tên ràng buộc UNIQUE bị vi phạm -> {tên ô trên form, câu báo lỗi tiếng Việt}
     private static final Map<String, String[]> UNIQUE_MESSAGES = Map.ofEntries(
             Map.entry("ux_growing_regions_name_ci", new String[] {"regionName", "Tỉnh này đã có vùng trồng cùng tên"}),
             Map.entry("ux_coffee_species_species_name_ci", new String[] {"speciesName", "Tên loài đã tồn tại"}),
@@ -54,37 +57,48 @@ public abstract class CrudServlet<T> extends HttpServlet {
     // ------------------------------------------------------------ phần lớp con phải viết
 
     /** Tên hiển thị trong thông báo, VD "vùng trồng". */
+    // Lớp con trả về tên danh mục, VD "vùng trồng"
     protected abstract String label();
 
     /** Đọc danh sách theo ô tìm kiếm/bộ lọc, ghi vào data ("items", "usage", danh sách cho ô chọn...). */
+    // Lớp con đọc danh sách (UC Xem) và ghi vào map data
     protected abstract void loadList(HttpServletRequest req, Map<String, Object> data) throws SQLException;
 
     /** Bản ghi mới với giá trị mặc định (VD thứ tự kế tiếp). */
+    // Lớp con tạo bản ghi mặc định cho form Thêm
     protected abstract T newItem() throws SQLException;
 
+    // Lớp con tìm 1 bản ghi theo mã (form Sửa)
     protected abstract T findById(int id) throws SQLException;
 
     /** Đọc form thành model; lỗi nhập ghi vào form.error(...). id = null khi thêm mới. */
+    // Lớp con đọc form + kiểm tra dữ liệu nhập
     protected abstract T bind(Form form, Integer id) throws SQLException;
 
+    // Lớp con thêm mới vào CSDL
     protected abstract void insert(T item) throws SQLException;
 
     /** @return false nếu bản ghi không còn tồn tại */
+    // Lớp con cập nhật; false = bản ghi đã bị xóa
     protected abstract boolean update(T item) throws SQLException;
 
     /** Trả về lý do không xóa được (đang được dùng), hoặc null nếu xóa được. */
+    // Lớp con kiểm tra bản ghi có đang được dùng không (trước khi xóa)
     protected abstract String usageMessage(int id) throws SQLException;
 
     /** @return false nếu bản ghi không còn tồn tại */
+    // Lớp con xóa; false = không còn bản ghi
     protected abstract boolean delete(int id) throws SQLException;
 
     /** Lớp con xử lý thêm action GET riêng (VD dữ liệu trang gán độ xay). Trả false nếu không nhận. */
+    // Điểm mở rộng cho GET riêng (mặc định không xử lý gì)
     protected boolean handleExtraGet(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
         return false;
     }
 
     /** Lớp con xử lý thêm action POST riêng (VD đổi trạng thái NCC). Trả false nếu không nhận. */
+    // Điểm mở rộng cho POST riêng, VD đổi trạng thái nhà cung cấp
     protected boolean handleExtraPost(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
         return false;
@@ -92,27 +106,36 @@ public abstract class CrudServlet<T> extends HttpServlet {
 
     // ------------------------------------------------------------ xử lý chung
 
+    // Chạy trước doGet/doPost: đặt bảng mã UTF-8 cho cả yêu cầu và phản hồi
     @Override
     protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         req.setCharacterEncoding("UTF-8");      // đọc đúng tiếng Việt từ form
         resp.setCharacterEncoding("UTF-8");
+        // Chuyển tiếp cho HttpServlet chọn doGet / doPost theo phương thức
         super.service(req, resp);
     }
 
+    // GET: xem danh sách / form thêm / chi tiết 1 bản ghi
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         try {
+            // action trên URL, VD ?action=new
             String action = req.getParameter("action");
+            // Cho lớp con xử lý action riêng trước; đã xử lý thì dừng
             if (action != null && handleExtraGet(action, req, resp)) {
                 return;
             }
+            // ?action=new -> trả bản ghi mặc định cho form Thêm
             if ("new".equals(action)) {
                 Json.send(resp, 200, Map.of("item", newItem()));
                 return;
             }
+            // ?id=5 -> trả chi tiết 1 bản ghi cho form Sửa
             if (req.getParameter("id") != null) {
+                // parseId trả null nếu id không phải số dương
                 Integer id = Form.parseId(req.getParameter("id"));
                 T item = id == null ? null : findById(id);
+                // Không thấy (đã bị người khác xóa) -> 404
                 if (item == null) {
                     fail(resp, 404, "Không tìm thấy " + label() + " (có thể đã bị xóa)");
                 } else {
@@ -120,32 +143,40 @@ public abstract class CrudServlet<T> extends HttpServlet {
                 }
                 return;
             }
+            // Không có action / id -> trả danh sách (lớp con quyết định nội dung)
             Map<String, Object> data = new LinkedHashMap<>();
             loadList(req, data);
             Json.send(resp, 200, data);
+        // Lỗi CSDL -> trả 500 kèm câu báo dễ hiểu
         } catch (SQLException e) {
             dbFail(resp, e);
         }
     }
 
+    // POST: lưu (thêm/sửa), xóa và các thao tác riêng của lớp con
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         // Thêm / sửa / xóa / gán độ xay cần quyền CATALOG_MANAGE (chủ cửa hàng); nhân viên chỉ xem.
+        // Lấy phiên đăng nhập hiện tại (null nếu đã hết hạn)
         jakarta.servlet.http.HttpSession session = controllers.minhpvth08530.AuthSession.current(req);
         if (session == null) {
             fail(resp, 401, "Phiên đăng nhập đã hết, hãy đăng nhập lại");
             return;
         }
+        // Kiểm quyền CATALOG_MANAGE: không có -> 403
         if (!controllers.minhpvth08530.AuthSession.can(session, MANAGE_PERMISSION)) {
             fail(resp, 403, "Chỉ chủ cửa hàng (quyền quản lý danh mục) mới được thay đổi " + label());
             return;
         }
         String action = req.getParameter("action");
         try {
+            // action=save -> thêm hoặc sửa
             if ("save".equals(action)) {
                 save(req, resp);
+            // action=delete -> xóa
             } else if ("delete".equals(action)) {
                 remove(req, resp);
+            // Không phải save/delete và lớp con cũng không nhận -> 400
             } else if (!handleExtraPost(action, req, resp)) {
                 fail(resp, 400, "Thao tác không hợp lệ");
             }
@@ -154,45 +185,57 @@ public abstract class CrudServlet<T> extends HttpServlet {
         }
     }
 
+    // Lưu: id rỗng = thêm mới, có id = sửa
     private void save(HttpServletRequest req, HttpServletResponse resp) throws IOException, SQLException {
         Integer id = Form.parseId(req.getParameter("id"));
+        // Gói request vào Form để đọc và kiểm tra từng ô
         Form form = new Form(req);
+        // Lớp con đọc form thành model, lỗi nhập ghi vào form
         T item = bind(form, id);
 
+        // Chỉ ghi CSDL khi form không có lỗi
         if (!form.hasErrors()) {
             try {
+                // Thêm mới
                 if (id == null) {
                     insert(item);
                     ok(resp, "Đã thêm " + label() + " mới");
+                // Sửa; update trả false nghĩa là bản ghi đã bị xóa
                 } else if (update(item)) {
                     ok(resp, "Đã cập nhật " + label());
                 } else {
                     fail(resp, 404, "Không tìm thấy " + label() + " (có thể đã bị xóa)");
                 }
                 return;
+            // Lỗi khi ghi (VD trùng tên) -> gắn vào đúng ô trên form
             } catch (SQLException e) {
                 applyDbError(form, e);
             }
         }
         // Lỗi nhập hoặc trùng dữ liệu: trả về từng ô bị lỗi để JS tô đỏ
+        // Trả 400 + errors {tên ô: câu lỗi} để JS tô đỏ từng ô
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", false);
         body.put("errors", form.getErrors());
         Json.send(resp, 400, body);
     }
 
+    // Xóa 1 bản ghi theo id
     private void remove(HttpServletRequest req, HttpServletResponse resp) throws IOException, SQLException {
         Integer id = Form.parseId(req.getParameter("id"));
         if (id == null) {
             fail(resp, 400, "Thiếu mã " + label() + " cần xóa");
             return;
         }
+        // Hỏi lớp con: còn đang được dùng không
         String reason = usageMessage(id);
+        // Đang được dùng -> 409, không xóa
         if (reason != null) {
             fail(resp, 409, "Không thể xóa " + label() + ": " + reason);
             return;
         }
         try {
+            // Xóa được -> 200; không còn bản ghi -> 404
             if (delete(id)) {
                 ok(resp, "Đã xóa " + label());
             } else {
@@ -200,6 +243,7 @@ public abstract class CrudServlet<T> extends HttpServlet {
             }
         } catch (SQLException e) {
             // Có người khác vừa dùng tới bản ghi này giữa lúc kiểm tra và lúc xóa
+            // 23503 = vi phạm khóa ngoại: có người vừa dùng bản ghi trong lúc xóa
             if ("23503".equals(e.getSQLState())) {
                 fail(resp, 409, "Không thể xóa " + label() + " vì đang được sử dụng");
             } else {
@@ -210,20 +254,24 @@ public abstract class CrudServlet<T> extends HttpServlet {
 
     // ------------------------------------------------------------ tiện ích trả kết quả
 
+    // Trả {ok:true, message} với mã 200
     protected static void ok(HttpServletResponse resp, String message) throws IOException {
         Json.send(resp, 200, Map.of("ok", true, "message", message));
     }
 
+    // Trả {ok:false, message} với mã lỗi truyền vào
     protected static void fail(HttpServletResponse resp, int status, String message) throws IOException {
         Json.send(resp, status, Map.of("ok", false, "message", message));
     }
 
+    // In lỗi ra log server rồi trả 500 kèm câu dễ hiểu
     private static void dbFail(HttpServletResponse resp, SQLException e) throws IOException {
         e.printStackTrace();
         fail(resp, 500, dbMessage(e));
     }
 
     /** Gắn lỗi trùng dữ liệu vào đúng ô; lỗi khác thành lỗi chung. */
+    // 23505 = vi phạm UNIQUE: tra bảng UNIQUE_MESSAGES để báo đúng ô
     protected void applyDbError(Form form, SQLException e) {
         if ("23505".equals(e.getSQLState())) {
             String[] mapped = UNIQUE_MESSAGES.get(constraintName(e));
@@ -232,12 +280,15 @@ public abstract class CrudServlet<T> extends HttpServlet {
                 return;
             }
         }
+        // Lỗi khác: in log và báo lỗi chung ở đầu form
         e.printStackTrace();
         form.error(Form.GLOBAL, dbMessage(e));
     }
 
+    // Đổi SQLState thành câu tiếng Việt cho người dùng
     protected static String dbMessage(SQLException e) {
         String state = e.getSQLState() == null ? "" : e.getSQLState();
+        // 08xxx = lỗi kết nối
         if (state.startsWith("08")) return "Không kết nối được cơ sở dữ liệu, vui lòng thử lại";
         return switch (state) {
             case "23505" -> "Dữ liệu bị trùng với bản ghi đã có";
@@ -247,6 +298,7 @@ public abstract class CrudServlet<T> extends HttpServlet {
         };
     }
 
+    // Lấy tên ràng buộc bị vi phạm từ lỗi của driver PostgreSQL
     private static String constraintName(SQLException e) {
         if (e instanceof PSQLException pe) {
             ServerErrorMessage m = pe.getServerErrorMessage();

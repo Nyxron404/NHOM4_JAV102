@@ -24,69 +24,95 @@ import models.hieulnmth08470.catalog.GrindSize;
  *   GET  ?action=grind&amp;id=5   -> dữ liệu cho màn hình gán độ xay
  *   POST action=saveGrind       -> lưu (mỗi độ xay: không dùng / phù hợp / khuyến nghị)
  */
+// Địa chỉ API cho tab Phương pháp pha
 @WebServlet("/api/danh-muc/phuong-phap-pha")
+// Kế thừa CrudServlet; thêm 2 action riêng cho UC46 gán độ xay
 public class BrewMethodServlet extends CrudServlet<BrewMethod> {
 
     /** Giá trị của ô chọn trên trang gán độ xay. */
+    // Giá trị ô chọn: OK = phù hợp, REC = khuyến nghị (bỏ trống = không dùng)
     private static final String SUITABLE = "OK";
     private static final String RECOMMENDED = "REC";
 
+    // DAO bảng brew_methods
     private final BrewMethodDAO dao = new BrewMethodDAO();
+    // DAO bảng grind_sizes (lấy danh sách độ xay)
     private final GrindSizeDAO grindDao = new GrindSizeDAO();
+    // DAO bảng nối brew_method_grind_sizes (phương pháp pha - độ xay)
     private final BrewMethodGrindSizeDAO assignDao = new BrewMethodGrindSizeDAO();
 
+    // Tên dùng trong câu thông báo
     @Override protected String label() { return "phương pháp pha"; }
 
+    // UC38 Xem danh sách phương pháp pha
     @Override
     protected void loadList(HttpServletRequest req, Map<String, Object> data) throws SQLException {
+        // items = danh sách khớp từ khóa q
         data.put("items", dao.search(Form.clean(req.getParameter("q"))));
+        // usage = {mã phương pháp: số sản phẩm đang gợi ý}
         data.put("usage", dao.usageMap());
+        // grindNames = {mã phương pháp: tên các độ xay đã gán} để hiện trong bảng
         data.put("grindNames", assignDao.grindNamesByBrewMethod());
     }
 
+    // UC39 Thêm: form trống
     @Override protected BrewMethod newItem() { return new BrewMethod(); }
+    // UC40 Sửa: lấy 1 phương pháp theo mã
     @Override protected BrewMethod findById(int id) throws SQLException { return dao.getById(id); }
 
+    // Đọc form thành đối tượng BrewMethod
     @Override
     protected BrewMethod bind(Form f, Integer id) {
         BrewMethod m = new BrewMethod();
         m.setBrewMethodId(id);
+        // Tên phương pháp: bắt buộc
         m.setMethodName(f.name("methodName", "Tên phương pháp"));
+        // Tỉ lệ cà phê : nước, nhiệt độ, thời gian pha: không bắt buộc, giới hạn độ dài
         m.setCoffeeWaterRatio(f.optionalText("coffeeWaterRatio", "Tỉ lệ cà phê : nước", 20));
         m.setWaterTempC(f.optionalText("waterTempC", "Nhiệt độ nước", 20));
         m.setBrewTime(f.optionalText("brewTime", "Thời gian pha", 30));
+        // Hướng dẫn pha: không bắt buộc
         m.setGuide(f.optionalText("guide", "Hướng dẫn", 0));
         return m;
     }
 
+    // UC39 thêm / UC40 sửa / UC41 xóa: gọi DAO
     @Override protected void insert(BrewMethod m) throws SQLException { dao.insert(m); }
     @Override protected boolean update(BrewMethod m) throws SQLException { return dao.update(m); }
     @Override protected boolean delete(int id) throws SQLException { return dao.delete(id); }
 
+    // UC41 Xóa: chặn nếu còn sản phẩm gợi ý phương pháp này
     @Override
     protected String usageMessage(int id) throws SQLException {
         int n = dao.countUsage(id);
+        // Trả lý do không xóa được, hoặc null
         return n > 0 ? "đang được gợi ý cho " + n + " sản phẩm" : null;
     }
 
     // ------------------------------------------------------------ UC 46: gán độ xay
 
     /** GET ?action=grind&id=5 -> {"method":{...}, "grindSizes":[...], "selected":{grindSizeId:"OK"|"REC"}} */
+    // UC46-B1: mở màn hình gán độ xay cho 1 phương pháp
     @Override
     protected boolean handleExtraGet(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
+        // Không phải action=grind -> để CrudServlet xử lý tiếp
         if (!"grind".equals(action)) return false;
+        // Tìm phương pháp theo id; không thấy thì đã trả 404
         BrewMethod method = findMethod(req, resp);
         if (method == null) return true;
 
+        // Các độ xay đang gán: {mã độ xay: OK | REC}
         Map<Integer, String> selected = new HashMap<>();   // grind_size_id -> OK / REC
         for (BrewMethodGrindSize a : assignDao.getByBrewMethod(method.getBrewMethodId())) {
             selected.put(a.getGrindSizeId(), Boolean.TRUE.equals(a.getIsRecommended()) ? RECOMMENDED : SUITABLE);
         }
+        // Danh sách độ xay để chọn, bỏ dạng nguyên hạt
         List<GrindSize> grindSizes = new ArrayList<>();
         for (GrindSize g : grindDao.getAll()) {
             if (!Boolean.TRUE.equals(g.getIsWholeBean())) grindSizes.add(g);   // nguyên hạt không dùng để pha
         }
+        // Trả về phương pháp, danh sách độ xay và lựa chọn hiện tại
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("method", method);
         data.put("grindSizes", grindSizes);
@@ -96,29 +122,37 @@ public class BrewMethodServlet extends CrudServlet<BrewMethod> {
     }
 
     /** POST action=saveGrind&id=5&grind_3=REC&grind_4=OK ... (bỏ trống = không dùng) */
+    // UC46-B2: lưu lựa chọn độ xay cho phương pháp pha
     @Override
     protected boolean handleExtraPost(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
+        // Không phải action=saveGrind -> không xử lý
         if (!"saveGrind".equals(action)) return false;
         BrewMethod method = findMethod(req, resp);
         if (method == null) return true;
 
+        // Gom các độ xay được chọn từ form (ô grind_<mã>)
         List<BrewMethodGrindSize> items = new ArrayList<>();
         int recommended = 0;
+        // Duyệt mọi độ xay (trừ nguyên hạt), đọc lựa chọn tương ứng
         for (GrindSize g : grindDao.getAll()) {
             if (Boolean.TRUE.equals(g.getIsWholeBean())) continue;
             String choice = req.getParameter("grind_" + g.getGrindSizeId());
+            // Chọn OK hoặc REC -> thêm vào danh sách gán
             if (SUITABLE.equals(choice) || RECOMMENDED.equals(choice)) {
                 BrewMethodGrindSize a = new BrewMethodGrindSize();
                 a.setBrewMethodId(method.getBrewMethodId());
                 a.setGrindSizeId(g.getGrindSizeId());
                 a.setIsRecommended(RECOMMENDED.equals(choice));
                 items.add(a);
+                // Đếm số độ xay khuyến nghị để báo lại
                 if (a.getIsRecommended()) recommended++;
             }
         }
+        // Xóa hết gán cũ rồi ghi lại danh sách mới (trong 1 giao dịch)
         assignDao.replaceAll(method.getBrewMethodId(), items);
 
+        // Báo kết quả: bỏ hết, hoặc đã gán bao nhiêu độ xay
         ok(resp, items.isEmpty()
                 ? "Đã bỏ toàn bộ độ xay của \"" + method.getMethodName() + "\""
                 : "Đã gán " + items.size() + " độ xay (" + recommended + " khuyến nghị) cho \""
@@ -126,6 +160,7 @@ public class BrewMethodServlet extends CrudServlet<BrewMethod> {
         return true;
     }
 
+    // Đọc id trên request, lấy phương pháp pha; không có thì trả 404 và trả về null
     private BrewMethod findMethod(HttpServletRequest req, HttpServletResponse resp) throws IOException, SQLException {
         Integer id = Form.parseId(req.getParameter("id"));
         BrewMethod method = id == null ? null : dao.getById(id);

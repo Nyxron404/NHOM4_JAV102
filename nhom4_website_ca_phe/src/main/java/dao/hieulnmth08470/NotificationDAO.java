@@ -17,15 +17,21 @@ import static dao.hieulnmth08470.InventorySupport.open;
  * Không sinh trùng: hết hạn / cận hạn mỗi lô chỉ báo 1 lần, tồn thấp mỗi gói tối đa 1 lần/ngày
  * (unique index ux_notif_once_per_day).</p>
  */
+// DAO thông báo cho chủ cửa hàng: bảng notifications + notification_reads
 public class NotificationDAO {
 
-    private static final List<String> TYPES = List.of("NEAR_EXPIRY", "EXPIRED", "LOW_STOCK");
+    // Các loại thông báo hợp lệ cho bộ lọc UC127 (RETURN_REQ, DEFECT_ITEM do phần đổi/trả tạo ra)
+    private static final List<String> TYPES = List.of("NEAR_EXPIRY", "EXPIRED", "LOW_STOCK", "RETURN_REQ", "DEFECT_ITEM");
 
     // ================================================================== UC113, UC125, UC126
 
     /** UC113-B2: thông báo EXPIRED cho lô đã hết hạn còn tồn (mỗi lô 1 lần). */
+    // UC113-B2 Tạo thông báo cho lô đã hết hạn mà vẫn còn tồn
     public int detectExpired() throws SQLException {
         try (Connection connection = open()) {
+            // SQL: chọn lô có hạn < hôm nay và tồn > 0 từ view v_lot_stock,
+            // ghép câu báo "Lô ... đã hết hạn ngày ..., còn ...",
+            // NOT EXISTS: lô đã từng được báo EXPIRED thì bỏ qua (mỗi lô chỉ báo 1 lần)
             return exec(connection, """
                     INSERT INTO notifications (notification_type, lot_id, message)
                     SELECT 'EXPIRED', s.lot_id,
@@ -41,8 +47,12 @@ public class NotificationDAO {
     }
 
     /** UC125: thông báo NEAR_EXPIRY cho lô còn hạn nhưng trong số ngày cận hạn (mỗi lô 1 lần). */
+    // UC125 Tạo thông báo cho lô sắp hết hạn
     public int detectNearExpiry() throws SQLException {
         try (Connection connection = open()) {
+            // SQL: lấy số ngày cận hạn trong system_settings,
+            // chọn lô còn tồn có hạn trong khoảng [hôm nay, hôm nay + số ngày],
+            // lô đã từng được báo NEAR_EXPIRY thì bỏ qua
             return exec(connection, """
                     INSERT INTO notifications (notification_type, lot_id, message)
                     SELECT 'NEAR_EXPIRY', s.lot_id,
@@ -62,8 +72,11 @@ public class NotificationDAO {
     }
 
     /** UC126: thông báo LOW_STOCK cho gói đang bán có tồn <= ngưỡng (mỗi gói tối đa 1 lần/ngày). */
+    // UC126 Tạo thông báo cho gói đang bán có tồn <= ngưỡng tồn thấp
     public int detectLowStock() throws SQLException {
         try (Connection connection = open()) {
+            // SQL: v_package_stock.is_low_stock = tồn <= min_stock_level,
+            // ON CONFLICT DO NOTHING + unique index ux_notif_once_per_day: mỗi gói tối đa 1 lần/ngày
             return exec(connection, """
                     INSERT INTO notifications (notification_type, package_id, message)
                     SELECT 'LOW_STOCK', p.package_id,
@@ -77,6 +90,7 @@ public class NotificationDAO {
     }
 
     /** Chạy cả 3 bước phát hiện, trả số thông báo mới của từng loại. */
+    // Chạy cả 3 bước, trả số thông báo mới mỗi loại (dùng cho job nền và nút Quét ngay)
     public Map<String, Object> detectAll() throws SQLException {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("expired", detectExpired());
@@ -91,20 +105,27 @@ public class NotificationDAO {
      * UC127 danh sách thông báo mới nhất trước, có phân trang, kèm cờ đã đọc của người đang xem.
      * @return rows, total, unread, page, size
      */
+    // UC127 Danh sách thông báo, mới nhất trước, có phân trang
     public Map<String, Object> list(int userId, String typeInput, boolean unreadOnly, Integer pageInput,
                                     Integer sizeInput) throws SQLException {
+        // Loại thông báo đang lọc, viết hoa; rỗng = tất cả
         String type = typeInput == null || typeInput.isBlank() ? null : typeInput.strip().toUpperCase();
+        // Chặn loại không có trong danh sách TYPES
         if (type != null && !TYPES.contains(type)) {
             throw new IllegalArgumentException("Loại thông báo không hợp lệ");
         }
+        // Số dòng mỗi trang (1..100) và trang hiện tại
         int size = InventorySupport.pageSize(sizeInput);
         int page = InventorySupport.page(pageInput);
+        // Điều kiện lọc dùng chung cho câu lấy dữ liệu và câu đếm: theo loại, chỉ chưa đọc
         String where = """
                 WHERE (CAST(? AS TEXT) IS NULL OR n.notification_type = ?)
                   AND (NOT ? OR r.notification_id IS NULL)
                 """;
         try (Connection connection = open()) {
             Map<String, Object> result = new LinkedHashMap<>();
+            // Lấy 1 trang thông báo; LEFT JOIN notification_reads để biết người này đã đọc chưa,
+            // LIMIT/OFFSET để phân trang
             result.put("rows", InventorySupport.list(connection, """
                     SELECT n.notification_id, n.notification_type, n.message, n.created_at,
                            (r.notification_id IS NOT NULL) AS is_read
@@ -114,11 +135,13 @@ public class NotificationDAO {
                     ORDER BY n.created_at DESC, n.notification_id DESC
                     LIMIT ? OFFSET ?
                     """, userId, type, type, unreadOnly, size, (page - 1) * size));
+            // Đếm tổng số thông báo khớp bộ lọc (để vẽ phân trang)
             Map<String, Object> count = one(connection, """
                     SELECT COUNT(*) AS total FROM notifications n
                     LEFT JOIN notification_reads r ON r.notification_id = n.notification_id AND r.user_id = ?
                     """ + where, userId, type, type, unreadOnly);
             result.put("total", count.get("total"));
+            // Số chưa đọc cho chuông trên header
             result.put("unread", unreadCount(connection, userId));
             result.put("page", page);
             result.put("size", size);
@@ -127,12 +150,14 @@ public class NotificationDAO {
     }
 
     /** Số thông báo chưa đọc (chuông trên header). */
+    // Số thông báo người này chưa đọc (tự mở kết nối)
     public long unreadCount(int userId) throws SQLException {
         try (Connection connection = open()) {
             return unreadCount(connection, userId);
         }
     }
 
+    // Đếm thông báo chưa có dòng đọc của người này
     private static long unreadCount(Connection connection, int userId) throws SQLException {
         Map<String, Object> row = one(connection, """
                 SELECT COUNT(*) AS unread FROM notifications n
@@ -145,15 +170,21 @@ public class NotificationDAO {
     // ================================================================== UC128
 
     /** UC128 chi tiết thông báo + tình trạng hiện tại của lô / gói liên quan. */
+    // UC128 Chi tiết 1 thông báo kèm tình trạng hiện tại
     public Map<String, Object> detail(long notificationId, int userId) throws SQLException {
         try (Connection connection = open()) {
+            // SQL: LEFT JOIN để lấy thêm tồn hiện tại của lô / gói,
+            // phiếu đổi/trả (với thông báo RETURN_REQ, DEFECT_ITEM)
+            // và thời điểm người này đã đọc
             return one(connection, """
                     SELECT n.notification_id, n.notification_type, n.message, n.created_at,
                            n.lot_id, s.lot_code, s.expiry_date, s.quantity_on_hand AS lot_qty,
                            s.expiry_date - CURRENT_DATE AS days_left,
                            p.package_id, p.sku, p.min_stock_level, ps.quantity_on_hand AS package_qty,
+                           n.sales_return_id, sr.return_no, sr.status AS return_status,
                            r.read_at
                     FROM notifications n
+                    LEFT JOIN sales_returns sr ON sr.sales_return_id = n.sales_return_id
                     LEFT JOIN v_lot_stock s ON s.lot_id = n.lot_id
                     LEFT JOIN packages p ON p.package_id = COALESCE(n.package_id, s.package_id)
                     LEFT JOIN v_package_stock ps ON ps.package_id = p.package_id
@@ -166,11 +197,14 @@ public class NotificationDAO {
     // ================================================================== UC129
 
     /** UC129 đánh dấu đã đọc (đọc rồi thì thôi). @return true nếu vừa đánh dấu */
+    // UC129 Đánh dấu 1 thông báo là đã đọc
     public boolean markRead(long notificationId, int userId) throws SQLException {
         try (Connection connection = open()) {
+            // Thông báo không tồn tại -> báo lỗi
             if (one(connection, "SELECT 1 AS found FROM notifications WHERE notification_id = ?", notificationId) == null) {
                 throw new IllegalArgumentException("Không tìm thấy thông báo");
             }
+            // Thêm dòng đã đọc; đọc rồi thì ON CONFLICT bỏ qua. Trả true nếu vừa thêm
             return exec(connection, """
                     INSERT INTO notification_reads (notification_id, user_id)
                     VALUES (?, ?)
@@ -180,6 +214,7 @@ public class NotificationDAO {
     }
 
     /** Đánh dấu tất cả đã đọc. @return số thông báo vừa đánh dấu */
+    // Đánh dấu tất cả thông báo là đã đọc, trả số dòng vừa thêm
     public int markAllRead(int userId) throws SQLException {
         try (Connection connection = open()) {
             return exec(connection, """
