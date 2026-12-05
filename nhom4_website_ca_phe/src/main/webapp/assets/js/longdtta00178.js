@@ -389,6 +389,7 @@ async function addToOrderNow(lot) {
         const order = await postOrder(data);
         saveOrder(order);
         showOrderMessage(order.warning || "", !!order.warning);
+        flashLot(lot);
     } catch (error) {
         showOrderMessage(error.message);
     }
@@ -454,6 +455,7 @@ function renderOrder() {
         document.getElementById("orderInfo").textContent = "Đơn mới";
         linesBox.innerHTML = '<div class="order-empty">Chưa có gói nào trong đơn</div>';
         setSummary(0, 0, 0, 0, 0);
+        updateLinesMore();
             return;
     }
 
@@ -467,12 +469,15 @@ function renderOrder() {
     document.getElementById("orderInfo").title = inv.createdOperatorName
         ? "Lập: " + inv.createdOperatorCode + " - " + inv.createdOperatorName : "";
 
+    const rows = orderRows();
+    const missing = missingLotLines();
     linesBox.innerHTML = lines.length === 0
         ? '<div class="order-empty">Chưa có gói nào trong đơn</div>'
-        : lines.map(lineHtml).join("");
+        : rows.map(rowHtmlOrder).join("") + missing.map(missingLotHtml).join("");
 
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
-    setSummary(totalQty, lines.length, inv.totalAmount, inv.paidAmount, inv.dueAmount);
+    setSummary(rows.length + missing.length, totalQty, inv.totalAmount, inv.paidAmount, inv.dueAmount);
+    updateLinesMore();
 }
 
 /* =====================================================================
@@ -494,6 +499,10 @@ async function loadDraftTabs() {
     try {
         const data = await getJson("../../api/hoa-don?" + params);
         draftTabs = data.rows.map(r => ({ id: r.salesInvoiceId, no: r.invoiceNo }));
+        // Số đơn chờ trên nút danh sách: lấy lại tổng (mọi ngày) cho khớp sau khi tạo / xác nhận / hủy đơn
+        getJson("../../api/hoa-don?" + new URLSearchParams({ action: "list", status: "DRAFT", page: 1 }))
+            .then(all => { document.getElementById("pendingBadge").textContent = all.total; })
+            .catch(() => {});
     } catch (error) {
         draftTabs = [];
     }
@@ -523,53 +532,101 @@ function refreshDraftTabs() {
     loadDraftTabs();
 }
 
-function lineHtml(l) {
+/* ---------- Dòng món: mỗi lô 1 dòng gọn 2 hàng ----------
+   Hàng trên: STT + tên gói · quy cách | nút × (bỏ lô này)
+   Hàng dưới: mã lô + đơn giá | − số túi + | thành tiền */
+function orderRows() {
+    if (!currentOrder) return [];
+    const lineById = {};
+    currentOrder.lines.forEach(l => { lineById[l.salesLineId] = l; });
+    return (currentOrder.allocations || [])
+        .filter(a => lineById[a.salesLineId])
+        .map(a => ({ a: a, line: lineById[a.salesLineId] }));
+}
+
+// Dòng hàng cũ chưa gắn lô (đơn tạo trước khi bán theo lô)
+function missingLotLines() {
+    return currentOrder.lines.filter(l => {
+        const n = (currentOrder.allocations || []).filter(a => a.salesLineId === l.salesLineId)
+            .reduce((sum, a) => sum + a.quantity, 0);
+        return n < l.quantity;
+    });
+}
+
+function rowHtmlOrder(r, i) {
+    const a = r.a, l = r.line;
     const form = l.wholeBean ? "Nguyên hạt" : "Xay sẵn";
-    const allocations = (currentOrder.allocations || []).filter(a => a.salesLineId === l.salesLineId);
-    const allocated = allocations.reduce((sum, a) => sum + a.quantity, 0);
-
-    const lotRows = allocations.map(a => {
-        const over = a.quantity - Math.max(a.lotStock, 0);          // số túi vượt tồn hệ thống
-        return `
-        <div class="lot-row">
-          <div class="lot-info">
-            <span class="lot-code">${esc(a.lotCode)}</span>
-            <span class="sub">HSD ${dateShort(a.expiryDate)}${a.scannedQty ? " · 📷 quét " + a.scannedQty : ""}</span>
-            ${over > 0 ? `<span class="sub text-warn">Vượt tồn ${over} túi → bán âm, chủ duyệt sau</span>` : ""}
-          </div>
-          <div class="qty">
-            <button data-action="lot-minus" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}">−</button>
-            <input class="qty-input lot-qty-input" type="number" min="0" value="${a.quantity}"
-                   data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}" />
-            <button data-action="lot-plus" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}">+</button>
-          </div>
-        </div>`;
-    }).join("");
-
+    const over = a.quantity - Math.max(a.lotStock, 0);           // số túi vượt tồn hệ thống
     return `
-      <div class="line">
-        <div class="line-top">
-          <div>
-            <div class="line-name">${esc(l.variantName)}</div>
-            <div class="sub">${weightText(l.weightG)} · ${form} · ${money(l.unitPrice)} · ${l.quantity} túi</div>
-          </div>
-          <div class="line-right">
-            <span class="line-amount">${money(l.lineAmount)}</span>
-            <button class="icon-btn" title="Bỏ khỏi đơn" data-action="remove" data-line-id="${l.salesLineId}">✕</button>
-          </div>
+      <div class="oline" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}">
+        <div class="oline-top">
+          <span class="oline-name text-truncate"><span class="oline-no">${i + 1}.</span>${esc(l.variantName)}
+            <span class="oline-spec">• ${form} ${weightText(l.weightG)}</span></span>
+          <button type="button" class="oline-remove" title="Bỏ lô này khỏi đơn"
+                  data-action="lot-remove" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}"><i class="bi bi-x-lg"></i></button>
         </div>
-        ${lotRows}
-        ${allocated < l.quantity
-            ? '<div class="sub text-warn">Gói này chưa chọn lô (đơn tạo trước khi bán theo lô). Bỏ gói rồi thêm lại theo lô.</div>'
-            : ""}
+        <div class="oline-bottom">
+          <span class="oline-lot">
+            <span class="badge lot-badge">${esc(a.lotCode)}</span>
+            <span class="oline-price">${money(l.unitPrice)}</span>
+            ${a.scannedQty ? `<i class="bi bi-qr-code-scan oline-scan" title="Quét ${a.scannedQty} túi"></i>` : ""}
+            ${over > 0 ? `<span class="badge text-bg-danger oline-over" title="Vượt tồn hệ thống, chủ kiểm kê sau">Vượt tồn ${over}</span>` : ""}
+          </span>
+          <span class="qty">
+            <button type="button" data-action="lot-minus" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}">−</button>
+            <input class="qty-input lot-qty-input" type="number" min="0" value="${a.quantity}"
+                   data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}" aria-label="Số túi" />
+            <button type="button" data-action="lot-plus" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}">+</button>
+          </span>
+          <span class="oline-amount money">${money(a.quantity * l.unitPrice)}</span>
+        </div>
       </div>`;
 }
 
-function setSummary(qty, packageCount, total, paid, due) {
-    document.getElementById("sumQty").textContent = qty + " túi · " + packageCount + " gói";
+function missingLotHtml(l) {
+    return `
+      <div class="oline oline-warn">
+        <div class="oline-top">
+          <span class="oline-name text-truncate">${esc(l.variantName)} • ${weightText(l.weightG)}</span>
+          <button type="button" class="oline-remove" title="Bỏ gói" data-action="remove" data-line-id="${l.salesLineId}"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div class="small text-warn">Gói chưa chọn lô (đơn cũ). Bỏ gói rồi thêm lại theo lô.</div>
+      </div>`;
+}
+
+function setSummary(rows, bags, total, paid, due) {
+    document.getElementById("sumRows").textContent = rows + " dòng";
+    document.getElementById("sumBags").textContent = bags + " túi";
     document.getElementById("sumTotal").textContent = money(total);
     document.getElementById("sumPaid").textContent = money(paid);
     document.getElementById("sumDue").textContent = money(due);
+}
+
+/* ---------- Chống sót: nhắc còn dòng bị khuất + nháy dòng vừa thêm ---------- */
+function updateLinesMore() {
+    const box = document.getElementById("orderLines");
+    const bottom = box.scrollTop + box.clientHeight;
+    let hidden = 0;
+    box.querySelectorAll(".oline").forEach(el => {
+        if (el.offsetTop + el.offsetHeight / 2 > bottom) hidden++;
+    });
+    const more = document.getElementById("linesMore");
+    more.hidden = hidden === 0;
+    document.getElementById("linesMoreText").textContent = "Còn " + hidden + " sản phẩm bên dưới";
+}
+
+// Cuộn tới dòng của lô vừa thêm và nháy nền vàng nhạt 0.8 giây
+function flashLot(lot) {
+    if (!currentOrder || !lot) return;
+    const a = (currentOrder.allocations || []).find(x =>
+        lot.lotId ? x.lotId === lot.lotId : x.lotCode === lot.lotCode);
+    if (!a) return;
+    const el = document.querySelector(`#orderLines .oline[data-lot-id="${a.lotId}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
 }
 
 /* ---------- Sự kiện trong đơn ---------- */
@@ -587,10 +644,18 @@ function bindOrderEvents() {
             return;
         }
         const lotId = Number(button.dataset.lotId);
+        if (button.dataset.action === "lot-remove") { changeLotQty(lineId, lotId, 0); return; }
         const a = currentOrder.allocations.find(x => x.salesLineId === lineId && x.lotId === lotId);
         if (!a) return;
         if (button.dataset.action === "lot-minus") changeLotQty(lineId, lotId, a.quantity - 1);
         if (button.dataset.action === "lot-plus") changeLotQty(lineId, lotId, a.quantity + 1);
+    });
+
+    // Nhắc "Còn n sản phẩm bên dưới": cập nhật khi cuộn / đổi cỡ màn hình; bấm thì cuộn xuống cuối
+    linesBox.addEventListener("scroll", updateLinesMore, { passive: true });
+    window.addEventListener("resize", updateLinesMore);
+    document.getElementById("linesMore").addEventListener("click", () => {
+        linesBox.scrollTo({ top: linesBox.scrollHeight, behavior: "smooth" });
     });
 
     // Gõ số túi của lô rồi Enter / rời ô (0 = bỏ lô đó)

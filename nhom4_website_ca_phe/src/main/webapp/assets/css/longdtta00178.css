@@ -2459,3 +2459,77 @@ button.pay-method.active {
 .pos-filter-menu .form-check-input { width: 16px; height: 16px; margin: 0; float: none; flex: 0 0 16px; border-radius: 2px; }
 .pos-filter-menu .btn-link { border: 0; background: none; padding: 0; color: #8C7B6E; font-weight: 500; font-size: 13px; }
 .pos-filter-menu .btn-link:hover { color: #3E2723; text-decoration: underline; }
+
+/* =====================================================================
+   POS BOOTSTRAP 5 · PHẦN 3 (05/12/2026): dòng món gọn 2 hàng + chống giao thiếu
+   ===================================================================== */
+.lines-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.pos-page .order #orderLines { flex: 1 1 auto; min-height: 0; overflow-y: auto; max-height: none; padding: 0 12px; }
+
+.oline { padding: 6px 0 7px; border-bottom: 1px solid #F1EBE2; }
+.oline-top, .oline-bottom { display: flex; align-items: center; gap: 8px; }
+.oline-top { justify-content: space-between; }
+.oline-bottom { margin-top: 3px; }
+.oline-name { font-size: 14px; font-weight: 600; color: #2C1E16; min-width: 0; }
+.oline-no { display: inline-block; min-width: 20px; color: #8C7B6E; font-variant-numeric: tabular-nums; }
+.oline-spec { font-weight: 400; color: #8C7B6E; font-size: 13px; }
+.oline-remove {
+    flex: 0 0 auto; border: 0; background: none; color: #B8A99B; padding: 0 2px; line-height: 1; font-size: 14px;
+}
+.oline-remove:hover { color: #DC3545; }
+.oline-lot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding-left: 20px; }
+.lot-badge {
+    background: #F3EDE4; color: #3E2723; border: 1px solid #E2D6C6; border-radius: 2px;
+    font-family: Consolas, monospace; font-size: 11px; font-weight: 600;
+}
+.oline-price { font-size: 12px; color: #8C7B6E; font-variant-numeric: tabular-nums; }
+.oline-scan { color: #8C7B6E; font-size: 12px; }
+.oline-over { border-radius: 2px; font-size: 10px; }
+.oline .qty { flex: 0 0 auto; display: inline-flex; align-items: center; border: 1px solid #E2D6C6; border-radius: 3px; }
+.oline .qty button {
+    width: 26px; height: 26px; border: 0; background: #FAF7F2; color: #3E2723; font-weight: 700; padding: 0; border-radius: 0;
+}
+.oline .qty button:hover { background: #EFE7DC; }
+.oline .qty .qty-input {
+    width: 36px; height: 26px; border: 0; border-left: 1px solid #E2D6C6; border-right: 1px solid #E2D6C6;
+    text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; padding: 0; border-radius: 0;
+    -moz-appearance: textfield;
+}
+.oline .qty .qty-input::-webkit-outer-spin-button, .oline .qty .qty-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.oline-amount { flex: 0 0 92px; text-align: right; font-size: 14px; }
+.oline.flash { animation: olineFlash .8s ease-out; }
+@keyframes olineFlash { 0% { background: #FDE68A; } 100% { background: transparent; } }
+.oline-warn { background: #FFF7ED; }
+
+/* Nhắc còn dòng bị khuất: dính mép dưới vùng danh sách */
+.lines-more {
+    position: absolute; left: 12px; right: 12px; bottom: 6px;
+    border: 0; border-radius: 3px; background: #D97706; color: #fff;
+    font-size: 13px; font-weight: 600; padding: 5px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+}
+.lines-more:hover { background: #B45309; }
+
+/* Tóm tắt số dòng / tổng số túi phải giao */
+.order-count {
+    display: flex; justify-content: space-between; align-items: center;
+    background: #FEF3C7; border: 1px solid #F5D9A8; border-radius: 3px;
+    padding: 6px 10px; margin-bottom: 6px; font-size: 13px; color: #5C4A3D;
+}
+.order-count b { font-size: 18px; color: #2C1E16; font-variant-numeric: tabular-nums; }
+/* Gọn chiều cao dòng (~52px) */
+.oline { padding: 4px 0 5px; }
+.oline-bottom { margin-top: 2px; }
+.oline .qty button, .oline .qty .qty-input { height: 24px; }
+.oline .qty button { width: 24px; }
+/* Cột bảng: chừa chỗ cho nút "Thêm" có số túi */
+.pos-table .col-prod { width: 34%; }
+.pos-table .col-lot { width: 19%; }
+.pos-table .col-exp { width: 12%; }
+.pos-table .col-stock { width: 7%; }
+.pos-table .col-price { width: 13%; }
+.pos-table .col-act { width: 15%; }
+.oline { padding: 3px 0 4px; }
+.oline-top { height: 20px; }
+.oline-name { line-height: 20px; }
+.oline-remove { height: 20px; }
+.lot-badge { padding: 2px 5px; }
