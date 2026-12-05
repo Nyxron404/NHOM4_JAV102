@@ -27,7 +27,7 @@
       </table>
     </div>
 
-    <script src="../../assets/js/shared.js?v=20261202b"></script>
+    <script src="../../assets/js/shared.js?v=20261204a"></script>
     <script>
       const OP_API = "../../api/operator";
       let staff = [];
@@ -43,10 +43,28 @@
         return d;
       }
 
+      // PIN gồm mọi ký tự trên bàn phím, phân biệt hoa/thường -> font đơn cách + bảng tách từng ký tự cho dễ chép
+      function charName(ch) {
+        if (/[0-9]/.test(ch)) return "số";
+        if (/[A-Z]/.test(ch)) return "HOA";
+        if (/[a-z]/.test(ch)) return "thường";
+        return "ký hiệu";
+      }
       function showPin(name, pin) {
+        const cells = pin.split("").map(function (ch) {
+          return "<td style='border:1px solid #EAE2D6;padding:4px 10px;text-align:center'>"
+            + "<div style='font:bold 24px Consolas,monospace'>" + cmsEsc(ch) + "</div>"
+            + "<div style='font-size:11px;color:#8C7B6E'>" + charName(ch) + "</div></td>";
+        }).join("");
         document.getElementById("pinBox").innerHTML =
-          "PIN của <b>" + cmsEsc(name) + "</b>: <code style='font-size:24px;background:#FAF7F2;padding:4px 10px;border:1px solid #D97706'>"
-          + cmsEsc(pin) + "</code> — ghi lại và đưa cho nhân viên, đóng trang là không xem lại được.";
+          "PIN của <b>" + cmsEsc(name) + "</b> (phân biệt chữ hoa / thường):"
+          + "<table style='border-collapse:collapse;margin:8px 0'><tr>" + cells + "</tr></table>"
+          + "<button type='button' id='btnCopyPin'>📋 Sao chép PIN</button> "
+          + "<span class='muted'>Ghi lại và đưa cho nhân viên, đóng trang là không xem lại được.</span>";
+        document.getElementById("btnCopyPin").onclick = function () {
+          navigator.clipboard.writeText(pin).then(function () { cmsToast("Đã sao chép PIN", "success"); },
+                                                  function () { cmsToast("Không sao chép được, hãy chép tay", "error"); });
+        };
       }
 
       async function load() {

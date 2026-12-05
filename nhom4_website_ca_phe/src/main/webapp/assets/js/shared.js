@@ -369,7 +369,7 @@ renderHome();
 })();
 
 /* ================= MÀN KHÓA PIN (tài khoản quầy dùng chung) =================
- * - Tài khoản quầy: vào trang là màn khóa, nhập PIN 6 ký tự trên bàn phím ảo (xáo vị trí mỗi lần).
+ * - Tài khoản quầy: vào trang là màn khóa, gõ PIN bằng bàn phím thật (mọi ký tự in được, phân biệt hoa/thường), Enter để mở.
  * - Rảnh quá pos.lock_idle_minutes (server kiểm tra) hoặc bấm "Khóa / Đổi người" -> khóa lại.
  * - Mọi API trả 423 -> hiện màn khóa. Giỏ hàng đang dở nằm trong JS của trang nên không mất.
  * - Tài khoản chủ: không có màn khóa.
@@ -378,7 +378,7 @@ renderHome();
     if (!document.getElementById("header")) return;      // chỉ trang quản trị
     const API = APP_ROOT + "api/operator";
     const baseFetch = window.fetch;                       // fetch đã bọc "Đang tải..." ở trên
-    let st = null, typed = "", active = false, busy = false, box = null;
+    let st = null, active = false, busy = false, box = null;
 
     function post(params) {
         return baseFetch(API, {
@@ -388,13 +388,11 @@ renderHome();
         }).then(function (r) { return r.json(); });
     }
 
-    function shuffle(a) {
-        for (let i = a.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            const t = a[i]; a[i] = a[j]; a[j] = t;
-        }
-        return a;
-    }
+    /* Màn khóa: nhập PIN bằng bàn phím thật (ô mật khẩu). PIN gồm mọi ký tự in được trên bàn phím,
+       phân biệt hoa / thường. Enter để mở khóa. Khi đang khóa, mọi phím chỉ vào ô PIN
+       (không lọt xuống trang bên dưới: ô quét QR của POS, phím tắt trang hóa đơn...). */
+    function input() { return document.getElementById("cmsLockPin"); }
+    function isShown() { return !!box && !box.hidden; }
 
     function build() {
         box = document.createElement("div");
@@ -402,53 +400,65 @@ renderHome();
         box.hidden = true;
         box.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(44,30,22,.92);"
             + "display:flex;align-items:center;justify-content:center;";
-        box.innerHTML = '<div style="background:#fff;border:1px solid #EAE2D6;border-radius:10px;padding:20px;width:380px;max-width:94vw;text-align:center;color:#2C1E16">'
-            + '<h3 style="margin:0 0 6px">🔒 Nhập mã PIN nhân viên</h3>'
-            + '<div id="cmsLockDots" style="font-size:26px;letter-spacing:8px;min-height:34px"></div>'
-            + '<div id="cmsLockMsg" style="color:#B91C1C;min-height:22px;font-size:14px"></div>'
-            + '<div id="cmsLockKeys" style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:10px 0"></div>'
+        box.innerHTML = '<form id="cmsLockForm" autocomplete="off" style="background:#fff;border:1px solid #EAE2D6;border-radius:10px;padding:22px;width:380px;max-width:94vw;text-align:center;color:#2C1E16">'
+            + '<h3 style="margin:0 0 4px">🔒 Nhập mã PIN nhân viên</h3>'
+            + '<div style="font-size:13px;color:#8C7B6E;margin-bottom:12px">Gõ PIN bằng bàn phím rồi nhấn <b>Enter</b>. Phân biệt chữ hoa / thường.</div>'
+            + '<div style="display:flex;gap:6px">'
+            + '<input id="cmsLockPin" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" '
+            + 'style="flex:1;font-size:22px;letter-spacing:4px;text-align:center;padding:8px 10px;border:1px solid #D97706;border-radius:8px;font-family:Consolas,monospace" />'
+            + '<button type="button" id="cmsLockEye" title="Hiện / ẩn PIN" style="border:1px solid #EAE2D6;background:#FAF7F2;border-radius:8px;padding:0 12px;cursor:pointer">👁</button>'
+            + '</div>'
+            + '<div id="cmsLockCount" style="font-size:12px;color:#8C7B6E;margin-top:4px;text-align:right"></div>'
+            + '<div id="cmsLockCaps" style="display:none;color:#B45309;font-size:13px">⚠ Caps Lock đang bật</div>'
+            + '<div id="cmsLockMsg" style="color:#B91C1C;min-height:22px;font-size:14px;margin:4px 0"></div>'
             + '<div style="display:flex;gap:8px;justify-content:center">'
-            + '<button type="button" id="cmsLockBack">⌫ Xóa 1 ký tự</button>'
-            + '<button type="button" id="cmsLockClear">Xóa hết</button>'
-            + '<button type="button" id="cmsLockLogout">Đăng xuất</button></div></div>';
+            + '<button type="submit" id="cmsLockOk" style="background:#8B5A2B;color:#fff;border:none;border-radius:6px;padding:8px 18px;cursor:pointer">Mở khóa</button>'
+            + '<button type="button" id="cmsLockLogout">Đăng xuất</button></div>'
+            + '<div style="font-size:12px;color:#8C7B6E;margin-top:10px">Gõ không được ký tự? Tắt bộ gõ tiếng Việt (Unikey / EVKey: chuyển sang <b>E</b>).</div>'
+            + '</form>';
         document.body.appendChild(box);
-        document.getElementById("cmsLockBack").onclick = function () { typed = typed.slice(0, -1); dots(); };
-        document.getElementById("cmsLockClear").onclick = function () { typed = ""; dots(); };
+
+        const pin = input();
+        document.getElementById("cmsLockForm").onsubmit = function (e) { e.preventDefault(); submit(); };
         document.getElementById("cmsLockLogout").onclick = function () { window.logout(); };
-    }
-
-    function dots() {
-        document.getElementById("cmsLockDots").textContent =
-            "●".repeat(typed.length) + "○".repeat(Math.max(0, st.length - typed.length));
-    }
-
-    function keys() {
-        const wrap = document.getElementById("cmsLockKeys");
-        wrap.innerHTML = "";
-        shuffle(String(st.charset || "").split("")).forEach(function (ch) {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.textContent = ch;
-            b.style.cssText = "padding:10px 0;font-size:18px;border:1px solid #EAE2D6;border-radius:6px;background:#FAF7F2;cursor:pointer";
-            b.onclick = function () {
-                if (busy || typed.length >= st.length) return;
-                typed += ch;
-                dots();
-                if (typed.length === st.length) submit();
-            };
-            wrap.appendChild(b);
+        document.getElementById("cmsLockEye").onclick = function () {
+            pin.type = pin.type === "password" ? "text" : "password";
+            pin.focus();
+        };
+        pin.addEventListener("input", count);
+        // Bấm ra ngoài ô cũng giữ con trỏ trong ô PIN
+        box.addEventListener("mousedown", function (e) {
+            if (!e.target.closest("button, input")) { e.preventDefault(); pin.focus(); }
         });
+        // Bắt phím ở pha capture: phím nào cũng vào ô PIN, không chạy phím tắt / ô quét của trang bên dưới
+        document.addEventListener("keydown", function (e) {
+            if (!isShown()) return;
+            document.getElementById("cmsLockCaps").style.display =
+                e.getModifierState && e.getModifierState("CapsLock") ? "block" : "none";
+            if (e.target !== pin && !e.target.closest("#cmsLock")) pin.focus();
+            e.stopPropagation();
+        }, true);
+    }
+
+    function count() {
+        const n = input().value.length;
+        document.getElementById("cmsLockCount").textContent = n + " / " + st.length + " ký tự";
     }
 
     function show(message) {
         if (!st || st.isOwner) return;
         if (!box) build();
-        typed = "";
+        const pin = input();
+        pin.value = "";
+        pin.type = "password";
+        pin.maxLength = st.length;
+        pin.disabled = false;
+        count();
         document.getElementById("cmsLockMsg").textContent = message || "";
-        keys();
-        dots();
         box.hidden = false;
         box.style.display = "flex";
+        if (document.activeElement && document.activeElement !== pin) document.activeElement.blur();
+        setTimeout(function () { pin.focus(); }, 0);
     }
 
     function hide(code, name) {
@@ -478,15 +488,24 @@ renderHome();
     }
 
     async function submit() {
+        if (busy) return;
+        const pin = input();
+        if (pin.value.length !== st.length) {
+            document.getElementById("cmsLockMsg").textContent = "PIN gồm đúng " + st.length + " ký tự";
+            pin.focus();
+            return;
+        }
         busy = true;
+        pin.disabled = true;
         let d;
         try {
-            d = await post({ action: "unlock", pin: typed });
+            d = await post({ action: "unlock", pin: pin.value });
         } catch (e) {
             d = { status: "ERROR" };
         }
         busy = false;
-        typed = "";
+        pin.disabled = false;
+        pin.value = "";
         if (d.status === "OK") {
             hide(d.operatorCode, d.operatorName);
             document.dispatchEvent(new CustomEvent("cms:operator", { detail: d }));
