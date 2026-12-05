@@ -331,6 +331,13 @@ async function postOrder(data) {
 }
 
 function saveOrder(order) {
+    // Đổi sang đơn khác: đóng ô tiền mặt, xóa số tiền khách đưa của đơn cũ
+    const oldId = currentOrder ? currentOrder.invoice.salesInvoiceId : null;
+    const newId = order ? order.invoice.salesInvoiceId : null;
+    if (oldId !== newId) {
+        document.getElementById("cashPanel").hidden = true;
+        document.getElementById("cashGiven").value = "";
+    }
     currentOrder = order;
     if (order && order.invoice.orderStatus === "DRAFT") {
         localStorage.setItem(ORDER_KEY, order.invoice.salesInvoiceId);
@@ -595,6 +602,7 @@ function missingLotHtml(l) {
 }
 
 function setSummary(rows, bags, total, paid, due) {
+    document.getElementById("paidRows").hidden = !(Number(paid) > 0);
     document.getElementById("sumRows").textContent = rows + " dòng";
     document.getElementById("sumBags").textContent = bags + " túi";
     document.getElementById("sumTotal").textContent = money(total);
@@ -726,10 +734,28 @@ async function loadOverview() {
     }
 }
 
-/* ---------- Khu thanh toán: bật/tắt nút, tiền thối ---------- */
+/* ---------- Khu thanh toán: bật/tắt nút, tiền thối ----------
+   Nút Tiền mặt 2 bước: bấm lần 1 mở ô "Khách đưa"; đủ tiền thì nút thành "Xác nhận" (hoặc Enter).
+   Đơn đã thu đủ (SePay...) thì nút là "Xác nhận đơn", không cần nhập tiền. */
+function cashOpen() {
+    return !document.getElementById("cashPanel").hidden;
+}
+
+function openCash(open) {
+    const panel = document.getElementById("cashPanel");
+    panel.hidden = !open;
+    if (!open) document.getElementById("cashGiven").value = "";
+    updatePayUI();
+    if (open) document.getElementById("cashGiven").focus();
+}
+
 function updatePayUI() {
     const hasLines = currentOrder && currentOrder.lines.length > 0;
     const due = dueAmount();
+    if (cashOpen() && (!hasLines || due <= 0)) {
+        document.getElementById("cashPanel").hidden = true;      // đơn đổi / đã thu đủ -> đóng ô tiền mặt
+        document.getElementById("cashGiven").value = "";
+    }
     const given = parseMoney(document.getElementById("cashGiven").value);
 
     // Nút gợi ý tiền
@@ -755,7 +781,19 @@ function updatePayUI() {
         const sepayOff = storeInfo.sepayActive === false;
     document.getElementById("btnSepay").disabled = !hasLines || due <= 0 || sepayOff;
     document.getElementById("btnSepay").title = sepayOff ? "SePay đang tắt (trang Cấu hình)" : "";
-    document.getElementById("btnConfirm").disabled = !hasLines || (due > 0 && given < due);
+    const confirmBtn = document.getElementById("btnConfirm");
+    const confirmText = document.getElementById("btnConfirmText");
+    if (hasLines && due <= 0) {
+        confirmText.textContent = "Xác nhận đơn";
+        confirmBtn.disabled = false;
+    } else if (cashOpen()) {
+        confirmText.textContent = "Xác nhận";
+        confirmBtn.disabled = given < due;
+    } else {
+        confirmText.textContent = "Tiền mặt";
+        confirmBtn.disabled = !hasLines;
+    }
+    confirmBtn.classList.toggle("is-confirm", hasLines && (due <= 0 || cashOpen()));
 }
 
 /* ---------- Xác nhận đơn ---------- */
@@ -774,6 +812,7 @@ async function confirmOrder() {
         lastConfirmed = { order: order, cashGiven: due > 0 ? given : 0, change: due > 0 ? given - due : 0 };
 
         document.getElementById("cashGiven").value = "";
+        document.getElementById("cashPanel").hidden = true;
         saveOrder(null);                         // đơn đã đóng -> khung đơn trở về trống
         showOrderMessage("");
         showConfirmModal();
@@ -913,9 +952,25 @@ function bindPayEvents() {
         if (!button) return;
         cashInput.value = Number(button.dataset.cash).toLocaleString("vi-VN");
         updatePayUI();
+        cashInput.focus();                        // Enter để xác nhận luôn
     });
 
-    document.getElementById("btnConfirm").addEventListener("click", confirmOrder);
+    // Nút Tiền mặt: lần 1 mở ô khách đưa, lần 2 xác nhận
+    document.getElementById("btnConfirm").addEventListener("click", () => {
+        if (dueAmount() > 0 && !cashOpen()) { openCash(true); return; }
+        confirmOrder();
+    });
+    document.getElementById("btnCloseCash").addEventListener("click", () => openCash(false));
+    cashInput.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            if (!document.getElementById("btnConfirm").disabled) confirmOrder();
+        }
+    });
+    // Esc: đóng ô tiền mặt (khi không mở hộp thoại nào)
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && cashOpen() && !location.hash.startsWith("#modal")) openCash(false);
+    });
     document.getElementById("btnCancelOrder").addEventListener("click", openCancelModal);
     document.getElementById("btnDoCancel").addEventListener("click", cancelOrder);
     document.getElementById("btnShowBill").addEventListener("click", showBill);
@@ -1023,11 +1078,9 @@ function tickSepay() {
 // Có QR đang chờ: nút Sepay sáng viền + hiện giờ còn lại; không có: quay về Tiền mặt
 function updateSepayButton(time) {
     const btn = document.getElementById("btnSepay");
-    const cash = document.querySelector(".pay-methods span.pay-method");
     const waiting = !!sepPayment;
     btn.classList.toggle("active", waiting);
-    if (cash) cash.classList.toggle("active", !waiting);
-    btn.textContent = waiting && time ? "📱 SePay (QR) · " + time : "📱 SePay (QR)";
+    document.getElementById("btnSepayText").textContent = waiting && time ? "QR SePay · " + time : "QR SePay";
 }
 
 // Đọc / ghi danh sách QR đang chờ theo từng đơn: { "<invoiceId>": payment }
