@@ -388,81 +388,224 @@ renderHome();
         }).then(function (r) { return r.json(); });
     }
 
-    /* Màn khóa: nhập PIN bằng bàn phím thật (ô mật khẩu). PIN gồm mọi ký tự in được trên bàn phím,
-       phân biệt hoa / thường. Enter để mở khóa. Khi đang khóa, mọi phím chỉ vào ô PIN
-       (không lọt xuống trang bên dưới: ô quét QR của POS, phím tắt trang hóa đơn...). */
-    function input() { return document.getElementById("cmsLockPin"); }
+    /* =====================================================================
+       MÀN KHÓA PIN (chuẩn giao diện Bootstrap 5 của nhóm, 05/12)
+       - Nhập PIN bằng bàn phím thật; PIN gồm mọi ký tự in được, phân biệt hoa / thường.
+       - Enter: mở khóa · Esc: xóa hết để gõ lại. Con trỏ luôn nằm sẵn trong ô PIN.
+       - Sai: rung card, viền đỏ, "Còn r/n lần thử", tự bôi đen chuỗi cũ để gõ đè.
+       - Sai quá số lần: khóa ô nhập, đồng hồ đếm ngược + thanh đỏ thu dần, hết giờ tự mở lại.
+       - CSS tự chứa (gắn trong #cmsLock) vì nhiều trang của nhóm chưa nạp Bootstrap.
+       - Khi đang khóa, mọi phím chỉ vào ô PIN (không lọt xuống ô quét QR / phím tắt của trang).
+       ===================================================================== */
+    const REASON = {
+        LOGIN: "Bắt đầu ca làm việc",
+        MANUAL: "Đang chuyển giao ca",
+        IDLE: null                                        // "Hết thời gian chờ n phút" (theo cấu hình)
+    };
+    let timer = null;
+
+    function $(id) { return document.getElementById(id); }
+    function input() { return $("cmsLockPin"); }
     function isShown() { return !!box && !box.hidden; }
 
+    function injectCss() {
+        if ($("cmsLockStyle")) return;
+        const css = document.createElement("style");
+        css.id = "cmsLockStyle";
+        css.textContent = `
+#cmsLock{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;
+  background:rgba(62,39,35,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#2C1E16}
+#cmsLock *{box-sizing:border-box}
+#cmsLock .lk-card{width:380px;max-width:94vw;background:#fff;border:0;border-radius:1rem;padding:28px 26px 22px;
+  box-shadow:0 1rem 3rem rgba(0,0,0,.25);text-align:center}
+#cmsLock .lk-icon{width:64px;height:64px;margin:0 auto 12px;border-radius:50%;background:#3E2723;color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:28px}
+#cmsLock h3{margin:0 0 8px;font-size:1.25rem;font-weight:700;color:#3E2723}
+#cmsLock .lk-badge{display:inline-block;padding:.35em .75em;border-radius:50rem;font-size:.75rem;font-weight:600;
+  background:#FEF3C7;color:#92400E;border:1px solid #F59E0B}
+#cmsLock .lk-prev{margin-top:8px;font-size:.85rem;color:#8C7B6E}
+#cmsLock .lk-group{display:flex;margin-top:18px;border:2px solid #C8A27A;border-radius:.6rem;overflow:hidden;
+  transition:border-color .15s,box-shadow .15s}
+#cmsLock .lk-group:focus-within{border-color:#D97706;box-shadow:0 0 0 .25rem rgba(217,119,6,.2)}
+#cmsLock .lk-group.is-invalid{border-color:#DC3545;box-shadow:0 0 0 .25rem rgba(220,53,69,.2)}
+#cmsLock .lk-addon{display:flex;align-items:center;justify-content:center;width:52px;background:#FAF7F2;
+  font-size:20px;border:0;color:#3E2723}
+#cmsLock button.lk-addon{cursor:pointer}
+#cmsLock button.lk-addon:hover{background:#F3EDE4}
+#cmsLock .lk-input{flex:1;min-width:0;border:0;outline:0;padding:.6rem .5rem;text-align:center;
+  font:700 1.5rem/1.2 Consolas,"Courier New",monospace;letter-spacing:.35em;color:#2C1E16;background:#fff}
+#cmsLock .lk-input:disabled{background:#F1F1F1;color:#9CA3AF}
+#cmsLock .lk-meta{display:flex;justify-content:space-between;min-height:20px;margin-top:6px;font-size:.8rem}
+#cmsLock .lk-count{color:#8C7B6E;font-variant-numeric:tabular-nums}
+#cmsLock .lk-caps{color:#B45309;font-weight:600}
+#cmsLock .lk-msg{min-height:22px;margin:4px 0 8px;font-size:.875rem;color:#DC3545;font-weight:600}
+#cmsLock .lk-btn{width:100%;padding:.75rem 1rem;font-size:1.1rem;font-weight:700;border:0;border-radius:.6rem;
+  background:#3E2723;color:#fff;cursor:pointer;transition:background .15s}
+#cmsLock .lk-btn:hover:not(:disabled){background:#2A1A17}
+#cmsLock .lk-btn:disabled{opacity:.5;cursor:not-allowed}
+#cmsLock .lk-out{margin-top:12px;background:none;border:0;color:#8C7B6E;font-size:.85rem;text-decoration:underline;cursor:pointer}
+#cmsLock .lk-timer{margin:16px 0 4px}
+#cmsLock .lk-clock{font:700 3rem/1 Consolas,monospace;color:#DC3545;font-variant-numeric:tabular-nums}
+#cmsLock .lk-progress{height:8px;margin-top:10px;border-radius:50rem;background:#F8D7DA;overflow:hidden}
+#cmsLock .lk-bar{height:100%;width:100%;background:#DC3545;transition:width 1s linear}
+#cmsLock .lk-note{margin-top:10px;font-size:.75rem;color:#8C7B6E}
+#cmsLock .lk-shake{animation:lkShake .4s}
+@keyframes lkShake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}
+  30%,50%,70%{transform:translateX(-8px)}40%,60%{transform:translateX(8px)}}
+@media (prefers-reduced-motion:reduce){#cmsLock .lk-shake{animation:none}}`;
+        document.head.appendChild(css);
+    }
+
     function build() {
+        injectCss();
         box = document.createElement("div");
         box.id = "cmsLock";
         box.hidden = true;
-        box.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(44,30,22,.92);"
-            + "display:flex;align-items:center;justify-content:center;";
-        box.innerHTML = '<form id="cmsLockForm" autocomplete="off" style="background:#fff;border:1px solid #EAE2D6;border-radius:10px;padding:22px;width:380px;max-width:94vw;text-align:center;color:#2C1E16">'
-            + '<h3 style="margin:0 0 4px">🔒 Nhập mã PIN nhân viên</h3>'
-            + '<div style="font-size:13px;color:#8C7B6E;margin-bottom:12px">Gõ PIN bằng bàn phím rồi nhấn <b>Enter</b>. Phân biệt chữ hoa / thường.</div>'
-            + '<div style="display:flex;gap:6px">'
-            + '<input id="cmsLockPin" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" '
-            + 'style="flex:1;font-size:22px;letter-spacing:4px;text-align:center;padding:8px 10px;border:1px solid #D97706;border-radius:8px;font-family:Consolas,monospace" />'
-            + '<button type="button" id="cmsLockEye" title="Hiện / ẩn PIN" style="border:1px solid #EAE2D6;background:#FAF7F2;border-radius:8px;padding:0 12px;cursor:pointer">👁</button>'
-            + '</div>'
-            + '<div id="cmsLockCount" style="font-size:12px;color:#8C7B6E;margin-top:4px;text-align:right"></div>'
-            + '<div id="cmsLockCaps" style="display:none;color:#B45309;font-size:13px">⚠ Caps Lock đang bật</div>'
-            + '<div id="cmsLockMsg" style="color:#B91C1C;min-height:22px;font-size:14px;margin:4px 0"></div>'
-            + '<div style="display:flex;gap:8px;justify-content:center">'
-            + '<button type="submit" id="cmsLockOk" style="background:#8B5A2B;color:#fff;border:none;border-radius:6px;padding:8px 18px;cursor:pointer">Mở khóa</button>'
-            + '<button type="button" id="cmsLockLogout">Đăng xuất</button></div>'
-            + '<div style="font-size:12px;color:#8C7B6E;margin-top:10px">Gõ không được ký tự? Tắt bộ gõ tiếng Việt (Unikey / EVKey: chuyển sang <b>E</b>).</div>'
+        box.innerHTML = ''
+            + '<form class="lk-card" id="cmsLockForm" autocomplete="off" novalidate>'
+            + '  <div class="lk-icon">🔒</div>'
+            + '  <h3>Xác thực nhân viên trực quầy</h3>'
+            + '  <span class="lk-badge" id="cmsLockReason">Bắt đầu ca làm việc</span>'
+            + '  <div class="lk-prev" id="cmsLockPrev"></div>'
+            + '  <div class="lk-group" id="cmsLockGroup">'
+            + '    <span class="lk-addon" aria-hidden="true">🔑</span>'
+            + '    <input id="cmsLockPin" class="lk-input" type="password" aria-label="Mã PIN"'
+            + '           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />'
+            + '    <button type="button" class="lk-addon" id="cmsLockEye" title="Ẩn / hiện mã">👁</button>'
+            + '  </div>'
+            + '  <div class="lk-meta"><span class="lk-caps" id="cmsLockCaps" hidden>⚠ Đang bật Caps Lock</span>'
+            + '    <span></span><span class="lk-count" id="cmsLockCount"></span></div>'
+            + '  <div class="lk-timer" id="cmsLockTimer" hidden>'
+            + '    <div class="lk-clock" id="cmsLockClock">00:00</div>'
+            + '    <div class="lk-progress"><div class="lk-bar" id="cmsLockBar"></div></div>'
+            + '  </div>'
+            + '  <div class="lk-msg" id="cmsLockMsg" role="alert"></div>'
+            + '  <button type="submit" class="lk-btn" id="cmsLockOk">Mở khóa quầy (Enter)</button>'
+            + '  <button type="button" class="lk-out" id="cmsLockLogout">Đăng xuất tài khoản quầy</button>'
+            + '  <div class="lk-note">Esc: xóa để gõ lại · Gõ không ra ký tự? Tắt bộ gõ tiếng Việt (Unikey / EVKey → E)</div>'
             + '</form>';
         document.body.appendChild(box);
 
         const pin = input();
-        document.getElementById("cmsLockForm").onsubmit = function (e) { e.preventDefault(); submit(); };
-        document.getElementById("cmsLockLogout").onclick = function () { window.logout(); };
-        document.getElementById("cmsLockEye").onclick = function () {
+        $("cmsLockForm").onsubmit = function (e) { e.preventDefault(); submit(); };
+        $("cmsLockLogout").onclick = function () { window.logout(); };
+        $("cmsLockEye").onclick = function () {
             pin.type = pin.type === "password" ? "text" : "password";
+            $("cmsLockEye").textContent = pin.type === "password" ? "👁" : "🙈";
             pin.focus();
         };
-        pin.addEventListener("input", count);
-        // Bấm ra ngoài ô cũng giữ con trỏ trong ô PIN
+        pin.addEventListener("input", function () {
+            $("cmsLockGroup").classList.remove("is-invalid");
+            count();
+        });
+        // Bấm vào chỗ trống trên màn khóa vẫn giữ con trỏ trong ô PIN
         box.addEventListener("mousedown", function (e) {
-            if (!e.target.closest("button, input")) { e.preventDefault(); pin.focus(); }
+            if (!e.target.closest("button, input")) { e.preventDefault(); if (!pin.disabled) pin.focus(); }
         });
         // Bắt phím ở pha capture: phím nào cũng vào ô PIN, không chạy phím tắt / ô quét của trang bên dưới
         document.addEventListener("keydown", function (e) {
             if (!isShown()) return;
-            document.getElementById("cmsLockCaps").style.display =
-                e.getModifierState && e.getModifierState("CapsLock") ? "block" : "none";
-            if (e.target !== pin && !e.target.closest("#cmsLock")) pin.focus();
+            $("cmsLockCaps").hidden = !(e.getModifierState && e.getModifierState("CapsLock"));
+            if (e.key === "Escape") {
+                e.preventDefault();
+                pin.value = "";
+                $("cmsLockGroup").classList.remove("is-invalid");
+                if (!timer) $("cmsLockMsg").textContent = "";
+                count();
+            }
+            if (e.target !== pin && !e.target.closest("#cmsLock") && !pin.disabled) pin.focus();
             e.stopPropagation();
         }, true);
     }
 
     function count() {
-        const n = input().value.length;
-        document.getElementById("cmsLockCount").textContent = n + " / " + st.length + " ký tự";
+        $("cmsLockCount").textContent = input().value.length + " / " + st.length + " ký tự";
+    }
+
+    function setReason(reason, message) {
+        const text = reason === "IDLE" ? "Hết thời gian chờ " + (st.idleMinutes || 15) + " phút"
+            : REASON[reason] || message || "Nhập PIN để tiếp tục";
+        $("cmsLockReason").textContent = text;
+        $("cmsLockPrev").textContent = st.prevOperatorCode
+            ? "Người trực trước: " + st.prevOperatorCode + " - " + st.prevOperatorName : "";
+    }
+
+    function enableInput(on) {
+        const pin = input();
+        pin.disabled = !on;
+        $("cmsLockOk").disabled = !on;
+        if (on) setTimeout(function () { pin.focus(); }, 0);
+    }
+
+    /** Khóa tạm do sai PIN quá số lần: đếm ngược, thanh đỏ thu dần, hết giờ tự mở lại ô nhập */
+    function startCountdown(secs) {
+        clearInterval(timer);
+        const total = Math.max(1, secs);
+        let left = total;
+        input().value = "";
+        count();
+        enableInput(false);
+        $("cmsLockGroup").classList.remove("is-invalid");
+        $("cmsLockTimer").hidden = false;
+        $("cmsLockMsg").textContent = "Nhập sai quá nhiều lần, quầy tạm khóa";
+        const bar = $("cmsLockBar");
+        bar.style.transition = "none";
+        bar.style.width = "100%";
+        void bar.offsetWidth;
+        bar.style.transition = "";
+        function tick() {
+            const m = Math.floor(left / 60), s = left % 60;
+            $("cmsLockClock").textContent = String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+            bar.style.width = (left / total * 100) + "%";
+            if (left <= 0) {
+                clearInterval(timer);
+                timer = null;
+                $("cmsLockTimer").hidden = true;
+                $("cmsLockMsg").textContent = "";
+                enableInput(true);
+            }
+            left--;
+        }
+        tick();
+        timer = setInterval(tick, 1000);
+    }
+
+    /** Lấy lại lý do khóa, người trực trước, thời gian khóa PIN còn lại từ server */
+    function refresh(message) {
+        return baseFetch(API, { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (!d || !isShown()) return;
+                st = d;
+                setReason(d.lockReason, message);
+                if (d.pinLockedSeconds > 0) startCountdown(d.pinLockedSeconds);
+            }).catch(function () {});
     }
 
     function show(message) {
         if (!st || st.isOwner) return;
         if (!box) build();
+        const wasShown = isShown();
         const pin = input();
-        pin.value = "";
-        pin.type = "password";
+        if (!wasShown) {
+            pin.value = "";
+            pin.type = "password";
+            $("cmsLockEye").textContent = "👁";
+            $("cmsLockGroup").classList.remove("is-invalid");
+            $("cmsLockMsg").textContent = "";
+        }
         pin.maxLength = st.length;
-        pin.disabled = false;
         count();
-        document.getElementById("cmsLockMsg").textContent = message || "";
+        setReason(st.lockReason, message);
         box.hidden = false;
         box.style.display = "flex";
         if (document.activeElement && document.activeElement !== pin) document.activeElement.blur();
-        setTimeout(function () { pin.focus(); }, 0);
+        if (!timer) enableInput(true);
+        if (!wasShown) refresh(message);
     }
 
     function hide(code, name) {
-        if (box) { box.hidden = true; box.style.display = "none"; }
+        if (box) { box.hidden = true; box.style.display = "none"; clearInterval(timer); timer = null; }
         showOperator(code, name);
     }
 
@@ -488,15 +631,17 @@ renderHome();
     }
 
     async function submit() {
-        if (busy) return;
+        if (busy || timer) return;
         const pin = input();
+        const group = $("cmsLockGroup");
         if (pin.value.length !== st.length) {
-            document.getElementById("cmsLockMsg").textContent = "PIN gồm đúng " + st.length + " ký tự";
+            $("cmsLockMsg").textContent = "PIN gồm đúng " + st.length + " ký tự";
+            group.classList.add("is-invalid");
             pin.focus();
             return;
         }
         busy = true;
-        pin.disabled = true;
+        $("cmsLockOk").disabled = true;
         let d;
         try {
             d = await post({ action: "unlock", pin: pin.value });
@@ -504,17 +649,24 @@ renderHome();
             d = { status: "ERROR" };
         }
         busy = false;
-        pin.disabled = false;
-        pin.value = "";
+        $("cmsLockOk").disabled = false;
         if (d.status === "OK") {
+            pin.value = "";
             hide(d.operatorCode, d.operatorName);
             document.dispatchEvent(new CustomEvent("cms:operator", { detail: d }));
         } else if (d.status === "LOCKED") {
-            show("Nhập sai quá nhiều lần, thử lại sau " + d.lockedSeconds + " giây");
-        } else if (d.status === "WRONG") {
-            show("Sai PIN, còn " + d.remainingAttempts + " lần thử");
+            startCountdown(d.lockedSeconds);
         } else {
-            show(d.error || "Không kiểm tra được PIN, thử lại");
+            $("cmsLockMsg").textContent = d.status === "WRONG"
+                ? "Mã PIN không chính xác (Còn " + d.remainingAttempts + "/" + (d.maxFailed || st.maxFailed) + " lần thử)"
+                : (d.error || "Không kiểm tra được PIN, thử lại");
+            group.classList.add("is-invalid");
+            const card = $("cmsLockForm");
+            card.classList.remove("lk-shake");
+            void card.offsetWidth;
+            card.classList.add("lk-shake");
+            pin.focus();
+            pin.select();                                 // gõ lại là đè lên chuỗi cũ
         }
     }
 
@@ -529,14 +681,14 @@ renderHome();
         const wasActive = active;
         active = false;
         post({ action: "ping", active: String(wasActive) }).then(function (d) {
-            if (d.locked) show("Hết thời gian chờ, nhập PIN để tiếp tục");
+            if (d.locked) show();
         }).catch(function () {});
     }, 60000);
 
     // API trả 423 -> hiện màn khóa
     window.fetch = function () {
         return baseFetch.apply(window, arguments).then(function (r) {
-            if (r.status === 423) show("Màn hình đã khóa, nhập PIN để tiếp tục");
+            if (r.status === 423) show("Màn hình đã khóa");
             return r;
         });
     };

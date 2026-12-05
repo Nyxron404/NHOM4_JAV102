@@ -24,6 +24,8 @@ public final class OperatorContext {
     public static final String CUR = "CURRENT_OPERATOR";
     public static final String LAST = "LAST_ACTIVITY";
     public static final String PREV = "LAST_OPERATOR_ID";
+    /** Lý do đang khóa, để màn khóa giải thích: LOGIN (vừa đăng nhập) | IDLE (rảnh quá lâu) | MANUAL (bấm Khóa / Đổi người) */
+    public static final String LOCK_REASON = "LOCK_REASON";
 
     private static final ThreadLocal<Integer> THREAD = new ThreadLocal<>();
     private static final long CACHE_MS = 60_000;
@@ -44,6 +46,7 @@ public final class OperatorContext {
         long idleMs = settingInt("pos.lock_idle_minutes", 15) * 60_000L;
         if (last == null || System.currentTimeMillis() - last > idleMs) {
             s.setAttribute(PREV, op.getOperatorId());
+            s.setAttribute(LOCK_REASON, "IDLE");
             s.removeAttribute(CUR);
             return null;
         }
@@ -60,6 +63,7 @@ public final class OperatorContext {
             s.setMaxInactiveInterval(settingInt("session.owner_timeout_minutes", 30) * 60);
         } else {
             s.removeAttribute(CUR);
+            s.setAttribute(LOCK_REASON, "LOGIN");
             s.setMaxInactiveInterval(settingInt("session.counter_timeout_hours", 24) * 3600);
         }
     }

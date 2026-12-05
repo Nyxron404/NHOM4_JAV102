@@ -13,6 +13,8 @@ import service.PinService;
 import util.OperatorContext;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -52,6 +54,35 @@ public class OperatorApiServlet extends BaseController {
         d.put("charset", OperatorContext.setting("pin.charset"));
         d.put("length", OperatorContext.settingInt("pin.length", 6));
         d.put("idleMinutes", OperatorContext.settingInt("pos.lock_idle_minutes", 15));
+        d.put("maxFailed", OperatorContext.settingInt("pin.max_failed", 5));
+        if (op == null && !OperatorContext.isOwner(s)) {
+            // Thông tin cho màn khóa: lý do khóa, người trực trước, PIN đang bị khóa tạm còn bao nhiêu giây
+            d.put("lockReason", s.getAttribute(OperatorContext.LOCK_REASON));
+            Integer prev = (Integer) s.getAttribute(OperatorContext.PREV);
+            try (Connection c = DBContext.getConnection()) {
+                if (prev != null) {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "SELECT operator_code, full_name FROM operators WHERE operator_id = ?")) {
+                        ps.setInt(1, prev);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (rs.next()) {
+                                d.put("prevOperatorCode", rs.getString(1));
+                                d.put("prevOperatorName", rs.getString(2));
+                            }
+                        }
+                    }
+                }
+                try (PreparedStatement ps = c.prepareStatement("""
+                        SELECT COALESCE(CEIL(EXTRACT(EPOCH FROM (pin_locked_until - now())))::int, 0)
+                        FROM users WHERE user_id = ?
+                        """)) {
+                    ps.setInt(1, (Integer) s.getAttribute(AuthSession.USER_ID));
+                    try (ResultSet rs = ps.executeQuery()) {
+                        d.put("pinLockedSeconds", rs.next() ? Math.max(0, rs.getInt(1)) : 0);
+                    }
+                }
+            }
+        }
         return d;
     }
 
@@ -66,6 +97,7 @@ public class OperatorApiServlet extends BaseController {
                 CurrentOperator op = (CurrentOperator) s.getAttribute(OperatorContext.CUR);
                 if (op != null && !OperatorContext.isOwner(s)) {
                     s.setAttribute(OperatorContext.PREV, op.getOperatorId());
+                    s.setAttribute(OperatorContext.LOCK_REASON, "MANUAL");
                     s.removeAttribute(OperatorContext.CUR);
                     try (Connection c = DBContext.getConnection()) {
                         OperatorDAO.audit(c, userId, op.getOperatorId(), "OPERATOR_LOCK", "operators",
@@ -121,6 +153,7 @@ public class OperatorApiServlet extends BaseController {
             d.put("switched", switched);
         } else if (r.status == PinService.Status.WRONG) {
             d.put("remainingAttempts", r.remainingAttempts);
+            d.put("maxFailed", OperatorContext.settingInt("pin.max_failed", 5));
         } else {
             d.put("lockedSeconds", r.lockedSeconds);
         }
