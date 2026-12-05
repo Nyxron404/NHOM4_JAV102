@@ -55,21 +55,20 @@ public class SalesLotDAO {
             try {
                 requirePending(con, invoiceId);
 
-                // 1. Lô + gói + giá bán của LÔ (mỗi lô nhập có giá riêng)
+                // 1. Lô + biến thể + giá bán của LÔ (mỗi lô nhập có giá riêng)
                 String sql = """
-                        SELECT lo.lot_id, lo.lot_code, lo.expiry_date, pil.package_id,
-                               pk.status AS pkg_status, v.status AS variant_status, pk.sku, lo.sale_price,
+                        SELECT lo.lot_id, lo.lot_code, lo.expiry_date, pil.variant_id,
+                               v.status AS variant_status, v.variant_name, v.weight_g, lo.sale_price,
                                (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                                 WHERE m.lot_id = lo.lot_id) AS stock
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
-                        JOIN packages pk                ON pk.package_id = pil.package_id
-                        JOIN product_variants v         ON v.variant_id = pk.variant_id
+                        JOIN product_variants v         ON v.variant_id = pil.variant_id
                         WHERE (CAST(? AS BIGINT) IS NOT NULL AND lo.lot_id = CAST(? AS BIGINT))
                            OR (CAST(? AS BIGINT) IS NULL AND upper(lo.lot_code) = upper(?))
                         """;
                 long foundLotId;
-                int packageId, stock;
+                int variantId, stock;
                 String code;
                 BigDecimal price;
                 try (PreparedStatement ps = con.prepareStatement(sql)) {
@@ -84,11 +83,12 @@ public class SalesLotDAO {
                         }
                         foundLotId = rs.getLong("lot_id");
                         code = rs.getString("lot_code");
-                        packageId = rs.getInt("package_id");
+                        variantId = rs.getInt("variant_id");
                         stock = rs.getInt("stock");
                         price = rs.getBigDecimal("sale_price");
-                        if (!"ACTIVE".equals(rs.getString("pkg_status")) || !"ACTIVE".equals(rs.getString("variant_status"))) {
-                            throw new IllegalArgumentException("Gói " + rs.getString("sku") + " đã ngừng bán");
+                        if (!"ACTIVE".equals(rs.getString("variant_status"))) {
+                            throw new IllegalArgumentException(rs.getString("variant_name") + " " + rs.getInt("weight_g")
+                                    + "g đã ngừng bán");
                         }
                         if (price == null) throw new IllegalArgumentException("Lô " + rs.getString("lot_code") + " chưa có giá bán");
                         if (rs.getObject("expiry_date", LocalDate.class).isBefore(LocalDate.now(VIETNAM))) {
@@ -131,16 +131,16 @@ public class SalesLotDAO {
                             + "). Xác nhận đơn sẽ bán âm và gửi chủ cửa hàng duyệt điều chỉnh kho.";
                 }
 
-                // 3. Dòng hàng = gói + đơn giá: cùng gói cùng giá thì cộng vào dòng có sẵn, khác giá tách dòng mới
-                //    (UNIQUE (sales_invoice_id, package_id, unit_price); khóa dòng để 2 lần bấm nhanh không tạo trùng)
+                // 3. Dòng hàng = biến thể + đơn giá: cùng biến thể cùng giá thì cộng vào dòng có sẵn, khác giá tách dòng mới
+                //    (UNIQUE (sales_invoice_id, variant_id, unit_price); khóa dòng để 2 lần bấm nhanh không tạo trùng)
                 Long lineId = null;
                 try (PreparedStatement ps = con.prepareStatement("""
                         SELECT sales_line_id FROM sales_invoice_lines
-                        WHERE sales_invoice_id = ? AND package_id = ? AND unit_price = ?
+                        WHERE sales_invoice_id = ? AND variant_id = ? AND unit_price = ?
                         FOR UPDATE
                         """)) {
                     ps.setLong(1, invoiceId);
-                    ps.setInt(2, packageId);
+                    ps.setInt(2, variantId);
                     ps.setBigDecimal(3, price);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) lineId = rs.getLong(1);
@@ -150,12 +150,12 @@ public class SalesLotDAO {
                     exec(con, "UPDATE sales_invoice_lines SET quantity = quantity + 1 WHERE sales_line_id = ?", lineId);
                 } else {
                     try (PreparedStatement ps = con.prepareStatement("""
-                            INSERT INTO sales_invoice_lines (sales_invoice_id, package_id, quantity, unit_price)
+                            INSERT INTO sales_invoice_lines (sales_invoice_id, variant_id, quantity, unit_price)
                             VALUES (?, ?, 1, ?)
                             RETURNING sales_line_id
                             """)) {
                         ps.setLong(1, invoiceId);
-                        ps.setInt(2, packageId);
+                        ps.setInt(2, variantId);
                         ps.setBigDecimal(3, price);
                         try (ResultSet rs = ps.executeQuery()) {
                             rs.next();
@@ -284,20 +284,21 @@ public class SalesLotDAO {
     public void deductLots(Connection con, long invoiceId, Integer userId) throws SQLException {
         // 1. Mỗi dòng phải chọn đủ lô
         try (PreparedStatement ps = con.prepareStatement("""
-                SELECT pk.sku, l.quantity, COALESCE(SUM(a.quantity), 0) AS allocated
+                SELECT v.variant_name || ' ' || v.weight_g || 'g' AS item_name, l.quantity,
+                       COALESCE(SUM(a.quantity), 0) AS allocated
                 FROM sales_invoice_lines l
-                JOIN packages pk ON pk.package_id = l.package_id
+                JOIN product_variants v ON v.variant_id = l.variant_id
                 LEFT JOIN sales_line_allocations a ON a.sales_line_id = l.sales_line_id
                 WHERE l.sales_invoice_id = ?
-                GROUP BY l.sales_line_id, pk.sku, l.quantity
+                GROUP BY l.sales_line_id, v.variant_name, v.weight_g, l.quantity
                 HAVING COALESCE(SUM(a.quantity), 0) <> l.quantity
                 """)) {
             ps.setLong(1, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
-                    throw new IllegalArgumentException("Gói " + rs.getString("sku")
+                    throw new IllegalArgumentException(rs.getString("item_name")
                             + " chưa chọn đủ lô (" + rs.getInt("allocated") + "/" + rs.getInt("quantity")
-                            + "). Bỏ gói rồi thêm lại theo lô.");
+                            + "). Bỏ dòng rồi thêm lại theo lô.");
                 }
             }
         }

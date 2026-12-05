@@ -20,7 +20,6 @@ import dao.longdtta00178.SalesLotDAO;
  *
  *   GET  /api/ban-hang/don?id=5                          -> xem đơn
  *   POST /api/ban-hang/don  action=create                -> [130] tạo đơn mới
- *   POST /api/ban-hang/don  action=addPackage  invoiceId, packageId, quantity(mặc định 1)   -> [132]
  *   POST /api/ban-hang/don  action=updateQty   invoiceId, lineId, quantity                  -> [132.2]
  *   POST /api/ban-hang/don  action=removeLine  invoiceId, lineId                            -> [134]
  *   POST /api/ban-hang/don  action=confirm     invoiceId, cashGiven (tiền khách đưa)        -> [138 + 140 + 142]

@@ -26,7 +26,7 @@ import models.enums.InvoicePaymentStatus;
 import models.enums.InvoiceReturnStatus;
 /**
  * Đơn đang lập ở màn bán hàng.
- * UC 130 tạo đơn, 132 thêm gói / đổi số lượng, 134 xóa gói, 136 giới hạn theo tồn còn hạn.
+ * UC 130 tạo đơn, 132 thêm theo lô / đổi số lượng, 134 xóa dòng, 136 giới hạn theo tồn còn hạn.
  * Lỗi nghiệp vụ (đơn đã đóng, vượt tồn, chưa có giá...) ném IllegalArgumentException
  * -> controller trả mã 400 kèm câu báo lỗi cho nhân viên.
  */
@@ -35,13 +35,13 @@ public class SalesOrderDAO {
     private static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
         private final SalesLotDAO lotDao = new SalesLotDAO();
 
-    /** Tồn bán được của 1 gói = tổng tồn các lô CÒN HẠN (câu 136) */
+    /** Tồn bán được của 1 biến thể = tổng tồn các lô CÒN HẠN (câu 136) */
     private static final String SQL_SELLABLE_QTY = """
             SELECT COALESCE(SUM(m.quantity_change), 0) AS qty
             FROM lots lo
             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
             JOIN stock_movements m          ON m.lot_id = lo.lot_id
-            WHERE pil.package_id = ?
+            WHERE pil.variant_id = ?
               AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
             """;
 
@@ -134,18 +134,17 @@ public class SalesOrderDAO {
 
     public List<SalesInvoiceLine> findLines(long invoiceId) throws SQLException {
         String sql = """
-                SELECT l.sales_line_id, l.sales_invoice_id, l.package_id, l.quantity, l.unit_price,
-                       pk.sku, pk.weight_g, v.variant_name, g.is_whole_bean,
+                SELECT l.sales_line_id, l.sales_invoice_id, l.variant_id, l.quantity, l.unit_price,
+                       v.variant_code, v.weight_g, v.variant_name, g.is_whole_bean,
                        (SELECT COALESCE(SUM(m.quantity_change), 0)
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         JOIN stock_movements m          ON m.lot_id = lo.lot_id
-                        WHERE pil.package_id = l.package_id
+                        WHERE pil.variant_id = l.variant_id
                           AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) AS max_qty
                 FROM sales_invoice_lines l
-                JOIN packages pk        ON pk.package_id = l.package_id
-                JOIN product_variants v ON v.variant_id = pk.variant_id
-                JOIN grind_sizes g      ON g.grind_size_id = pk.grind_size_id
+                JOIN product_variants v ON v.variant_id = l.variant_id
+                JOIN grind_sizes g      ON g.grind_size_id = v.grind_size_id
                 WHERE l.sales_invoice_id = ?
                 ORDER BY l.sales_line_id
                 """;
@@ -158,10 +157,10 @@ public class SalesOrderDAO {
                     SalesInvoiceLine line = new SalesInvoiceLine();
                     line.setSalesLineId(rs.getLong("sales_line_id"));
                     line.setSalesInvoiceId(rs.getLong("sales_invoice_id"));
-                    line.setPackageId(rs.getInt("package_id"));
+                    line.setVariantId(rs.getInt("variant_id"));
                     line.setQuantity(rs.getInt("quantity"));
                     line.setUnitPrice(rs.getBigDecimal("unit_price"));
-                    line.setSku(rs.getString("sku"));
+                    line.setVariantCode(rs.getString("variant_code"));
                     line.setWeightG(rs.getInt("weight_g"));
                     line.setVariantName(rs.getString("variant_name"));
                     line.setWholeBean(rs.getBoolean("is_whole_bean"));
@@ -174,9 +173,9 @@ public class SalesOrderDAO {
     }
 
     /* =========================================================
-       [132] THÊM GÓI VÀO ĐƠN - đã thay bằng thêm theo lô (giá bán theo lô, 03/12)
+       [132] THÊM VÀO ĐƠN KHÔNG QUA LÔ - đã thay bằng thêm theo lô (giá bán theo lô, 03/12)
        ========================================================= */
-    public void addPackage(long invoiceId, int packageId, int quantity) throws SQLException {
+    public void addVariant(long invoiceId, int variantId, int quantity) throws SQLException {
         // Giá bán theo LÔ (mỗi lô nhập có giá riêng): phải chọn lô hoặc quét mã lô -> SalesLotDAO.addLot
         throw new IllegalArgumentException("Bán theo lô: chọn lô hoặc quét mã lô trên túi để thêm vào đơn");
     }
@@ -190,18 +189,18 @@ public class SalesOrderDAO {
         try (Connection con = connect()) {
             requirePending(con, invoiceId);
 
-            int packageId;
+            int variantId;
             try (PreparedStatement ps = con.prepareStatement(
-                    "SELECT package_id FROM sales_invoice_lines WHERE sales_line_id = ? AND sales_invoice_id = ?")) {
+                    "SELECT variant_id FROM sales_invoice_lines WHERE sales_line_id = ? AND sales_invoice_id = ?")) {
                 ps.setLong(1, lineId);
                 ps.setLong(2, invoiceId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy dòng hàng trong đơn");
-                    packageId = rs.getInt(1);
+                    variantId = rs.getInt(1);
                 }
             }
 
-            int sellable = sellableQty(con, packageId);
+            int sellable = sellableQty(con, variantId);
             if (quantity > sellable) throw new IllegalArgumentException("Chỉ còn " + sellable + " túi");
 
             try (PreparedStatement ps = con.prepareStatement(
@@ -214,7 +213,7 @@ public class SalesOrderDAO {
     }
 
     /* =========================================================
-       [134] XÓA GÓI KHỎI ĐƠN
+       [134] XÓA DÒNG KHỎI ĐƠN
        ========================================================= */
     public void removeLine(long invoiceId, long lineId) throws SQLException {
         try (Connection con = connect()) {
@@ -271,7 +270,7 @@ public class SalesOrderDAO {
                                 SELECT a.allocation_id, a.sales_line_id, a.lot_id, a.quantity, a.scanned_qty,
                        (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                         WHERE m.lot_id = a.lot_id) AS lot_stock,
-                       v.variant_name, pk.weight_g, g.is_whole_bean,
+                       v.variant_name, v.weight_g, g.is_whole_bean,
                        lo.lot_code, lo.expiry_date,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
@@ -279,9 +278,8 @@ public class SalesOrderDAO {
                 FROM sales_line_allocations a
                 JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
                 JOIN lots lo               ON lo.lot_id = a.lot_id
-                JOIN packages pk           ON pk.package_id = l.package_id
-                JOIN product_variants v    ON v.variant_id = pk.variant_id
-                JOIN grind_sizes g         ON g.grind_size_id = pk.grind_size_id
+                JOIN product_variants v    ON v.variant_id = l.variant_id
+                JOIN grind_sizes g         ON g.grind_size_id = v.grind_size_id
                 WHERE l.sales_invoice_id = ?
                 ORDER BY l.sales_line_id, lo.expiry_date, lo.lot_id
                 """;
@@ -353,10 +351,10 @@ public class SalesOrderDAO {
         }
 
         // 2. Các dòng cần trừ (142.1)
-        List<long[]> lines = new ArrayList<>();          // {sales_line_id, package_id, quantity}
+        List<long[]> lines = new ArrayList<>();          // {sales_line_id, variant_id, quantity}
         try (PreparedStatement ps = con.prepareStatement(
-                "SELECT sales_line_id, package_id, quantity FROM sales_invoice_lines "
-                + "WHERE sales_invoice_id = ? ORDER BY package_id")) {
+                "SELECT sales_line_id, variant_id, quantity FROM sales_invoice_lines "
+                + "WHERE sales_invoice_id = ? ORDER BY variant_id")) {
             ps.setLong(1, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -364,7 +362,7 @@ public class SalesOrderDAO {
                 }
             }
         }
-        if (lines.isEmpty()) throw new IllegalArgumentException("Đơn chưa có gói nào");
+        if (lines.isEmpty()) throw new IllegalArgumentException("Đơn chưa có hàng nào");
 
         // 3. Thu tiền mặt phần còn thiếu (138). Ghi đúng số còn thiếu, phần dư là tiền thối.
         BigDecimal due = dueAmount(con, invoiceId);
@@ -577,9 +575,9 @@ public class SalesOrderDAO {
         }
     }
 
-    private int sellableQty(Connection con, int packageId) throws SQLException {
+    private int sellableQty(Connection con, int variantId) throws SQLException {
         try (PreparedStatement ps = con.prepareStatement(SQL_SELLABLE_QTY)) {
-            ps.setInt(1, packageId);
+            ps.setInt(1, variantId);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return rs.getInt("qty");
@@ -628,18 +626,6 @@ public class SalesOrderDAO {
             ps.setString(4, reason);
             ps.setString(5, reason);
             ps.executeUpdate();
-        }
-    }
-
-    private String packageName(Connection con, int packageId) throws SQLException {
-        try (PreparedStatement ps = con.prepareStatement("""
-                SELECT v.variant_name || ' ' || pk.weight_g || 'g' FROM packages pk
-                JOIN product_variants v ON v.variant_id = pk.variant_id WHERE pk.package_id = ?
-                """)) {
-            ps.setInt(1, packageId);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getString(1) : "#" + packageId;
-            }
         }
     }
 

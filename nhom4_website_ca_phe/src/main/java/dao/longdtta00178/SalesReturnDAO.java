@@ -117,7 +117,7 @@ public class SalesReturnDAO {
 
     /** Lô đã bán của đơn + số đã trả (đã duyệt) + đang chờ duyệt + còn trả được */
     private static final String SQL_ITEMS = """
-            SELECT a.allocation_id, l.sales_line_id, pk.sku, pr.product_name, v.variant_name, pk.weight_g,
+            SELECT a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, v.weight_g,
                    g.grind_name, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
                    a.quantity AS sold_qty,
                    COALESCE(SUM(rl.quantity) FILTER (WHERE r.status = 'APPROVED'), 0)::int AS returned_qty,
@@ -126,15 +126,14 @@ public class SalesReturnDAO {
                        AS returnable_qty
             FROM sales_line_allocations a
             JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
-            JOIN packages pk           ON pk.package_id = l.package_id
-            JOIN product_variants v    ON v.variant_id = pk.variant_id
+            JOIN product_variants v    ON v.variant_id = l.variant_id
             JOIN products pr           ON pr.product_id = v.product_id
-            JOIN grind_sizes g         ON g.grind_size_id = pk.grind_size_id
+            JOIN grind_sizes g         ON g.grind_size_id = v.grind_size_id
             JOIN lots lo               ON lo.lot_id = a.lot_id
             LEFT JOIN sales_return_lines rl ON rl.allocation_id = a.allocation_id
             LEFT JOIN sales_returns r       ON r.sales_return_id = rl.sales_return_id
             WHERE l.sales_invoice_id = ?
-            GROUP BY a.allocation_id, l.sales_line_id, pk.sku, pr.product_name, v.variant_name, pk.weight_g,
+            GROUP BY a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, v.weight_g,
                      g.grind_name, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price
             ORDER BY l.sales_line_id, lo.expiry_date
             """;
@@ -332,7 +331,7 @@ public class SalesReturnDAO {
             }
             return;
         }
-        if (r.items.isEmpty()) throw new IllegalArgumentException("Chọn ít nhất 1 gói khách trả");
+        if (r.items.isEmpty()) throw new IllegalArgumentException("Chọn ít nhất 1 túi khách trả");
         if ("EXCHANGE".equals(r.requestType) && r.newInvoiceNo == null) {
             throw new IllegalArgumentException("Đổi hàng: nhập mã đơn mua mới (lập và thanh toán ở màn bán hàng trước)");
         }
@@ -409,7 +408,7 @@ public class SalesReturnDAO {
             result.put("header", head);
             result.put("lines", list(con, """
                     SELECT rl.return_line_id, rl.quantity, rl.item_condition, rl.defect_note, rl.defect_status,
-                           rl.disposal_id, rl.resolved_at, pk.sku, v.variant_name, pk.weight_g, g.grind_name,
+                           rl.disposal_id, rl.resolved_at, v.variant_code, v.variant_name, v.weight_g, g.grind_name,
                            lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
                            rl.quantity * l.unit_price AS line_value,
                            (SELECT COUNT(DISTINCT r2.sales_return_id)
@@ -422,9 +421,8 @@ public class SalesReturnDAO {
                     FROM sales_return_lines rl
                     JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
                     JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
-                    JOIN packages pk              ON pk.package_id = l.package_id
-                    JOIN product_variants v       ON v.variant_id = pk.variant_id
-                    JOIN grind_sizes g            ON g.grind_size_id = pk.grind_size_id
+                    JOIN product_variants v       ON v.variant_id = l.variant_id
+                    JOIN grind_sizes g            ON g.grind_size_id = v.grind_size_id
                     JOIN lots lo                  ON lo.lot_id = a.lot_id
                     WHERE rl.sales_return_id = ?
                     ORDER BY rl.return_line_id
@@ -544,15 +542,14 @@ public class SalesReturnDAO {
             return list(con, """
                     SELECT rl.return_line_id, rl.quantity, rl.defect_note, r.sales_return_id, r.return_no,
                            si.invoice_no, r.reviewed_at, lo.lot_id, lo.lot_code, lo.expiry_date,
-                           pk.sku, v.variant_name, pk.weight_g, g.grind_name
+                           v.variant_code, v.variant_name, v.weight_g, g.grind_name
                     FROM sales_return_lines rl
                     JOIN sales_returns r          ON r.sales_return_id = rl.sales_return_id
                     JOIN sales_invoices si        ON si.sales_invoice_id = r.sales_invoice_id
                     JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
                     JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
-                    JOIN packages pk              ON pk.package_id = l.package_id
-                    JOIN product_variants v       ON v.variant_id = pk.variant_id
-                    JOIN grind_sizes g            ON g.grind_size_id = pk.grind_size_id
+                    JOIN product_variants v       ON v.variant_id = l.variant_id
+                    JOIN grind_sizes g            ON g.grind_size_id = v.grind_size_id
                     JOIN lots lo                  ON lo.lot_id = a.lot_id
                     WHERE rl.defect_status = 'HOLD' AND r.status = 'APPROVED'
                     ORDER BY r.reviewed_at, rl.return_line_id

@@ -15,18 +15,18 @@ public class SalesInvoiceLine {
     private Long salesLineId;
     /** sales_invoice_id | BIGINT | FK → sales_invoices.sales_invoice_id | NOT NULL */
     private Long salesInvoiceId;
-    /** package_id | INT | FK → packages.package_id | NOT NULL */
-    private Integer packageId;
+    /** variant_id | INT | FK → product_variants.variant_id | NOT NULL */
+    private Integer variantId;
     /** quantity | INT | NOT NULL */
     private Integer quantity;
     /** unit_price | NUMERIC(14,0) | NOT NULL */
     private BigDecimal unitPrice;
         // ---- Thông tin hiển thị (tính từ JOIN, không lưu DB) ----
-    private String sku;
+    private String variantCode;
     private String variantName;
     private Integer weightG;
     private Boolean wholeBean;
-    /** Số lượng tối đa được bán = tồn các lô còn hạn của gói */
+    /** Số lượng tối đa được bán = tồn các lô còn hạn của biến thể */
     private Integer maxQty;
 
     public SalesInvoiceLine() {}
@@ -35,14 +35,14 @@ public class SalesInvoiceLine {
     public void setSalesLineId(Long salesLineId) { this.salesLineId = salesLineId; }
     public Long getSalesInvoiceId() { return salesInvoiceId; }
     public void setSalesInvoiceId(Long salesInvoiceId) { this.salesInvoiceId = salesInvoiceId; }
-    public Integer getPackageId() { return packageId; }
-    public void setPackageId(Integer packageId) { this.packageId = packageId; }
+    public Integer getVariantId() { return variantId; }
+    public void setVariantId(Integer variantId) { this.variantId = variantId; }
     public Integer getQuantity() { return quantity; }
     public void setQuantity(Integer quantity) { this.quantity = quantity; }
     public BigDecimal getUnitPrice() { return unitPrice; }
     public void setUnitPrice(BigDecimal unitPrice) { this.unitPrice = unitPrice; }
-        public String getSku() { return sku; }
-    public void setSku(String sku) { this.sku = sku; }
+    public String getVariantCode() { return variantCode; }
+    public void setVariantCode(String variantCode) { this.variantCode = variantCode; }
     public String getVariantName() { return variantName; }
     public void setVariantName(String variantName) { this.variantName = variantName; }
     public Integer getWeightG() { return weightG; }
@@ -57,6 +57,6 @@ public class SalesInvoiceLine {
     }
     @Override
     public String toString() {
-        return "SalesInvoiceLine{" + "salesLineId=" + salesLineId + ", salesInvoiceId=" + salesInvoiceId + ", packageId=" + packageId + ", quantity=" + quantity + ", unitPrice=" + unitPrice + "}";
+        return "SalesInvoiceLine{" + "salesLineId=" + salesLineId + ", salesInvoiceId=" + salesInvoiceId + ", variantId=" + variantId + ", quantity=" + quantity + ", unitPrice=" + unitPrice + "}";
     }
 }

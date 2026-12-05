@@ -2424,7 +2424,7 @@ button.pay-method.active {
 .prod-name { font-weight: 600; color: #2C1E16; line-height: 1.25; }
 .prod-meta { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 12px; color: #8C7B6E; min-width: 0; }
 .prod-meta .badge { border-radius: 2px; font-weight: 600; font-size: 11px; }
-.prod-meta .sku { font-family: Consolas, monospace; font-size: 11px; }
+.prod-meta .prod-pname { font-size: 11px; }
 .badge-wb { background: #3E2723; color: #fff; }
 .badge-ground { background: #D97706; color: #fff; }
 

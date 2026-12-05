@@ -26,13 +26,13 @@
       <!-- Thanh tiêu đề 1 dòng (Hóa đơn / Cấu hình đã có ở menu trái, chỉ số doanh thu xem ở Tổng quan) -->
             <!-- Banner trải ngang 2 cột: tiêu đề bên trái, thao tác nhanh bên phải (ngay trên cột hóa đơn) -->
       <div class="pos">
-        <!-- ========== CỘT TRÁI: CHỌN GÓI BÁN (131, 136) ========== -->
+        <!-- ========== CỘT TRÁI: CHỌN HÀNG THEO LÔ (131, 136) ========== -->
         <div class="products">
-          <!-- Thanh công cụ 1 hàng: tìm (tên / SKU / mã lô) · lọc nhanh · menu lọc · quét camera -->
+          <!-- Thanh công cụ 1 hàng: tìm (tên / mã biến thể / mã lô) · lọc nhanh · menu lọc · quét camera -->
           <div class="pos-toolbar">
             <div class="input-group input-group-sm pos-search">
               <span class="input-group-text"><i class="bi bi-search"></i></span>
-              <input type="search" class="form-control" id="searchInput" placeholder="Tên cà phê, SKU, mã lô" autocomplete="off" />
+              <input type="search" class="form-control" id="searchInput" placeholder="Tên cà phê, mã lô" autocomplete="off" />
             </div>
             <div class="btn-group btn-group-sm" role="group" id="quickFilter">
               <button type="button" class="btn btn-outline-primary active" data-quick="">Tất cả</button>
@@ -60,7 +60,7 @@
                 </select>
                 <div class="form-check mb-2">
                   <input class="form-check-input" type="checkbox" id="inStockCheck" />
-                  <label class="form-check-label small" for="inStockCheck">Chỉ gói còn hàng</label>
+                  <label class="form-check-label small" for="inStockCheck">Chỉ còn hàng</label>
                 </div>
                 <button type="button" class="btn btn-sm btn-link px-0" id="btnClearFilter">Bỏ lọc</button>
               </div>
@@ -70,7 +70,7 @@
             </button>
           </div>
 
-          <!-- Bảng gói bán: thân bảng tự cuộn, tiêu đề ghim -->
+          <!-- Bảng hàng: thân bảng tự cuộn, tiêu đề ghim -->
           <div class="pos-table-wrap" id="productGrid">
             <table class="table table-sm table-hover align-middle pos-table mb-0">
               <thead>
@@ -114,7 +114,7 @@
           <!-- Dòng hàng (132, 134): mỗi lô 1 dòng gọn, phần duy nhất được cuộn -->
           <div class="lines-wrap">
             <div class="lines" id="orderLines">
-              <div class="order-empty">Chưa có gói nào trong đơn</div>
+              <div class="order-empty">Chưa có hàng nào trong đơn</div>
             </div>
             <!-- Còn dòng bị khuất bên dưới: nhắc cuộn để kiểm đủ hàng -->
             <button type="button" class="lines-more" id="linesMore" hidden>

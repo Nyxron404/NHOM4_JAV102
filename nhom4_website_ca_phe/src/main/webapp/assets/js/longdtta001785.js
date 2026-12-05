@@ -121,7 +121,7 @@ function renderInvoice() {
 
     document.getElementById("itemRows").innerHTML = current.items.map((it, i) => `
         <tr>
-          <td>${esc(it.productName)} · ${esc(it.variantName)}<div class="sub">${esc(it.sku)} · ${it.weightG}g · ${esc(it.grindName)}</div></td>
+          <td>${esc(it.productName)} · ${esc(it.variantName)}<div class="sub">${it.weightG}g · ${esc(it.grindName)}</div></td>
           <td>${esc(it.lotCode)}<div class="sub">HSD ${dateOnly(it.expiryDate)}</div></td>
           <td class="num">${money(it.unitPrice)}</td>
           <td class="num">${it.soldQty}</td>
@@ -404,10 +404,10 @@ async function openDetail(id) {
       <div class="kv"><span>Đã hoàn</span><span>${money(h.refundedAmount)}</span></div>`;
 
     if (d.lines.length) {
-        html += `<table class="table table-sm"><thead><tr><th>Gói</th><th>Lô</th><th class="num">SL</th><th>Tình trạng</th></tr></thead><tbody>`
+        html += `<table class="table table-sm"><thead><tr><th>Hàng</th><th>Lô</th><th class="num">SL</th><th>Tình trạng</th></tr></thead><tbody>`
             + d.lines.map(l => `
               <tr>
-                <td>${esc(l.variantName)}<div class="sub">${esc(l.sku)} · ${money(l.unitPrice)}</div></td>
+                <td>${esc(l.variantName)}<div class="sub">${l.weightG}g · ${money(l.unitPrice)}</div></td>
                 <td>${esc(l.lotCode)}${l.otherDefectReports > 0
                     ? `<div class="sub" style="color:#991B1B">⚠️ Lô này còn ${l.otherDefectReports} phiếu khác báo lỗi</div>` : ""}</td>
                 <td class="num">${l.quantity}</td>
@@ -495,7 +495,7 @@ async function loadDefects() {
         : rows.map(r => `
         <tr>
           <td><span class="rt-clickable" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
-          <td>${esc(r.variantName)}<div class="sub">${esc(r.sku)}</div></td>
+          <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
           <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div></td>
           <td class="num">${r.quantity}</td>
           <td>${esc(r.defectNote || "")}</td>

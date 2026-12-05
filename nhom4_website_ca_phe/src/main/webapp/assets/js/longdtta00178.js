@@ -1,5 +1,5 @@
 /* =====================================================================
-   TRANG BÁN HÀNG (longdtta00178) — Bước 1: tải thẻ cà phê + gói bán từ DB
+   TRANG BÁN HÀNG (longdtta00178) — Bước 1: tải biến thể + lô bán được từ DB
    API: ../api/ban-hang/san-pham   (SalesProductController)
    ===================================================================== */
 
@@ -13,7 +13,7 @@ const filter = {
     regionId: "",
     roastLevelId: "",
     inStock: false,
-    near: false        // lọc nhanh "Cận hạn": chỉ gói có lô cận hạn (lọc ở trình duyệt)
+    near: false        // lọc nhanh "Cận hạn": chỉ biến thể có lô cận hạn (lọc ở trình duyệt)
 };
 let lastCards = [];    // kết quả tải gần nhất, để lọc "Cận hạn" / vẽ lại số túi đã thêm không phải gọi API
 
@@ -81,16 +81,16 @@ async function loadProducts() {
     }
 }
 
-/* ---------- Vẽ bảng gói bán: mỗi hàng 1 gói (SKU), chọn lô ở cột Lô ---------- */
+/* ---------- Vẽ bảng hàng: mỗi hàng 1 biến thể (độ xay + khối lượng), chọn lô ở cột Lô ---------- */
 const LOW_STOCK = 3;           // tồn lô ≤ 3 túi: tô đỏ
 
 function renderRows() {
     const body = document.getElementById("productRows");
     const rows = [];
-    lastCards.forEach(card => card.packages.forEach(p => {
-        if (filter.near && !(p.lots || []).some(l => l.nearExpiry)) return;
-        rows.push(rowHtml(card, p));
-    }));
+    lastCards.forEach(v => {
+        if (filter.near && !(v.lots || []).some(l => l.nearExpiry)) return;
+        rows.push(rowHtml(v));
+    });
     body.innerHTML = rows.length ? rows.join("")
         : '<tr><td colspan="6" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
 }
@@ -107,11 +107,11 @@ function defaultLot(p) {
     return lots.find(l => l.salePrice != null) || null;
 }
 
-function rowHtml(card, p) {
+function rowHtml(p) {
     const lots = p.lots || [];
     const lot = defaultLot(p);
-    const image = card.imageUrl
-        ? `<img class="prod-img" src="${esc(card.imageUrl)}" alt="" loading="lazy" onerror="imgFallback(this)" />`
+    const image = p.imageUrl
+        ? `<img class="prod-img" src="${esc(p.imageUrl)}" alt="" loading="lazy" onerror="imgFallback(this)" />`
         : '<span class="prod-img prod-img-empty"><i class="bi bi-cup-hot"></i></span>';
     const formBadge = p.wholeBean
         ? '<span class="badge badge-wb">Nguyên hạt</span>'
@@ -122,18 +122,18 @@ function rowHtml(card, p) {
         : `<select class="lot-select form-select form-select-sm" aria-label="Chọn lô">
              ${p.matchedLotNote ? '<option value="" selected disabled>Chọn lô khác</option>' : ""}
              ${lots.map(l => `<option value="${l.lotId}" ${l.salePrice == null ? "disabled" : ""}
-                 ${lot && l.lotId === lot.lotId ? "selected" : ""}>${esc(shortLot(l.lotCode, p.sku))}</option>`).join("")}
+                 ${lot && l.lotId === lot.lotId ? "selected" : ""}>${esc(l.lotCode)}</option>`).join("")}
            </select>
            ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`;
 
     return `
-      <tr data-package-id="${p.packageId}" data-variant-id="${card.variantId}" class="${lots.length ? "" : "row-off"}">
+      <tr data-variant-id="${p.variantId}" class="${lots.length ? "" : "row-off"}">
         <td class="col-prod">
           <div class="prod">
             ${image}
             <div class="min-w-0">
-              <div class="prod-name text-truncate" title="${esc(card.variantName)}">${esc(card.variantName)}</div>
-              <div class="prod-meta">${formBadge}<span>${weightText(p.weightG)}</span><span class="sku text-truncate">${esc(p.sku)}</span></div>
+              <div class="prod-name text-truncate" title="${esc(p.variantName)}">${esc(p.variantName)}</div>
+              <div class="prod-meta">${formBadge}<span>${weightText(p.weightG)}</span><span class="prod-pname text-truncate">${esc(p.productName)}</span></div>
             </div>
           </div>
         </td>
@@ -170,17 +170,13 @@ function addBadgeHtml(lot) {
     return n ? ` <span class="badge add-count">${n}</span>` : "";
 }
 
-function findPackage(packageId) {
-    for (const c of lastCards) {
-        const p = c.packages.find(x => x.packageId === packageId);
-        if (p) return p;
-    }
-    return null;
+function findVariant(variantId) {
+    return lastCards.find(v => v.variantId === variantId) || null;
 }
 
 // Đơn thay đổi: cập nhật số túi đã thêm trên nút Thêm (không vẽ lại bảng, giữ lô đang chọn)
 function refreshAddBadges() {
-    document.querySelectorAll("#productRows tr[data-package-id]").forEach(tr => {
+    document.querySelectorAll("#productRows tr[data-variant-id]").forEach(tr => {
         const select = tr.querySelector(".lot-select");
         const btn = tr.querySelector(".btn-add");
         if (!btn) return;
@@ -199,11 +195,6 @@ function imgFallback(img) {
     img.replaceWith(box);
 }
 
-// Mã lô = "L" + ngày rang + "-" + SKU -> bỏ phần SKU (đã hiện ở trên) cho gọn: L261108-CD-MOKA-WS-250-WB -> L261108
-function shortLot(lotCode, sku) {
-    return lotCode.endsWith("-" + sku) ? lotCode.slice(0, -(sku.length + 1)) : lotCode;
-}
-
 // "2027-11-08" -> 08/11/27
 function dateShort(iso) {
     const [y, m, d] = String(iso).split("-");
@@ -217,7 +208,7 @@ function setActiveChip(container, clicked) {
 }
 
 function bindFilters() {
-    // Ô tìm kiếm (tên / SKU / mã lô): chờ ngừng gõ 300ms mới tải. Gõ mã lô chỉ lọc + chọn sẵn lô, không tự thêm
+    // Ô tìm kiếm (tên / mã biến thể / mã lô): chờ ngừng gõ 300ms mới tải. Gõ mã lô chỉ lọc + chọn sẵn lô, không tự thêm
     let timer = null;
     const search = document.getElementById("searchInput");
     search.addEventListener("input", () => {
@@ -287,7 +278,7 @@ function bindFilters() {
         const select = e.target.closest(".lot-select");
         if (!select || !select.value) return;
         const tr = select.closest("tr");
-        const p = findPackage(Number(tr.dataset.packageId));
+        const p = findVariant(Number(tr.dataset.variantId));
         const lot = p && p.lots.find(l => l.lotId === Number(select.value));
         if (!lot) return;
         tr.querySelectorAll(".col-exp, .col-stock, .col-price").forEach(td => td.remove());
@@ -308,7 +299,7 @@ function filterChanged() {
 }
 
 /* =====================================================================
-   ĐƠN ĐANG LẬP (UC 130 tạo đơn, 132 thêm gói / đổi SL, 134 xóa gói)
+   ĐƠN ĐANG LẬP (UC 130 tạo đơn, 132 thêm theo lô / đổi SL, 134 xóa dòng)
    API: ../api/ban-hang/don   (SalesOrderController)
    Mã đơn đang lập lưu ở localStorage để F5 trang không mất đơn.
    ===================================================================== */
@@ -369,7 +360,7 @@ async function loadCurrentOrder() {
     }
 }
 
-// Bấm + ở gói: chưa có đơn thì tạo đơn trước (130), rồi thêm gói (132)
+// Bấm Thêm: chưa có đơn thì tạo đơn trước (130), rồi thêm theo lô (132)
 /* Các thao tác sửa đơn chạy lần lượt (xếp hàng).
    Bấm + nhanh nhiều lần: lần sau đợi lần trước xong -> chỉ tạo 1 đơn, số lượng cộng dồn đúng. */
 let orderQueue = Promise.resolve();
@@ -488,7 +479,7 @@ function renderOrder() {
     renderDraftTabs();
     if (!currentOrder) {
         document.getElementById("orderInfo").textContent = "Đơn mới";
-        linesBox.innerHTML = '<div class="order-empty">Chưa có gói nào trong đơn</div>';
+        linesBox.innerHTML = '<div class="order-empty">Chưa có hàng nào trong đơn</div>';
         setSummary(0, 0, 0, 0, 0);
         updateLinesMore();
             return;
@@ -507,7 +498,7 @@ function renderOrder() {
     const rows = orderRows();
     const missing = missingLotLines();
     linesBox.innerHTML = lines.length === 0
-        ? '<div class="order-empty">Chưa có gói nào trong đơn</div>'
+        ? '<div class="order-empty">Chưa có hàng nào trong đơn</div>'
         : rows.map(rowHtmlOrder).join("") + missing.map(missingLotHtml).join("");
 
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
@@ -568,7 +559,7 @@ function refreshDraftTabs() {
 }
 
 /* ---------- Dòng món: mỗi lô 1 dòng gọn 2 hàng ----------
-   Hàng trên: STT + tên gói · quy cách | nút × (bỏ lô này)
+   Hàng trên: STT + tên biến thể · quy cách | nút × (bỏ lô này)
    Hàng dưới: mã lô + đơn giá | − số túi + | thành tiền */
 function orderRows() {
     if (!currentOrder) return [];
@@ -623,9 +614,9 @@ function missingLotHtml(l) {
       <div class="oline oline-warn">
         <div class="oline-top">
           <span class="oline-name text-truncate">${esc(l.variantName)} • ${weightText(l.weightG)}</span>
-          <button type="button" class="oline-remove" title="Bỏ gói" data-action="remove" data-line-id="${l.salesLineId}"><i class="bi bi-x-lg"></i></button>
+          <button type="button" class="oline-remove" title="Bỏ dòng" data-action="remove" data-line-id="${l.salesLineId}"><i class="bi bi-x-lg"></i></button>
         </div>
-        <div class="small text-warn">Gói chưa chọn lô (đơn cũ). Bỏ gói rồi thêm lại theo lô.</div>
+        <div class="small text-warn">Dòng chưa chọn lô. Bỏ dòng rồi thêm lại theo lô.</div>
       </div>`;
 }
 
@@ -669,7 +660,7 @@ function flashLot(lot) {
 function bindOrderEvents() {
     const linesBox = document.getElementById("orderLines");
 
-    // Nút −, + của từng lô; ✕ bỏ cả gói
+    // Nút −, + của từng lô; ✕ bỏ cả dòng
     linesBox.addEventListener("click", e => {
         const button = e.target.closest("button[data-action]");
         if (!button || button.disabled || !currentOrder) return;
@@ -873,7 +864,7 @@ function showConfirmModal() {
         </tr>`).join("");
     document.getElementById("confirmLots").innerHTML = `
         <table class="table table-sm">
-          <tr><th>Gói</th><th>Lô</th><th>Hạn dùng</th><th class="num">SL</th></tr>
+          <tr><th>Hàng</th><th>Lô</th><th>Hạn dùng</th><th class="num">SL</th></tr>
           ${rows}
         </table>`;
 
@@ -1205,7 +1196,7 @@ function bindSepayEvents() {
 /* =====================================================================
    MỞ LẠI ĐƠN CHỜ THANH TOÁN
    Đơn để chờ (bấm "+ Đơn mới") vẫn nằm ở DB với trạng thái PENDING.
-   Mở lại -> đơn thành đơn đang lập: thêm/bớt gói, thu tiền mặt / Sepay, xác nhận, hủy như bình thường.
+   Mở lại -> đơn thành đơn đang lập: thêm/bớt hàng, thu tiền mặt / Sepay, xác nhận, hủy như bình thường.
    Danh sách lấy từ API trang hóa đơn: ../../api/hoa-don?action=list&status=PENDING
    ===================================================================== */
 

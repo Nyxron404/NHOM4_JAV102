@@ -294,7 +294,7 @@ function renderDetail() {
         : detail.lines.map(l => `
         <tr>
           <td>${esc(l.variantName)}
-            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)} · ${esc(l.sku)}</div>
+            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)}</div>
             <div class="sub">Lô ${esc(l.lotCode)} · HSD ${dateText(l.expiryDate)}</div></td>
           <td class="num">${l.quantity}</td>
           <td class="num">${l.returnedQty > 0 ? "<b>" + l.returnedQty + "</b>" : "0"}</td>

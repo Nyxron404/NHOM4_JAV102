@@ -7,7 +7,6 @@ import java.util.Map;
 import models.longdtta00178.Payment;
 import models.longdtta00178.SalesLineAllocation;
 import models.longdtta00178.SalesProductCard;
-import models.longdtta00178.SellablePackage;
 import models.longdtta00178.SalesInvoice;
 import models.longdtta00178.SalesInvoiceLine;
 
@@ -16,7 +15,7 @@ import models.longdtta00178.SalesInvoiceLine;
  * Viết tay từng trường để dễ đọc: object Java -> chuỗi JSON gửi về cho JavaScript.
  *
  * VD 1 thẻ:
- * {"variantId":13,"variantName":"Robusta Honey",...,"packages":[{"packageId":40,"sku":"FR-CUMGAR-HN-250-WB",...}]}
+ * {"variantId":13,"variantCode":"KHE-SANH-ROBUSTA-HONEY-250-NH","variantName":"Khe Sanh Robusta Honey","weightG":250,...,"lots":[...]}
  */
 public final class SalesJson {
 
@@ -35,6 +34,7 @@ public final class SalesJson {
     private static void card(StringBuilder sb, SalesProductCard c) {
         sb.append('{');
         field(sb, "variantId", c.getVariantId()).append(',');
+        field(sb, "variantCode", c.getVariantCode()).append(',');
         field(sb, "variantName", c.getVariantName()).append(',');
         field(sb, "productName", c.getProductName()).append(',');
         field(sb, "speciesName", c.getSpeciesName()).append(',');
@@ -43,33 +43,20 @@ public final class SalesJson {
         field(sb, "roastName", c.getRoastName()).append(',');
         field(sb, "imageUrl", c.getImageUrl()).append(',');
         field(sb, "flavorNotes", c.getFlavorNotes()).append(',');
-        sb.append("\"packages\":[");
-        List<SellablePackage> packages = c.getPackages();
-        for (int i = 0; i < packages.size(); i++) {
+        field(sb, "weightG", c.getWeightG()).append(',');
+        field(sb, "grindName", c.getGrindName()).append(',');
+        field(sb, "wholeBean", c.getWholeBean()).append(',');
+        field(sb, "minStockLevel", c.getMinStockLevel()).append(',');
+        field(sb, "salePrice", c.getSalePrice()).append(',');
+        field(sb, "sellableQty", c.getSellableQty()).append(',');
+        field(sb, "nearExpiry", c.getNearExpiry()).append(',');
+        field(sb, "lowStock", c.getLowStock()).append(',');
+        field(sb, "canSell", c.getCanSell()).append(',');
+        field(sb, "matchedLotId", c.getMatchedLotId()).append(',');
+        field(sb, "matchedLotNote", c.getMatchedLotNote()).append(",\"lots\":[");
+        for (int i = 0; i < c.getLots().size(); i++) {
             if (i > 0) sb.append(',');
-            pkg(sb, packages.get(i));
-        }
-        sb.append("]}");
-    }
-
-    private static void pkg(StringBuilder sb, SellablePackage p) {
-        sb.append('{');
-        field(sb, "packageId", p.getPackageId()).append(',');
-        field(sb, "sku", p.getSku()).append(',');
-        field(sb, "weightG", p.getWeightG()).append(',');
-        field(sb, "grindName", p.getGrindName()).append(',');
-        field(sb, "wholeBean", p.getWholeBean()).append(',');
-        field(sb, "minStockLevel", p.getMinStockLevel()).append(',');
-        field(sb, "salePrice", p.getSalePrice()).append(',');
-        field(sb, "sellableQty", p.getSellableQty()).append(',');
-        field(sb, "nearExpiry", p.getNearExpiry()).append(',');
-        field(sb, "lowStock", p.getLowStock()).append(',');
-                field(sb, "canSell", p.getCanSell()).append(',');
-                field(sb, "matchedLotId", p.getMatchedLotId()).append(',');
-        field(sb, "matchedLotNote", p.getMatchedLotNote()).append(",\"lots\":[");
-        for (int i = 0; i < p.getLots().size(); i++) {
-            if (i > 0) sb.append(',');
-            sb.append(object(p.getLots().get(i)));
+            sb.append(object(c.getLots().get(i)));
         }
         sb.append("]}");
     }
@@ -124,8 +111,8 @@ public final class SalesJson {
             if (i > 0) sb.append(',');
             sb.append('{');
             field(sb, "salesLineId", l.getSalesLineId()).append(',');
-            field(sb, "packageId", l.getPackageId()).append(',');
-            field(sb, "sku", l.getSku()).append(',');
+            field(sb, "variantId", l.getVariantId()).append(',');
+            field(sb, "variantCode", l.getVariantCode()).append(',');
             field(sb, "variantName", l.getVariantName()).append(',');
             field(sb, "weightG", l.getWeightG()).append(',');
             field(sb, "wholeBean", l.getWholeBean()).append(',');

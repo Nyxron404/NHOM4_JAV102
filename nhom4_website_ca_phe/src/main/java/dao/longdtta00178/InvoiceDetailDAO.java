@@ -57,18 +57,17 @@ public class InvoiceDetailDAO {
             """;
 
     private static final String SQL_LINES = """
-            SELECT l.sales_line_id, a.allocation_id, pk.sku, pr.product_name, pv.variant_name,
-                   gs.grind_name, gs.is_whole_bean, pk.weight_g,
+            SELECT l.sales_line_id, a.allocation_id, pv.variant_code, pr.product_name, pv.variant_name,
+                   gs.grind_name, gs.is_whole_bean, pv.weight_g,
                    lt.lot_code, lt.expiry_date::text AS expiry_date,
                    a.quantity, l.unit_price, a.quantity * l.unit_price AS amount,
                    COALESCE((SELECT SUM(rl.quantity) FROM sales_return_lines rl
                              JOIN sales_returns sr ON sr.sales_return_id = rl.sales_return_id
                              WHERE rl.allocation_id = a.allocation_id AND sr.status = 'APPROVED'), 0) AS returned_qty
             FROM sales_invoice_lines l
-            JOIN packages pk          ON pk.package_id = l.package_id
-            JOIN product_variants pv  ON pv.variant_id = pk.variant_id
+            JOIN product_variants pv  ON pv.variant_id = l.variant_id
             JOIN products pr          ON pr.product_id = pv.product_id
-            JOIN grind_sizes gs       ON gs.grind_size_id = pk.grind_size_id
+            JOIN grind_sizes gs       ON gs.grind_size_id = pv.grind_size_id
             JOIN sales_line_allocations a ON a.sales_line_id = l.sales_line_id
             JOIN lots lt              ON lt.lot_id = a.lot_id
             WHERE l.sales_invoice_id = ?
@@ -79,7 +78,7 @@ public class InvoiceDetailDAO {
             SELECT sr.sales_return_id, sr.return_no, sr.request_type, sr.channel, sr.status, sr.reason, sr.review_note,
                    sr.created_at, sr.reviewed_at, ni.invoice_no AS new_invoice_no,
                    oc.full_name AS created_operator_name, orv.full_name AS reviewed_operator_name,
-                   rl.return_line_id, pk.sku, pv.variant_name, pk.weight_g, lt.lot_code, rl.quantity,
+                   rl.return_line_id, pv.variant_code, pv.variant_name, pv.weight_g, lt.lot_code, rl.quantity,
                    rl.item_condition, rl.defect_status
             FROM sales_returns sr
             LEFT JOIN sales_invoices ni  ON ni.sales_invoice_id = sr.new_invoice_id
@@ -89,8 +88,7 @@ public class InvoiceDetailDAO {
             LEFT JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
             LEFT JOIN lots lt            ON lt.lot_id = a.lot_id
             LEFT JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
-            LEFT JOIN packages pk        ON pk.package_id = l.package_id
-            LEFT JOIN product_variants pv ON pv.variant_id = pk.variant_id
+            LEFT JOIN product_variants pv ON pv.variant_id = l.variant_id
             WHERE sr.sales_invoice_id = ?
             ORDER BY sr.created_at, rl.return_line_id
             """;
