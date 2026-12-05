@@ -83,7 +83,8 @@ public class SalesOrderController extends HttpServlet {
                             lotId == null || lotId.isBlank() ? null : Long.valueOf(lotId),
                             // QR lô mới chứa link ".../lo.html?code=<mã lô>", QR cũ chỉ chứa mã lô -> tách lấy mã lô
                             service.LotQrService.extractLotCode(req.getParameter("lotCode")),
-                            "true".equals(req.getParameter("scanned")));
+                            "true".equals(req.getParameter("scanned")),
+                            "true".equals(req.getParameter("overConfirmed")));
                     warning = r.warning();
                 } else if ("updateLotQty".equals(action)) {
                     lotDao.updateLotQty(invoiceId,
@@ -105,6 +106,9 @@ public class SalesOrderController extends HttpServlet {
             }
                         writeOrder(resp, invoiceId, warning);
 
+        } catch (SalesLotDAO.OverStockException e) {   // quét lô vượt tồn: hỏi người bán có bán tiếp không
+            resp.setStatus(409);
+            resp.getWriter().write("{\"needConfirm\":true," + SalesJson.error(e.getMessage()).substring(1));
         } catch (NumberFormatException e) {
             fail(resp, 400, "Tham số không hợp lệ");
         } catch (IllegalArgumentException e) {        // lỗi nghiệp vụ: vượt tồn, đơn đã đóng...

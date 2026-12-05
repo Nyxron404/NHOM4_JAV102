@@ -2570,3 +2570,10 @@ button.pay-method.active {
 .btn-pay-sepay:hover:not(:disabled) { background: #0B5ED7; color: #fff; }
 .btn-pay-sepay.active { background: #fff; color: #0D6EFD; box-shadow: inset 0 0 0 2px #0D6EFD; }
 .pay-actions .btn:disabled { opacity: .45; }
+
+/* POS · PHẦN 5: hỏi lại khi quét lô vượt tồn */
+.over-box { width: 420px; max-width: 94vw; border-radius: 4px; }
+.over-msg { margin: 12px 0 4px; font-size: 15px; color: #2C1E16; line-height: 1.5; }
+.btn-over-yes { background: #DC3545; border-color: #DC3545; color: #fff; border-radius: 3px; }
+.btn-over-yes:hover { background: #BB2D3B; border-color: #BB2D3B; color: #fff; }
+#modal-over .btn { border-radius: 3px; }

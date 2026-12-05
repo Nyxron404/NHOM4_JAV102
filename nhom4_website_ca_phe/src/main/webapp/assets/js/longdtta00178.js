@@ -326,7 +326,11 @@ async function postOrder(data) {
         body: new URLSearchParams(data)
     });
     const json = await response.json();
-    if (!response.ok) throw new Error(json.error || ("Lỗi " + response.status));
+    if (!response.ok) {
+        const error = new Error(json.error || ("Lỗi " + response.status));
+        error.needConfirm = json.needConfirm === true;           // 409: quét lô vượt tồn, cần hỏi lại
+        throw error;
+    }
     return json;
 }
 
@@ -393,13 +397,37 @@ async function addToOrderNow(lot) {
         if (lot.lotId) data.lotId = lot.lotId;
         if (lot.lotCode) data.lotCode = lot.lotCode;
         data.scanned = lot.scanned === true;
+        if (lot.overConfirmed) data.overConfirmed = true;
         const order = await postOrder(data);
         saveOrder(order);
         showOrderMessage(order.warning || "", !!order.warning);
         flashLot(lot);
     } catch (error) {
+        if (error.needConfirm) { askOverStock(lot, error.message); return; }
         showOrderMessage(error.message);
     }
+}
+
+/* ---------- Quét lô vượt tồn: hỏi "Vẫn bán?" rồi mới thêm (bán âm, chủ kiểm kê sau) ---------- */
+let overPending = null;
+
+function askOverStock(lot, message) {
+    overPending = lot;
+    document.getElementById("overMsg").textContent = message;
+    location.hash = "#modal-over";
+    setTimeout(() => document.getElementById("btnOverNo").focus(), 50);   // mặc định chọn "Không bán"
+}
+
+function bindOverStock() {
+    document.getElementById("btnOverYes").addEventListener("click", () => {
+        const lot = overPending;
+        overPending = null;
+        location.hash = "#ban-hang";
+        if (lot) addToOrder(Object.assign({}, lot, { overConfirmed: true }));
+    });
+    window.addEventListener("hashchange", () => {
+        if (location.hash !== "#modal-over") overPending = null;
+    });
 }
 
 function changeLotQty(lineId, lotId, quantity) {
@@ -1387,6 +1415,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     bindFilters();
     bindOrderEvents();
     bindPayEvents();
+    bindOverStock();
         // Đến từ trang cấu hình (?open=id): mở đơn chờ đó
     const openId = new URLSearchParams(location.search).get("open");
         loadCurrentOrder().then(() => {

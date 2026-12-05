@@ -34,11 +34,22 @@ public class SalesLotDAO {
     /** Kết quả thêm 1 túi: cảnh báo (nếu có) để màn bán hàng hiện cho nhân viên */
     public record AddResult(long invoiceId, String warning) {}
 
+    /** Quét QR lô vượt tồn hệ thống mà người bán chưa xác nhận "vẫn bán" -> giao diện hỏi lại (HTTP 409) */
+    public static class OverStockException extends RuntimeException {
+        public OverStockException(String message) { super(message); }
+    }
+
     /* =========================================================
        THÊM 1 TÚI THEO LÔ
        lotId hoặc lotCode (quét / gõ mã lô). scanned = true khi đọc bằng máy quét / camera.
        ========================================================= */
     public AddResult addLot(long invoiceId, Long lotId, String lotCode, boolean scanned) throws SQLException {
+        return addLot(invoiceId, lotId, lotCode, scanned, false);
+    }
+
+    /** overConfirmed = người bán đã xác nhận bán vượt tồn cho lần quét này */
+    public AddResult addLot(long invoiceId, Long lotId, String lotCode, boolean scanned, boolean overConfirmed)
+            throws SQLException {
         try (Connection con = connect()) {
             con.setAutoCommit(false);
             try {
@@ -109,6 +120,12 @@ public class SalesLotDAO {
                         throw new IllegalArgumentException(stock <= 0
                                 ? "Lô " + code + " đã hết hàng trên hệ thống. Quét QR trên túi nếu có hàng thật."
                                 : "Lô " + code + " chỉ còn " + stock + " túi, trong đơn đã có " + inOrder);
+                    }
+                    if (!overConfirmed) {
+                        throw new OverStockException(stock <= 0
+                                ? "Lô " + code + " đã hết tồn trên hệ thống. Vẫn bán túi này?"
+                                : "Lô " + code + " chỉ còn " + stock + " túi trên hệ thống, trong đơn đã có " + inOrder
+                                  + ". Vẫn bán thêm túi này?");
                     }
                     warning = "Lô " + code + " vượt tồn hệ thống (còn " + Math.max(stock, 0)
                             + "). Xác nhận đơn sẽ bán âm và gửi chủ cửa hàng duyệt điều chỉnh kho.";
