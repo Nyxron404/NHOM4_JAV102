@@ -6,7 +6,7 @@
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261129f" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261205p1" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261205p2" />
     <link rel="stylesheet" href="../../assets/css/longdtta-theme.css?v=20261205a" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261129f" />
     <title>Bán hàng tại quầy</title>
@@ -28,58 +28,65 @@
       <div class="pos">
         <!-- ========== CỘT TRÁI: CHỌN GÓI BÁN (131, 136) ========== -->
         <div class="products">
-          <div class="panel filter-box">
-            <!-- Hàng 1: tìm kiếm + lọc nâng cao -->
-            <div class="input-group">
-              <span class="input-group-text">🔍</span>
-              <input type="text" class="form-control" id="searchInput" placeholder="Tìm cà phê…" autocomplete="off" />
-              <input type="text" class="form-control" id="scanInput" placeholder="Mã lô" autocomplete="off" style="max-width:180px" />
-              <button class="btn" type="button" id="btnCamera" title="Quét QR bằng camera"><i class="bi bi-camera"></i></button>
-              <button class="btn" type="button" data-bs-toggle="collapse" data-bs-target="#advFilter"
-                      aria-expanded="false" aria-controls="advFilter">⚙ Lọc nâng cao</button>
+          <!-- Thanh công cụ 1 hàng: tìm (tên / SKU / mã lô) · lọc nhanh · menu lọc · quét camera -->
+          <div class="pos-toolbar">
+            <div class="input-group input-group-sm pos-search">
+              <span class="input-group-text"><i class="bi bi-search"></i></span>
+              <input type="search" class="form-control" id="searchInput" placeholder="Tên cà phê, SKU, mã lô" autocomplete="off" />
             </div>
-
-            <!-- Lọc nâng cao: chỉ mở khi cần -->
-            <div class="collapse" id="advFilter">
-              <div class="row g-2 pt-2">
-                <div class="col-md-5">
-                  <select id="regionSelect" class="form-select form-select-sm">
-                    <option value="">Mọi vùng trồng</option>
-                  </select>
+            <div class="btn-group btn-group-sm" role="group" id="quickFilter">
+              <button type="button" class="btn btn-outline-primary active" data-quick="">Tất cả</button>
+              <button type="button" class="btn btn-outline-primary" data-quick="WB">Nguyên hạt</button>
+              <button type="button" class="btn btn-outline-primary" data-quick="GROUND">Xay sẵn</button>
+              <button type="button" class="btn btn-outline-primary" data-quick="NEAR">Cận hạn</button>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-sm btn-outline-primary" id="btnMoreFilter"
+                      data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                <i class="bi bi-funnel"></i> Lọc <span class="badge filter-count" id="filterCount" hidden></span>
+              </button>
+              <div class="dropdown-menu dropdown-menu-end pos-filter-menu">
+                <div class="filter-label">Loài</div>
+                <div class="d-flex flex-wrap gap-1 mb-2" id="speciesChips">
+                  <button type="button" class="chip active" data-species="">Tất cả</button>
                 </div>
-                <div class="col-md-4">
-                  <select id="roastSelect" class="form-select form-select-sm">
-                    <option value="">Mọi mức rang</option>
-                  </select>
+                <div class="filter-label">Vùng trồng</div>
+                <select id="regionSelect" class="form-select form-select-sm mb-2">
+                  <option value="">Mọi vùng trồng</option>
+                </select>
+                <div class="filter-label">Mức rang</div>
+                <select id="roastSelect" class="form-select form-select-sm mb-2">
+                  <option value="">Mọi mức rang</option>
+                </select>
+                <div class="form-check mb-2">
+                  <input class="form-check-input" type="checkbox" id="inStockCheck" />
+                  <label class="form-check-label small" for="inStockCheck">Chỉ gói còn hàng</label>
                 </div>
-                <div class="col-md-3 d-flex align-items-center">
-                  <div class="form-check mb-0">
-                    <input class="form-check-input" type="checkbox" id="inStockCheck" />
-                    <label class="form-check-label small" for="inStockCheck">Chỉ gói còn hàng</label>
-                  </div>
-                </div>
+                <button type="button" class="btn btn-sm btn-link px-0" id="btnClearFilter">Bỏ lọc</button>
               </div>
             </div>
-
-            <!-- Hàng 2: Loài + Dạng trên cùng 1 hàng -->
-            <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
-              <div class="d-flex flex-wrap align-items-center gap-1" id="speciesChips">
-                <span class="filter-label">Loài</span>
-                <button type="button" class="chip active" data-species="">Tất cả</button>
-              </div>
-              <div class="d-flex flex-wrap align-items-center gap-1" id="formChips">
-                <span class="filter-label">Dạng</span>
-                <button type="button" class="chip active" data-form="">Tất cả</button>
-                <button type="button" class="chip" data-form="WB">Nguyên hạt</button>
-                <button type="button" class="chip" data-form="GROUND">Xay sẵn</button>
-              </div>
-              <span class="ms-auto small text-muted" id="productCount" title="Tồn = số túi còn hạn bán được"></span>
-            </div>
+            <button type="button" class="btn btn-sm btn-accent" id="btnCamera" title="Quét QR túi bằng camera">
+              <i class="bi bi-qr-code-scan"></i>
+            </button>
           </div>
 
-          <!-- Thẻ cà phê: longdtta00178.js gọi ../api/ban-hang/san-pham rồi vẽ vào đây -->
-          <div class="pos-grid" id="productGrid">
-            <div class="empty">Đang tải sản phẩm…</div>
+          <!-- Bảng gói bán: thân bảng tự cuộn, tiêu đề ghim -->
+          <div class="pos-table-wrap" id="productGrid">
+            <table class="table table-sm table-hover align-middle pos-table mb-0">
+              <thead>
+                <tr>
+                  <th class="col-prod">Sản phẩm</th>
+                  <th class="col-lot">Lô</th>
+                  <th class="col-exp">HSD</th>
+                  <th class="col-stock text-center">Tồn</th>
+                  <th class="col-price text-end">Đơn giá</th>
+                  <th class="col-act"></th>
+                </tr>
+              </thead>
+              <tbody id="productRows">
+                <tr><td colspan="6" class="empty">Đang tải sản phẩm…</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
@@ -289,6 +296,6 @@
 
         <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="../../assets/js/shared.js?v=20261205c"></script>
-    <script src="../../assets/js/longdtta00178.js?v=20261205p1"></script>
+    <script src="../../assets/js/longdtta00178.js?v=20261205p2"></script>
   </body>
 </html>

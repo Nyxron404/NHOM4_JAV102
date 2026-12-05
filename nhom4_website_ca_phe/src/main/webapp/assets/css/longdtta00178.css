@@ -2354,3 +2354,108 @@ button.pay-method.active {
 .pos-page .order .order-msg { margin: 8px 12px 0; }
 .pos-page .order #orderLines { padding: 0 12px; margin: 0; }
 .pos-page .order .order-foot { padding: 8px 12px 12px; margin-top: 0; }
+
+/* =====================================================================
+   POS BOOTSTRAP 5 · PHẦN 2 (05/12/2026): thanh công cụ 1 hàng + bảng gói bán
+   ===================================================================== */
+.pos-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-shrink: 0;
+}
+.pos-toolbar .pos-search { flex: 1; min-width: 180px; }
+.pos-toolbar .btn, .pos-toolbar .form-control, .pos-toolbar .input-group-text { border-radius: 3px; }
+.pos-toolbar .input-group > :not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.pos-toolbar .input-group > :not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.pos-toolbar .btn-group > .btn { border-radius: 0; }
+.pos-toolbar .btn-group > .btn:first-child { border-radius: 3px 0 0 3px; }
+.pos-toolbar .btn-group > .btn:last-child { border-radius: 0 3px 3px 0; }
+.pos-toolbar .btn-group .btn { white-space: nowrap; }
+.btn-accent { background: #D97706; border-color: #D97706; color: #fff; padding-left: 12px; padding-right: 12px; }
+.btn-accent:hover { background: #B45309; border-color: #B45309; color: #fff; }
+.filter-count { background: #3E2723; color: #fff; border-radius: 2px; margin-left: 2px; }
+.pos-filter-menu { width: 280px; padding: 12px; border-radius: 3px; }
+.pos-filter-menu .filter-label { font-size: 12px; font-weight: 600; color: #8C7B6E; margin-bottom: 4px; }
+.pos-filter-menu .chip { border-radius: 2px; padding: 2px 10px; font-size: 13px; }
+
+/* Bảng: khung cuộn riêng, tiêu đề ghim */
+.pos-table-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: #fff;
+    border: 1px solid #EAE2D6;
+    border-radius: 4px;
+}
+.pos-table { table-layout: fixed; width: 100%; font-size: 14px; }
+.pos-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #FAF7F2;
+    color: #5C4A3D;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .02em;
+    border-bottom: 1px solid #EAE2D6;
+    padding: 8px;
+}
+.pos-table td { padding: 8px; border-color: #F1EBE2; }
+.pos-table .col-prod { width: 36%; }
+.pos-table .col-lot { width: 20%; }
+.pos-table .col-exp { width: 13%; font-variant-numeric: tabular-nums; }
+.pos-table .col-stock { width: 8%; }
+.pos-table .col-price { width: 12%; }
+.pos-table .col-act { width: 11%; }
+.pos-table .money { font-variant-numeric: tabular-nums; font-weight: 700; color: #2C1E16; }
+.pos-table .empty { text-align: center; color: #8C7B6E; padding: 24px; }
+.pos-table .empty-error { color: #B91C1C; }
+.pos-table tr.row-off td { color: #9CA3AF; }
+
+.prod { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.prod-img {
+    width: 42px; height: 42px; flex: 0 0 42px;
+    object-fit: cover; border-radius: 3px; border: 1px solid #EAE2D6; background: #FAF7F2;
+}
+.prod-img-empty { display: flex; align-items: center; justify-content: center; color: #C8A27A; font-size: 18px; }
+.prod-name { font-weight: 600; color: #2C1E16; line-height: 1.25; }
+.prod-meta { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 12px; color: #8C7B6E; min-width: 0; }
+.prod-meta .badge { border-radius: 2px; font-weight: 600; font-size: 11px; }
+.prod-meta .sku { font-family: Consolas, monospace; font-size: 11px; }
+.badge-wb { background: #3E2723; color: #fff; }
+.badge-ground { background: #D97706; color: #fff; }
+
+.pos-table .lot-select { border-radius: 3px; font-family: Consolas, monospace; font-size: 13px; }
+.pos-table .row-note { font-size: 11px; color: #B45309; margin-top: 2px; }
+.pos-table .col-exp .badge { border-radius: 2px; font-size: 10px; margin-top: 2px; }
+.stock { font-weight: 600; font-variant-numeric: tabular-nums; }
+.stock-low { color: #DC3545; font-weight: 700; }
+
+.btn-add {
+    background: #3E2723; color: #fff; border: 0; border-radius: 3px;
+    white-space: nowrap; padding: 4px 10px; font-weight: 600;
+}
+.btn-add:hover:not(:disabled) { background: #2A1A17; color: #fff; }
+.btn-add:disabled { background: #D6CCC2; color: #fff; }
+.btn-add .add-count { background: #D97706; color: #fff; border-radius: 2px; font-size: 11px; }
+/* Nút trong thanh công cụ: ghi đè kiểu .btn cũ của trang (padding 9px, bo 8px) */
+.pos-toolbar .btn {
+    padding: 4px 12px; font-size: 13px; font-weight: 600; line-height: 1.5;
+    background: #fff; color: #3E2723; border: 1px solid #C8A27A;
+}
+.pos-toolbar .btn:hover { border-color: #3E2723; background: #FAF7F2; }
+.pos-toolbar .btn.active, .pos-toolbar .btn[aria-expanded="true"] { background: #3E2723; border-color: #3E2723; color: #fff; }
+.pos-toolbar .btn-group > .btn + .btn { margin-left: -1px; }
+.pos-toolbar .btn-accent { background: #D97706; border-color: #D97706; color: #fff; }
+.pos-toolbar .btn-accent:hover { background: #B45309; border-color: #B45309; color: #fff; }
+.pos-toolbar .input-group-text { background: #FAF7F2; border-color: #C8A27A; color: #8C7B6E; }
+.pos-toolbar .form-control { border-color: #C8A27A; font-size: 13px; }
+.pos-table .lot-select { font-size: 12px; padding-right: 26px; text-overflow: ellipsis; background-position: right 6px center; }
+.pos-table td, .pos-table th { vertical-align: middle; }
+.pos-filter-menu .form-check { display: flex; align-items: center; gap: 8px; padding-left: 0; }
+.pos-filter-menu .form-check-input { width: 16px; height: 16px; margin: 0; float: none; flex: 0 0 16px; border-radius: 2px; }
+.pos-filter-menu .btn-link { border: 0; background: none; padding: 0; color: #8C7B6E; font-weight: 500; font-size: 13px; }
+.pos-filter-menu .btn-link:hover { color: #3E2723; text-decoration: underline; }

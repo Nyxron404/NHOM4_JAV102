@@ -12,8 +12,10 @@ const filter = {
     form: "",          // "" | "WB" | "GROUND"
     regionId: "",
     roastLevelId: "",
-    inStock: false
+    inStock: false,
+    near: false        // lọc nhanh "Cận hạn": chỉ gói có lô cận hạn (lọc ở trình duyệt)
 };
+let lastCards = [];    // kết quả tải gần nhất, để lọc "Cận hạn" / vẽ lại số túi đã thêm không phải gọi API
 
 /* ---------- Tiện ích ---------- */
 function money(value) {
@@ -48,8 +50,7 @@ async function loadFilterOptions() {
 
         // Chip loài: "Tất cả" + từng loài trong DB
     const box = document.getElementById("speciesChips");
-    box.innerHTML = '<span class="filter-label">Loài</span>'
-        + '<button type="button" class="chip active" data-species="">Tất cả</button>'
+    box.innerHTML = '<button type="button" class="chip active" data-species="">Tất cả</button>'
         + data.species.map(s =>
             `<button type="button" class="chip" data-species="${esc(s.name)}">${esc(s.name)}</button>`).join("");
 }
@@ -61,8 +62,8 @@ function fillSelect(id, items, firstText) {
 }
 
 async function loadProducts() {
-    const grid = document.getElementById("productGrid");
-    grid.innerHTML = '<div class="empty">Đang tải sản phẩm…</div>';
+    const body = document.getElementById("productRows");
+    body.innerHTML = '<tr><td colspan="6" class="empty">Đang tải sản phẩm…</td></tr>';
 
     const params = new URLSearchParams();
     if (filter.q) params.set("q", filter.q);
@@ -73,133 +74,129 @@ async function loadProducts() {
     if (filter.inStock) params.set("inStock", "true");
 
     try {
-        const cards = await getJson(API_PRODUCTS + "?" + params.toString());
-        renderCards(cards);
+        lastCards = await getJson(API_PRODUCTS + "?" + params.toString());
+        renderRows();
     } catch (error) {
-        grid.innerHTML = `<div class="empty empty-error">${esc(error.message)}</div>`;
-        document.getElementById("productCount").innerHTML = "";
+        body.innerHTML = `<tr><td colspan="6" class="empty empty-error">${esc(error.message)}</td></tr>`;
     }
 }
 
-/* ---------- Vẽ giao diện ---------- */
-function renderCards(cards) {
-    const grid = document.getElementById("productGrid");
-    const packageCount = cards.reduce((sum, c) => sum + c.packages.length, 0);
-    document.getElementById("productCount").innerHTML =
-        `<b>${cards.length}</b> loại cà phê · ${packageCount} gói bán`;
+/* ---------- Vẽ bảng gói bán: mỗi hàng 1 gói (SKU), chọn lô ở cột Lô ---------- */
+const LOW_STOCK = 3;           // tồn lô ≤ 3 túi: tô đỏ
 
-    if (cards.length === 0) {
-        grid.innerHTML = '<div class="empty">Không có cà phê phù hợp bộ lọc.</div>';
-        return;
-    }
-    grid.innerHTML = cards.map(cardHtml).join("");
+function renderRows() {
+    const body = document.getElementById("productRows");
+    const rows = [];
+    lastCards.forEach(card => card.packages.forEach(p => {
+        if (filter.near && !(p.lots || []).some(l => l.nearExpiry)) return;
+        rows.push(rowHtml(card, p));
+    }));
+    body.innerHTML = rows.length ? rows.join("")
+        : '<tr><td colspan="6" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
 }
 
-function cardHtml(card) {
-    const species = card.speciesName || "";
-    const meta = [card.regionName, card.processName, card.roastName].filter(Boolean).map(esc).join(" · ");
-    const notes = (card.flavorNotes || "").split(",").map(n => n.trim()).filter(Boolean).join(", ");
-    // Ảnh túi cà phê chạy dọc bên trái thẻ; bấm vào để xem ảnh lớn. Lỗi / chưa có ảnh -> khung ☕
-    const image = card.imageUrl
-        ? `<a class="pc-media" href="${esc(card.imageUrl)}" target="_blank" title="Bấm để xem ảnh lớn">
-             <img class="pc-img" src="${esc(card.imageUrl)}" alt="${esc(card.variantName)}" loading="lazy" onerror="imgFallback(this)" />
-           </a>`
-        : '<div class="pc-media"><div class="pc-img pc-img-empty">☕</div></div>';
-
-    return `
-      <div class="pos-card">
-        ${image}
-        <div class="pc-body">
-          <div class="pc-head">
-            <div class="pc-name" title="${esc(card.productName)}${notes ? " · Hương vị: " + esc(notes) : ""}">${esc(card.variantName)}</div>
-            <div class="pc-meta">
-              ${species ? `<span class="badge badge-${esc(species.toLowerCase())}">${esc(species)}</span>` : ""}
-              <span class="text-truncate">${meta}</span>
-            </div>
-          </div>
-          <div class="pkg-list">
-            ${card.packages.map(packageHtml).join("")}
-          </div>
-        </div>
-      </div>`;
-}
-
-// Ảnh lỗi: thay bằng khung ☕, bỏ link xem ảnh lớn
-function imgFallback(img) {
-    const media = img.closest(".pc-media");
-    const box = document.createElement("div");
-    box.className = "pc-media";
-    box.innerHTML = '<div class="pc-img pc-img-empty">☕</div>';
-    media.replaceWith(box);
-}
-
-// Mỗi quy cách 2 dòng: [tên quy cách · giá · tồn] / [chọn lô + Thêm]. SKU chỉ hiện khi rê chuột
-// Mỗi quy cách 3 hàng: [quy cách · giá · tổng tồn] / [chọn mã lô + Thêm] / [HSD của lô đang chọn]
-function packageHtml(p) {
-    const form = p.wholeBean ? "Nguyên hạt" : "Xay sẵn";
-    let rowClass = "pkg";
-    let stockClass = "stock-ok";
-    let stockText = "Còn " + p.sellableQty;
-
-    if (p.salePrice === null) {
-        rowClass += " pkg-off";
-        stockClass = "stock-off";
-        stockText = "Chưa có giá";
-    } else if (p.sellableQty <= 0) {
-        rowClass += " pkg-off";
-        stockClass = "stock-off";
-        stockText = "Hết hàng";
-    } else if (p.lowStock) {
-        rowClass += " pkg-low";
-        stockClass = "stock-low";
-        stockText = "Sắp hết · " + p.sellableQty;
-    }
-
-    // Ô chọn lô: lô còn hạn, còn hàng, hạn gần nhất đứng đầu (chọn sẵn); tìm theo mã lô thì chọn sẵn lô đó.
-    // Giá bán theo LÔ: mỗi lô hiện giá riêng; lô chưa có giá thì không chọn được.
+// Lô chọn sẵn: lô đang tìm theo mã > (lọc Cận hạn: lô cận hạn đầu tiên) > lô có giá, hạn gần nhất
+function defaultLot(p) {
     const lots = p.lots || [];
-    const firstPriced = lots.find(l => l.salePrice != null);
-    // Lô đang tìm không bán được (hết hàng / hết hạn): không chọn sẵn lô khác, bắt người bán tự chọn
-    const selected = p.matchedLotNote ? null : (p.matchedLotId || (firstPriced && firstPriced.lotId));
-    const selectedLot = lots.find(l => l.lotId === selected) || null;
-    const prices = [...new Set(lots.filter(l => l.salePrice != null).map(l => Number(l.salePrice)))];
-    const shownPrice = selectedLot && selectedLot.salePrice != null ? selectedLot.salePrice : p.salePrice;
-
-    const lotBox = lots.length === 0
-        ? '<span class="lot-none">Không có lô bán được</span>'
-        : `<select class="lot-select form-select form-select-sm" title="Chọn đúng lô của túi giao cho khách">
-             ${p.matchedLotNote ? '<option value="" selected disabled>— Chọn lô khác —</option>' : ""}
-             ${lots.map(l => `<option value="${l.lotId}" title="${esc(l.lotCode)}"
-                       data-expiry="${esc(l.expiryDate)}" data-qty="${l.qty}" data-near="${l.nearExpiry ? 1 : 0}"
-                       data-price="${l.salePrice == null ? "" : l.salePrice}"
-                       ${l.salePrice == null ? "disabled" : ""} ${l.lotId === selected ? "selected" : ""}>
-               ${l.nearExpiry ? "⚠ " : ""}Lô ${esc(shortLot(l.lotCode, p.sku))} · ${l.salePrice == null ? "chưa có giá" : money(l.salePrice)}
-             </option>`).join("")}
-           </select>`;
-
-    return `
-          <div class="${rowClass}" title="SKU: ${esc(p.sku)}${p.grindName ? " · " + esc(p.grindName) : ""}">
-            <div class="pkg-row">
-              <span class="pkg-name">${weightText(p.weightG)} · ${form}</span>
-              <span class="pkg-price" title="${prices.length > 1 ? "Các lô có giá khác nhau, giá theo lô đang chọn" : "Giá của lô đang chọn"}">${shownPrice == null ? "—" : money(shownPrice)}${prices.length > 1 ? '<small class="pkg-multi">nhiều giá</small>' : ""}</span>
-              <span class="pkg-stock ${stockClass}">${stockText}</span>
-            </div>
-            ${p.matchedLotNote ? `<div class="pkg-note">⚠ ${esc(p.matchedLotNote)}</div>` : ""}
-            <div class="pkg-row">
-              ${lotBox}
-              <button class="pkg-add" title="Thêm 1 túi của lô đang chọn"
-                      ${p.canSell && lots.length ? "" : "disabled"}>+ Thêm</button>
-            </div>
-            ${lots.length ? lotInfoHtml(selectedLot) : ""}
-          </div>`;
+    if (p.matchedLotNote) return null;                 // lô đang tìm không bán được: bắt chọn lô khác
+    if (p.matchedLotId) return lots.find(l => l.lotId === p.matchedLotId) || null;
+    if (filter.near) {
+        const near = lots.find(l => l.nearExpiry && l.salePrice != null);
+        if (near) return near;
+    }
+    return lots.find(l => l.salePrice != null) || null;
 }
 
-// Hàng 3: HSD + số túi của lô đang chọn
-function lotInfoHtml(lot) {
-    if (!lot) return '<div class="pkg-lot-info">📅 Chọn lô để xem HSD</div>';
-    return `<div class="pkg-lot-info${lot.nearExpiry ? " near" : ""}">
-              📅 HSD: <b>${dateShort(lot.expiryDate)}</b> (Còn ${lot.qty} túi)${lot.nearExpiry ? " · cận hạn" : ""}
-            </div>`;
+function rowHtml(card, p) {
+    const lots = p.lots || [];
+    const lot = defaultLot(p);
+    const image = card.imageUrl
+        ? `<img class="prod-img" src="${esc(card.imageUrl)}" alt="" loading="lazy" onerror="imgFallback(this)" />`
+        : '<span class="prod-img prod-img-empty"><i class="bi bi-cup-hot"></i></span>';
+    const formBadge = p.wholeBean
+        ? '<span class="badge badge-wb">Nguyên hạt</span>'
+        : `<span class="badge badge-ground">${esc(p.grindName || "Xay sẵn")}</span>`;
+
+    const lotCell = lots.length === 0
+        ? '<span class="text-muted small">Hết hàng</span>'
+        : `<select class="lot-select form-select form-select-sm" aria-label="Chọn lô">
+             ${p.matchedLotNote ? '<option value="" selected disabled>Chọn lô khác</option>' : ""}
+             ${lots.map(l => `<option value="${l.lotId}" ${l.salePrice == null ? "disabled" : ""}
+                 ${lot && l.lotId === lot.lotId ? "selected" : ""}>${esc(shortLot(l.lotCode, p.sku))}</option>`).join("")}
+           </select>
+           ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`;
+
+    return `
+      <tr data-package-id="${p.packageId}" data-variant-id="${card.variantId}" class="${lots.length ? "" : "row-off"}">
+        <td class="col-prod">
+          <div class="prod">
+            ${image}
+            <div class="min-w-0">
+              <div class="prod-name text-truncate" title="${esc(card.variantName)}">${esc(card.variantName)}</div>
+              <div class="prod-meta">${formBadge}<span>${weightText(p.weightG)}</span><span class="sku text-truncate">${esc(p.sku)}</span></div>
+            </div>
+          </div>
+        </td>
+        <td class="col-lot">${lotCell}</td>
+        ${lotCellsHtml(p, lot)}
+        <td class="col-act text-end">
+          <button type="button" class="btn btn-sm btn-add" ${p.canSell && lot ? "" : "disabled"}>
+            <i class="bi bi-plus-lg"></i> Thêm${addBadgeHtml(lot)}
+          </button>
+        </td>
+      </tr>`;
+}
+
+// 3 ô theo lô đang chọn: HSD (+ Cận hạn) · Tồn · Đơn giá
+function lotCellsHtml(p, lot) {
+    if (!lot) {
+        return `<td class="col-exp text-muted">—</td>
+                <td class="col-stock text-center"><span class="stock stock-low">0</span></td>
+                <td class="col-price text-end money">${p.salePrice == null ? "—" : money(p.salePrice)}</td>`;
+    }
+    return `<td class="col-exp">${dateShort(lot.expiryDate)}${lot.nearExpiry ? '<div><span class="badge text-bg-warning">Cận hạn</span></div>' : ""}</td>
+            <td class="col-stock text-center"><span class="stock ${lot.qty <= LOW_STOCK ? "stock-low" : ""}">${lot.qty}</span></td>
+            <td class="col-price text-end money">${lot.salePrice == null ? "—" : money(lot.salePrice)}</td>`;
+}
+
+// Số túi của lô này đã có trong đơn đang lập
+function inOrderQty(lotId) {
+    if (!currentOrder || !lotId) return 0;
+    return (currentOrder.allocations || []).filter(a => a.lotId === lotId).reduce((n, a) => n + a.quantity, 0);
+}
+
+function addBadgeHtml(lot) {
+    const n = lot ? inOrderQty(lot.lotId) : 0;
+    return n ? ` <span class="badge add-count">${n}</span>` : "";
+}
+
+function findPackage(packageId) {
+    for (const c of lastCards) {
+        const p = c.packages.find(x => x.packageId === packageId);
+        if (p) return p;
+    }
+    return null;
+}
+
+// Đơn thay đổi: cập nhật số túi đã thêm trên nút Thêm (không vẽ lại bảng, giữ lô đang chọn)
+function refreshAddBadges() {
+    document.querySelectorAll("#productRows tr[data-package-id]").forEach(tr => {
+        const select = tr.querySelector(".lot-select");
+        const btn = tr.querySelector(".btn-add");
+        if (!btn) return;
+        const old = btn.querySelector(".add-count");
+        if (old) old.remove();
+        const n = select && select.value ? inOrderQty(Number(select.value)) : 0;
+        if (n) btn.insertAdjacentHTML("beforeend", ` <span class="badge add-count">${n}</span>`);
+    });
+}
+
+// Ảnh lỗi: thay bằng ô biểu tượng
+function imgFallback(img) {
+    const box = document.createElement("span");
+    box.className = "prod-img prod-img-empty";
+    box.innerHTML = '<i class="bi bi-cup-hot"></i>';
+    img.replaceWith(box);
 }
 
 // Mã lô = "L" + ngày rang + "-" + SKU -> bỏ phần SKU (đã hiện ở trên) cho gọn: L261108-CD-MOKA-WS-250-WB -> L261108
@@ -220,71 +217,94 @@ function setActiveChip(container, clicked) {
 }
 
 function bindFilters() {
-    // Ô tìm kiếm: chờ người dùng ngừng gõ 300ms mới tải
+    // Ô tìm kiếm (tên / SKU / mã lô): chờ ngừng gõ 300ms mới tải. Gõ mã lô chỉ lọc + chọn sẵn lô, không tự thêm
     let timer = null;
-    document.getElementById("searchInput").addEventListener("input", e => {
+    const search = document.getElementById("searchInput");
+    search.addEventListener("input", () => {
         clearTimeout(timer);
-        timer = setTimeout(() => { filter.q = e.target.value.trim(); loadProducts(); }, 300);
+        timer = setTimeout(() => { filter.q = search.value.trim(); loadProducts(); }, 300);
+    });
+    search.addEventListener("keydown", e => {
+        if (e.key === "Enter") { e.preventDefault(); clearTimeout(timer); filter.q = search.value.trim(); loadProducts(); }
     });
 
+    // Lọc nhanh: Tất cả · Nguyên hạt · Xay sẵn · Cận hạn
+    document.getElementById("quickFilter").addEventListener("click", e => {
+        const btn = e.target.closest("button[data-quick]");
+        if (!btn || btn.classList.contains("active")) return;
+        e.currentTarget.querySelectorAll("button").forEach(b => b.classList.toggle("active", b === btn));
+        const q = btn.dataset.quick;
+        const nearChanged = filter.near !== (q === "NEAR");
+        const formChanged = filter.form !== (q === "NEAR" ? "" : q);
+        filter.near = q === "NEAR";
+        filter.form = q === "NEAR" ? "" : q;
+        if (formChanged) loadProducts(); else if (nearChanged) renderRows();
+    });
+
+    // Menu Lọc: loài, vùng, mức rang, chỉ còn hàng
     document.getElementById("speciesChips").addEventListener("click", e => {
         const chip = e.target.closest(".chip");
         if (!chip) return;
         e.preventDefault();
         setActiveChip(e.currentTarget, chip);
         filter.species = chip.dataset.species;
-        loadProducts();
+        filterChanged();
     });
-
-    document.getElementById("formChips").addEventListener("click", e => {
-        const chip = e.target.closest(".chip");
-        if (!chip) return;
-        e.preventDefault();
-        setActiveChip(e.currentTarget, chip);
-        filter.form = chip.dataset.form;
-        loadProducts();
-    });
-
     document.getElementById("regionSelect").addEventListener("change", e => {
-        filter.regionId = e.target.value; loadProducts();
+        filter.regionId = e.target.value; filterChanged();
     });
     document.getElementById("roastSelect").addEventListener("change", e => {
-        filter.roastLevelId = e.target.value; loadProducts();
+        filter.roastLevelId = e.target.value; filterChanged();
     });
     document.getElementById("inStockCheck").addEventListener("change", e => {
-        filter.inStock = e.target.checked; loadProducts();
+        filter.inStock = e.target.checked; filterChanged();
+    });
+    document.getElementById("btnClearFilter").addEventListener("click", () => {
+        filter.species = filter.regionId = filter.roastLevelId = "";
+        filter.inStock = false;
+        document.getElementById("regionSelect").value = "";
+        document.getElementById("roastSelect").value = "";
+        document.getElementById("inStockCheck").checked = false;
+        const all = document.querySelector('#speciesChips .chip[data-species=""]');
+        if (all) setActiveChip(document.getElementById("speciesChips"), all);
+        filterChanged();
     });
 
-        // Nút + : thêm gói vào đơn (UC 130 + 132)
-    document.getElementById("productGrid").addEventListener("click", e => {
-                const button = e.target.closest(".pkg-add");
+    const rows = document.getElementById("productRows");
+    // Nút Thêm: thêm 1 túi của lô đang chọn (UC 130 + 132)
+    rows.addEventListener("click", e => {
+        const button = e.target.closest(".btn-add");
         if (!button || button.disabled) return;
-                const select = button.closest(".pkg").querySelector(".lot-select");
+        const select = button.closest("tr").querySelector(".lot-select");
         if (!select || !select.value) {
-            showOrderMessage("Chọn lô trước khi bấm +");
+            showOrderMessage("Chọn lô trước khi bấm Thêm");
             return;
         }
         addToOrder({ lotId: Number(select.value) });
     });
-        // Đổi lô -> cập nhật dòng HSD bên dưới
-    document.getElementById("productGrid").addEventListener("change", e => {
+    // Đổi lô -> cập nhật HSD, Tồn, Đơn giá, số túi đã thêm của hàng đó
+    rows.addEventListener("change", e => {
         const select = e.target.closest(".lot-select");
-        if (!select) return;
-        const o = select.selectedOptions[0];
-        const pkg = select.closest(".pkg");
-        const info = pkg.querySelector(".pkg-lot-info");
-        if (!o || !info || !o.value) return;
-        // Giá theo lô vừa chọn
-        const priceBox = pkg.querySelector(".pkg-price");
-        const multi = priceBox.querySelector(".pkg-multi");
-        priceBox.textContent = o.dataset.price ? money(o.dataset.price) : "—";
-        if (multi) priceBox.appendChild(multi);
-        info.outerHTML = lotInfoHtml({
-            expiryDate: o.dataset.expiry,
-            qty: Number(o.dataset.qty),
-            nearExpiry: o.dataset.near === "1"
-        });
+        if (!select || !select.value) return;
+        const tr = select.closest("tr");
+        const p = findPackage(Number(tr.dataset.packageId));
+        const lot = p && p.lots.find(l => l.lotId === Number(select.value));
+        if (!lot) return;
+        tr.querySelectorAll(".col-exp, .col-stock, .col-price").forEach(td => td.remove());
+        select.closest("td").insertAdjacentHTML("afterend", lotCellsHtml(p, lot));
+        const btn = tr.querySelector(".btn-add");
+        btn.disabled = !(p.canSell && lot.salePrice != null);
+        refreshAddBadges();
     });
+}
+
+// Menu Lọc đổi: tải lại + hiện số bộ lọc đang bật trên nút Lọc
+function filterChanged() {
+    const n = [filter.species, filter.regionId, filter.roastLevelId, filter.inStock].filter(Boolean).length;
+    const badge = document.getElementById("filterCount");
+    badge.textContent = n;
+    badge.hidden = n === 0;
+    loadProducts();
 }
 
 /* =====================================================================
@@ -320,6 +340,7 @@ function saveOrder(order) {
         renderOrder();
     updatePayUI();
     refreshDraftTabs();
+    refreshAddBadges();
     // Đổi sang đơn khác / đơn mới: thôi theo dõi QR của đơn cũ
         if (sepPayment && (!order || order.invoice.salesInvoiceId !== sepPayment.invoiceId)) detachSepay();
     if (!sepPayment && order && order.invoice.orderStatus === "DRAFT") resumeSepay(order.invoice.salesInvoiceId);
@@ -1143,8 +1164,6 @@ function bindPendingEvents() {
    Quét = có túi thật -> được bán vượt tồn (chủ duyệt sau). Gõ tay = không được vượt tồn.
    ===================================================================== */
 
-const SCAN_MAX_MS_PER_CHAR = 35;      // máy quét: < 35ms / ký tự; người gõ thường > 80ms
-let scanKeyTimes = [];
 
 function handleLotCode(code, scanned) {
     code = (code || "").trim();
@@ -1153,33 +1172,6 @@ function handleLotCode(code, scanned) {
 }
 
 function bindScanEvents() {
-    const input = document.getElementById("scanInput");
-
-    input.addEventListener("keydown", e => {
-        if (e.key === "Enter") {
-            e.preventDefault();
-            const times = scanKeyTimes;
-            const avg = times.length > 1 ? (times[times.length - 1] - times[0]) / (times.length - 1) : 999;
-            const scanned = input.value.trim().length >= 4 && avg < SCAN_MAX_MS_PER_CHAR;
-            handleLotCode(input.value, scanned);
-            input.value = "";
-            scanKeyTimes = [];
-            return;
-        }
-        if (e.key.length === 1) scanKeyTimes.push(performance.now());
-    });
-    input.addEventListener("input", () => {
-        if (!input.value) scanKeyTimes = [];
-    });
-
-    // Máy quét gõ khi chưa bấm vào ô nào -> chuyển vào ô quét
-    document.addEventListener("keydown", e => {
-        if (e.key.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
-        if (e.target.closest("input, select, textarea") || location.hash.startsWith("#modal")) return;
-        input.focus();
-        scanKeyTimes.push(performance.now());
-    });
-
     document.getElementById("btnCamera").addEventListener("click", openCamera);
     window.addEventListener("hashchange", () => {
         if (location.hash !== "#modal-camera") stopCamera();
