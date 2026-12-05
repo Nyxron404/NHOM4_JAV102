@@ -307,3 +307,8 @@
 [hidden] { display: none !important; }
 .hl-search-filters { display: contents; }
 .hl-search-filters select { flex: 0 1 220px; width: auto; }
+
+/* [Gán độ xay theo biến thể] nhãn "NCC không làm được" / gói dùng độ xay đã bỏ, và nhãn "chỉnh tay" */
+.hl-badge-off { background: #fef3f2; color: #b42318; }
+.hl-badge-manual { background: #eef4ff; color: #3538cd; font-style: italic; }
+#view-vg h2 { margin: 16px 0 8px; font-size: 16px; }

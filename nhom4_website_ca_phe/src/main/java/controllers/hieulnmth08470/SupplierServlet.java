@@ -5,6 +5,8 @@ import java.sql.SQLException;
 import java.util.Map;
 
 import dao.hieulnmth08470.SupplierDAO;
+import dao.hieulnmth08470.SupplierOfferingDAO;
+import dao.hieulnmth08470.VariantGrindDAO;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -23,6 +25,8 @@ public class SupplierServlet extends CrudServlet<Supplier> {
 
     // DAO bảng suppliers
     private final SupplierDAO dao = new SupplierDAO();
+    // [Gán độ xay theo biến thể] mặt hàng NCC chào bán (nhân xanh / rang nguyên hạt / rang xay sẵn)
+    private final SupplierOfferingDAO offerDao = new SupplierOfferingDAO();
 
     // Tên dùng trong câu thông báo
     @Override protected String label() { return "nhà cung cấp"; }
@@ -78,7 +82,7 @@ public class SupplierServlet extends CrudServlet<Supplier> {
         int n = dao.countUsage(id);
         // Trả lý do không xóa được, hoặc null
         return n > 0
-                ? "đã có " + n + " hóa đơn nhập / phiếu trả NCC / mã hàng liên kết. Hãy dùng \"Ngừng hợp tác\" thay vì xóa"
+                ? "đã có " + n + " hóa đơn nhập / phiếu trả NCC / mã hàng / mặt hàng chào bán liên kết. Hãy dùng \"Ngừng hợp tác\" thay vì xóa"
                 : null;
     }
 
@@ -88,6 +92,23 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     protected boolean handleExtraPost(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
         // Không phải action=status -> không xử lý
+        // [Gán độ xay theo biến thể] thêm / xóa mặt hàng NCC chào bán
+        if ("addOffer".equals(action)) {
+            addOffer(req, resp);
+            return true;
+        }
+        if ("deleteOffer".equals(action)) {
+            Integer id = Form.parseId(req.getParameter("id"));
+            Integer offeringId = Form.parseId(req.getParameter("offeringId"));
+            if (id == null || offeringId == null) {
+                fail(resp, 400, "Thao tác không hợp lệ");
+            } else if (offerDao.delete(id, offeringId)) {
+                ok(resp, "Đã xóa mặt hàng của nhà cung cấp");
+            } else {
+                fail(resp, 404, "Không tìm thấy mặt hàng (có thể đã bị xóa)");
+            }
+            return true;
+        }
         if (!"status".equals(action)) return false;
         Integer id = Form.parseId(req.getParameter("id"));
         ActiveStatus status = parseStatus(req.getParameter("status"));
@@ -106,6 +127,73 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     }
 
     // Đổi chuỗi thành enum ActiveStatus; sai giá trị thì trả null
+    /**
+     * [Gán độ xay theo biến thể] GET ?action=offers&amp;id=5
+     * -> {"supplier", "offers":[mặt hàng], "variants":[ô chọn biến thể], "grindSizes":[độ xay xay sẵn]}
+     */
+    @Override
+    protected boolean handleExtraGet(String action, HttpServletRequest req, HttpServletResponse resp)
+            throws IOException, SQLException {
+        if (!"offers".equals(action)) return false;
+        Integer id = Form.parseId(req.getParameter("id"));
+        Supplier supplier = id == null ? null : dao.getById(id);   // NCC hệ thống TON-DAU-KY -> null
+        if (supplier == null) {
+            fail(resp, 404, "Không tìm thấy nhà cung cấp");
+            return true;
+        }
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("supplier", supplier);
+        data.put("offers", offerDao.bySupplier(id));
+        data.put("variants", offerDao.variantOptions());
+        data.put("grindSizes", offerDao.groundGrindOptions());
+        Json.send(resp, 200, data);
+        return true;
+    }
+
+    /** [Gán độ xay theo biến thể] POST action=addOffer&amp;id=NCC&amp;variantId&amp;supplyForm&amp;grindSizeId&amp;note */
+    private void addOffer(HttpServletRequest req, HttpServletResponse resp) throws IOException, SQLException {
+        Integer id = Form.parseId(req.getParameter("id"));
+        Integer variantId = Form.parseId(req.getParameter("variantId"));
+        String form = req.getParameter("supplyForm");
+        // Dạng hàng chỉ nhận 3 giá trị
+        boolean ground = VariantGrindDAO.ROASTED_GROUND.equals(form);
+        if (!ground && !VariantGrindDAO.GREEN.equals(form) && !VariantGrindDAO.ROASTED_WHOLE.equals(form)) {
+            fail(resp, 400, "Hãy chọn dạng hàng NCC giao");
+            return;
+        }
+        // Xay sẵn thì bắt buộc chọn độ xay; dạng khác thì bỏ qua độ xay
+        Integer grindSizeId = ground ? Form.parseId(req.getParameter("grindSizeId")) : null;
+        if (id == null || dao.getById(id) == null) {
+            fail(resp, 404, "Không tìm thấy nhà cung cấp");
+            return;
+        }
+        if (variantId == null) {
+            fail(resp, 400, "Hãy chọn biến thể cà phê");
+            return;
+        }
+        if (ground && grindSizeId == null) {
+            fail(resp, 400, "Hàng rang xay sẵn phải chọn độ xay NCC giao");
+            return;
+        }
+        String note = Form.clean(req.getParameter("note"));
+        if (note != null && note.length() > 255) note = note.substring(0, 255);
+        try {
+            offerDao.insert(id, variantId, form, grindSizeId, note);
+            ok(resp, "Đã thêm mặt hàng cho nhà cung cấp");
+        } catch (IllegalArgumentException e) {
+            fail(resp, 400, e.getMessage());
+        } catch (SQLException e) {
+            // 23505 = trùng NCC + biến thể + dạng hàng + độ xay
+            if ("23505".equals(e.getSQLState())) {
+                fail(resp, 400, "Nhà cung cấp đã có mặt hàng này");
+            } else if ("23503".equals(e.getSQLState())) {
+                fail(resp, 400, "Biến thể hoặc độ xay không còn tồn tại");
+            } else {
+                throw e;
+            }
+        }
+    }
+
     private static ActiveStatus parseStatus(String raw) {
         if (raw == null) return null;
         try {
