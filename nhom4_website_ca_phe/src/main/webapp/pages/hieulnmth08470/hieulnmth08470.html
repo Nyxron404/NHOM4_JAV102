@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261205a" />
-    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261205a" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261205b" />
+    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261205b" />
     <title>Danh mục &amp; Nhà cung cấp</title>
-    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261205a">
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261205b">
 </head>
 <body>
 <!-- Header chung của nhóm (shared.js vẽ vào đây) -->
@@ -161,7 +161,7 @@
                     <thead>
                     <tr>
                         <th>Loài</th><th>Biến thể</th><th>Vùng trồng</th><th>Sơ chế</th><th>Mức rang</th>
-                        <th class="hl-num">Cách pha</th><th class="hl-num">Mặt hàng NCC</th><th class="hl-num">Độ xay đã gán</th><th></th>
+                        <th class="hl-num">Cách pha</th><th class="hl-num">Mặt hàng NCC</th><th class="hl-num">Độ xay đã gán</th><th>Thao tác</th>
                     </tr>
                     </thead>
                     <tbody id="vg-body"></tbody>
@@ -218,32 +218,46 @@
             <section class="hl-panel">
                 <h2>Thêm mặt hàng</h2>
                 <form id="of-form">
+                    <!-- Dùng chung kiểu ô nhập hl-field với form danh mục cho đồng bộ giao diện -->
                     <div class="hl-grid">
-                        <label>Biến thể cà phê <select name="variantId" id="of-variant" required></select></label>
-                        <label>Dạng hàng NCC giao
+                        <label class="hl-field hl-span-2">
+                            <span>Biến thể cà phê <b>*</b></span>
+                            <select name="variantId" id="of-variant" required></select>
+                            <small class="hl-hint">Sản phẩm – biến thể (vùng trồng)</small>
+                        </label>
+                        <label class="hl-field">
+                            <span>Dạng hàng NCC giao <b>*</b></span>
                             <select name="supplyForm" required>
                                 <option value="GREEN">Nhân xanh (cửa hàng tự rang)</option>
                                 <option value="ROASTED_WHOLE">Rang nguyên hạt</option>
                                 <option value="ROASTED_GROUND">Rang xay sẵn</option>
                             </select>
+                            <small class="hl-hint">Xay sẵn thì chỉ bán được đúng độ xay NCC giao</small>
                         </label>
-                        <label id="of-grind-wrap" hidden>Độ xay NCC giao <select name="grindSizeId" id="of-grind"></select></label>
-                        <label>Ghi chú <input name="note" maxlength="255" placeholder="VD: sàng S18, giao theo bao 60 kg" /></label>
+                        <label class="hl-field" id="of-grind-wrap" hidden>
+                            <span>Độ xay NCC giao <b>*</b></span>
+                            <select name="grindSizeId" id="of-grind"></select>
+                        </label>
+                        <label class="hl-field hl-span-2">
+                            <span>Ghi chú</span>
+                            <input name="note" maxlength="255" placeholder="VD: sàng S18, giao theo bao 60 kg" />
+                        </label>
                     </div>
                     <div class="hl-actions"><button type="submit" class="hl-btn hl-btn-primary">Thêm</button></div>
                 </form>
             </section>
             <div class="hl-table-wrap">
                 <table class="hl-table">
-                    <thead><tr><th>Biến thể</th><th>Vùng trồng</th><th>Dạng hàng</th><th>Ghi chú</th><th></th></tr></thead>
+                    <thead><tr><th>Biến thể</th><th>Vùng trồng</th><th>Dạng hàng</th><th>Ghi chú</th><th>Thao tác</th></tr></thead>
                     <tbody id="of-body"></tbody>
                 </table>
             </div>
+            <p class="hl-count" id="of-count"></p>
         </section>
     </main>
 </div>
 
-<script src="../../assets/js/shared.js?v=20261205a"></script>
-<script src="../../assets/js/hieulnmth08470.js?v=20261205a"></script>
+<script src="../../assets/js/shared.js?v=20261205b"></script>
+<script src="../../assets/js/hieulnmth08470.js?v=20261205b"></script>
 </body>
 </html>

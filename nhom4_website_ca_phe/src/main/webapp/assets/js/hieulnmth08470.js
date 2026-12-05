@@ -873,12 +873,13 @@ async function openOffers(id) {
             <td><strong>${esc(o.variantName)}</strong> <span class="hl-code">${esc(o.variantCode)}</span>
                 <div class="hl-muted">${esc(o.productName)}</div></td>
             <td>${dash(o.regionName)}</td>
-            <td>${esc(SUPPLY_FORMS[o.supplyForm])}${o.grindName ? " – <strong>" + esc(o.grindName) + "</strong>" : ""}</td>
+            <td><span class="hl-badge hl-form-${o.supplyForm.toLowerCase()}">${esc(SUPPLY_FORMS[o.supplyForm])}</span>${o.grindName ? " " + esc(o.grindName) : ""}</td>
             <td class="hl-muted">${esc(o.note)}</td>
             <td class="hl-act"><a class="hl-btn hl-btn-sm" href="#gan-do-xay/bien-the?id=${o.variantId}">Gán độ xay</a>
                 <button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-offer="${o.offeringId}">Xóa</button></td>
         </tr>`).join("")
-        : `<tr><td colspan="5" class="hl-empty">Nhà cung cấp chưa có mặt hàng nào.</td></tr>`;
+        : `<tr><td colspan="5" class="hl-empty">Nhà cung cấp chưa có mặt hàng nào. Thêm ở khung phía trên.</td></tr>`;
+    $("#of-count").textContent = body.offers.length + " mặt hàng";
 }
 
 // Chỉ hiện ô "Độ xay NCC giao" khi dạng hàng là Rang xay sẵn

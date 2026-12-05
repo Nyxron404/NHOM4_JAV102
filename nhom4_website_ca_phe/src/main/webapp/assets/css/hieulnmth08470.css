@@ -312,3 +312,7 @@
 .hl-badge-off { background: #fef3f2; color: #b42318; }
 .hl-badge-manual { background: #eef4ff; color: #3538cd; font-style: italic; }
 #view-vg h2 { margin: 16px 0 8px; font-size: 16px; }
+/* [Gán độ xay theo biến thể] màu nhãn dạng hàng NCC giao */
+.hl-form-green { background: #ecfdf3; color: #067647; }
+.hl-form-roasted_whole { background: #fdf0e1; color: #8b5a2b; }
+.hl-form-roasted_ground { background: #eef4ff; color: #3538cd; }
