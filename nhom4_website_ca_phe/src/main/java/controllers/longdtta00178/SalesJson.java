@@ -113,6 +113,8 @@ public final class SalesJson {
         field(sb, "paymentStatus", inv.getPaymentStatus()).append(','); // UNPAID | PARTIALLY_PAID | PAID | OVERPAID
         field(sb, "createdAt", inv.getCreatedAt()).append(',');     // 2026-11-18T01:30:12+07:00
         field(sb, "cashierName", inv.getCashierName()).append(',');
+        field(sb, "createdOperatorCode", inv.getCreatedOperatorCode()).append(',');
+        field(sb, "createdOperatorName", inv.getCreatedOperatorName()).append(',');
         field(sb, "totalAmount", inv.getTotalAmount()).append(',');
         field(sb, "paidAmount", inv.getPaidAmount()).append(',');
         field(sb, "dueAmount", inv.getDueAmount());

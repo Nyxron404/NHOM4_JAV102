@@ -297,12 +297,6 @@ const API_ORDER = "../../api/ban-hang/don";
 const ORDER_KEY = "pos.currentInvoiceId";
 let currentOrder = null;          // {invoice:{...}, lines:[...]} hoặc null = chưa có đơn
 
-const STATUS_TEXT = {
-    DRAFT: ["Chờ thanh toán", "status-pending"],
-    COMPLETED: ["Đã xác nhận", "status-paid"],
-    CANCELLED: ["Đã hủy", "status-cancel"]
-};
-
 /* ---------- Gọi API ---------- */
 // Gửi POST dạng form (servlet đọc bằng req.getParameter)
 async function postOrder(data) {
@@ -325,6 +319,7 @@ function saveOrder(order) {
     }
         renderOrder();
     updatePayUI();
+    refreshDraftTabs();
     // Đổi sang đơn khác / đơn mới: thôi theo dõi QR của đơn cũ
         if (sepPayment && (!order || order.invoice.salesInvoiceId !== sepPayment.invoiceId)) detachSepay();
     if (!sepPayment && order && order.invoice.orderStatus === "DRAFT") resumeSepay(order.invoice.salesInvoiceId);
@@ -433,26 +428,23 @@ function dateTimeText(iso) {
 function renderOrder() {
     const linesBox = document.getElementById("orderLines");
 
+    renderDraftTabs();
     if (!currentOrder) {
-        document.getElementById("orderNo").textContent = "Đơn mới";
-                document.getElementById("orderTime").textContent = "Quét mã lô hoặc bấm + Thêm ở gói để bắt đầu";
-        document.getElementById("orderCashier").textContent = "";
-        document.getElementById("orderStatus").innerHTML = "";
+        document.getElementById("orderInfo").textContent = "Đơn mới";
         linesBox.innerHTML = '<div class="order-empty">Chưa có gói nào trong đơn</div>';
         setSummary(0, 0, 0, 0, 0);
-        renderSteps();
-        return;
+            return;
     }
 
     const inv = currentOrder.invoice;
     const lines = currentOrder.lines;
-    const [statusText, statusClass] = STATUS_TEXT[inv.orderStatus] || [inv.orderStatus, ""];
-
-    document.getElementById("orderNo").textContent = inv.invoiceNo;
-        document.getElementById("orderTime").textContent = dateTimeText(inv.createdAt);
-    document.getElementById("orderCashier").textContent = "Thu ngân: " + (inv.cashierName || "");
-    document.getElementById("orderStatus").innerHTML =
-        `<span class="status ${statusClass}">${statusText}</span>`;
+    // Đầu đơn: mã đơn · giờ tạo · người lập (mã NV)
+    const time = new Date(inv.createdAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    const creator = inv.createdOperatorCode || inv.cashierName || "";
+    document.getElementById("orderInfo").innerHTML =
+        `<b>${esc(inv.invoiceNo)}</b> • ${time}${creator ? " • Lập: " + esc(creator) : ""}`;
+    document.getElementById("orderInfo").title = inv.createdOperatorName
+        ? "Lập: " + inv.createdOperatorCode + " - " + inv.createdOperatorName : "";
 
     linesBox.innerHTML = lines.length === 0
         ? '<div class="order-empty">Chưa có gói nào trong đơn</div>'
@@ -460,59 +452,54 @@ function renderOrder() {
 
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
     setSummary(totalQty, lines.length, inv.totalAmount, inv.paidAmount, inv.dueAmount);
-    renderSteps();
 }
 
 /* =====================================================================
-   THANH 4 BƯỚC: 1 Chọn hàng · 2 Kiểm giỏ · 3 Thu tiền · 4 Hoàn tất
-   Bước hiện tại tính từ trạng thái đơn (không lưu riêng), nên đổi đơn / tải lại trang vẫn đúng.
+   TAB ĐƠN CHỜ (đầu cột phải): các đơn DRAFT tạo hôm nay, tối đa 5 tab, cũ bên trái mới bên phải.
+   Đơn đang mở luôn có tab (kể cả đơn ngày trước mở từ danh sách đầy đủ).
+   Chưa có đơn (đơn trống chưa thêm hàng) -> tab "Mới" đang chọn.
    ===================================================================== */
-function currentStep() {
-    const hash = location.hash;
-    if (lastConfirmed && (hash === "#modal-xac-nhan" || hash === "#modal-bill")) return 4;
-    if (!currentOrder || currentOrder.lines.length === 0) return 1;
-    const paid = Number(currentOrder.invoice.paidAmount) || 0;
-    const typingCash = document.getElementById("cashGiven").value.trim() !== "";
-    if (paid > 0 || typingCash || hash === "#modal-sepay") return 3;
-    return 2;
+const MAX_DRAFT_TABS = 5;
+let draftTabs = [];              // [{id, no}] từ API, mới nhất trước
+let draftTabsKey = "";           // chỉ tải lại khi đổi đơn / đơn đổi trạng thái
+
+function todayIso() {
+    const d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 
-function renderSteps() {
-    const step = currentStep();
-    const hasLines = !!currentOrder && currentOrder.lines.length > 0;
-    document.querySelectorAll("#posSteps li").forEach(li => {
-        const n = Number(li.dataset.step);
-        li.classList.toggle("active", n === step);
-        li.classList.toggle("done", n < step);
-        // Bước 2, 3 cần đơn có hàng; bước 4 chỉ khi vừa xác nhận xong
-        li.classList.toggle("disabled", (n === 2 || n === 3) ? !hasLines : n === 4 ? !lastConfirmed : false);
-    });
-}
-
-function goStep(n) {
-    if (n === 1) {
-        if (location.hash.startsWith("#modal")) location.hash = "#ban-hang";
-        document.getElementById("searchInput").focus();
-    } else if (n === 2) {
-        const box = document.getElementById("orderLines");
-        box.scrollIntoView({ block: "nearest" });
-        box.classList.remove("flash");
-        void box.offsetWidth;                    // chạy lại hiệu ứng
-        box.classList.add("flash");
-    } else if (n === 3) {
-        document.getElementById("cashGiven").focus();
-    } else if (n === 4 && lastConfirmed) {
-        showConfirmModal();
+async function loadDraftTabs() {
+    const params = new URLSearchParams({ action: "list", status: "DRAFT", from: todayIso(), to: todayIso(), page: 1 });
+    try {
+        const data = await getJson("../../api/hoa-don?" + params);
+        draftTabs = data.rows.map(r => ({ id: r.salesInvoiceId, no: r.invoiceNo }));
+    } catch (error) {
+        draftTabs = [];
     }
-    renderSteps();
+    renderDraftTabs();
 }
 
-function bindStepEvents() {
-    document.getElementById("posSteps").addEventListener("click", e => {
-        const li = e.target.closest("li[data-step]");
-        if (li && !li.classList.contains("disabled")) goStep(Number(li.dataset.step));
-    });
-    window.addEventListener("hashchange", renderSteps);
+function renderDraftTabs() {
+    const box = document.getElementById("draftTabs");
+    const currentId = currentOrder && currentOrder.invoice.orderStatus === "DRAFT" ? currentOrder.invoice.salesInvoiceId : null;
+    let tabs = draftTabs.slice(0, MAX_DRAFT_TABS);
+    if (currentId && !tabs.some(t => t.id === currentId)) {
+        tabs = [{ id: currentId, no: currentOrder.invoice.invoiceNo }].concat(tabs.slice(0, MAX_DRAFT_TABS - 1));
+    }
+    tabs = tabs.slice().sort((a, b) => a.id - b.id);
+    const short = no => no.slice(no.lastIndexOf("-") + 1);       // HD261205-0003 -> 0003
+    let html = tabs.map(t => `<button type="button" class="order-tab ${t.id === currentId ? "active" : ""}"
+        data-id="${t.id}" title="${esc(t.no)}">${esc(short(t.no))}</button>`).join("");
+    if (!currentId) html += '<button type="button" class="order-tab active" data-id="new">Mới</button>';
+    box.innerHTML = html;
+}
+
+// Gọi sau mỗi lần đổi đơn: chỉ hỏi lại server khi đổi đơn hoặc đơn đổi trạng thái
+function refreshDraftTabs() {
+    const key = currentOrder ? currentOrder.invoice.salesInvoiceId + ":" + currentOrder.invoice.orderStatus : "none";
+    if (key === draftTabsKey) return;
+    draftTabsKey = key;
+    loadDraftTabs();
 }
 
 function lineHtml(l) {
@@ -593,11 +580,20 @@ function bindOrderEvents() {
         changeLotQty(Number(e.target.dataset.lineId), Number(e.target.dataset.lotId), quantity);
     });
 
-    // Đơn mới: để đơn hiện tại ở trạng thái chờ (xem lại ở tab Hóa đơn), bắt đầu đơn trống
+    // Đơn mới: để đơn hiện tại ở trạng thái chờ (vẫn nằm ở tab đơn chờ), bắt đầu đơn trống
     document.getElementById("btnNewOrder").addEventListener("click", () => {
+        document.getElementById("cashGiven").value = "";
         saveOrder(null);
         showOrderMessage("");
         loadOverview();                  // cập nhật số đơn chờ
+    });
+
+    // Bấm tab đơn chờ: chuyển sang đơn đó
+    document.getElementById("draftTabs").addEventListener("click", e => {
+        const tab = e.target.closest("button[data-id]");
+        if (!tab || tab.classList.contains("active")) return;
+        if (tab.dataset.id === "new") document.getElementById("btnNewOrder").click();
+        else openPendingOrder(Number(tab.dataset.id));
     });
 }
 
@@ -635,7 +631,8 @@ function cashSuggestions(due) {
 async function loadOverview() {
     try {
         const data = await getJson(API_ORDER + "?action=overview");
-                document.getElementById("pendingBadge").textContent = data.pendingCount;
+        document.getElementById("pendingBadge").textContent = data.pendingCount;
+        loadDraftTabs();                 // đơn chờ có thể đổi ở máy khác
         storeInfo = data;
         updatePayUI();
     } catch (error) {
@@ -673,7 +670,6 @@ function updatePayUI() {
     document.getElementById("btnSepay").disabled = !hasLines || due <= 0 || sepayOff;
     document.getElementById("btnSepay").title = sepayOff ? "SePay đang tắt (trang Cấu hình)" : "";
     document.getElementById("btnConfirm").disabled = !hasLines || (due > 0 && given < due);
-    renderSteps();
 }
 
 /* ---------- Xác nhận đơn ---------- */
@@ -1281,8 +1277,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     bindFilters();
     bindOrderEvents();
     bindPayEvents();
-    bindStepEvents();
-    renderSteps();
         // Đến từ trang cấu hình (?open=id): mở đơn chờ đó
     const openId = new URLSearchParams(location.search).get("open");
         loadCurrentOrder().then(() => {

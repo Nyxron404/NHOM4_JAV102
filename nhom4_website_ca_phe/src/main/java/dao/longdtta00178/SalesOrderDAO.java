@@ -96,6 +96,7 @@ public class SalesOrderDAO {
                                     SELECT si.sales_invoice_id, si.invoice_no, si.order_status, si.payment_status, si.return_status,
                        si.refund_status, si.created_at, si.created_by,
                        u.full_name AS cashier_name,
+                       op.operator_code AS created_operator_code, op.full_name AS created_operator_name,
                        (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0)
                         FROM sales_invoice_lines l
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,
@@ -104,6 +105,7 @@ public class SalesOrderDAO {
                         WHERE p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS') AS paid_amount
                 FROM sales_invoices si
                 JOIN users u ON u.user_id = si.created_by
+                LEFT JOIN operators op ON op.operator_id = si.created_operator_id
                 WHERE si.sales_invoice_id = ?
                 """;
         try (Connection con = connect();
@@ -121,6 +123,8 @@ public class SalesOrderDAO {
                 inv.setCreatedAt(rs.getObject("created_at", OffsetDateTime.class));
                 inv.setCreatedBy(rs.getInt("created_by"));
                 inv.setCashierName(rs.getString("cashier_name"));
+                inv.setCreatedOperatorCode(rs.getString("created_operator_code"));
+                inv.setCreatedOperatorName(rs.getString("created_operator_name"));
                 inv.setTotalAmount(rs.getBigDecimal("total_amount"));
                 inv.setPaidAmount(rs.getBigDecimal("paid_amount"));
                 return inv;

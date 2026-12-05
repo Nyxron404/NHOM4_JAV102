@@ -2274,3 +2274,83 @@ button.pay-method.active {
 
 /* Giá bán theo lô: gói có nhiều lô khác giá */
 .pkg-price .pkg-multi { display: block; font-size: 10px; font-weight: normal; color: #B45309; line-height: 1; }
+
+/* =====================================================================
+   POS BOOTSTRAP 5 · PHẦN 1 (05/12/2026): khung 62/38, bỏ thanh 4 bước, đầu đơn 2 dải mỏng
+   ===================================================================== */
+.pos-page .pos { gap: 12px; }
+.pos-page .products { flex: 1 1 62%; }
+.pos-page .order {
+    flex: 0 0 38%;
+    width: 38%;
+    min-width: 360px;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+/* Dải 1: tab đơn chờ */
+.order-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px 0;
+    border-bottom: 1px solid #EAE2D6;
+    background: #FFFFFF;
+    flex-shrink: 0;
+}
+.order-tab-list {
+    display: flex;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.order-tab {
+    flex-shrink: 0;
+    padding: 5px 12px;
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 3px 3px 0 0;
+    background: transparent;
+    color: #8C7B6E;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    margin-bottom: -1px;
+}
+.order-tab:hover { color: #3E2723; background: #FAF7F2; }
+.order-tab.active {
+    color: #3E2723;
+    background: #FFFFFF;
+    border-color: #EAE2D6;
+    border-top: 2px solid #3E2723;
+}
+.order-tabs .btn { margin-bottom: 6px; border-radius: 3px; }
+.order-tab-more { display: inline-flex; align-items: center; gap: 4px; color: #3E2723; border: 1px solid #EAE2D6; }
+.order-tab-more .badge { background: #3E2723; color: #fff; border-radius: 2px; font-size: 11px; }
+
+/* Dải 2: mã đơn · giờ · người lập + hủy */
+.order-info-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px 4px 12px;
+    background: #FAF7F2;
+    border-bottom: 1px solid #EAE2D6;
+    font-size: 13px;
+    color: #5C4A3D;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+.order-info-bar b { color: #2C1E16; }
+.order-trash { color: #B91C1C; border: 0; padding: 2px 6px; }
+.order-trash:hover:not(:disabled) { color: #fff; background: #B91C1C; }
+.order-trash:disabled { color: #C9BBAE; }
+
+/* Phần giữa & chân đơn (khung không còn padding chung) */
+.pos-page .order .order-msg { margin: 8px 12px 0; }
+.pos-page .order #orderLines { padding: 0 12px; margin: 0; }
+.pos-page .order .order-foot { padding: 8px 12px 12px; margin-top: 0; }

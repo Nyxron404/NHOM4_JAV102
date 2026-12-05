@@ -44,6 +44,9 @@ public class SalesInvoice {
     // ---- Thông tin hiển thị (tính từ JOIN / SUM, không lưu DB) ----
     /** users.full_name của người tạo đơn */
     private String cashierName;
+    /** operators.operator_code / full_name của người lập đơn (created_operator_id) */
+    private String createdOperatorCode;
+    private String createdOperatorName;
     /** Tổng tiền = SUM(quantity * unit_price) các dòng */
     private BigDecimal totalAmount = BigDecimal.ZERO;
     /** Đã thu = SUM(payments.amount) các giao dịch SUCCESS */
@@ -77,6 +80,10 @@ public class SalesInvoice {
     public void setIsRestocked(Boolean isRestocked) { this.isRestocked = isRestocked; }
         public String getCashierName() { return cashierName; }
     public void setCashierName(String cashierName) { this.cashierName = cashierName; }
+    public String getCreatedOperatorCode() { return createdOperatorCode; }
+    public void setCreatedOperatorCode(String createdOperatorCode) { this.createdOperatorCode = createdOperatorCode; }
+    public String getCreatedOperatorName() { return createdOperatorName; }
+    public void setCreatedOperatorName(String createdOperatorName) { this.createdOperatorName = createdOperatorName; }
     public BigDecimal getTotalAmount() { return totalAmount; }
     public void setTotalAmount(BigDecimal totalAmount) { this.totalAmount = totalAmount; }
     public BigDecimal getPaidAmount() { return paidAmount; }
