@@ -440,11 +440,21 @@ renderHome();
   border:0;background:transparent;color:#8C7B6E;font-size:1.25rem;padding:0}
 #cmsLock button.lk-addon{cursor:pointer}
 #cmsLock button.lk-addon:hover{color:#3E2723}
-#cmsLock .lk-input{flex:1;min-width:0;border:0;outline:0;padding:.65rem 0;text-align:center;background:transparent;
-  font:700 1.5rem/1.2 Consolas,"Courier New",monospace;letter-spacing:.35em;color:#2C1E16}
-#cmsLock .lk-input::placeholder{color:#C9BBAE;font-weight:400;letter-spacing:.2em}
-#cmsLock .lk-input:disabled{color:#9CA3AF}
+#cmsLock .lk-field{position:relative;flex:1;min-width:0}
+#cmsLock .lk-input{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;cursor:text;font-size:16px}
 #cmsLock .lk-group:has(.lk-input:disabled){background:#F3F3F3}
+#cmsLock .lk-slots{display:flex;justify-content:center;gap:12px;padding:.6rem 0 .7rem;pointer-events:none}
+#cmsLock .lk-slot{position:relative;width:22px;height:32px;display:flex;align-items:flex-end;justify-content:center;
+  border-bottom:2px solid #C9BBAE;font:700 1.4rem/1 Consolas,"Courier New",monospace;color:#2C1E16;padding-bottom:3px}
+#cmsLock .lk-slot.filled{border-bottom-color:#3E2723}
+#cmsLock .lk-slot.dot{font-size:1rem;padding-bottom:7px}
+#cmsLock .lk-slot.active{border-bottom-color:#D97706}
+#cmsLock .lk-slot.active::after{content:"";position:absolute;left:50%;bottom:6px;width:2px;height:22px;margin-left:-1px;
+  background:#2C1E16;animation:lkBlink 1s step-end infinite}
+#cmsLock .lk-slot.sel{background:#E8DCCB}
+#cmsLock .lk-group.is-invalid .lk-slot{border-bottom-color:#DC3545}
+#cmsLock .lk-group:has(.lk-input:disabled) .lk-slot{color:#9CA3AF;border-bottom-color:#D1D5DB}
+@keyframes lkBlink{50%{opacity:0}}
 #cmsLock .lk-meta{display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:.8rem}
 #cmsLock .lk-caps{color:#B45309;font-weight:600;visibility:hidden}
 #cmsLock .lk-caps.on{visibility:visible}
@@ -481,13 +491,15 @@ renderHome();
             + '  <div class="lk-prev" id="cmsLockPrev"></div>'
             + '  <div class="lk-group" id="cmsLockGroup">'
             + '    <span class="lk-addon" aria-hidden="true"><i class="bi bi-key"></i></span>'
-            + '    <input id="cmsLockPin" class="lk-input" type="password" aria-label="Mã PIN"'
-            + '           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />'
+            + '    <div class="lk-field">'
+            + '      <div class="lk-slots" id="cmsLockSlots" aria-hidden="true"></div>'
+            + '      <input id="cmsLockPin" class="lk-input" type="password" aria-label="Mã PIN"'
+            + '             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />'
+            + '    </div>'
             + '    <button type="button" class="lk-addon" id="cmsLockEye" aria-label="Hiện mã PIN"><i class="bi bi-eye"></i></button>'
             + '  </div>'
             + '  <div class="lk-meta">'
             + '    <span class="lk-caps" id="cmsLockCaps"><i class="bi bi-exclamation-triangle-fill"></i> Đang bật Caps Lock</span>'
-            + '    <span class="lk-count" id="cmsLockCount"></span>'
             + '  </div>'
             + '  <div class="lk-timer" id="cmsLockTimer" hidden>'
             + '    <div class="lk-clock" id="cmsLockClock">00:00</div>'
@@ -507,10 +519,20 @@ renderHome();
             pin.type = pin.type === "password" ? "text" : "password";
             eye(pin.type === "text");
             pin.focus();
+            count();
         };
         pin.addEventListener("input", function () {
             $("cmsLockGroup").classList.remove("is-invalid");
             count();
+        });
+        // Con trỏ luôn ở vạch đang chờ nhập (cuối chuỗi), trừ khi cả chuỗi đang được bôi đen để gõ đè
+        ["focus", "blur", "keyup", "mouseup", "select"].forEach(function (ev) {
+            pin.addEventListener(ev, function () {
+                const len = pin.value.length;
+                const all = len > 0 && pin.selectionStart === 0 && pin.selectionEnd === len;
+                if (ev !== "blur" && !all && pin.selectionStart !== len) pin.setSelectionRange(len, len);
+                count();
+            });
         });
         // Bấm vào chỗ trống trên màn khóa vẫn giữ con trỏ trong ô PIN
         box.addEventListener("mousedown", function (e) {
@@ -532,8 +554,25 @@ renderHome();
         }, true);
     }
 
+    /** Vẽ 6 ô ký tự: vạch trống / chấm tròn (hoặc ký tự thật khi bấm hiện) / con trỏ nháy ở vạch đang chờ */
     function count() {
-        $("cmsLockCount").textContent = input().value.length + " / " + st.length + " ký tự";
+        const pin = input();
+        const v = pin.value;
+        const n = st.length;
+        const focused = document.activeElement === pin && !pin.disabled;
+        const all = v.length > 0 && pin.selectionStart === 0 && pin.selectionEnd === v.length;
+        let html = "";
+        for (let i = 0; i < n; i++) {
+            const ch = v.charAt(i);
+            const cls = ["lk-slot"];
+            if (ch) cls.push("filled");
+            if (ch && pin.type === "password") cls.push("dot");
+            if (ch && all) cls.push("sel");
+            if (focused && !all && i === v.length) cls.push("active");
+            html += '<span class="' + cls.join(" ") + '">'
+                + (ch ? (pin.type === "password" ? "●" : cmsEsc(ch)) : "") + "</span>";
+        }
+        $("cmsLockSlots").innerHTML = html;
     }
 
     function eye(showing) {
@@ -614,7 +653,6 @@ renderHome();
             $("cmsLockMsg").textContent = "";
         }
         pin.maxLength = st.length;
-        pin.placeholder = Array(st.length).fill("_").join(" ");
         count();
         setReason(st.lockReason, message);
         box.hidden = false;
@@ -645,7 +683,7 @@ renderHome();
               + ' style="background:#FEF3C7;border:1px solid #F59E0B;color:#78350F;border-radius:2px;padding:3px 10px;white-space:nowrap"><i class="bi bi-person-badge"></i> <b>'
               + cmsEsc(label) + '</b></span>'
               + (st.isOwner ? ""
-                : '<button type="button" id="cmsLockNow" style="border:1px solid #D97706;color:#D97706;background:#fff;border-radius:4px;padding:4px 10px;cursor:pointer"><i class="bi bi-lock"></i> Khóa / Đổi người</button>');
+                : '<button type="button" id="cmsLockNow" style="border:1px solid #D97706;color:#D97706;background:#fff;border-radius:4px;padding:4px 10px;cursor:pointer"><i class="bi bi-lock"></i> Đổi người</button>');
         const btn = document.getElementById("cmsLockNow");
         if (btn) btn.onclick = window.lockNow;
     }
