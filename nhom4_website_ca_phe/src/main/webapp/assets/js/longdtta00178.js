@@ -749,7 +749,7 @@ function cashSuggestions(due) {
     return list.slice(0, 4);
 }
 
-/* ---------- Chỉ số trong ngày + thông tin cửa hàng ---------- */
+/* ---------- Số đơn chờ + trạng thái SePay + thông tin cửa hàng ---------- */
 async function loadOverview() {
     try {
         const data = await getJson(API_ORDER + "?action=overview");
@@ -845,7 +845,7 @@ async function confirmOrder() {
         showOrderMessage("");
         showConfirmModal();
         loadProducts();                          // tồn đã đổi
-        loadOverview();                          // thu hôm nay đã đổi
+        loadOverview();                          // số đơn chờ đã đổi
     } catch (error) {
         showOrderMessage(error.message);
         updatePayUI();
