@@ -48,6 +48,10 @@ public class PurchaseInvoiceController extends HttpServlet {
                 out.print(listMappings());
             } else if ("/lots".equals(path)) {
                 out.print(listLots());
+            } else if ("/lot-list".equals(path)) {
+                out.print(listLotSummaries(req.getParameter("q")));
+            } else if ("/lot-detail".equals(path)) {
+                out.print(getLotDetail(Long.parseLong(req.getParameter("id"))));
             } else if ("/lookups".equals(path)) {
                 out.print(getFormLookups());
             } else {
@@ -547,6 +551,101 @@ public class PurchaseInvoiceController extends HttpServlet {
             }
         }
         return json.append("]").toString();
+    }
+
+    /** Quản lý lô: Mã lô | Tên lô (tên hàng trên HĐ NCC) | SL nhập | Giá nhập | Thời gian nhập */
+    private String listLotSummaries(String q) throws Exception {
+        String sql = """
+            SELECT l.lot_id, l.lot_code, COALESCE(pil.supplier_item_name, pv.variant_name) AS lot_name,
+                   pil.quantity, pil.unit_cost, pi.status, pi.input_method,
+                   to_char(COALESCE(pi.confirmed_at, pi.created_at) AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM/YYYY HH24:MI') AS imported_at,
+                   COALESCE(s.quantity_on_hand, 0) AS on_hand
+            FROM lots l
+            JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
+            JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
+            JOIN product_variants pv ON pv.variant_id = pil.variant_id
+            LEFT JOIN v_lot_stock s ON s.lot_id = l.lot_id
+            WHERE pi.status <> 'CANCELLED'
+              AND (? IS NULL OR l.lot_code ILIKE ? OR pil.supplier_item_name ILIKE ? OR pv.variant_name ILIKE ?)
+            ORDER BY COALESCE(pi.confirmed_at, pi.created_at) DESC, l.lot_id DESC
+            """;
+        String kw = (q == null || q.isBlank()) ? null : "%" + q.trim() + "%";
+        StringBuilder json = new StringBuilder("[");
+        try (Connection conn = DBConnect.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            for (int i = 1; i <= 4; i++) ps.setString(i, kw);
+            try (ResultSet rs = ps.executeQuery()) {
+                boolean first = true;
+                while (rs.next()) {
+                    if (!first) json.append(",");
+                    first = false;
+                    json.append("{")
+                        .append("\"lotId\":").append(rs.getLong("lot_id")).append(",")
+                        .append("\"lotCode\":\"").append(esc(rs.getString("lot_code"))).append("\",")
+                        .append("\"lotName\":\"").append(esc(rs.getString("lot_name"))).append("\",")
+                        .append("\"quantity\":").append(rs.getInt("quantity")).append(",")
+                        .append("\"onHand\":").append(rs.getInt("on_hand")).append(",")
+                        .append("\"unitCost\":").append(rs.getLong("unit_cost")).append(",")
+                        .append("\"status\":\"").append(esc(rs.getString("status"))).append("\",")
+                        .append("\"inputMethod\":\"").append(esc(rs.getString("input_method"))).append("\",")
+                        .append("\"importedAt\":\"").append(esc(rs.getString("imported_at"))).append("\"")
+                        .append("}");
+                }
+            }
+        }
+        return json.append("]").toString();
+    }
+
+    /** Chi tiết 1 lô + ảnh hóa đơn của phiếu nhập chứa lô đó */
+    private String getLotDetail(long lotId) throws Exception {
+        String sql = """
+            SELECT l.lot_id, l.lot_code, l.roast_date, l.expiry_date, l.weight_g, l.sale_price,
+                   COALESCE(pil.supplier_item_name, pv.variant_name) AS lot_name,
+                   pil.quantity, pil.unit_cost, pv.variant_code, pv.variant_name,
+                   pi.purchase_invoice_id, pi.invoice_no, pi.invoice_date, pi.input_method, pi.status,
+                   pi.invoice_image_url,
+                   to_char(COALESCE(pi.confirmed_at, pi.created_at) AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM/YYYY HH24:MI') AS imported_at,
+                   sp.supplier_name, sp.phone, sp.address,
+                   COALESCE(s.quantity_on_hand, 0) AS on_hand
+            FROM lots l
+            JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
+            JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
+            JOIN suppliers sp ON sp.supplier_id = pi.supplier_id
+            JOIN product_variants pv ON pv.variant_id = pil.variant_id
+            LEFT JOIN v_lot_stock s ON s.lot_id = l.lot_id
+            WHERE l.lot_id = ?
+            """;
+        try (Connection conn = DBConnect.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, lotId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) throw new Exception("Không tìm thấy lô");
+                Object weight = rs.getObject("weight_g");
+                Object sale = rs.getObject("sale_price");
+                return new StringBuilder("{")
+                    .append("\"lotId\":").append(rs.getLong("lot_id")).append(",")
+                    .append("\"lotCode\":\"").append(esc(rs.getString("lot_code"))).append("\",")
+                    .append("\"lotName\":\"").append(esc(rs.getString("lot_name"))).append("\",")
+                    .append("\"variantCode\":\"").append(esc(rs.getString("variant_code"))).append("\",")
+                    .append("\"variantName\":\"").append(esc(rs.getString("variant_name"))).append("\",")
+                    .append("\"quantity\":").append(rs.getInt("quantity")).append(",")
+                    .append("\"onHand\":").append(rs.getInt("on_hand")).append(",")
+                    .append("\"unitCost\":").append(rs.getLong("unit_cost")).append(",")
+                    .append("\"salePrice\":").append(sale == null ? "null" : String.valueOf(rs.getLong("sale_price"))).append(",")
+                    .append("\"weightG\":").append(weight == null ? "null" : String.valueOf(rs.getInt("weight_g"))).append(",")
+                    .append("\"roastDate\":\"").append(rs.getDate("roast_date") != null ? rs.getDate("roast_date") : "").append("\",")
+                    .append("\"expiryDate\":\"").append(rs.getDate("expiry_date")).append("\",")
+                    .append("\"importedAt\":\"").append(esc(rs.getString("imported_at"))).append("\",")
+                    .append("\"invoiceId\":").append(rs.getLong("purchase_invoice_id")).append(",")
+                    .append("\"invoiceNo\":\"").append(esc(rs.getString("invoice_no"))).append("\",")
+                    .append("\"invoiceDate\":\"").append(rs.getDate("invoice_date")).append("\",")
+                    .append("\"inputMethod\":\"").append(esc(rs.getString("input_method"))).append("\",")
+                    .append("\"status\":\"").append(esc(rs.getString("status"))).append("\",")
+                    .append("\"imageUrl\":\"").append(esc(rs.getString("invoice_image_url"))).append("\",")
+                    .append("\"supplierName\":\"").append(esc(rs.getString("supplier_name"))).append("\",")
+                    .append("\"supplierPhone\":\"").append(esc(rs.getString("phone"))).append("\",")
+                    .append("\"supplierAddress\":\"").append(esc(rs.getString("address"))).append("\"")
+                    .append("}").toString();
+            }
+        }
     }
 
     private void updateLotRoastDate(long lotId, Date roastDate) throws Exception {

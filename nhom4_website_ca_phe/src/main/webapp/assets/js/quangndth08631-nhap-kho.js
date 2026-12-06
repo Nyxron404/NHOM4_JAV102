@@ -8,6 +8,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('cInvoiceDate').valueAsDate = new Date();
     await loadLookups();
     await loadInvoices();
+    document.getElementById('lotSearch')?.addEventListener('keydown', e => { if (e.key === 'Enter') loadLots(); });
+    // Mở thẳng tab Quản lý lô (link từ trang Quét ảnh AI: nhap-kho.html#lots)
+    if (location.hash === '#lots') switchTab('tab-lots', document.querySelectorAll('.tab-btn')[1]);
 });
 
 function switchTab(panelId, btn) {
@@ -48,7 +51,7 @@ async function loadInvoices() {
             <td>${inv.lookupCode || '-'}</td>
             <td>${inv.supplierName}</td>
             <td>${inv.invoiceDate}</td>
-            <td>${inv.inputMethod}</td>
+            <td>${METHOD_LABEL[inv.inputMethod] || inv.inputMethod}</td>
             <td>${Number(inv.totalAmount).toLocaleString('vi-VN')} đ</td>
             <td><span class="badge badge-${inv.status}">${inv.status}</span></td>
             <td>
@@ -258,26 +261,76 @@ async function cancelInvoice(id) {
 }
 
 // --- TAB 2: QUẢN LÝ LÔ HÀNG ---
+// Mã Lô | Tên Lô (tên hàng trên HĐ NCC) | SL nhập | Giá nhập | Thời gian nhập; bấm lô -> ảnh HĐ + chi tiết
+function escHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+const vnd = n => Number(n || 0).toLocaleString('vi-VN') + ' đ';
+const METHOD_LABEL = { AI: 'Quét ảnh AI', QR: 'Quét QR', LOOKUP: 'Mã tra cứu', MANUAL: 'Nhập tay', OPENING: 'Tồn đầu kỳ' };
+
 async function loadLots() {
-    const res = await fetch(`${API_BASE}/lots`);
+    const q = (document.getElementById('lotSearch')?.value || '').trim();
+    const res = await fetch(`${API_BASE}/lot-list${q ? '?q=' + encodeURIComponent(q) : ''}`);
     const lots = await res.json();
-    document.getElementById('lotTableBody').innerHTML = lots.map(l => `
-        <tr>
-            <td><strong>${l.lotCode}</strong></td>
-            <td>${l.variantName} (${l.sku})</td>
-            <td>${l.qty}</td>
-            <td><input type="date" id="lot_r_${l.lotId}" value="${l.roastDate}"></td>
-            <td><input type="date" id="lot_e_${l.lotId}" value="${l.expiryDate}"></td>
-            <td>
-                <button class="btn btn-primary" onclick="saveLotDates(${l.lotId})">Cập nhật ngày</button>
-            </td>
-        </tr>
-    `).join('');
+    const body = document.getElementById('lotTableBody');
+    if (!Array.isArray(lots) || !lots.length) {
+        body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#9ca3af;">Chưa có lô nào</td></tr>';
+        return;
+    }
+    body.innerHTML = lots.map(l => `
+        <tr onclick="openLotDetail(${l.lotId})">
+            <td><strong>${escHtml(l.lotCode)}</strong>${l.status === 'DRAFT' ? ' <span class="badge badge-DRAFT">Nháp</span>' : ''}</td>
+            <td>${escHtml(l.lotName)}</td>
+            <td style="text-align:right;">${l.quantity}</td>
+            <td style="text-align:right;">${vnd(l.unitCost)}</td>
+            <td>${escHtml(l.importedAt)}</td>
+        </tr>`).join('');
+}
+
+async function openLotDetail(lotId) {
+    const res = await fetch(`${API_BASE}/lot-detail?id=${lotId}`);
+    const d = await res.json();
+    if (!res.ok || d.error) { cmsToast('Lỗi: ' + (d.error || 'không tải được lô'), 'error'); return; }
+    document.getElementById('lotModalCode').textContent = d.lotCode;
+    document.getElementById('lotImageBox').innerHTML = d.imageUrl
+        ? `<a href="${escHtml(d.imageUrl)}" target="_blank" rel="noopener"><img src="${escHtml(d.imageUrl)}" alt="Ảnh hóa đơn ${escHtml(d.invoiceNo)}"></a>`
+        : '<div class="empty">🧾<br>Phiếu nhập này không có ảnh hóa đơn<br>(chỉ phiếu tạo bằng Quét ảnh AI mới lưu ảnh)</div>';
+    const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
+    document.getElementById('lotInfoBox').innerHTML = `
+        <div class="info-section">Thông tin lô</div>
+        <table class="info-table">
+            ${row('Mã lô', `<strong>${escHtml(d.lotCode)}</strong>`)}
+            ${row('Tên lô', escHtml(d.lotName))}
+            ${row('Biến thể', `${escHtml(d.variantName)} <span style="color:#9ca3af">(${escHtml(d.variantCode)})</span>`)}
+            ${row('Khối lượng', d.weightG ? d.weightG + ' g' : '—')}
+            ${row('SL nhập', d.quantity)}
+            ${row('Tồn hiện tại', d.onHand)}
+            ${row('Giá nhập', vnd(d.unitCost))}
+            ${row('Thành tiền', vnd(d.unitCost * d.quantity))}
+            ${row('Giá bán', d.salePrice != null ? vnd(d.salePrice) : '<span style="color:#b54708">Chưa đặt giá</span>')}
+            ${row('Thời gian nhập', escHtml(d.importedAt))}
+            ${row('Ngày rang', `<input type="date" id="lot_r_${d.lotId}" value="${escHtml(d.roastDate)}">`)}
+            ${row('Hạn sử dụng', `<input type="date" id="lot_e_${d.lotId}" value="${escHtml(d.expiryDate)}">
+                <button class="btn btn-primary" style="margin-left:6px;" onclick="saveLotDates(${d.lotId})">Lưu ngày</button>`)}
+        </table>
+        <div class="info-section">Phiếu nhập</div>
+        <table class="info-table">
+            ${row('Số hóa đơn', escHtml(d.invoiceNo))}
+            ${row('Ngày hóa đơn', escHtml(d.invoiceDate))}
+            ${row('Phương thức', escHtml(METHOD_LABEL[d.inputMethod] || d.inputMethod))}
+            ${row('Trạng thái', `<span class="badge badge-${escHtml(d.status)}">${escHtml(d.status)}</span>`)}
+            ${row('Nhà cung cấp', escHtml(d.supplierName))}
+            ${row('Địa chỉ NCC', escHtml(d.supplierAddress) || '—')}
+            ${row('SĐT NCC', escHtml(d.supplierPhone) || '—')}
+        </table>`;
+    document.getElementById('lotModal').style.display = 'flex';
 }
 
 async function saveLotDates(lotId) {
     const roastDate = document.getElementById(`lot_r_${lotId}`).value;
     const expiryDate = document.getElementById(`lot_e_${lotId}`).value;
+    if (!expiryDate) { cmsToast('Hạn sử dụng không được trống', 'error'); return; }
+    if (roastDate && roastDate > expiryDate) { cmsToast('Ngày rang phải trước hạn sử dụng', 'error'); return; }
     await fetch(`${API_BASE}/lots/update-roast`, { method: 'POST', body: new URLSearchParams({ lotId, roastDate }) });
     const res = await fetch(`${API_BASE}/lots/update-expiry`, { method: 'POST', body: new URLSearchParams({ lotId, expiryDate }) });
     const data = await res.json();

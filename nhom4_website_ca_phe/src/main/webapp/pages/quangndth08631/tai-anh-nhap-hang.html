@@ -1,194 +1,195 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8">
-  <title>Quét Nhập Hàng Bằng AI</title>
-  <style>
-    body { margin: 0; font-family: system-ui, sans-serif; background: #FAF7F2; color: #2C1E16; }
-    .top { background: #FFFFFF; border-bottom: 1px solid #EAE2D6; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; }
-    .wrap { max-width: 1260px; margin: 24px auto; padding: 0 20px; display: grid; grid-template-columns: 350px 1fr; gap: 20px; }
-    .card { background: #FFFFFF; border: 1px solid #EAE2D6; border-radius: 14px; padding: 18px; }
-    .btn { padding: 8px 14px; border-radius: 9px; border: 1px solid #D97706; cursor: pointer; font-weight: 600; font-size: 13px; }
-    .btn-primary { background: #D97706; color: #FFFFFF; }
-    .btn-outline { background: #FFFFFF; color: #2C1E16; border-color: #EAE2D6; }
-    .preview { width: 100%; max-height: 240px; object-fit: contain; margin-top: 12px; border-radius: 10px; border: 1px solid #EAE2D6; display: none; background: #FAF7F2; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
-    th, td { border-bottom: 1px solid #EAE2D6; padding: 7px 6px; text-align: left; }
-    .inp { width: 100%; padding: 6px 8px; border: 1px solid #EAE2D6; border-radius: 7px; box-sizing: border-box; color: #2C1E16; }
-    .msg { background: #FEF3C7; border: 1px solid #D97706; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; font-size: 13px; display: none; }
-    @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
-  </style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quét ảnh phiếu nhập bằng AI</title>
+    <script>
+        // Trang phải mở qua servlet /quangndth08631/ai-stock-in (đường dẫn tài nguyên tính theo URL đó)
+        if (location.pathname.includes("/pages/quangndth08631/")) {
+            location.replace(location.pathname.replace(/\/pages\/quangndth08631\/.*$/, "/quangndth08631/ai-stock-in"));
+        }
+    </script>
+    <link rel="stylesheet" href="../assets/css/shared.css?v=20261128d">
+    <link rel="stylesheet" href="../assets/css/cms-theme.css?v=20261128d">
+    <style>
+        .ai-wrap { max-width: 1400px; margin: 20px auto; padding: 0 16px; }
+        .ai-grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; align-items: start; }
+        .ai-grid > * { min-width: 0; }
+        .ai-card { background: #fff; border: 1px solid #eae2d6; border-radius: 14px; padding: 18px; }
+        .ai-card h3 { margin: 0 0 12px; font-size: 16px; color: #3b2a1e; }
+        .ai-side { position: sticky; top: 76px; }
+        .drop { display: flex; flex-direction: column; align-items: center; gap: 4px; box-sizing: border-box; width: 100%;
+                border: 2px dashed #d6c4ad; border-radius: 12px; padding: 18px; text-align: center; color: #8b6b4a;
+                cursor: pointer; background: #fdfaf6; font-size: 13px; }
+        .drop:hover, .drop.drag { border-color: #b7791f; background: #fbf3e6; }
+        .drop input { display: none !important; }
+        .drop div { margin: 0; }
+        .preview { width: 100%; max-height: 520px; object-fit: contain; border-radius: 10px; border: 1px solid #eae2d6;
+                   margin-top: 12px; display: none; background: #faf7f2; cursor: zoom-in; }
+        .status { margin-top: 10px; font-size: 13px; line-height: 1.5; color: #6b4f37; min-height: 18px; }
+        .status.err { color: #b42318; }
+        .status.ok { color: #067647; }
+        .btn { padding: 8px 14px; border-radius: 9px; border: 1px solid #d6c4ad; background: #fff; color: #3b2a1e;
+               cursor: pointer; font-weight: 600; font-size: 13px; }
+        .btn:disabled { opacity: .55; cursor: not-allowed; }
+        .btn-primary { background: #6f4e37; border-color: #6f4e37; color: #fff; }
+        .btn-accent { background: #d97706; border-color: #d97706; color: #fff; }
+        .btn-sm { padding: 4px 8px; font-size: 12px; }
+        .btn-block { width: 100%; margin-top: 12px; }
+        .head-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px 12px; }
+        .head-grid .f { display: flex; flex-direction: column; gap: 4px; }
+        .head-grid .span2 { grid-column: span 2; } .head-grid .span3 { grid-column: span 3; } .head-grid .span4 { grid-column: span 4; }
+        .f label { font-size: 12px; font-weight: 600; color: #6b4f37; }
+        .inp { width: 100%; padding: 7px 9px; border: 1px solid #e3d8c8; border-radius: 8px; box-sizing: border-box;
+               font-size: 13px; color: #2c1e16; background: #fff; }
+        .inp:focus { outline: none; border-color: #b7791f; box-shadow: 0 0 0 3px rgba(217,119,6,.12); }
+        .inp.warn { border-color: #f79009; background: #fffaeb; }
+        .inp.bad { border-color: #f04438; background: #fef3f2; }
+        .hint { font-size: 12px; color: #8b6b4a; }
+        .hint.warn { color: #b54708; }
+        .tbl-wrap { overflow-x: auto; margin-top: 14px; border: 1px solid #eee5d8; border-radius: 10px; }
+        table.items { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 820px; }
+        table.items th { background: #faf5ee; color: #5a4030; font-weight: 700; text-align: left; padding: 8px 6px;
+                         border-bottom: 1px solid #eae2d6; white-space: nowrap; }
+        table.items td { padding: 6px; border-bottom: 1px solid #f2ebe1; vertical-align: top; }
+        table.items td.num { text-align: right; white-space: nowrap; padding-top: 13px; font-variant-numeric: tabular-nums; }
+        .w-stt { width: 40px; } .w-unit { width: 80px; } .w-qty { width: 76px; } .w-price { width: 120px; }
+        .w-amt { width: 120px; } .w-detail { width: 118px; } .w-x { width: 38px; }
+        table.items td.stt { text-align: center; padding-top: 14px; color: #8b6b4a; font-weight: 700; }
+        table.items input[name=itemName] { font-size: 14px; font-weight: 600; padding: 9px 10px; }
+        table.items tr.main-row td { border-bottom: none; }
+        table.items tr.detail-row td { background: #fcf9f4; border-bottom: 1px solid #eee5d8; padding: 0; }
+        table.items tr.detail-row.closed { display: none; }
+        .detail-box { display: grid; grid-template-columns: minmax(260px, 2fr) 1fr 1fr; gap: 10px 14px; padding: 10px 12px 12px 52px; }
+        .detail-box .f label { font-size: 12px; }
+        .detail-title { grid-column: 1 / -1; font-size: 12px; font-weight: 700; color: #6f4e37; text-transform: uppercase; letter-spacing: .03em; }
+        .btn-detail { width: 100%; white-space: nowrap; }
+        .btn-detail.ok { border-color: #abefc6; background: #ecfdf3; color: #067647; }
+        .btn-detail.miss { border-color: #fedf89; background: #fffaeb; color: #b54708; }
+        .tag { display: inline-block; font-size: 11px; padding: 2px 6px; border-radius: 8px; margin-top: 3px; }
+        .tag-map { background: #ecfdf3; color: #067647; } .tag-new { background: #fef0c7; color: #93370d; }
+        .totals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; margin-top: 14px; }
+        .total-box { background: #faf5ee; border-radius: 10px; padding: 10px 14px; }
+        .total-box .big { font-size: 20px; font-weight: 800; color: #3b2a1e; }
+        .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+        .result { display: none; background: #ecfdf3; border: 1px solid #abefc6; color: #05603a; padding: 12px 14px;
+                  border-radius: 10px; margin-bottom: 14px; font-size: 13px; }
+        .result a { color: #05603a; font-weight: 700; }
+        .zoom { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.8); z-index: 2000; align-items: center;
+                justify-content: center; cursor: zoom-out; }
+        .zoom img { max-width: 95vw; max-height: 95vh; }
+        @media (max-width: 1000px) { .detail-box { grid-template-columns: 1fr; padding-left: 12px; } .ai-grid { grid-template-columns: 1fr; } .ai-side { position: static; }
+            .head-grid { grid-template-columns: 1fr 1fr; } .head-grid .span2, .head-grid .span3, .head-grid .span4 { grid-column: span 2; }
+            .totals { grid-template-columns: 1fr; } }
+    </style>
 </head>
 <body>
-  <div class="top">
-    <strong>Quét Phiếu Nhập Bằng AI — Kiểm Tra & Xác Nhận</strong>
-    <a href="../pages/quangndth08631/nhap-kho.html" style="color:#8B5A2B; text-decoration:none; font-size:13px;">← Quay lại Nhập kho</a>
-  </div>
-
-  <div class="wrap">
-    <div class="card">
-      <h3 style="margin:0 0 10px;">1. Tải ảnh / Chụp ảnh</h3>
-      <input type="file" id="imgInput" accept="image/*" capture="environment" style="display:block; margin-bottom:10px;">
-      <button type="button" id="btnScan" class="btn btn-primary" style="width:100%;" onclick="scanImage()">Đọc ảnh & điền vào form</button>
-      <div id="status" style="margin-top:10px; font-size:13px; color:#8B5A2B;"></div>
-      <img id="preview" class="preview" alt="Xem trước ảnh">
+<div id="header"></div>
+<div class="ai-wrap">
+    <div class="ui-hero">
+        <h1><span class="title-icon">🤖</span><span>Quét ảnh phiếu nhập bằng AI
+            <span class="ui-sub" style="display:block">Chụp hóa đơn nhà cung cấp → AI điền form → kiểm tra, chọn biến thể → nhập kho (tự tạo lô)</span></span></h1>
+        <a class="btn" href="../pages/quangndth08631/nhap-kho.html">← Nhập kho &amp; lô hàng</a>
     </div>
 
-    <div class="card">
-      <div id="confirmMsg" class="msg"></div>
-
-      <form method="post" onsubmit="return checkForm()">
-        <input type="hidden" name="action" value="confirm">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-          <h3 style="margin:0;">2. Form nhập hàng (Sửa lại nếu cần rồi mới nhập)</h3>
-          <div style="display:flex; gap:8px;">
-            <button type="button" class="btn btn-outline" onclick="addRow()">+ Thêm dòng</button>
-            <button type="submit" class="btn btn-primary">Xác nhận nhập hàng</button>
-          </div>
+    <div class="ai-grid">
+        <!-- 1. ẢNH -->
+        <div class="ai-card ai-side">
+            <h3>1. Ảnh hóa đơn</h3>
+            <label class="drop" id="drop">
+                <input type="file" id="imgInput" accept="image/jpeg,image/png,image/webp" capture="environment">
+                <div style="font-size:28px;line-height:1;">📷</div>
+                <div><b>Chọn hoặc chụp ảnh</b></div>
+                <div>JPG / PNG / WEBP, tối đa 10MB — có thể kéo thả vào đây</div>
+            </label>
+            <img id="preview" class="preview" alt="Ảnh hóa đơn" title="Bấm để phóng to">
+            <button type="button" id="btnScan" class="btn btn-accent btn-block" disabled>Đọc ảnh bằng AI</button>
+            <div id="status" class="status"></div>
         </div>
 
-        <div style="margin-top:12px;">
-          <label style="font-size:13px; font-weight:600;">Nhà cung cấp:</label>
-          <input type="text" name="supplierName" id="supplierName" class="inp" placeholder="AI tự điền hoặc nhập tay...">
-        </div>
+        <!-- 2. FORM PHIẾU NHẬP -->
+        <form class="ai-card" id="invoiceForm" autocomplete="off">
+            <div id="result" class="result"></div>
+            <h3>2. Phiếu nhập (kiểm tra &amp; sửa trước khi nhập kho)</h3>
 
-        <div style="overflow-x:auto;">
-          <table>
-            <thead>
-              <tr>
-                <th style="width:32px;"><input type="checkbox" checked onclick="toggleAll(this.checked)"></th>
-                <th>Sản phẩm</th>
-                <th>Biến thể</th>
-                <th>Mã lô</th>
-                <th>Ngày rang</th>
-                <th>Hạn dùng</th>
-                <th style="width:76px;">SL</th>
-                <th style="width:105px;">Đơn giá</th>
-                <th style="width:38px;">Xóa</th>
-              </tr>
-            </thead>
-            <tbody id="formBody"></tbody>
-          </table>
-        </div>
-      </form>
+            <div class="head-grid">
+                <div class="f span3">
+                    <label>Nhà cung cấp</label>
+                    <input class="inp" id="supplierName" placeholder="Tên NCC trên hóa đơn">
+                </div>
+                <div class="f span3">
+                    <label>Ghép với NCC trong hệ thống</label>
+                    <select class="inp" id="supplierId"></select>
+                    <span class="hint" id="supplierHint"></span>
+                </div>
+                <div class="f span4">
+                    <label>Địa chỉ NCC</label>
+                    <input class="inp" id="supplierAddress">
+                </div>
+                <div class="f span2">
+                    <label>SĐT NCC</label>
+                    <input class="inp" id="supplierPhone" inputmode="tel">
+                </div>
+                <div class="f span3">
+                    <label>Số hóa đơn <span class="hint">(trống = tự sinh)</span></label>
+                    <input class="inp" id="invoiceNo">
+                </div>
+                <div class="f span3">
+                    <label>Ngày tháng năm (ngày hóa đơn)</label>
+                    <input class="inp" type="date" id="invoiceDate">
+                </div>
+            </div>
+
+            <div class="tbl-wrap">
+                <table class="items">
+                    <thead>
+                    <tr>
+                        <th class="w-stt">STT</th>
+                        <th>Tên</th>
+                        <th class="w-unit">ĐVT</th>
+                        <th class="w-qty">SL</th>
+                        <th class="w-price">Giá</th>
+                        <th class="w-amt" style="text-align:right;">Thành tiền</th>
+                        <th class="w-detail">Chi tiết</th>
+                        <th class="w-x"></th>
+                    </tr>
+                    </thead>
+                    <tbody id="rows"></tbody>
+                </table>
+            </div>
+            <div style="margin-top:8px;"><button type="button" class="btn btn-sm" id="btnAddRow">+ Thêm dòng</button></div>
+
+            <div class="totals">
+                <div class="total-box">
+                    <div class="hint">Tổng (tính theo các dòng)</div>
+                    <div class="big" id="sumAmount">0 đ</div>
+                    <div class="hint" id="sumWords"></div>
+                </div>
+                <div class="total-box">
+                    <div class="f">
+                        <label>Tổng trên hóa đơn</label>
+                        <input class="inp" id="aiTotal" inputmode="numeric" placeholder="AI đọc hoặc nhập tay">
+                    </div>
+                    <div class="f" style="margin-top:8px;">
+                        <label>Tổng (viết chữ) trên hóa đơn</label>
+                        <input class="inp" id="aiTotalWords">
+                    </div>
+                    <div class="hint" id="totalCheck"></div>
+                </div>
+            </div>
+
+            <div class="actions">
+                <button type="button" class="btn" id="btnReset">Làm lại</button>
+                <button type="submit" class="btn btn-primary" id="btnConfirm">Xác nhận nhập kho</button>
+            </div>
+        </form>
     </div>
-  </div>
+</div>
 
-  <script>
-    // Trang này duoc servlet /quangndth08631/ai-stock-in forward ra, nen pathname chinh la URL cua servlet
-    const AI_STOCK_IN_URL = window.location.pathname;
-    let idx = 0;
-    const imgInput = document.getElementById("imgInput");
-    const preview = document.getElementById("preview");
+<div class="zoom" id="zoom"><img id="zoomImg" alt=""></div>
 
-    imgInput.addEventListener("change", () => {
-      const f = imgInput.files[0];
-      if (!f) return;
-      preview.src = URL.createObjectURL(f);
-      preview.style.display = "block";
-    });
-
-    // Hien thong bao sau khi bam "Xac nhan nhap hang" (servlet redirect kem ?msg=...)
-    (function showConfirmMessage() {
-      const m = new URLSearchParams(window.location.search).get("msg");
-      if (!m) return;
-      const box = document.getElementById("confirmMsg");
-      box.textContent = m;
-      box.style.display = "block";
-    })();
-
-    function esc(s) {
-      return String(s || "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m]));
-    }
-
-    function rowTemplate(i, item = {}) {
-      return `
-        <tr>
-          <td><input type="checkbox" class="rowCheck" name="selectedRow" value="${i}" checked></td>
-          <td><input type="text" class="inp" name="productName" value="${esc(item.productName)}" placeholder="Tên SP"></td>
-          <td><input type="text" class="inp" name="variantName" value="${esc(item.variantName)}" placeholder="Biến thể"></td>
-          <td><input type="text" class="inp" name="batchCode" value="${esc(item.batchCode)}" placeholder="Mã lô"></td>
-          <td><input type="date" class="inp" name="roastDate" value="${esc(item.roastDate)}"></td>
-          <td><input type="date" class="inp" name="expiryDate" value="${esc(item.expiryDate)}"></td>
-          <td><input type="number" class="inp" name="quantity" min="1" value="${Number(item.quantity) > 0 ? Number(item.quantity) : 1}"></td>
-          <td><input type="number" class="inp" name="unitPrice" min="0" value="${Number(item.unitPrice) >= 0 ? Number(item.unitPrice) : 0}"></td>
-          <td><button type="button" class="btn btn-outline" style="padding:4px 8px;" onclick="this.closest('tr').remove()">✕</button></td>
-        </tr>
-      `;
-    }
-
-    function renderFormRows(items) {
-      const body = document.getElementById("formBody");
-      body.innerHTML = "";
-      idx = 0;
-      const list = Array.isArray(items) && items.length > 0 ? items : [{}];
-      for (const it of list) {
-        body.insertAdjacentHTML("beforeend", rowTemplate(idx++, it));
-      }
-    }
-
-    function addRow() {
-      document.getElementById("formBody").insertAdjacentHTML("beforeend", rowTemplate(idx++, {}));
-    }
-
-    function toggleAll(checked) {
-      document.querySelectorAll(".rowCheck").forEach(c => c.checked = checked);
-    }
-
-    function checkForm() {
-      const checked = document.querySelectorAll(".rowCheck:checked");
-      if (checked.length === 0) {
-        alert("Chọn ít nhất 1 dòng đã kiểm tra đúng trước khi xác nhận.");
-        return false;
-      }
-      for (const c of checked) {
-        const tr = c.closest("tr");
-        const p = tr.querySelector('input[name="productName"]');
-        const q = tr.querySelector('input[name="quantity"]');
-        if (!p.value.trim()) { alert("Dòng được chọn thiếu tên sản phẩm."); p.focus(); return false; }
-        if (Number(q.value) <= 0) { alert("Số lượng phải lớn hơn 0."); q.focus(); return false; }
-      }
-      return true;
-    }
-
-    // Servlet tra nguyen JSON cua model: Ollama -> message.content, Gemini -> candidates[0].content.parts[0].text
-    function extractModelText(data) {
-      return data?.message?.content
-          ?? data?.candidates?.[0]?.content?.parts?.[0]?.text
-          ?? "{}";
-    }
-
-    async function scanImage() {
-      const f = imgInput.files[0];
-      if (!f) { alert("Chọn hoặc chụp ảnh trước."); return; }
-      const btn = document.getElementById("btnScan");
-      const st = document.getElementById("status");
-      btn.disabled = true;
-      st.textContent = "Đang đọc ảnh và điền vào form (có thể mất vài chục giây)...";
-
-      const fd = new FormData();
-      fd.append("action", "scan");
-      fd.append("image", f);
-
-      try {
-        const res = await fetch(AI_STOCK_IN_URL, { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) { st.textContent = "Lỗi: " + (data.error || "Không đọc được ảnh"); return; }
-
-        let text = extractModelText(data).trim();
-        text = text.replace(/^```json\s*/i, "").replace(/^```\s*/, "").replace(/```$/, "").trim();
-        const parsed = JSON.parse(text);
-        if (parsed.supplierName) document.getElementById("supplierName").value = parsed.supplierName;
-        renderFormRows(parsed.items || []);
-        st.textContent = "Đã điền vào form. Kiểm tra & sửa nếu cần (đặc biệt là số lượng, đơn giá) rồi bấm 'Xác nhận nhập hàng'.";
-      } catch (e) {
-        st.textContent = "Lỗi xử lý kết quả AI. Bạn có thể tự nhập/sửa trực tiếp trên form.";
-      } finally {
-        btn.disabled = false;
-      }
-    }
-
-    renderFormRows([{}]);
-  </script>
+<script src="../assets/js/shared.js?v=20261128d"></script>
+<script src="../assets/js/quangndth08631-ai-nhap-hang.js?v=20261207c"></script>
 </body>
 </html>
