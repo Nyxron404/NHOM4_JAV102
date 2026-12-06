@@ -902,6 +902,11 @@ function route() {
     // Có thông báo chờ thì hiện ra
     if (flash) { showAlert(flash.type, flash.message); flash = null; }
 
+    // [Menu con] bỏ trang Tổng quan: không có # (hoặc #tong-quan) thì mở thẳng Vùng trồng
+    if (!CATALOGS[path] && path !== "nha-cung-cap/thong-tin" && path !== "phuong-phap-pha/gan-do-xay") {
+        location.replace("#vung-trong");
+        return;
+    }
     let tab = "tong-quan", view = "view-home";
     // #phuong-phap-pha/gan-do-xay -> màn hình gán độ xay
     // [Thông tin cung cấp NCC] đang có thay đổi chưa lưu mà rời màn hình -> hỏi lại

@@ -36,7 +36,15 @@ const CMS_MENU = [
     { group: "Sản phẩm", items: [
         { icon: "📋", text: "Sản phẩm & giá bán", href: "pages/minhpvth08530/minhpvth08530.html", perm: "PRODUCT_MANAGE" },
         { icon: "🔳", text: "QR sản phẩm", href: "qr.html", perm: "PRODUCT_MANAGE" },
-        { icon: "🗂️", text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html", perm: "CATALOG_MANAGE" },
+        // [Menu con - hieulnmth08470] mục có children: bấm vào thì trượt xuống các mục con (trang + #hash)
+        { icon: "🗂️", text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html", perm: "CATALOG_MANAGE",
+          children: [
+            { text: "Vùng trồng", hash: "vung-trong" },
+            { text: "Loài cà phê", hash: "loai-ca-phe" },
+            { text: "Giống cà phê", hash: "giong-ca-phe" },
+            { text: "Phương pháp pha", hash: "phuong-phap-pha" },
+            { text: "Nhà cung cấp", hash: "nha-cung-cap" },
+          ] },
     ] },
     { group: "Báo cáo", items: [
         { icon: "📊", text: "Thống kê & báo cáo", href: "pages/quangndth08631/bao-cao.html", perm: "REPORT_VIEW" },
@@ -126,9 +134,41 @@ function cmsIsCurrent(href) {
     return /index\.html$/.test(target) && here === target.replace(/index\.html$/, "");
 }
 
+/* [Menu con - hieulnmth08470] Mục cha có mũi tên, bấm thì trượt xuống/thu lên các mục con.
+   Chỉ mục nào khai báo children mới vẽ kiểu này; các mục khác giữ nguyên như cũ.
+   Đang ở trang cha thì mở sẵn và tô đậm mục con đang xem. */
+function cmsRenderParent(it) {
+    const current = cmsIsCurrent(it.href);
+    const perm = it.perm ? ` data-perm="${it.perm}"` : "";
+    const subs = it.children.map(function (c) {
+        return `<a class="cms-nav-subitem" href="${APP_ROOT + it.href}#${c.hash}" data-hash="${c.hash}"${perm}>${cmsEsc(c.text)}</a>`;
+    }).join("");
+    return `<div class="cms-nav-parent${current ? " open" : ""}">`
+        + `<a class="cms-nav-item cms-nav-toggle${current ? " active" : ""}" href="${APP_ROOT + it.href}" role="button"${perm}>`
+        + `<span class="cms-nav-icon">${it.icon}</span><span class="cms-nav-text">${cmsEsc(it.text)}</span><span class="cms-nav-caret">▾</span></a>`
+        + `<div class="cms-nav-sub">${subs}</div></div>`;
+}
+// [Menu con - hieulnmth08470] bấm mục cha: trượt xuống/thu lên (sidebar thu gọn thì vẫn đi thẳng tới trang)
+document.addEventListener("click", function (e) {
+    const t = e.target.closest(".cms-nav-toggle");
+    if (!t || document.body.classList.contains("cms-collapsed")) return;
+    e.preventDefault();
+    t.parentElement.classList.toggle("open");
+});
+// [Menu con - hieulnmth08470] tô đậm mục con theo # trên địa chỉ (#nha-cung-cap/thong-tin vẫn tính là Nhà cung cấp)
+function cmsMarkSub() {
+    const h = decodeURIComponent(location.hash.slice(1)).split(/[/?]/)[0];
+    document.querySelectorAll(".cms-nav-parent").forEach(function (p) {
+        const on = p.querySelector(".cms-nav-toggle.active") !== null;
+        p.querySelectorAll(".cms-nav-subitem").forEach(function (a) { a.classList.toggle("active", on && a.dataset.hash === h); });
+    });
+}
+window.addEventListener("hashchange", cmsMarkSub);
+
 function renderSidebar() {
     const groups = CMS_MENU.map(function (g) {
         const items = g.items.map(function (it) {
+            if (it.children) return cmsRenderParent(it);   // [Menu con - hieulnmth08470]
             const current = cmsIsCurrent(it.href);
             return `<a class="cms-nav-item${current ? " active" : ""}" href="${APP_ROOT + it.href}"`
                 + (it.perm ? ` data-perm="${it.perm}"` : "")
@@ -220,6 +260,7 @@ function renderHeader() {
     });
 }
 renderHeader();
+cmsMarkSub();   // [Menu con - hieulnmth08470]
 
 /** Ẩn mục menu thiếu quyền + gắn class perm-<MÃ> lên <body> để CSS từng trang ẩn nút không được dùng. */
 function applyPermissions(permissions) {
