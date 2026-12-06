@@ -7,9 +7,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * [Thông tin cung cấp NCC] NCC cung cấp những gì - chọn từ danh mục có sẵn, mỗi phần chọn được nhiều, tick là lưu.
+ * [Thông tin cung cấp NCC] NCC cung cấp những gì - chọn từ danh mục có sẵn, mỗi phần chọn được nhiều, bấm Lưu để ghi.
  * <ul>
- *   <li>Dạng hàng giao: suppliers.supplies_whole_bean (rang nguyên hạt), suppliers.supplies_ground (rang xay sẵn)</li>
+ *   <li>Dạng hàng giao (chọn 1): suppliers.supply_form = WHOLE (rang nguyên hạt) | GROUND (rang xay sẵn)</li>
  *   <li>6 bảng nối N-N: supplier_regions / _species / _varieties / _processes / _roast_levels / _grind_sizes</li>
  *   <li>Độ xay chỉ khai báo được khi NCC giao hàng rang xay sẵn.</li>
  * </ul>
@@ -46,15 +46,14 @@ public class SupplierCapabilityDAO {
 
     /**
      * Dữ liệu màn hình Thông tin cung cấp của 1 NCC:
-     * {"forms": {"WHOLE": bool, "GROUND": bool}, "options": {phần: [lựa chọn]}, "selected": {phần: [id đã chọn]}}
+     * {"form": "WHOLE"|"GROUND"|null, "options": {phần: [lựa chọn]}, "selected": {phần: [id đã chọn]}}
      */
     public Map<String, Object> detail(int supplierId) throws SQLException {
         try (Connection con = InventorySupport.open()) {
-            Map<String, Object> flags = InventorySupport.one(con,
-                    "SELECT supplies_whole_bean, supplies_ground FROM suppliers WHERE supplier_id = ?", supplierId);
-            Map<String, Object> forms = new LinkedHashMap<>();
-            forms.put("WHOLE", flags != null && Boolean.TRUE.equals(flags.get("suppliesWholeBean")));
-            forms.put("GROUND", flags != null && Boolean.TRUE.equals(flags.get("suppliesGround")));
+            // Dạng hàng giao (chọn 1): WHOLE / GROUND / null = chưa khai báo
+            Map<String, Object> sup = InventorySupport.one(con,
+                    "SELECT supply_form FROM suppliers WHERE supplier_id = ?", supplierId);
+            Object form = sup == null ? null : sup.get("supplyForm");
 
             Map<String, Object> options = new LinkedHashMap<>();
             Map<String, Object> selected = new LinkedHashMap<>();
@@ -68,7 +67,7 @@ public class SupplierCapabilityDAO {
                         .stream().map(r -> r.get("id")).toList());
             }
             Map<String, Object> data = new LinkedHashMap<>();
-            data.put("forms", forms);
+            data.put("form", form);
             data.put("options", options);
             data.put("selected", selected);
             return data;
@@ -76,77 +75,49 @@ public class SupplierCapabilityDAO {
     }
 
     /**
-     * Tick / bỏ tick 1 lựa chọn (lưu ngay).
-     * - Chọn 1 giống -> tự chọn luôn loài của giống đó.
-     * - Bỏ 1 loài -> bỏ luôn các giống thuộc loài đó.
-     * - Độ xay chỉ chọn được khi NCC có giao hàng rang xay sẵn.
-     * @throws IllegalArgumentException phần không hợp lệ / vi phạm quy tắc
+     * Lưu toàn bộ thông tin cung cấp của 1 NCC (nút Lưu), trong 1 giao dịch: lỗi giữa chừng thì giữ dữ liệu cũ.
+     * <ul>
+     *   <li>form: WHOLE | GROUND | null (chưa khai báo) - chỉ chọn 1</li>
+     *   <li>Không phải GROUND -> bỏ hết độ xay (độ xay chỉ dành cho hàng rang xay sẵn)</li>
+     *   <li>Giống của loài không được chọn -> bỏ; mỗi phần: xóa phần cũ rồi thêm phần mới</li>
+     * </ul>
+     * @param chosen phần -> danh sách id được chọn (REGION, SPECIES, VARIETY, PROCESS, ROAST, GRIND)
      */
-    public void toggle(int supplierId, String partKey, int valueId, boolean on) throws SQLException {
-        Part part = PARTS.get(partKey);
-        if (part == null) throw new IllegalArgumentException("Phần thông tin không hợp lệ");
+    public void saveAll(int supplierId, String form, Map<String, List<Integer>> chosen) throws SQLException {
+        if (form != null && !form.equals("WHOLE") && !form.equals("GROUND")) {
+            throw new IllegalArgumentException("Dạng hàng không hợp lệ");
+        }
         try (Connection con = InventorySupport.open()) {
             InventorySupport.inTransaction(con, c -> {
-                if (on && "GRIND".equals(partKey)) {
-                    Map<String, Object> f = InventorySupport.one(c,
-                            "SELECT supplies_ground FROM suppliers WHERE supplier_id = ?", supplierId);
-                    if (f == null || !Boolean.TRUE.equals(f.get("suppliesGround"))) {
-                        throw new IllegalArgumentException("Hãy chọn dạng hàng \"Rang xay sẵn\" trước khi chọn độ xay");
+                InventorySupport.exec(c, "UPDATE suppliers SET supply_form = ? WHERE supplier_id = ?", form, supplierId);
+                for (Map.Entry<String, Part> e : PARTS.entrySet()) {
+                    Part part = e.getValue();
+                    // Tên bảng / cột lấy từ PARTS cố định, không từ người dùng
+                    InventorySupport.exec(c, "DELETE FROM " + part.table() + " WHERE supplier_id = ?", supplierId);
+                    // Độ xay chỉ lưu khi giao hàng rang xay sẵn
+                    if ("GRIND".equals(e.getKey()) && !"GROUND".equals(form)) continue;
+                    for (Integer id : chosen.getOrDefault(e.getKey(), List.of())) {
+                        InventorySupport.exec(c, "INSERT INTO " + part.table() + " (supplier_id, " + part.column()
+                                + ") VALUES (?, ?) ON CONFLICT DO NOTHING", supplierId, id);
                     }
                 }
-                if (on) {
-                    // ON CONFLICT: tick lại cái đã có thì bỏ qua
-                    InventorySupport.exec(c, "INSERT INTO " + part.table() + " (supplier_id, " + part.column()
-                            + ") VALUES (?, ?) ON CONFLICT DO NOTHING", supplierId, valueId);
-                    if ("VARIETY".equals(partKey)) {
-                        // Chọn giống -> tự chọn loài của giống
-                        InventorySupport.exec(c, """
-                                INSERT INTO supplier_species (supplier_id, species_id)
-                                SELECT ?, species_id FROM coffee_varieties WHERE variety_id = ?
-                                ON CONFLICT DO NOTHING""", supplierId, valueId);
-                    }
-                } else {
-                    InventorySupport.exec(c, "DELETE FROM " + part.table() + " WHERE supplier_id = ? AND "
-                            + part.column() + " = ?", supplierId, valueId);
-                    if ("SPECIES".equals(partKey)) {
-                        // Bỏ loài -> bỏ các giống thuộc loài đó
-                        InventorySupport.exec(c, """
-                                DELETE FROM supplier_varieties sv USING coffee_varieties v
-                                WHERE sv.supplier_id = ? AND v.variety_id = sv.variety_id AND v.species_id = ?""",
-                                supplierId, valueId);
-                    }
-                }
+                // Giống phải thuộc loài đã chọn: bỏ giống của loài không được chọn
+                InventorySupport.exec(c, """
+                        DELETE FROM supplier_varieties sv USING coffee_varieties v
+                        WHERE sv.supplier_id = ? AND v.variety_id = sv.variety_id
+                          AND NOT EXISTS (SELECT 1 FROM supplier_species ss
+                                          WHERE ss.supplier_id = sv.supplier_id AND ss.species_id = v.species_id)""",
+                        supplierId);
                 return null;
             });
         }
     }
 
-    /**
-     * Tick / bỏ tick dạng hàng giao. Bỏ "Rang xay sẵn" -> xóa luôn các độ xay đã chọn.
-     * @param form WHOLE (rang nguyên hạt) | GROUND (rang xay sẵn)
-     */
-    public void setForm(int supplierId, String form, boolean on) throws SQLException {
-        String column = switch (form == null ? "" : form) {
-            case "WHOLE" -> "supplies_whole_bean";
-            case "GROUND" -> "supplies_ground";
-            default -> throw new IllegalArgumentException("Dạng hàng không hợp lệ");
-        };
-        try (Connection con = InventorySupport.open()) {
-            InventorySupport.inTransaction(con, c -> {
-                InventorySupport.exec(c, "UPDATE suppliers SET " + column + " = ? WHERE supplier_id = ?", on, supplierId);
-                if (!on && "GROUND".equals(form)) {
-                    InventorySupport.exec(c, "DELETE FROM supplier_grind_sizes WHERE supplier_id = ?", supplierId);
-                }
-                return null;
-            });
-        }
-    }
-
-    /** Tóm tắt cho cột "Cung cấp" ở danh sách NCC: supplier_id -> {wholeBean, ground, regions, species, ...}. */
+    /** Tóm tắt cho cột "Cung cấp" ở danh sách NCC: supplier_id -> {supplyForm, regions, species, ...}. */
     public Map<Object, Map<String, Object>> summary() throws SQLException {
         try (Connection con = InventorySupport.open()) {
             List<Map<String, Object>> rows = InventorySupport.list(con, """
-                    SELECT s.supplier_id, s.supplies_whole_bean AS whole_bean, s.supplies_ground AS ground,
+                    SELECT s.supplier_id, s.supply_form,
                            (SELECT count(*) FROM supplier_regions x WHERE x.supplier_id = s.supplier_id) AS regions,
                            (SELECT count(*) FROM supplier_species x WHERE x.supplier_id = s.supplier_id) AS species,
                            (SELECT count(*) FROM supplier_varieties x WHERE x.supplier_id = s.supplier_id) AS varieties,

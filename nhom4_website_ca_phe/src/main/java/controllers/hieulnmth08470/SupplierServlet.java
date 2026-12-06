@@ -93,29 +93,35 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     protected boolean handleExtraPost(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
         // Không phải action=status -> không xử lý
-        // [Thông tin cung cấp NCC] tick / bỏ tick 1 lựa chọn: action=cap&id=NCC&part=REGION&valueId=3&on=true
-        if ("cap".equals(action) || "form".equals(action)) {
+        // [Thông tin cung cấp NCC] nút Lưu: action=saveCaps&id=NCC&form=WHOLE|GROUND
+        //   &REGION=1&REGION=2&SPECIES=..&VARIETY=..&PROCESS=..&ROAST=..&GRIND=.. (mỗi phần gửi lặp nhiều giá trị)
+        if ("saveCaps".equals(action)) {
             Integer id = Form.parseId(req.getParameter("id"));
             if (id == null || dao.getById(id) == null) {           // NCC hệ thống TON-DAU-KY -> null
                 fail(resp, 404, "Không tìm thấy nhà cung cấp");
                 return true;
             }
-            boolean on = "true".equals(req.getParameter("on"));
-            try {
-                if ("form".equals(action)) {
-                    // action=form&form=WHOLE|GROUND&on=..: dạng hàng giao
-                    capDao.setForm(id, req.getParameter("form"), on);
-                } else {
-                    Integer valueId = Form.parseId(req.getParameter("valueId"));
-                    if (valueId == null) throw new IllegalArgumentException("Thiếu lựa chọn");
-                    capDao.toggle(id, req.getParameter("part"), valueId, on);
+            String form = Form.clean(req.getParameter("form"));     // rỗng = chưa chọn dạng hàng
+            java.util.Map<String, java.util.List<Integer>> chosen = new java.util.HashMap<>();
+            for (String part : java.util.List.of("REGION", "SPECIES", "VARIETY", "PROCESS", "ROAST", "GRIND")) {
+                java.util.List<Integer> ids = new java.util.ArrayList<>();
+                String[] values = req.getParameterValues(part);
+                if (values != null) {
+                    for (String v : values) {
+                        Integer n = Form.parseId(v);
+                        if (n != null) ids.add(n);
+                    }
                 }
-                ok(resp, on ? "Đã lưu" : "Đã bỏ chọn");
+                chosen.put(part, ids);
+            }
+            try {
+                capDao.saveAll(id, form, chosen);
+                ok(resp, "Đã lưu thông tin cung cấp");
             } catch (IllegalArgumentException e) {
                 fail(resp, 400, e.getMessage());
             } catch (SQLException e) {
-                // 23503: mục danh mục vừa bị xóa
-                if ("23503".equals(e.getSQLState())) fail(resp, 400, "Lựa chọn không còn tồn tại, hãy tải lại trang");
+                // 23503: 1 mục danh mục vừa bị xóa trong lúc đang chọn
+                if ("23503".equals(e.getSQLState())) fail(resp, 400, "Có lựa chọn không còn tồn tại, hãy tải lại trang");
                 else throw e;
             }
             return true;
@@ -140,7 +146,7 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     // Đổi chuỗi thành enum ActiveStatus; sai giá trị thì trả null
     /**
      * [Thông tin cung cấp NCC] GET ?action=caps&amp;id=5
-     * -> {"supplier", "forms":{WHOLE,GROUND}, "options":{phần:[{id,name,..}]}, "selected":{phần:[id]}}
+     * -> {"supplier", "form":WHOLE|GROUND|null, "options":{phần:[{id,name,..}]}, "selected":{phần:[id]}}
      */
     @Override
     protected boolean handleExtraGet(String action, HttpServletRequest req, HttpServletResponse resp)

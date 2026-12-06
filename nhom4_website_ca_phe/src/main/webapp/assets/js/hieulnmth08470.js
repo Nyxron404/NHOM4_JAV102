@@ -597,7 +597,7 @@ async function saveForm(event) {
             const found = await api("nha-cung-cap", { q: newSupplierCode });
             const created = (found.body.items || []).find(x => x.supplierCode === newSupplierCode);
             if (created) {
-                flash = { type: "success", message: body.message + ". Hãy chọn những gì NCC này cung cấp." };
+                flash = { type: "success", message: body.message + ". Hãy chọn những gì NCC này cung cấp rồi bấm Lưu." };
                 location.hash = "#nha-cung-cap/thong-tin?id=" + created.supplierId;
                 return;
             }
@@ -716,8 +716,9 @@ $("#grind-form").addEventListener("submit", async (e) => {
 // ===================================================== 5. ĐIỀU HƯỚNG THEO # TRÊN ĐỊA CHỈ
 
 // ===================================================== [Thông tin cung cấp NCC]
-// NCC cung cấp những gì: chọn từ danh mục có sẵn (chip bấm chọn nhiều), bấm là lưu ngay.
-// Độ xay chỉ hiện khi NCC có giao "Rang xay sẵn". Giống chỉ hiện của các loài đã chọn.
+// NCC cung cấp những gì: chọn từ danh mục có sẵn (chip bấm chọn nhiều), bấm nút Lưu để ghi.
+// Dạng hàng giao chỉ chọn 1. Chưa bấm Lưu thì chưa có gì thay đổi trong CSDL.
+// Độ xay chỉ hiện khi NCC có giao "Xay sẵn". Giống chỉ hiện của các loài đã chọn.
 
 // Tên, biểu tượng và thứ tự các phần trên màn hình
 const CAP_PARTS = [["REGION", "Vùng trồng", "⛰️"], ["SPECIES", "Loài cà phê", "🌱"], ["VARIETY", "Giống cà phê", "🌿"],
@@ -726,14 +727,15 @@ const CAP_PARTS = [["REGION", "Vùng trồng", "⛰️"], ["SPECIES", "Loài cà
 /** Ô tóm tắt ở danh sách NCC: dạng hàng + số mục từng phần; còn trống thì nhắc "Chưa khai báo". */
 function capSummary(s) {
     if (!s) return muted("Chưa khai báo");
-    const forms = [s.wholeBean ? "Nguyên hạt" : "", s.ground ? "Xay sẵn" : ""].filter(Boolean).join(", ");
+    const forms = { WHOLE: "Nguyên hạt", GROUND: "Xay sẵn" }[s.supplyForm] || "";
     const parts = [[s.regions, "vùng"], [s.species, "loài"], [s.varieties, "giống"], [s.processes, "sơ chế"], [s.roasts, "mức rang"]]
         .filter(([n]) => Number(n) > 0).map(([n, t]) => `${n} ${t}`);
     if (!forms && !parts.length) return muted("Chưa khai báo");
     return (forms ? `<div><strong>${esc(forms)}</strong></div>` : "") + `<div class="hl-muted">${esc(parts.join(" · ") || "Chưa chọn thuộc tính")}</div>`;
 }
 
-let capData = null;   // dữ liệu màn hình đang mở: {supplier, forms, options, selected}
+let capData = null;   // dữ liệu màn hình đang mở: {supplier, form, options, selected}
+let capDirty = false; // có thay đổi chưa lưu
 
 async function openCaps(id) {
     const { status, body } = await api("nha-cung-cap", { action: "caps", id });
@@ -746,6 +748,7 @@ async function openCaps(id) {
     // selected: đổi sang Set để tra nhanh
     for (const k of Object.keys(capData.selected)) capData.selected[k] = new Set(capData.selected[k].map(Number));
     $("#cap-title").textContent = `Thông tin cung cấp của “${body.supplier.supplierName}”`;
+    setCapDirty(false);
     renderCaps();
 }
 
@@ -754,24 +757,24 @@ const chip = (part, id, name, on) =>
     `<button type="button" class="hl-chip ${on ? "on" : ""}" data-part="${part}" data-id="${id}" aria-pressed="${on}">${esc(name)}</button>`;
 
 function renderCaps() {
-    const f = capData.forms, sel = capData.selected, opt = capData.options;
+    const form = capData.form, sel = capData.selected, opt = capData.options;
     // Các phần đang hiện (độ xay chỉ hiện khi NCC giao hàng xay sẵn) + số phần đã khai báo
-    const parts = CAP_PARTS.filter(([p]) => p !== "GRIND" || f.GROUND);
-    const done = parts.filter(([p]) => sel[p].size).length + (f.WHOLE || f.GROUND ? 1 : 0);
+    const parts = CAP_PARTS.filter(([p]) => p !== "GRIND" || form === "GROUND");
+    const done = parts.filter(([p]) => sel[p].size).length + (form ? 1 : 0);
     const total = parts.length + 1;
 
     // Thanh tiến độ: đã khai báo bao nhiêu phần
     let html = `<div class="cap-progress"><div><b>${done}/${total}</b> phần đã khai báo</div>
         <div class="cap-bar"><span style="width:${Math.round(done * 100 / total)}%"></span></div></div>`;
 
-    // Dạng hàng giao: 2 thẻ lựa chọn lớn, chọn được cả hai
+    // Dạng hàng giao: 2 thẻ lựa chọn lớn, CHỈ CHỌN 1 (chọn thẻ này thì bỏ thẻ kia)
     const formCard = (key, icon, title, hint, on) => `<button type="button" class="cap-form ${on ? "on" : ""}"
             data-part="FORM" data-id="${key}" aria-pressed="${on}">
             <span class="cap-form-icon">${icon}</span><span><b>${title}</b><small>${hint}</small></span>
             <span class="cap-check">${on ? "✓" : ""}</span></button>`;
-    html += `<section class="cap-card cap-wide"><header><h3>📦 Dạng hàng giao</h3><span class="cap-hint">Chọn 1 hoặc cả 2</span></header>
-        <div class="cap-forms">${formCard("WHOLE", "🫘", "Rang nguyên hạt", "Cửa hàng bán nguyên hạt hoặc tự xay", f.WHOLE)}
-        ${formCard("GROUND", "☕", "Rang xay sẵn", "NCC xay sẵn - khai báo thêm độ xay", f.GROUND)}</div></section>`;
+    html += `<section class="cap-card cap-wide"><header><h3>📦 Dạng hàng giao</h3><span class="cap-hint">Chọn 1</span></header>
+        <div class="cap-forms">${formCard("WHOLE", "🫘", "Nguyên hạt", "Cửa hàng bán nguyên hạt hoặc tự xay", form === "WHOLE")}
+        ${formCard("GROUND", "☕", "Xay sẵn", "NCC xay sẵn - khai báo thêm độ xay", form === "GROUND")}</div></section>`;
 
     // Mỗi phần 1 thẻ trong lưới 2 cột: tiêu đề + số đã chọn + các chip
     html += `<div class="cap-grid">`;
@@ -797,25 +800,72 @@ function renderCaps() {
     $("#cap-body").innerHTML = html;
 }
 
-// Bấm chip: đổi trạng thái ngay trên màn hình rồi lưu; lỗi thì trả lại như cũ
-$("#cap-body").addEventListener("click", async (e) => {
+/** Đánh dấu có / không có thay đổi chưa lưu: bật tắt nút Lưu, Hủy và dòng nhắc. */
+function setCapDirty(dirty) {
+    capDirty = dirty;
+    $("#cap-save").disabled = !dirty;
+    $("#cap-reset").disabled = !dirty;
+    $("#cap-state").textContent = dirty ? "Có thay đổi chưa lưu" : "";
+}
+
+// Bấm chip / thẻ dạng hàng: chỉ đổi trên màn hình (chưa lưu), rồi vẽ lại
+$("#cap-body").addEventListener("click", (e) => {
     const b = e.target.closest("button.hl-chip, button.cap-form");
     if (!b) return;
-    const part = b.dataset.part, on = !b.classList.contains("on");
-    b.disabled = true;
-    const params = part === "FORM"
-        ? { action: "form", id: capData.supplier.supplierId, form: b.dataset.id, on }
-        : { action: "cap", id: capData.supplier.supplierId, part, valueId: b.dataset.id, on };
-    const { status, body } = await api("nha-cung-cap", params, "POST");
-    b.disabled = false;
-    if (status !== 200) { showAlert("error", body.message); return; }
-    $("#cap-saved").textContent = "Đã lưu lúc " + new Date().toLocaleTimeString("vi-VN");
-    // Tải lại để đồng bộ các quy tắc server (chọn giống -> tự chọn loài, bỏ xay sẵn -> bỏ độ xay...)
-    openCaps(capData.supplier.supplierId);
+    const part = b.dataset.part, id = Number(b.dataset.id), sel = capData.selected;
+    if (part === "FORM") {
+        // Chọn 1: bấm thẻ đang chọn thì bỏ chọn, bấm thẻ kia thì đổi sang
+        capData.form = capData.form === b.dataset.id ? null : b.dataset.id;
+        if (capData.form !== "GROUND") sel.GRIND.clear();            // không xay sẵn -> bỏ độ xay
+    } else if (sel[part].has(id)) {
+        sel[part].delete(id);
+        if (part === "SPECIES") {
+            // Bỏ loài -> bỏ các giống thuộc loài đó
+            for (const v of capData.options.VARIETY) if (Number(v.groupId) === id) sel.VARIETY.delete(Number(v.id));
+        }
+    } else {
+        sel[part].add(id);
+    }
+    setCapDirty(true);
+    renderCaps();
 });
 
+// Nút Lưu: gửi dạng hàng + toàn bộ lựa chọn của mọi phần (mỗi id 1 tham số lặp lại)
+$("#cap-save").addEventListener("click", async () => {
+    const params = new URLSearchParams({ action: "saveCaps", id: capData.supplier.supplierId, form: capData.form || "" });
+    for (const [part] of CAP_PARTS) for (const id of capData.selected[part]) params.append(part, id);
+    $("#cap-save").disabled = true;
+    let status = 0, body;
+    try {
+        const res = await fetch(API + "nha-cung-cap", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+            body: params,
+        });
+        status = res.status;
+        body = await res.json().catch(() => ({ message: "Máy chủ trả về dữ liệu không hợp lệ" }));
+    } catch (err) {
+        body = { message: "Không kết nối được máy chủ" };
+    }
+    if (status === 200) {
+        showAlert("success", body.message);
+        openCaps(capData.supplier.supplierId);   // tải lại đúng dữ liệu đã lưu
+    } else {
+        showAlert("error", body.message);
+        $("#cap-save").disabled = false;
+    }
+});
+
+// Nút Hủy thay đổi: tải lại dữ liệu đã lưu
+$("#cap-reset").addEventListener("click", () => openCaps(capData.supplier.supplierId));
+
+// Rời màn hình khi còn thay đổi chưa lưu -> hỏi lại
+window.addEventListener("beforeunload", (e) => { if (capDirty) { e.preventDefault(); e.returnValue = ""; } });
+
 // Điều hướng theo phần # của địa chỉ: chọn màn hình và tab
+let capStay = false;  // [Thông tin cung cấp NCC] bỏ qua 1 lần điều hướng khi người dùng chọn ở lại
 function route() {
+    if (capStay) { capStay = false; return; }
     // Tách đường dẫn và tham số, VD #vung-trong?q=cau
     const [rawPath, query = ""] = location.hash.slice(1).split("?");
     const path = decodeURIComponent(rawPath);
@@ -827,6 +877,14 @@ function route() {
 
     let tab = "tong-quan", view = "view-home";
     // #phuong-phap-pha/gan-do-xay -> màn hình gán độ xay
+    // [Thông tin cung cấp NCC] đang có thay đổi chưa lưu mà rời màn hình -> hỏi lại
+    if (capDirty && path !== "nha-cung-cap/thong-tin"
+        && !confirm("Thông tin cung cấp có thay đổi chưa lưu. Rời trang và bỏ thay đổi?")) {
+        capStay = true;      // quay lại địa chỉ cũ nhưng KHÔNG tải lại (giữ thay đổi đang chọn)
+        history.back();
+        return;
+    }
+    capDirty = false;
     if (path === "nha-cung-cap/thong-tin") {
         // [Thông tin cung cấp NCC]
         tab = "nha-cung-cap"; view = "view-caps";

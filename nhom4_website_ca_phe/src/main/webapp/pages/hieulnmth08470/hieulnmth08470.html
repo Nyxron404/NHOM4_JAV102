@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261206e" />
-    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261206e" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261206g" />
+    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261206g" />
     <title>Danh mục &amp; Nhà cung cấp</title>
-    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261206e">
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261206g">
 </head>
 <body>
 <!-- Header chung của nhóm (shared.js vẽ vào đây) -->
@@ -144,16 +144,22 @@
                 <div>
                     <p class="hl-crumb"><a class="hl-link" href="#nha-cung-cap">← Nhà cung cấp</a></p>
                     <h1 id="cap-title"></h1>
-                    <p class="hl-sub">Bấm để chọn / bỏ chọn, mỗi phần chọn được nhiều. Bấm là lưu ngay, không cần nút Lưu.
-                        Thông tin này dùng để gợi ý khi tạo sản phẩm. <span id="cap-saved" class="hl-muted"></span></p>
+                    <p class="hl-sub">Bấm để chọn / bỏ chọn. Dạng hàng chọn 1, các phần khác chọn được nhiều.
+                        Chọn xong bấm <b>Lưu</b>. Thông tin này dùng để gợi ý khi tạo sản phẩm.</p>
                 </div>
             </div>
             <div id="cap-body"></div>
+            <!-- Thanh nút Lưu dính dưới đáy màn hình -->
+            <div class="cap-actions">
+                <span id="cap-state" class="cap-state"></span>
+                <button type="button" class="hl-btn" id="cap-reset" disabled>Hủy thay đổi</button>
+                <button type="button" class="hl-btn hl-btn-primary" id="cap-save" disabled>Lưu</button>
+            </div>
         </section>
     </main>
 </div>
 
-<script src="../../assets/js/shared.js?v=20261206e"></script>
-<script src="../../assets/js/hieulnmth08470.js?v=20261206e"></script>
+<script src="../../assets/js/shared.js?v=20261206g"></script>
+<script src="../../assets/js/hieulnmth08470.js?v=20261206g"></script>
 </body>
 </html>

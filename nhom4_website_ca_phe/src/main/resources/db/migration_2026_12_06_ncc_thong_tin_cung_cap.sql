@@ -1,22 +1,25 @@
 -- ============================================================================
 -- THÔNG TIN CUNG CẤP CỦA NHÀ CUNG CẤP (phần Lê Nguyễn Minh Hiếu)
--- NCC cung cấp những gì: dạng hàng giao (rang nguyên hạt / rang xay sẵn), vùng trồng, loài, giống,
+-- NCC cung cấp những gì: dạng hàng giao (chọn 1: rang nguyên hạt / rang xay sẵn), vùng trồng, loài, giống,
 -- phương pháp sơ chế, mức rang, và độ xay (chỉ khi NCC giao hàng rang xay sẵn). Mỗi phần chọn được nhiều.
--- Chọn từ danh mục có sẵn (không nhập tay), tick là lưu ngay.
+-- Chọn từ danh mục có sẵn (không nhập tay), bấm nút Lưu để ghi.
 -- Phần Sản phẩm (Minh) dùng để lọc / gợi ý khi tạo biến thể theo NCC (xem view cuối file).
 --
--- 6 bảng nối N-N + 2 cột dạng hàng trong suppliers. ON DELETE CASCADE: xóa 1 mục danh mục / 1 NCC thì phần gán tự mất,
+-- 6 bảng nối N-N + 1 cột dạng hàng (supply_form) trong suppliers. ON DELETE CASCADE: xóa 1 mục danh mục / 1 NCC thì phần gán tự mất,
 -- không chặn việc xóa danh mục.
 -- Chạy lại nhiều lần không lỗi.
 -- ============================================================================
 SET client_encoding = 'UTF8';
 BEGIN;
 
--- Dạng hàng NCC giao (tick được cả hai). Cửa hàng không tự rang nên không có "nhân xanh".
-ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS supplies_whole_bean BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS supplies_ground     BOOLEAN NOT NULL DEFAULT false;
-COMMENT ON COLUMN suppliers.supplies_whole_bean IS 'NCC giao cà phê rang nguyên hạt';
-COMMENT ON COLUMN suppliers.supplies_ground IS 'NCC giao cà phê rang xay sẵn (khi đó khai báo thêm độ xay)';
+-- Dạng hàng NCC giao: CHỌN 1 (cửa hàng không tự rang nên không có "nhân xanh").
+--   WHOLE = rang nguyên hạt, GROUND = rang xay sẵn (khi đó khai báo thêm độ xay). NULL = chưa khai báo.
+ALTER TABLE suppliers DROP COLUMN IF EXISTS supplies_whole_bean;   -- bản nháp trước dùng 2 cột, bỏ
+ALTER TABLE suppliers DROP COLUMN IF EXISTS supplies_ground;
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS supply_form VARCHAR(10);
+ALTER TABLE suppliers DROP CONSTRAINT IF EXISTS ck_suppliers_supply_form;
+ALTER TABLE suppliers ADD CONSTRAINT ck_suppliers_supply_form CHECK (supply_form IS NULL OR supply_form IN ('WHOLE', 'GROUND'));
+COMMENT ON COLUMN suppliers.supply_form IS 'Dạng hàng NCC giao: WHOLE rang nguyên hạt / GROUND rang xay sẵn';
 
 CREATE TABLE IF NOT EXISTS supplier_regions (
     supplier_id INT NOT NULL REFERENCES suppliers(supplier_id) ON DELETE CASCADE,

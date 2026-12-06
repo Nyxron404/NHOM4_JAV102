@@ -347,3 +347,7 @@
 .cap-check { margin-left: auto; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #d9c8b4; display: grid; place-items: center; color: #fff; font-weight: bold; flex: 0 0 24px; }
 .cap-form.on .cap-check { background: #8b5a2b; border-color: #8b5a2b; }
 .cap-form:disabled { opacity: .6; cursor: wait; }
+/* [Thông tin cung cấp NCC] thanh nút Lưu dính dưới đáy */
+.cap-actions { position: sticky; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 16px; padding: 12px 16px; background: #fffdfa; border: 1px solid #eadfd2; border-radius: 12px; box-shadow: 0 -4px 14px rgba(59,42,28,.06); z-index: 5; }
+.cap-state { margin-right: auto; color: #b54708; font-size: 13px; font-weight: bold; }
+.cap-actions .hl-btn:disabled { opacity: .5; cursor: not-allowed; }
