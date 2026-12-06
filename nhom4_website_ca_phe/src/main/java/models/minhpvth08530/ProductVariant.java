@@ -6,7 +6,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Biến thể = tổ hợp vùng, giống, sơ chế, mức rang
+ * Biến thể = 1 loại túi bán: vùng, giống, sơ chế, mức rang + độ xay + khối lượng.
+ * Giá bán không nằm ở biến thể mà ở từng lô (lots.sale_price).
  * <p>Bảng: product_variants</p>
  */
 public class ProductVariant {
@@ -28,6 +29,9 @@ public class ProductVariant {
     private Integer bitternessScore;
     private Integer bodyScore;
     private Integer aftertasteScore;
+    private Integer grindSizeId;
+    private Integer weightG;
+    private Integer minStockLevel;
     private Integer displayOrder;
     private VariantStatus status = VariantStatus.DRAFT;
     private OffsetDateTime createdAt;
@@ -38,16 +42,40 @@ public class ProductVariant {
     private String varietyName;
     private String processName;
     private String roastName;
-    private Integer packageCount;
+    private String grindName;
+    /** Đã có phiếu nhập / hóa đơn: khóa vùng, giống, sơ chế, mức rang, độ xay, khối lượng. */
+    private Boolean traded;
+    /** Chỉ nhận từ request: nguồn sinh mã khi để trống mã (tên hiển thị). Không lưu DB. */
+    private String codeHint;
+    private Boolean wholeBean;
+    /** Tồn hiện tại (túi), từ v_variant_stock. */
+    private Integer quantityOnHand;
+    private Boolean lowStock;
+    /** Số lô đã nhập (không tính phiếu nhập đã hủy). */
+    private Integer lotCount;
+    /** Số lô còn hàng nhưng chưa có giá bán (không bán được ở POS). */
+    private Integer unpricedLotCount;
+    /** Giá của lô còn hàng sẽ bán trước (FIFO theo hạn dùng). */
+    private java.math.BigDecimal currentPrice;
     private List<VariantBrewMethod> brewMethods = new ArrayList<>();
     private List<FlavorNote> flavorNotes = new ArrayList<>();
     private List<VariantImage> images = new ArrayList<>();
 
     public ProductVariant() {}
 
-    /** Đủ 4 thuộc tính chuyên môn thì mới được ACTIVE (CHECK của bảng). */
-    public boolean isComplete() {
+    /** Đủ 4 thuộc tính chuyên môn (CHECK product_variants_check). */
+    public boolean hasCoffeeInfo() {
         return regionId != null && varietyId != null && processId != null && roastLevelId != null;
+    }
+
+    /** Có độ xay + khối lượng (CHECK ck_variant_pack_info). */
+    public boolean hasPackInfo() {
+        return grindSizeId != null && weightG != null;
+    }
+
+    /** Đủ 4 thuộc tính chuyên môn + độ xay + khối lượng thì mới được rời trạng thái DRAFT. */
+    public boolean isComplete() {
+        return hasCoffeeInfo() && hasPackInfo();
     }
 
     public Integer getVariantId() { return variantId; }
@@ -94,8 +122,48 @@ public class ProductVariant {
     public void setProcessName(String processName) { this.processName = processName; }
     public String getRoastName() { return roastName; }
     public void setRoastName(String roastName) { this.roastName = roastName; }
-    public Integer getPackageCount() { return packageCount; }
-    public void setPackageCount(Integer packageCount) { this.packageCount = packageCount; }
+    public Integer getGrindSizeId() { return grindSizeId; }
+    public void setGrindSizeId(Integer grindSizeId) { this.grindSizeId = grindSizeId; }
+    public Integer getWeightG() { return weightG; }
+    public void setWeightG(Integer weightG) { this.weightG = weightG; }
+    public Integer getMinStockLevel() { return minStockLevel; }
+    public void setMinStockLevel(Integer minStockLevel) { this.minStockLevel = minStockLevel; }
+    public Boolean getTraded() { return traded; }
+    public void setTraded(Boolean traded) { this.traded = traded; }
+    public String getCodeHint() { return codeHint; }
+    public void setCodeHint(String codeHint) { this.codeHint = codeHint; }
+    public String getGrindName() { return grindName; }
+    public void setGrindName(String grindName) { this.grindName = grindName; }
+    public Boolean getWholeBean() { return wholeBean; }
+    public void setWholeBean(Boolean wholeBean) { this.wholeBean = wholeBean; }
+    public Integer getQuantityOnHand() { return quantityOnHand; }
+    public void setQuantityOnHand(Integer quantityOnHand) { this.quantityOnHand = quantityOnHand; }
+    public Boolean getLowStock() { return lowStock; }
+    public void setLowStock(Boolean lowStock) { this.lowStock = lowStock; }
+    public Integer getLotCount() { return lotCount; }
+    public void setLotCount(Integer lotCount) { this.lotCount = lotCount; }
+    public Integer getUnpricedLotCount() { return unpricedLotCount; }
+    public void setUnpricedLotCount(Integer unpricedLotCount) { this.unpricedLotCount = unpricedLotCount; }
+    public java.math.BigDecimal getCurrentPrice() { return currentPrice; }
+    public void setCurrentPrice(java.math.BigDecimal currentPrice) { this.currentPrice = currentPrice; }
+
+    /**
+     * Tên hiển thị = variant_name: đã là tên đầy đủ (tên gốc + giống + sơ chế), ghép sẵn khi lưu
+     * nên mọi màn hình (POS, hóa đơn, kho, báo cáo) đọc thẳng variant_name là đúng.
+     */
+    public String getDisplayName() {
+        return variantName;
+    }
+
+    /** Dòng mô tả: vùng · mức rang · khối lượng · độ xay. VD "Cầu Đất · Medium · 250g · Nguyên hạt". */
+    public String getSubLine() {
+        List<String> parts = new ArrayList<>();
+        if (regionName != null) parts.add(regionName);
+        if (roastName != null) parts.add(roastName);
+        if (weightG != null) parts.add(weightG + "g");
+        if (grindName != null) parts.add(grindName);
+        return String.join(" · ", parts);
+    }
     public List<VariantBrewMethod> getBrewMethods() { return brewMethods; }
     public void setBrewMethods(List<VariantBrewMethod> brewMethods) { this.brewMethods = brewMethods; }
     public List<FlavorNote> getFlavorNotes() { return flavorNotes; }
@@ -105,6 +173,6 @@ public class ProductVariant {
 
     @Override
     public String toString() {
-        return "ProductVariant{" + "variantId=" + variantId + ", productId=" + productId + ", variantCode=" + variantCode + ", variantName=" + variantName + ", regionId=" + regionId + ", varietyId=" + varietyId + ", processId=" + processId + ", roastLevelId=" + roastLevelId + ", aromaScore=" + aromaScore + ", acidityScore=" + acidityScore + ", sweetnessScore=" + sweetnessScore + ", bitternessScore=" + bitternessScore + ", bodyScore=" + bodyScore + ", aftertasteScore=" + aftertasteScore + ", displayOrder=" + displayOrder + ", status=" + status + ", createdAt=" + createdAt + "}";
+        return "ProductVariant{" + "variantId=" + variantId + ", productId=" + productId + ", variantCode=" + variantCode + ", variantName=" + variantName + ", regionId=" + regionId + ", varietyId=" + varietyId + ", processId=" + processId + ", roastLevelId=" + roastLevelId + ", grindSizeId=" + grindSizeId + ", weightG=" + weightG + ", minStockLevel=" + minStockLevel + ", aromaScore=" + aromaScore + ", acidityScore=" + acidityScore + ", sweetnessScore=" + sweetnessScore + ", bitternessScore=" + bitternessScore + ", bodyScore=" + bodyScore + ", aftertasteScore=" + aftertasteScore + ", displayOrder=" + displayOrder + ", status=" + status + ", createdAt=" + createdAt + "}";
     }
 }

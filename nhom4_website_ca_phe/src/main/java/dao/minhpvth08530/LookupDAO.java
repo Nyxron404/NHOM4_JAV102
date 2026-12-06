@@ -34,6 +34,11 @@ public class LookupDAO {
         QUERIES.put("roastLevels", """
                 SELECT roast_level_id AS id, roast_name AS name, NULL AS detail
                 FROM roast_levels ORDER BY sort_order""");
+        // Độ xay hợp với từng phương pháp pha (danh mục của Hiếu, bảng brew_method_grind_sizes):
+        // id = brew_method_id, name = grind_size_id, detail = is_recommended ("true" = khuyên dùng)
+        QUERIES.put("brewGrinds", """
+                SELECT brew_method_id AS id, grind_size_id::text AS name, is_recommended::text AS detail
+                FROM brew_method_grind_sizes ORDER BY brew_method_id, grind_size_id""");
         QUERIES.put("brewMethods", """
                 SELECT brew_method_id AS id, method_name AS name,
                        concat_ws(' · ', coffee_water_ratio, water_temp_c, brew_time) AS detail
@@ -42,6 +47,10 @@ public class LookupDAO {
                 SELECT grind_size_id AS id, grind_name AS name,
                        CASE WHEN is_whole_bean THEN 'Nguyên hạt' END AS detail
                 FROM grind_sizes ORDER BY sort_order""");
+        // Nhà cung cấp đang hợp tác: chỉ dùng để lọc gợi ý ở form thêm biến thể
+        QUERIES.put("suppliers", """
+                SELECT supplier_id AS id, supplier_name AS name, NULL AS detail
+                FROM suppliers WHERE status = 'ACTIVE' ORDER BY supplier_name""");
         QUERIES.put("flavorNotes", """
                 SELECT flavor_note_id AS id, note_name AS name, category AS detail
                 FROM flavor_notes ORDER BY category, note_name""");

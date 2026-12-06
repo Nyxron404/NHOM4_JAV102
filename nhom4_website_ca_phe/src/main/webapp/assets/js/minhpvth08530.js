@@ -1,7 +1,9 @@
 /* =====================================================================
  * Trang quản lý sản phẩm — phần Phạm Văn Minh (UC51 – UC80)
  * Gọi API: ../api/products, ../api/variants, ../api/variant-images,
- *          ../api/packages, ../api/product-lookups
+ *          ../api/product-lookups
+ * Mô hình 3 lớp: Sản phẩm → Biến thể (= 1 loại túi: thuộc tính + độ xay + khối lượng) → Lô.
+ * Giá bán chỉ nằm ở lô (lots.sale_price), đổi giá ở tab "Lô & giá bán" của biến thể.
  * ===================================================================== */
 (function () {
     "use strict";
@@ -15,12 +17,17 @@
         ["bodyScore", "Độ đậm"],
         ["aftertasteScore", "Hậu vị"],
     ];
+    // Quy cách túi: bắt buộc khi biến thể rời trạng thái nháp (ck_variant_pack_info)
+    const PACK_ATTRS = [
+        { key: "grindSizeId", label: "Độ xay" },
+        { key: "weightG", label: "Khối lượng" },
+    ];
     const STATUS_TEXT = { ACTIVE: "Đang bán", INACTIVE: "Ngừng KD", DRAFT: "Nháp" };
     const ATTRS = [
-        { field: "region", key: "regionId", list: "regions", label: "Vùng trồng", uc: "UC66" },
-        { field: "variety", key: "varietyId", list: "varieties", label: "Giống cà phê", uc: "UC67" },
-        { field: "process", key: "processId", list: "processes", label: "Phương pháp sơ chế", uc: "UC68" },
-        { field: "roastLevel", key: "roastLevelId", list: "roastLevels", label: "Mức rang", uc: "UC69" },
+        { field: "region", key: "regionId", list: "regions", label: "Vùng trồng", uc: "UC66", allowKey: "regionIds" },
+        { field: "variety", key: "varietyId", list: "varieties", label: "Giống cà phê", uc: "UC67", allowKey: "varietyIds" },
+        { field: "process", key: "processId", list: "processes", label: "Phương pháp sơ chế", uc: "UC68", allowKey: "processIds" },
+        { field: "roastLevel", key: "roastLevelId", list: "roastLevels", label: "Mức rang", uc: "UC69", allowKey: "roastLevelIds" },
     ];
 
     const state = {
@@ -34,10 +41,11 @@
         variantStatus: "",
         variantId: null,
         variant: null,
-        packages: [],
         tab: "info",
-        // Tầng 2 bảng gói bán: packageId -> { lots, sort: "new" | "old", showEmpty }
-        lotPanels: {},
+        // Lô của biến thể đang chọn (giá bán theo lô)
+        lots: [],
+        lotSort: "new",        // "new" | "old" (FIFO)
+        lotShowEmpty: false,
     };
 
     const $ = (selector, root = document) => root.querySelector(selector);
@@ -70,14 +78,134 @@
         return `${d}/${m}/${y.slice(2)}`;
     }
 
-    /** Tồn tối thiểu mặc định theo trọng lượng gói (~ lượng bán trung bình 1 tuần). */
+    /** Tồn tối thiểu mặc định theo khối lượng túi (đã chốt): ≤100g 10; 101–250g 6; 251–500g 4; trên 500g 3. */
     function defaultMinStock(weight) {
         const w = Number(weight);
-        if (!w) return "";
+        if (!w || w <= 0) return "";
         if (w <= 100) return 10;
         if (w <= 250) return 6;
-        if (w < 900) return 4;
+        if (w <= 500) return 4;
         return 3;
+    }
+
+    function lookupName(list, id) {
+        const item = (state.lookups[list] || []).find((x) => String(x.id) === String(id ?? ""));
+        return item ? item.name : null;
+    }
+
+    // ---- Tên biến thể (phương án "lưu tên đầy đủ"): variant_name = tên gốc + giống + sơ chế, ghép sẵn khi lưu.
+    // Cùng thuật toán với dao/minhpvth08530/VariantNames.java.
+    const normText = (t) => String(t ?? "").normalize("NFC").toLowerCase().trim().replace(/\s+/g, " ");
+
+    /** Tên lưu = tên gốc + giống + sơ chế; phần đã có thì không thêm, nối chồng "Robusta" + "Robusta TR4". */
+    function composeName(base, varietyName, processName) {
+        let name = String(base ?? "").trim().replace(/\s+/g, " ");
+        for (const part of [varietyName, processName]) {
+            if (!part || normText(name).includes(normText(part))) continue;
+            const nw = name ? name.split(" ") : [];
+            const pw = part.trim().split(/\s+/);
+            let k = Math.min(nw.length, pw.length);
+            while (k > 0 && normText(nw.slice(-k).join(" ")) !== normText(pw.slice(0, k).join(" "))) k--;
+            const rest = pw.slice(k);
+            if (rest.length) name = (name + " " + rest.join(" ")).trim();
+        }
+        return name;
+    }
+
+    /** Tách tên gốc: bỏ đuôi "giống sơ chế" / "giống" / "sơ chế". */
+    function baseOfName(name, varietyName, processName) {
+        const text = String(name ?? "").trim().replace(/\s+/g, " ");
+        const suffixes = [];
+        if (varietyName && processName) suffixes.push(varietyName + " " + processName);
+        if (varietyName) suffixes.push(varietyName);
+        if (processName) suffixes.push(processName);
+        for (const suffix of suffixes) {
+            const s = suffix.trim().replace(/\s+/g, " ");
+            if (normText(text).endsWith(" " + normText(s))) return text.slice(0, text.length - s.length).trim();
+        }
+        return text;
+    }
+
+    /** Tên còn đúng là tên tự sinh (người dùng chưa tự sửa)? */
+    function isAutoName(name, varietyName, processName) {
+        const current = String(name ?? "").trim().replace(/\s+/g, " ");
+        return composeName(baseOfName(current, varietyName, processName), varietyName, processName) === current;
+    }
+
+    /** Tên gốc để sinh lại: cắt từ chữ giống / sơ chế đầu tiên trở đi (VD "Cà phê Cầu Đất Bourbon Đặc Biệt" -> "Cà phê Cầu Đất"). */
+    function stripAttrs(name) {
+        const text = String(name ?? "").trim().replace(/\s+/g, " ");
+        const lower = normText(text);
+        let cut = text.length;
+        [...(state.lookups.varieties || []), ...(state.lookups.processes || [])].forEach((item) => {
+            const i = (" " + lower + " ").indexOf(" " + normText(item.name) + " ");
+            if (i >= 0 && i < cut) cut = i;
+        });
+        const base = text.slice(0, cut).trim();
+        return base || text;
+    }
+
+    const varietyOf = (v) => v.varietyName ?? lookupName("varieties", v.varietyId);
+    const processOf = (v) => v.processName ?? lookupName("processes", v.processId);
+
+    /** Tên hiển thị = variant_name (đã đầy đủ) — giống hệt POS, hóa đơn, kho, báo cáo. */
+    function fullName(v) {
+        return v.variantName || "";
+    }
+
+    /** Tên do người dùng tự đặt, không còn khớp giống / sơ chế hiện tại. */
+    function nameMismatch(v) {
+        return !!(varietyOf(v) || processOf(v)) && !isAutoName(v.variantName, varietyOf(v), processOf(v));
+    }
+
+    /** Dòng mô tả = vùng · mức rang · khối lượng · độ xay. VD "Cầu Đất · Medium · 250g · Nguyên hạt". */
+    function subLine(v) {
+        return [v.regionName ?? lookupName("regions", v.regionId),
+                v.roastName ?? lookupName("roastLevels", v.roastLevelId),
+                v.weightG ? v.weightG + "g" : null,
+                v.grindName ?? lookupName("grindSizes", v.grindSizeId)].filter(Boolean).join(" · ");
+    }
+
+    const LOCK_NOTE = `Biến thể đã có phiếu nhập / hóa đơn nên <b>khóa vùng trồng, giống, sơ chế, mức rang, độ xay và khối lượng</b>
+        (các túi đã nhập thuộc quy cách này). Cần quy cách khác thì <b>thêm biến thể mới</b>.
+        Tên, mã, tồn tối thiểu, ảnh, hương vị, phương pháp pha vẫn sửa được.`;
+
+    /** Ô độ xay, khối lượng, tồn tối thiểu dùng chung cho form thêm / sửa / hoàn thiện biến thể. */
+    function packFields(v, { required = false, locked = false, withMin = true } = {}) {
+        const req = required ? ' <span class="req">*</span>' : "";
+        const lock = locked ? "disabled" : "";
+        return `
+          <div class="field"><label>Độ xay${req}</label>
+            <select name="grindSizeId" ${lock}>${options(state.lookups.grindSizes, v?.grindSizeId, "— Chọn —")}</select></div>
+          <div class="field"><label>Khối lượng (g)${req}</label>
+            <input name="weightG" type="number" min="1" max="100000" step="1" value="${esc(v?.weightG ?? "")}" placeholder="VD: 250" ${lock}>
+            <span class="hint">Nhập tay, 1 – 100.000 gram.</span></div>
+          ${withMin ? `<div class="field"><label>Tồn tối thiểu (túi)</label>
+            <input name="minStockLevel" type="number" min="0" value="${esc(v?.minStockLevel ?? "")}">
+            <span class="hint">Dùng để báo tồn thấp. Tự điền theo khối lượng (≤100g: 10 · 101–250g: 6 · 251–500g: 4 · trên 500g: 3), đổi khối lượng thì điền lại; sửa được.</span></div>` : ""}`;
+    }
+
+    /** Đổi khối lượng thì điền lại tồn tối thiểu theo ngưỡng; người dùng vẫn sửa tay được sau đó. */
+    function bindMinStock(form) {
+        const minStock = $("[name=minStockLevel]", form);
+        const weight = $("[name=weightG]", form);
+        if (!minStock || !weight) return;
+        weight.addEventListener("input", () => { minStock.value = defaultMinStock(weight.value); });
+    }
+
+    /** Kiểm tra khối lượng phía giao diện (DB: weight_g > 0). */
+    function checkWeight(fields) {
+        if (fields.weightG === undefined || fields.weightG === "") return;
+        const w = Number(fields.weightG);
+        if (!Number.isInteger(w) || w <= 0 || w > 100000) throw new Error("Khối lượng phải là số nguyên từ 1 đến 100.000 gram");
+    }
+
+    /** Ô bị khóa (disabled) không có trong FormData -> gửi lại giá trị cũ của biến thể. */
+    function keepLocked(fields, v) {
+        ["regionId", "varietyId", "processId", "roastLevelId", "grindSizeId", "weightG"].forEach((key) => {
+            if (!(key in fields) && v[key] != null) fields[key] = v[key];
+        });
+        return fields;
     }
 
     function badge(status) {
@@ -376,7 +504,7 @@
         const p = state.product;
         if (p.status === "ACTIVE") {
             confirmBox("Ngừng kinh doanh sản phẩm",
-                `Ngừng kinh doanh <b>${esc(p.productName)}</b>? Toàn bộ biến thể và gói bán của sản phẩm cũng ngừng bán. Tồn kho và lịch sử bán vẫn giữ nguyên.`,
+                `Ngừng kinh doanh <b>${esc(p.productName)}</b>? Toàn bộ biến thể của sản phẩm cũng ngừng bán. Tồn kho và lịch sử bán vẫn giữ nguyên.`,
                 "Ngừng kinh doanh", async () => {
                     const result = await post("products", "deactivate", { id: p.productId });
                     await refreshAll();
@@ -400,18 +528,17 @@
 
     async function loadVariant(render = true) {
         try {
-            const [variant, packages] = await Promise.all([
+            const [variant, lots] = await Promise.all([
                 api("variants", { params: { id: state.variantId } }),
-                api("packages", { params: { variantId: state.variantId } }),
+                api("variants", { params: { lotsOf: state.variantId } }),
             ]);
-            if (!state.variant || state.variant.variantId !== variant.variantId) state.lotPanels = {};
             state.variant = variant;
-            state.packages = packages;
-            await reloadOpenLots();
+            state.lots = lots;
         } catch (e) {
             toast(e.message, "error");
             state.variantId = null;
             state.variant = null;
+            state.lots = [];
         }
         if (render) renderMain();
     }
@@ -430,28 +557,54 @@
         await loadProductDetail();
     }
 
+    /**
+     * UC60 - Thêm biến thể (luồng đã chốt):
+     * sản phẩm truyền ngầm; NCC chỉ để lọc gợi ý; tên tự điền bằng tên sản phẩm;
+     * tên hiển thị + dòng mô tả tự tính; mã tự sinh từ tên hiển thị; tồn tối thiểu theo khối lượng.
+     */
     function variantCreateForm() {
         const lk = state.lookups;
+        const p = state.product;
         const form = openModal({
             title: "Thêm biến thể",
             submitText: "Thêm biến thể",
             wide: true,
             body: `
-              <div class="callout">Chọn đủ 4 thuộc tính chuyên môn thì biến thể được mở bán ngay;
-                thiếu thuộc tính nào thì lưu <b>nháp</b> để hoàn thiện sau.</div>
+              <div class="callout">Thêm vào sản phẩm <b>${esc(p.productName)}</b>. Mỗi biến thể là <b>1 loại túi bán</b>.
+                Chọn đủ vùng trồng, giống, sơ chế, mức rang, độ xay và khối lượng thì biến thể được mở bán ngay${p.status !== "ACTIVE" ? " <i>(sản phẩm đang ngừng kinh doanh nên sẽ lưu nháp)</i>" : ""};
+                thiếu thì lưu <b>nháp</b> để hoàn thiện sau. Giá bán đặt theo từng lô khi nhập kho.</div>
               <div class="form-grid">
-                <div class="field"><label>Tên biến thể <span class="req">*</span></label>
-                  <input name="variantName" maxlength="200" placeholder="VD: Robusta Khe Sanh Honey"></div>
-                <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40" placeholder="Tự tạo theo tên">
-                  <span class="hint">Tự tạo theo tên, có thể sửa lại.</span></div>
+                <div class="field full"><label>Nhà cung cấp <span class="muted small">(tùy chọn — chỉ để lọc gợi ý, không lưu vào biến thể)</span></label>
+                  <select name="supplierId" data-nosend>${options(lk.suppliers, null, "— Tất cả —")}</select>
+                  <span class="hint" id="supplierHint"></span></div>
                 ${ATTRS.map((a) => `
                   <div class="field"><label>${a.label}</label>
-                    <select name="${a.key}">${options(lk[a.list], null, "— Chưa chọn —")}</select></div>`).join("")}
+                    <select name="${a.key}">${options(lk[a.list], null, "— Chọn —")}</select></div>`).join("")}
+                ${packFields(null, { withMin: false })}
+                <div class="field"><label>Tên gốc <span class="req">*</span></label>
+                  <input name="baseName" maxlength="200" value="${esc(p.productName)}">
+                  <span class="hint">Tự điền bằng tên sản phẩm, sửa được. Giống và sơ chế được ghép tự động vào sau (gõ trùng cũng không bị lặp chữ).</span></div>
+                <div class="field"><label>Mã biến thể</label>
+                  <input name="variantCode" maxlength="40">
+                  <span class="hint">Tự sinh từ tên biến thể, sinh lại khi tên đổi; trùng thì hệ thống thêm -2, -3. Sửa tay thì giữ nguyên.</span></div>
+                <div class="field"><label>Tồn tối thiểu (túi)</label>
+                  <input name="minStockLevel" type="number" min="0">
+                  <span class="hint">≤100g: 10 · 101–250g: 6 · 251–500g: 4 · trên 500g: 3. Đổi khối lượng thì điền lại; sửa được.</span></div>
+                <div class="field full" style="border:1px dashed #d9b98f;background:#fffaf3;border-radius:10px;padding:10px 14px">
+                  <label>Tên biến thể sẽ lưu <span class="muted small">(POS, hóa đơn, kho, báo cáo hiện đúng tên này)</span></label>
+                  <div id="pvName" style="font-size:17px;font-weight:700"></div>
+                  <div class="muted small" id="pvSub"></div>
+                  <div class="muted small" id="pvStatus" style="margin-top:4px"></div></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
+                delete fields.supplierId;
+                delete fields.baseName;
+                checkWeight(fields);
                 fields.productId = state.productId;
+                fields.variantName = storedName(current());
+                if (!fields.variantName) throw new Error("Tên gốc không được để trống");
+                if (!codeTouched) fields.variantCode = "";   // server sinh mã từ tên, trùng thì thêm -2, -3
                 const result = await post("variants", "create", fields);
                 state.variantId = result.id;
                 state.tab = "info";
@@ -460,27 +613,92 @@
                 return result;
             },
         });
-        bindAutoCode(form, "variantName", "variantCode");
+        const field = (name) => $(`[name=${name}]`, form);
+        let codeTouched = false;
+        let allowed = null;   // giá trị gợi ý theo NCC; null = hiện tất cả
+
+        const storedName = (v) => composeName(v.baseName, lookupName("varieties", v.varietyId),
+                lookupName("processes", v.processId));
+        const current = () => {
+            const v = { baseName: field("baseName").value.trim() };
+            ATTRS.concat(PACK_ATTRS).forEach((a) => { v[a.key] = field(a.key).value || null; });
+            if (v.weightG) v.weightG = Number(v.weightG);
+            return v;
+        };
+        const refresh = () => {
+            const v = current();
+            $("#pvName", form).textContent = storedName(v) || "—";
+            $("#pvSub", form).textContent = subLine(v) || "(chưa đủ thông tin)";
+            if (!codeTouched) field("variantCode").value = autoCode(storedName(v));
+            const ready = ATTRS.concat(PACK_ATTRS).every((a) => v[a.key]) && p.status === "ACTIVE";
+            $("#pvStatus", form).innerHTML = `Khi lưu: ${badge(ready ? "ACTIVE" : "DRAFT")}`;
+        };
+        const fillAttrs = () => {
+            ATTRS.forEach((a) => {
+                const select = field(a.key);
+                const ids = allowed ? new Set(allowed[a.allowKey]) : null;
+                const keep = select.value && (!ids || ids.has(Number(select.value))) ? select.value : null;
+                const list = ids ? (lk[a.list] || []).filter((x) => ids.has(Number(x.id))) : lk[a.list];
+                select.innerHTML = options(list, keep, "— Chọn —");   // giá trị không còn -> về "Chọn"
+            });
+        };
+
+        field("supplierId").addEventListener("change", async (e) => {
+            const id = e.target.value;
+            const hint = $("#supplierHint", form);
+            allowed = null;
+            hint.textContent = "";
+            if (id) {
+                try {
+                    const data = await api("variants", { params: { supplierAttrs: id } });
+                    if (data.count > 0) {
+                        allowed = data;
+                        hint.textContent = `Đang lọc theo ${data.count} biến thể nhà cung cấp này đã cung cấp.`;
+                    } else {
+                        hint.textContent = "Nhà cung cấp này chưa có mã hàng nào → hiện tất cả giá trị.";
+                    }
+                } catch (err) {
+                    toast(err.message, "error");
+                }
+            }
+            fillAttrs();
+            refresh();
+        });
+        field("variantCode").addEventListener("input", (e) => { codeTouched = e.target.value.trim() !== ""; });
+        form.addEventListener("input", refresh);
+        form.addEventListener("change", refresh);
+        bindMinStock(form);
+        refresh();
     }
 
     function variantEditForm() {
         const v = state.variant;
-        openModal({
+        const locked = !!v.traded;
+        const form = openModal({
             title: "Sửa biến thể",
             submitText: "Lưu thay đổi",
             body: `
+              ${locked ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
               <div class="form-grid">
-                <div class="field"><label>Mã biến thể <span class="req">*</span></label>
-                  <input name="variantCode" maxlength="40" value="${esc(v.variantCode)}"></div>
+                <div class="field"><label>Mã biến thể</label>
+                  <input name="variantCode" maxlength="40" value="${esc(v.variantCode)}">
+                  <span class="hint">Xóa trống để sinh lại từ tên biến thể.</span></div>
                 <div class="field"><label>Tên biến thể <span class="req">*</span></label>
-                  <input name="variantName" maxlength="200" value="${esc(v.variantName)}"></div>
+                  <input name="variantName" maxlength="200" value="${esc(v.variantName)}">
+                  <span class="hint">Tên đầy đủ (gồm giống, sơ chế) — POS, hóa đơn, kho hiện đúng tên này. Tự sửa tên thì hệ thống ngừng tự sinh lại khi đổi giống / sơ chế.</span>
+                  <div id="nameWarn"></div></div>
                 <div class="field full"><label>Thuộc sản phẩm</label>
                   <select name="productId">${state.products.map((p) =>
                       `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select>
                   <span class="hint">Chuyển sang sản phẩm khác nếu biến thể đang nằm nhầm sản phẩm (VD hàng tự tạo khi nhập kho).</span></div>
+                ${packFields(v, { required: v.status !== "DRAFT", locked })}
               </div>`,
             onSubmit: async (formData) => {
-                const fields = formToObject(formData);
+                const fields = keepLocked(formToObject(formData), v);
+                checkWeight(fields);
+                if (v.status !== "DRAFT" && (!fields.grindSizeId || !fields.weightG)) {
+                    throw new Error("Biến thể đang bán phải có độ xay và khối lượng");
+                }
                 fields.id = v.variantId;
                 const result = await post("variants", "update", fields);
                 state.productId = Number(fields.productId) || state.productId;
@@ -489,38 +707,65 @@
                 return result;
             },
         });
+        bindMinStock(form);
+        // Cảnh báo tên không khớp giống / sơ chế + nút sinh lại
+        const nameInput = $("[name=variantName]", form);
+        const warn = () => {
+            const name = nameInput.value;
+            const ok = !(varietyOf(v) || processOf(v)) || isAutoName(name, varietyOf(v), processOf(v));
+            $("#nameWarn", form).innerHTML = ok ? "" : `<div class="callout" style="margin-top:6px">⚠ Tên không còn khớp giống / sơ chế
+                (${esc([varietyOf(v), processOf(v)].filter(Boolean).join(" "))}).
+                <button type="button" class="btn btn-sm" id="regenName">Sinh lại tên</button></div>`;
+            const btn = $("#regenName", form);
+            if (btn) btn.onclick = () => {
+                nameInput.value = composeName(stripAttrs(nameInput.value), varietyOf(v), processOf(v));
+                warn();
+            };
+        };
+        nameInput.addEventListener("input", warn);
+        warn();
     }
 
     function completeDraftForm() {
         const v = state.variant;
         const lk = state.lookups;
-        openModal({
+        const draftName = (base, varietyId, processId) =>
+            composeName(base, lookupName("varieties", varietyId), lookupName("processes", processId));
+        // Biến thể nháp do nhập kho tạo đã có giao dịch: ô đã có giá trị thì khóa, ô trống vẫn điền được
+        const lockOf = (key) => (v.traded && v[key] != null ? "disabled" : "");
+        const form = openModal({
             title: "Hoàn thiện biến thể nháp",
             submitText: "Hoàn thiện",
             wide: true,
             body: `
               <div class="callout">Biến thể nháp thường do phiên nhập kho tự tạo. Bổ sung đủ thông tin
-                bên dưới rồi bấm <b>Kích hoạt</b> để mở bán.</div>
+                bên dưới rồi bấm <b>Kích hoạt</b> để mở bán.${v.traded ? " Biến thể đã có phiếu nhập nên các ô đã có giá trị bị khóa." : ""}</div>
               <div class="form-grid">
-                <div class="field full"><label>Tên biến thể <span class="req">*</span></label>
-                  <input name="variantName" maxlength="200" value="${esc(v.variantName)}"></div>
+                <div class="field full"><label>Tên gốc <span class="req">*</span></label>
+                  <input name="baseName" maxlength="200" value="${esc(stripAttrs(v.variantName))}">
+                  <span class="hint">Giống và sơ chế được ghép tự động. Tên sẽ lưu: <b id="pvDraftName"></b></span></div>
                 <div class="field"><label>Thuộc sản phẩm <span class="req">*</span></label>
                   <select name="productId">${state.products.map((p) =>
                       `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select>
                   <span class="hint">Hàng tự tạo từ nhập kho nằm ở sản phẩm "Hàng chờ phân loại" — chuyển sang đúng sản phẩm.</span></div>
                 <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40" value="${/^(VAR_)?DRAFT/i.test(v.variantCode) ? "" : esc(v.variantCode)}" placeholder="Tự tạo theo tên">
-                  <span class="hint">Mã nháp (DRAFT…) sẽ được thay bằng mã theo tên.</span></div>
+                  <input name="variantCode" maxlength="40" value="${/^(VAR_)?DRAFT/i.test(v.variantCode) ? "" : esc(v.variantCode)}" placeholder="Tự sinh từ tên biến thể">
+                  <span class="hint">Để trống thì sinh từ tên biến thể; mã nháp (DRAFT…) được thay luôn.</span></div>
                 ${ATTRS.map((a) => `
                   <div class="field"><label>${a.label} <span class="req">*</span></label>
-                    <select name="${a.key}">${options(lk[a.list], v[a.key], "— Chọn —")}</select></div>`).join("")}
+                    <select name="${a.key}" ${lockOf(a.key)}>${options(lk[a.list], v[a.key], "— Chọn —")}</select></div>`).join("")}
+                ${packFields(v, { required: true, locked: v.traded && v.grindSizeId != null && v.weightG != null })}
               </div>`,
             onSubmit: async (formData) => {
-                const fields = formToObject(formData);
-                const missing = ATTRS.filter((a) => !fields[a.key]).map((a) => a.label.toLowerCase());
+                const fields = keepLocked(formToObject(formData), v);
+                const missing = PACK_ATTRS.concat(ATTRS).filter((a) => !fields[a.key]).map((a) => a.label.toLowerCase());
                 if (missing.length) throw new Error("Chưa chọn " + missing.join(", "));
+                checkWeight(fields);
                 fields.id = v.variantId;
-                if (!fields.variantCode) fields.variantCode = autoCode(fields.variantName);
+                fields.variantName = draftName(fields.baseName, fields.varietyId, fields.processId);
+                delete fields.baseName;
+                if (!fields.variantName) throw new Error("Tên gốc không được để trống");
+                if (!fields.variantCode) fields.variantCode = "";   // server sinh mã từ tên
                 const result = await post("variants", "complete", fields);
                 state.productId = Number(fields.productId) || state.productId;
                 updateHash();
@@ -528,6 +773,33 @@
                 return result;
             },
         });
+        bindMinStock(form);
+        const preview = () => {
+            const val = (k) => $(`[name=${k}]`, form).value || v[k];
+            $("#pvDraftName", form).textContent =
+                draftName($("[name=baseName]", form).value, val("varietyId"), val("processId")) || "—";
+        };
+        form.addEventListener("input", preview);
+        form.addEventListener("change", preview);
+        preview();
+    }
+
+    function regenPreview(v) {
+        return composeName(stripAttrs(v.variantName), varietyOf(v), processOf(v));
+    }
+
+    /** Sinh lại tên = tên gốc + giống + sơ chế hiện tại; các trường khác gửi lại nguyên giá trị. */
+    function regenName() {
+        const v = state.variant;
+        run(async () => {
+            const result = await post("variants", "update", {
+                id: v.variantId, variantName: regenPreview(v), variantCode: v.variantCode,
+                productId: v.productId, grindSizeId: v.grindSizeId, weightG: v.weightG,
+                minStockLevel: v.minStockLevel,
+            });
+            await afterVariantChange();
+            return result;
+        }, "Đã sinh lại tên biến thể");
     }
 
     function activateVariant() {
@@ -541,7 +813,7 @@
     function deactivateVariant() {
         const v = state.variant;
         confirmBox("Ngừng kinh doanh biến thể",
-            `Ngừng kinh doanh <b>${esc(v.variantName)}</b>? Tất cả gói bán của biến thể cũng ngừng bán.`,
+            `Ngừng kinh doanh <b>${esc(fullName(v))}</b>? Quầy sẽ không bán được loại túi này; tồn kho, lô và lịch sử giá vẫn giữ.`,
             "Ngừng kinh doanh", async () => {
                 const result = await post("variants", "deactivate", { id: v.variantId });
                 await afterVariantChange();
@@ -552,7 +824,7 @@
     function deleteVariant() {
         const v = state.variant;
         confirmBox("Xóa biến thể",
-            `Xóa <b>${esc(v.variantName)}</b> cùng ảnh, nốt hương và gợi ý pha? Chỉ xóa được khi biến thể chưa có gói bán.`,
+            `Xóa <b>${esc(fullName(v))}</b> cùng ảnh, nốt hương và phương pháp pha? Chỉ xóa được khi biến thể chưa có phiếu nhập / hóa đơn.`,
             "Xóa biến thể", async () => {
                 const result = await post("variants", "delete", { id: v.variantId });
                 state.variantId = null;
@@ -576,273 +848,123 @@
         select.disabled = false;
     }
 
-    // ------------------------------------------------------------------ gói bán (UC74–UC80)
+    // ------------------------------------------------------------------ lô & giá bán theo lô
 
-    function suggestSku(weight, grindId) {
-        const grind = (state.lookups.grindSizes || []).find((g) => String(g.id) === String(grindId));
-        const grindCode = grind ? (grind.detail ? "NH" : grind.name.normalize("NFD")
-            .replace(/[̀-ͯ]/g, "").replace(/đ/gi, "D").split(/\s+/)
-            .map((w) => w[0]).join("").toUpperCase()) : "";
-        return [state.variant.variantCode, weight ? weight + "G" : "", grindCode].filter(Boolean).join("-");
+    // 4 lý do + "Khác" — trùng danh sách LotPriceDAO.REASONS phía server
+    const PRICE_REASONS = ["Giá nhập thay đổi", "Giảm giá để xả hàng tồn kho", "Lô cận hạn sử dụng",
+        "Chi phí vận chuyển tăng", "Khác"];
+
+    /** "yyyy-MM-ddTHH:mm" theo giờ máy (giờ Việt Nam) cho ô datetime-local. */
+    function localInputValue(date) {
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
     }
 
-    function packageForm(pkg) {
-        const editing = !!pkg;
+    function lotPriceForm(lot) {
+        const v = state.variant;
+        const now = new Date();
         const form = openModal({
-            title: editing ? `Sửa gói bán ${pkg.sku}` : "Thêm gói bán",
-            submitText: editing ? "Lưu thay đổi" : "Thêm gói bán",
-            body: `
-              ${editing ? `<div class="callout">Gói đã phát sinh nhập/bán thì không đổi được trọng lượng và dạng hạt.</div>` : ""}
-              <div class="form-grid">
-                <div class="field"><label>Dạng hạt / độ xay <span class="req">*</span></label>
-                  <select name="grindSizeId">${options(state.lookups.grindSizes, pkg?.grindSizeId, "— Chọn —")}</select></div>
-                <div class="field"><label>Trọng lượng (gram) <span class="req">*</span></label>
-                  <input name="weightG" type="number" min="1" value="${esc(pkg?.weightG ?? "")}" placeholder="VD: 250"></div>
-                <div class="field"><label>Mã gói (SKU) <span class="req">*</span></label>
-                  <input name="sku" maxlength="40" value="${esc(pkg?.sku ?? "")}" placeholder="Tự gợi ý theo biến thể">
-                  <span class="hint">Mã gói in trên tem, không trùng</span></div>
-                <div class="field"><label>Tồn tối thiểu</label>
-                  <input name="minStockLevel" type="number" min="0" value="${esc(pkg?.minStockLevel ?? "")}">
-                  <span class="hint">Tính theo gói, ~ lượng bán 1 tuần. Tự điền theo trọng lượng (≤100g: 10, 250g: 6, 500g: 4, ≥900g: 3), sửa được.</span></div>
-                ${editing ? "" : `
-                <div class="field full"><label>Giá bán ban đầu (đồng) <span class="req">*</span></label>
-                  <input name="salePrice" type="number" min="0" step="1000" placeholder="VD: 185000">
-                  <span class="hint">Dùng làm giá cho lô đầu tiên khi nhập kho; sau đó giá đặt theo từng lô.</span></div>`}
-              </div>`,
-            onSubmit: async (formData) => {
-                const fields = formToObject(formData);
-                let result;
-                if (editing) {
-                    fields.id = pkg.packageId;
-                    result = await post("packages", "update", fields);
-                } else {
-                    fields.variantId = state.variantId;
-                    result = await post("packages", "create", fields);
-                    state.tab = "packages";
-                }
-                await afterVariantChange();
-                return result;
-            },
-        });
-        // Tồn tối thiểu tự điền theo trọng lượng cho tới khi người dùng tự sửa ô này
-        const minStock = $("[name=minStockLevel]", form);
-        let minTouched = editing;
-        minStock.addEventListener("input", () => { minTouched = true; });
-        $("[name=weightG]", form).addEventListener("input", (e) => {
-            if (!minTouched) minStock.value = defaultMinStock(e.target.value);
-        });
-        if (!editing) {
-            const sku = $("[name=sku]", form);
-            let touched = false;
-            sku.addEventListener("input", () => { touched = true; });
-            const update = () => {
-                if (!touched) sku.value = suggestSku($("[name=weightG]", form).value, $("[name=grindSizeId]", form).value);
-            };
-            $("[name=weightG]", form).addEventListener("input", update);
-            $("[name=grindSizeId]", form).addEventListener("change", update);
-        }
-    }
-
-    function priceForm(pkg) {
-        openModal({
-            title: `Cập nhật giá bán — ${pkg.sku}`,
-            submitText: "Cập nhật giá",
-            body: `
-              <div class="callout">Giá hiện hành: <b>${money(pkg.salePrice)}</b> (từ ${dateTime(pkg.priceEffectiveFrom)}).
-                Giá cũ được giữ trong lịch sử, không bị ghi đè.</div>
-              <div class="form-grid">
-                <div class="field"><label>Giá mới (đồng) <span class="req">*</span></label>
-                  <input name="salePrice" type="number" min="0" step="1000" value="${esc(pkg.salePrice ?? "")}"></div>
-                <div class="field"><label>Ngày áp dụng</label>
-                  <input name="effectiveFrom" type="datetime-local">
-                  <span class="hint">Để trống = áp dụng ngay</span></div>
-                <div class="field full"><label>Ghi chú</label>
-                  <input name="note" maxlength="500" placeholder="VD: Tăng giá vụ mới"></div>
-              </div>`,
-            onSubmit: async (formData) => {
-                const fields = formToObject(formData);
-                fields.id = pkg.packageId;
-                const result = await post("packages", "price", fields);
-                await afterVariantChange();
-                return result;
-            },
-        });
-    }
-
-    async function priceHistory(pkg) {
-        let rows;
-        try {
-            rows = await api("packages", { params: { historyOf: pkg.packageId } });
-        } catch (e) {
-            toast(e.message, "error");
-            return;
-        }
-        openModal({
-            title: `Lịch sử giá bán — ${pkg.sku}`,
-            wide: true,
-            body: `
-              <div class="table-wrap"><table class="grid">
-                <thead><tr><th>Áp dụng từ</th><th class="num">Giá bán</th><th>Trạng thái</th><th>Người đổi</th><th>Ghi chú</th></tr></thead>
-                <tbody>${rows.map((h) => `
-                  <tr><td>${dateTime(h.effectiveFrom)}</td>
-                    <td class="num"><b>${money(h.salePrice)}</b></td>
-                    <td>${h.current ? '<span class="badge badge-ACTIVE">Đang áp dụng</span>'
-                        : h.applied ? '<span class="badge badge-INACTIVE">Đã thay</span>'
-                        : '<span class="badge badge-PENDING">Chờ áp dụng</span>'}</td>
-                    <td>${esc(h.changedByName || "—")}</td>
-                    <td>${esc(h.note || "")}</td></tr>`).join("")}
-                </tbody></table></div>`,
-        });
-    }
-
-    // ------------------------------------------------------------------ giá bán theo lô
-
-    async function loadLots(packageId) {
-        const lots = await api("packages", { params: { lotsOf: packageId } });
-        const panel = state.lotPanels[packageId] || { sort: "new", showEmpty: false };
-        panel.lots = lots;
-        state.lotPanels[packageId] = panel;
-    }
-
-    async function toggleLots(pkg) {
-        if (state.lotPanels[pkg.packageId]) {
-            delete state.lotPanels[pkg.packageId];
-            renderMain();
-            return;
-        }
-        try {
-            await loadLots(pkg.packageId);
-        } catch (e) {
-            toast(e.message, "error");
-            return;
-        }
-        renderMain();
-    }
-
-    /** Tải lại các tầng lô đang mở (sau khi đổi giá / nhập thêm). */
-    async function reloadOpenLots() {
-        for (const id of Object.keys(state.lotPanels)) {
-            if (state.packages.some((p) => p.packageId === Number(id))) {
-                await loadLots(Number(id));
-            } else {
-                delete state.lotPanels[id];
-            }
-        }
-    }
-
-    function renderLotPanel(pkg) {
-        const panel = state.lotPanels[pkg.packageId];
-        let lots = panel.lots.filter((l) => panel.showEmpty || l.quantityOnHand > 0);
-        lots = lots.slice().sort((a, b) => {
-            const diff = String(a.importDate).localeCompare(String(b.importDate)) || (a.lotId - b.lotId);
-            return panel.sort === "old" ? diff : -diff;
-        });
-        const hidden = panel.lots.length - panel.lots.filter((l) => l.quantityOnHand > 0).length;
-        const rows = lots.map((l) => `
-            <tr class="${l.quantityOnHand <= 0 ? "lot-empty" : ""}">
-              <td><span class="chip-code">${esc(l.lotCode)}</span>${l.expired ? ' <span class="badge badge-LOW">hết hạn</span>' : ""}</td>
-              <td class="nowrap">${shortDate(l.importDate)}</td>
-              <td class="nowrap">${shortDate(l.expiryDate)}</td>
-              <td class="num"><b>${esc(l.quantityOnHand)}</b></td>
-              <td class="num">${l.salePrice != null ? `<b>${money(l.salePrice)}</b>` : '<span class="missing">chưa có giá</span>'}</td>
-              <td><div class="row-actions">
-                <button class="btn-link" data-lot="price" data-pkg-id="${pkg.packageId}" data-id="${l.lotId}">Đổi giá</button>
-                <button class="btn-link" data-lot="history" data-pkg-id="${pkg.packageId}" data-id="${l.lotId}">Lịch sử</button>
-              </div></td>
-            </tr>`).join("");
-        return `
-          <tr class="lot-panel-row"><td colspan="7">
-            <div class="lot-panel">
-              <div class="lot-panel-head">
-                <b>Lô của gói ${esc(pkg.sku)}</b>
-                <div class="seg">
-                  <button type="button" data-lotsort="new" data-pkg-id="${pkg.packageId}" class="${panel.sort === "new" ? "active" : ""}">Mới nhất trên cùng</button>
-                  <button type="button" data-lotsort="old" data-pkg-id="${pkg.packageId}" class="${panel.sort === "old" ? "active" : ""}">Cũ nhất trên cùng (FIFO)</button>
-                </div>
-                <label class="lot-empty-toggle"><input type="checkbox" data-lotempty="${pkg.packageId}" ${panel.showEmpty ? "checked" : ""}>
-                  Hiện lô đã hết${hidden ? ` (${hidden})` : ""}</label>
-              </div>
-              ${lots.length ? `
-                <table class="grid compact lot-table">
-                  <thead><tr><th>Mã lô</th><th>Ngày nhập</th><th>HSD</th><th class="num">Còn</th><th class="num">Giá bán</th><th></th></tr></thead>
-                  <tbody>${rows}</tbody></table>`
-                : `<div class="empty">${panel.lots.length ? "Các lô của gói đã bán hết." : "Gói chưa có lô nào. Lô được tạo khi nhập kho."}</div>`}
-            </div>
-          </td></tr>`;
-    }
-
-    function lotPriceForm(pkg, lot) {
-        openModal({
             title: `Đổi giá bán — lô ${lot.lotCode}`,
             submitText: "Cập nhật giá",
             body: `
-              <div class="callout">Gói <b>${esc(pkg.sku)}</b> · giá hiện tại của lô: <b>${money(lot.salePrice)}</b>.
-                Giá mới áp dụng ngay; giá cũ được lưu trong lịch sử, không ghi đè.</div>
+              <div class="callout">${esc(fullName(v))} · giá hiện tại của lô: <b>${money(lot.salePrice)}</b>.
+                Giá cũ được lưu trong lịch sử, không ghi đè.
+                ${lot.pendingPrice != null ? `<br>Đang có giá hẹn giờ: <b>${money(lot.pendingPrice)}</b> từ ${dateTime(lot.pendingAt)}.` : ""}</div>
               <div class="form-grid">
                 <div class="field"><label>Giá mới (đồng) <span class="req">*</span></label>
                   <input name="salePrice" type="number" min="0" step="1000" value="${esc(lot.salePrice ?? "")}"></div>
-                <div class="field full"><label>Ghi chú</label>
-                  <input name="note" maxlength="500" placeholder="VD: Tăng giá vụ mới"></div>
+                <div class="field"><label>Lý do đổi giá <span class="req">*</span></label>
+                  <select name="reason"><option value="">— Chọn lý do —</option>
+                    ${PRICE_REASONS.map((r) => `<option>${esc(r)}</option>`).join("")}</select></div>
+                <div class="field"><label>Thời điểm áp dụng</label>
+                  <div class="seg" style="margin-bottom:6px">
+                    <button type="button" data-when="now" class="active">Áp dụng ngay</button>
+                    <button type="button" data-when="later">Hẹn ngày giờ</button></div>
+                  <input name="effectiveAt" type="datetime-local" min="${localInputValue(now)}"
+                    value="${localInputValue(new Date(now.getTime() + 60 * 60 * 1000))}" disabled style="display:none">
+                  <span class="hint" id="whenHint">Giá mới có hiệu lực ngay khi bấm Cập nhật.</span></div>
+                <div class="field full"><label>Ghi chú <span class="req" id="noteReq" style="display:none">*</span></label>
+                  <input name="note" maxlength="480" placeholder="VD: Tăng giá vụ mới"></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
+                if (!fields.reason) throw new Error("Chọn lý do đổi giá");
+                if (fields.reason === "Khác" && !fields.note) throw new Error("Lý do \"Khác\" cần ghi chú cụ thể");
+                if (later) {
+                    if (!fields.effectiveAt) throw new Error("Chọn ngày giờ áp dụng");
+                    if (new Date(fields.effectiveAt) <= new Date()) throw new Error("Ngày giờ hẹn phải ở tương lai");
+                } else {
+                    delete fields.effectiveAt;
+                }
                 fields.id = lot.lotId;
-                const result = await post("packages", "lotPrice", fields);
+                const result = await post("variants", "lotPrice", fields);
                 await afterVariantChange();
                 return result;
             },
         });
+        let later = false;
+        const at = $("[name=effectiveAt]", form);
+        $$("[data-when]", form).forEach((btn) => {
+            btn.onclick = () => {
+                later = btn.dataset.when === "later";
+                $$("[data-when]", form).forEach((b) => b.classList.toggle("active", b === btn));
+                at.disabled = !later;
+                at.style.display = later ? "" : "none";
+                $("#whenHint", form).textContent = later
+                    ? "Giá hiện tại giữ nguyên tới giờ hẹn, sau đó hệ thống tự đổi (trễ tối đa ~1 phút). Có thể hủy trong Lịch sử."
+                    : "Giá mới có hiệu lực ngay khi bấm Cập nhật.";
+            };
+        });
+        $("[name=reason]", form).addEventListener("change", (e) => {
+            $("#noteReq", form).style.display = e.target.value === "Khác" ? "" : "none";
+        });
     }
+
+    const PRICE_STATUS = {
+        SCHEDULED: '<span class="badge badge-DRAFT">Hẹn giờ</span>',
+        CURRENT: '<span class="badge badge-ACTIVE">Đang áp dụng</span>',
+        REPLACED: '<span class="badge badge-INACTIVE">Đã thay</span>',
+    };
 
     async function lotPriceHistory(lot) {
         let rows;
         try {
-            rows = await api("packages", { params: { lotHistoryOf: lot.lotId } });
+            rows = await api("variants", { params: { lotHistoryOf: lot.lotId } });
         } catch (e) {
             toast(e.message, "error");
             return;
         }
-        openModal({
+        const form = openModal({
             title: `Lịch sử giá bán — lô ${lot.lotCode}`,
             wide: true,
             body: rows.length ? `
               <div class="table-wrap"><table class="grid">
-                <thead><tr><th>Thời điểm</th><th class="num">Giá bán</th><th>Trạng thái</th><th>Người đổi</th><th>Ghi chú</th></tr></thead>
+                <thead><tr><th>Áp dụng từ</th><th class="num">Giá bán</th><th>Trạng thái</th><th>Lý do</th><th>Ghi chú</th><th>Người đổi</th><th></th></tr></thead>
                 <tbody>${rows.map((h) => `
-                  <tr><td>${dateTime(h.changedAt)}</td>
+                  <tr><td class="nowrap">${dateTime(h.changedAt)}</td>
                     <td class="num"><b>${money(h.salePrice)}</b></td>
-                    <td>${h.current ? '<span class="badge badge-ACTIVE">Đang áp dụng</span>' : '<span class="badge badge-INACTIVE">Đã thay</span>'}</td>
+                    <td>${PRICE_STATUS[h.status] || ""}${h.scheduled && h.status !== "SCHEDULED" ? ' <span class="muted small">(đã hẹn)</span>' : ""}</td>
+                    <td>${esc(h.reason || "—")}</td>
+                    <td>${esc(h.note || "")}</td>
                     <td>${esc(h.changedByName || "Hệ thống")}</td>
-                    <td>${esc(h.note || "")}</td></tr>`).join("")}
+                    <td>${h.status === "SCHEDULED" ? `<button type="button" class="btn-link" data-cancel="${h.lotPriceId}">Hủy hẹn</button>` : ""}</td></tr>`).join("")}
                 </tbody></table></div>`
               : '<div class="empty">Lô chưa có lịch sử giá.</div>',
         });
-    }
-
-    function togglePackage(pkg) {
-        if (pkg.status === "ACTIVE") {
-            confirmBox("Ngừng bán gói", `Ngừng bán gói <b>${esc(pkg.sku)}</b>? Quầy sẽ không chọn được gói này, tồn kho vẫn giữ.`,
-                "Ngừng bán", async () => {
-                    const result = await post("packages", "deactivate", { id: pkg.packageId });
+        $$("[data-cancel]", form).forEach((btn) => {
+            btn.onclick = async () => {
+                btn.disabled = true;
+                try {
+                    const result = await post("variants", "lotPriceCancel", { id: btn.dataset.cancel });
+                    toast(result.message || "Đã hủy giá hẹn giờ");
                     await afterVariantChange();
-                    return result;
-                });
-        } else {
-            run(async () => {
-                const result = await post("packages", "activate", { id: pkg.packageId });
-                await afterVariantChange();
-                return result;
-            });
-        }
-    }
-
-    function deletePackage(pkg) {
-        confirmBox("Xóa gói bán", `Xóa gói <b>${esc(pkg.sku)}</b> và lịch sử giá của nó? Gói đã nhập/bán thì không xóa được.`,
-            "Xóa gói", async () => {
-                const result = await post("packages", "delete", { id: pkg.packageId });
-                await afterVariantChange();
-                return result;
-            });
+                    lotPriceHistory(lot);
+                } catch (e) {
+                    toast(e.message, "error");
+                    btn.disabled = false;
+                }
+            };
+        });
     }
 
     // ------------------------------------------------------------------ ảnh (UC72–UC73)
@@ -876,7 +998,7 @@
         const main = $("#mainPanel");
         if (!state.product) {
             main.innerHTML = `<div class="panel empty"><div class="big">☕</div>
-                Chọn một sản phẩm bên trái để xem biến thể và gói bán,<br>hoặc bấm <b>+ Thêm sản phẩm</b>.</div>`;
+                Chọn một sản phẩm bên trái để xem biến thể, lô và giá bán,<br>hoặc bấm <b>+ Thêm sản phẩm</b>.</div>`;
             return;
         }
         main.innerHTML = renderProductHead() + renderVariantTable() + (state.variant ? renderVariantPanel() : "");
@@ -914,13 +1036,15 @@
         const seg = [["", "Tất cả"], ["DRAFT", "Nháp"], ["ACTIVE", "Đang bán"], ["INACTIVE", "Ngừng KD"]]
             .map(([value, label]) => `<button type="button" data-vstatus="${value}" class="${state.variantStatus === value ? "active" : ""}">${label}</button>`).join("");
         const rows = list.map((v) => {
-            const desc = [v.regionName, v.varietyName, v.processName, v.roastName].filter(Boolean).map(esc).join(" · ");
+            const sub = subLine(v);
             return `
             <tr class="clickable ${v.variantId === state.variantId ? "selected" : ""}" data-variant="${v.variantId}">
-              <td><b>${esc(v.variantName)}</b>
-                <div class="muted small">${desc || "Chưa đủ thông tin vùng / giống / sơ chế / rang"}</div></td>
+              <td><b>${esc(fullName(v))}</b>
+                <div class="muted small">${sub ? esc(sub) : "Chưa đủ thông tin vùng / rang / khối lượng / độ xay"}</div>
+                ${nameMismatch(v) ? '<div class="small" style="color:#b26a00">⚠ tên không khớp giống / sơ chế</div>' : ""}</td>
               <td class="nowrap"><span class="chip-code">${esc(v.variantCode)}</span></td>
-              <td class="num">${v.packageCount}</td>
+              <td class="num nowrap">${v.lowStock && v.status === "ACTIVE" ? '<span class="badge badge-LOW">thấp</span> ' : ""}<b>${esc(v.quantityOnHand ?? 0)}</b><span class="muted"> / ${esc(v.minStockLevel ?? 0)}</span></td>
+              <td class="num nowrap">${v.currentPrice != null ? money(v.currentPrice) : '<span class="muted">—</span>'}</td>
               <td class="nowrap">${badge(v.status)}</td>
             </tr>`;
         }).join("");
@@ -932,7 +1056,7 @@
             </div>
             ${list.length ? `
               <div class="table-wrap"><table class="grid grid-compact">
-                <thead><tr><th>Biến thể <span class="muted small">(vùng · giống · sơ chế · rang)</span></th><th>Mã</th><th class="num">Gói</th><th>Trạng thái</th></tr></thead>
+                <thead><tr><th>Biến thể <span class="muted small">(vùng · rang · khối lượng · độ xay)</span></th><th>Mã</th><th class="num" title="Tồn hiện tại / tồn tối thiểu (túi)">Tồn / tối thiểu</th><th class="num" title="Giá của lô còn hàng sẽ bán trước (FIFO theo hạn dùng)">Giá bán</th><th>Trạng thái</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>`
             : `<div class="empty">Chưa có biến thể${state.variantStatus ? " ở trạng thái này" : ""}.</div>`}
           </div>`;
@@ -943,25 +1067,27 @@
         const tabs = [
             ["info", "Thông tin"],
             ["flavor", "Hương vị"],
-            ["brew", "Cách pha", v.brewMethods.length],
+            ["brew", "Phương pháp pha", v.brewMethods.length],
             ["images", "Ảnh", v.images.length],
-            ["packages", "Gói bán", state.packages.length],
+            ["lots", "Lô & giá bán", state.lots.length],
         ].map(([key, label, count]) => `<button type="button" data-tab="${key}" class="${state.tab === key ? "active" : ""}">${label}${count !== undefined ? `<span class="count">${count}</span>` : ""}</button>`).join("");
 
-        const missing = ATTRS.map((a) => `<span class="${v[a.key] ? "ok" : "no"}">${v[a.key] ? "✓" : "✗"} ${a.label}</span>`).join("");
-        const complete = ATTRS.every((a) => v[a.key]);
+        const required = ATTRS.concat(PACK_ATTRS);
+        const missing = required.map((a) => `<span class="${v[a.key] ? "ok" : "no"}">${v[a.key] ? "✓" : "✗"} ${a.label}</span>`).join("");
+        const complete = required.every((a) => v[a.key]);
         return `
           <div class="panel" id="variantPanel">
             <div class="section-head">
               <div>
-                <div class="variant-title">${esc(v.variantName)} ${badge(v.status)}</div>
+                <div class="variant-title">${esc(fullName(v))} ${badge(v.status)}</div>
+                <div class="muted" style="margin-top:4px">${esc(subLine(v))}</div>
                 <div class="meta muted" style="margin-top:6px"><span class="chip-code">${esc(v.variantCode)}</span>
                   · thuộc ${esc(v.productName)}</div>
               </div>
               <div class="actions">
                 <button class="btn btn-sm" data-act="edit-variant">Sửa</button>
                 ${v.status === "DRAFT" ? '<button class="btn btn-sm" data-act="complete-variant">Hoàn thiện nháp</button>' : ""}
-                ${v.status !== "ACTIVE" ? `<button class="btn btn-sm btn-success" data-act="activate-variant" ${complete ? "" : "disabled title='Cần đủ 4 thuộc tính'"}>Kích hoạt</button>` : ""}
+                ${v.status !== "ACTIVE" ? `<button class="btn btn-sm btn-success" data-act="activate-variant" ${complete ? "" : "disabled title='Cần đủ 4 thuộc tính, độ xay và khối lượng'"}>Kích hoạt</button>` : ""}
                 ${v.status !== "INACTIVE" ? '<button class="btn btn-sm btn-danger" data-act="deactivate-variant">Ngừng kinh doanh</button>' : ""}
                 <button class="btn btn-sm btn-danger" data-act="delete-variant">Xóa</button>
               </div>
@@ -977,24 +1103,35 @@
             case "flavor": return renderFlavorTab();
             case "brew": return renderBrewTab();
             case "images": return renderImageTab();
-            case "packages": return renderPackageTab();
+            case "lots": return renderLotTab();
             default: return renderInfoTab();
         }
     }
 
     function renderInfoTab() {
         const v = state.variant;
+        // Đã có phiếu nhập / hóa đơn: khóa ô đã có giá trị (ô trống của nháp vẫn gán được)
+        const lockOf = (a) => (v.traded && v[a.key] != null ? "disabled" : "");
         return `
+          ${v.traded ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
+          ${nameMismatch(v) ? `<div class="callout">⚠ Tên biến thể <b>${esc(v.variantName)}</b> không còn khớp giống / sơ chế
+              (${esc([varietyOf(v), processOf(v)].filter(Boolean).join(" "))}) vì đã được đặt tay.
+              <button type="button" class="btn btn-sm" data-act="regen-name">Sinh lại tên: ${esc(regenPreview(v))}</button></div>` : ""}
+          <p class="muted small">Đổi giống / sơ chế thì tên tự sinh lại (nếu tên chưa từng sửa tay).</p>
           <div class="attr-grid">
             ${ATTRS.map((a) => `
               <div class="attr-card">
-                <label>${a.label}<span class="uc">chọn để gán</span></label>
-                <select data-assign="${a.field}">${options(state.lookups[a.list], v[a.key], "— Chưa gán —")}</select>
+                <label>${a.label}<span class="uc">${lockOf(a) ? "đã khóa" : "chọn để gán"}</span></label>
+                <select data-assign="${a.field}" ${lockOf(a)}>${options(state.lookups[a.list], v[a.key], "— Chưa gán —")}</select>
               </div>`).join("")}
           </div>
           <div class="info-list">
+            <div><span>Độ xay · khối lượng</span><b>${v.grindName && v.weightG ? `${esc(v.grindName)} · ${esc(v.weightG)}g` : '<span class="missing">chưa có độ xay / khối lượng</span>'}</b></div>
+            <div><span>Tồn hiện tại / tối thiểu</span><b>${esc(v.quantityOnHand ?? 0)} / ${esc(v.minStockLevel ?? 0)} túi</b>${v.lowStock && v.status === "ACTIVE" ? ' <span class="badge badge-LOW">tồn thấp</span>' : ""}</div>
+            <div><span>Giá bán hiện tại</span><b>${v.currentPrice != null ? money(v.currentPrice) : "—"}</b></div>
             <div><span>Ngày tạo</span><b>${dateTime(v.createdAt)}</b></div>
-          </div>`;
+          </div>
+          <p class="muted">Đổi độ xay, khối lượng, tồn tối thiểu bằng nút <b>Sửa</b>. Giá bán đặt theo lô ở tab <b>Lô &amp; giá bán</b>.</p>`;
     }
 
     function renderFlavorTab() {
@@ -1029,20 +1166,56 @@
           </form>`;
     }
 
+    /**
+     * Độ phù hợp của phương pháp pha với độ xay của biến thể, theo danh mục brew_method_grind_sizes của Hiếu:
+     * "best" = khuyên dùng, "ok" = dùng được, null = không khai báo.
+     */
+    function brewFit(methodId, grindSizeId) {
+        const row = (state.lookups.brewGrinds || []).find((r) =>
+            Number(r.id) === Number(methodId) && Number(r.name) === Number(grindSizeId));
+        if (!row) return null;
+        return row.detail === "true" ? "best" : "ok";
+    }
+
     function renderBrewTab() {
         const v = state.variant;
         const current = new Map(v.brewMethods.map((b) => [b.brewMethodId, b.note]));
         const methods = state.lookups.brewMethods || [];
+        const suggested = methods.filter((m) => brewFit(m.id, v.grindSizeId) === "best");
+        // Chưa gán phương pháp nào -> tự tick sẵn các phương pháp khuyên dùng cho độ xay (chưa lưu)
+        const autoTick = v.brewMethods.length === 0 && suggested.length > 0;
+        const checked = (m) => current.has(m.id) || (autoTick && brewFit(m.id, v.grindSizeId) === "best");
+        const fitTag = (m) => {
+            const fit = brewFit(m.id, v.grindSizeId);
+            if (fit === "best") return `<span class="badge badge-ACTIVE" style="margin-left:6px">Hợp ${esc(v.grindName || "")}</span>`;
+            if (fit === "ok") return `<span class="badge badge-INACTIVE" style="margin-left:6px">Dùng được</span>`;
+            return "";
+        };
+        let hint;
+        if (!v.grindSizeId) {
+            hint = "Biến thể chưa có độ xay nên chưa gợi ý được. Chọn độ xay ở nút <b>Sửa</b> để có gợi ý.";
+        } else if (!suggested.length) {
+            hint = `Danh mục chưa có phương pháp nào khai báo hợp với <b>${esc(v.grindName || "độ xay này")}</b>`
+                + " (VD nguyên hạt: khách tự xay) — hãy chọn tay.";
+        } else if (autoTick) {
+            hint = `Đã <b>tự tick sẵn</b> phương pháp hợp với <b>${esc(v.grindName)}</b> theo danh mục. Xem lại rồi bấm <b>Lưu</b> (chưa lưu).`;
+        } else {
+            hint = `Nhãn xanh = phương pháp khuyên dùng cho <b>${esc(v.grindName)}</b> theo danh mục.
+                <button type="button" class="btn btn-sm" id="brewSuggest">Chọn theo độ xay</button>`;
+        }
         return `
           <form id="brewForm">
+            <p class="muted">Gán phương pháp pha cho biến thể: chọn từ danh mục phương pháp pha (phần Danh mục quản lý),
+              có thể ghi chú riêng cho biến thể (liều, nhiệt độ, thời gian…).</p>
+            <div class="callout">${hint}</div>
             ${methods.length ? methods.map((m) => `
               <div class="brew-row">
-                <input type="checkbox" name="brewMethodId" value="${m.id}" ${current.has(m.id) ? "checked" : ""}>
-                <div class="bname"><b>${esc(m.name)}</b><span>${esc(m.detail || "")}</span></div>
+                <input type="checkbox" name="brewMethodId" value="${m.id}" ${checked(m) ? "checked" : ""}>
+                <div class="bname"><b>${esc(m.name)}</b>${fitTag(m)}<span>${esc(m.detail || "")}</span></div>
                 <input type="text" name="note_${m.id}" maxlength="500" placeholder="Ghi chú gợi ý (liều, nhiệt độ, thời gian...)"
-                       value="${esc(current.get(m.id) || "")}" ${current.has(m.id) ? "" : "disabled"}>
+                       value="${esc(current.get(m.id) || "")}" ${checked(m) ? "" : "disabled"}>
               </div>`).join("") : '<p class="muted">Chưa có phương pháp pha trong danh mục.</p>'}
-            <div class="form-foot"><button type="submit" class="btn btn-primary">Lưu cách pha gợi ý</button></div>
+            <div class="form-foot"><button type="submit" class="btn btn-primary">Lưu phương pháp pha</button></div>
           </form>`;
     }
 
@@ -1062,36 +1235,50 @@
           </div>`;
     }
 
-    function renderPackageTab() {
-        const canAdd = state.variant.status !== "INACTIVE";
-        const rows = state.packages.map((p) => `
-            <tr class="${state.lotPanels[p.packageId] ? "pkg-open" : ""}">
-              <td><span class="chip-code">${esc(p.sku)}</span></td>
-              <td class="nowrap">${esc(p.grindName)}</td>
-              <td class="num">${esc(p.weightG)} g</td>
-              <td class="num">${p.fifoPrice != null
-                  ? `<b>${money(p.fifoPrice)}</b>${p.otherPriceLots ? `<div class="price-note">+${esc(p.otherPriceLots)} lô giá khác</div>` : ""}`
-                  : '<span class="missing">Chưa có giá</span>'}</td>
-              <td class="num nowrap">${p.outOfStock ? '<span class="badge badge-LOW">hết hàng</span> '
-                  : p.lowStock ? '<span class="badge badge-LOW">thấp</span> ' : ""}<b>${esc(p.quantityOnHand)}</b><span class="muted"> / ${esc(p.minStockLevel)}</span></td>
-              <td>${badge(p.status)}</td>
+    function renderLotTab() {
+        const v = state.variant;
+        const all = state.lots;
+        let lots = all.filter((l) => state.lotShowEmpty || l.quantityOnHand > 0);
+        lots = lots.slice().sort((a, b) => {
+            const diff = String(a.importDate).localeCompare(String(b.importDate)) || (a.lotId - b.lotId);
+            return state.lotSort === "old" ? diff : -diff;
+        });
+        const hidden = all.filter((l) => l.quantityOnHand <= 0).length;
+        const unpriced = all.filter((l) => l.quantityOnHand > 0 && l.salePrice == null).length;
+        const rows = lots.map((l) => `
+            <tr class="${l.quantityOnHand <= 0 ? "lot-empty" : ""}">
+              <td><span class="chip-code">${esc(l.lotCode)}</span>${l.expired ? ' <span class="badge badge-LOW">hết hạn</span>' : ""}</td>
+              <td class="nowrap">${shortDate(l.importDate)}</td>
+              <td class="nowrap">${shortDate(l.roastDate)}</td>
+              <td class="nowrap">${shortDate(l.expiryDate)}</td>
+              <td class="num"><b>${esc(l.quantityOnHand)}</b></td>
+              <td class="num">${l.salePrice != null ? `<b>${money(l.salePrice)}</b>` : '<span class="missing">chưa có giá</span>'}
+                ${l.pendingPrice != null ? `<div class="muted small" title="Giá hẹn giờ">⏰ ${money(l.pendingPrice)} từ ${dateTime(l.pendingAt)}</div>` : ""}</td>
               <td><div class="row-actions">
-                <button class="btn-link" data-pkg="lots" data-id="${p.packageId}">${state.lotPanels[p.packageId] ? "Ẩn lô" : "Xem lô"}</button>
-                <button class="btn-link" data-pkg="edit" data-id="${p.packageId}">Sửa</button>
-                <button class="btn-link ${p.status === "ACTIVE" ? "danger" : "success"}" data-pkg="toggle" data-id="${p.packageId}">${p.status === "ACTIVE" ? "Ngừng bán" : "Mở bán"}</button>
-                <button class="btn-link danger" data-pkg="delete" data-id="${p.packageId}">Xóa</button>
+                <button class="btn-link" data-lot="price" data-id="${l.lotId}">Đổi giá</button>
+                <button class="btn-link" data-lot="history" data-id="${l.lotId}">Lịch sử</button>
               </div></td>
-            </tr>${state.lotPanels[p.packageId] ? renderLotPanel(p) : ""}`).join("");
+            </tr>`).join("");
         return `
           <div class="section-head">
-            <span class="muted">Mỗi gói bán là một mã gói (SKU): trọng lượng + dạng hạt. Giá bán được đặt theo từng lô, lịch sử giá được lưu lại, không ghi đè.</span>
-            <button class="btn btn-primary btn-sm" data-act="add-package" ${canAdd ? "" : "disabled"}>+ Thêm gói bán</button>
+            <span class="muted">Lô được tạo khi nhập kho (mỗi dòng nhập = 1 lô). Giá bán đặt theo từng lô;
+              quầy bán theo giá của lô được quét/chọn. Lịch sử giá được lưu lại, không ghi đè.</span>
           </div>
-          ${state.packages.length ? `
-            <div class="table-wrap"><table class="grid compact">
-              <thead><tr><th>Mã gói (SKU)</th><th>Dạng hạt</th><th class="num">Trọng lượng</th><th class="num" title="Giá của lô sẽ được bán trước (FIFO)">Giá bán</th><th class="num" title="Tồn hiện tại / tồn tối thiểu">Tồn / tối thiểu</th><th>Trạng thái</th><th></th></tr></thead>
+          ${unpriced ? `<div class="callout">Có <b>${unpriced}</b> lô còn hàng <b>chưa có giá</b> — lô chưa có giá thì quầy không bán được.</div>` : ""}
+          <div class="lot-panel-head">
+            <b>Lô của ${esc(fullName(v))}</b>
+            <div class="seg">
+              <button type="button" data-lotsort="new" class="${state.lotSort === "new" ? "active" : ""}">Mới nhất trên cùng</button>
+              <button type="button" data-lotsort="old" class="${state.lotSort === "old" ? "active" : ""}">Cũ nhất trên cùng (FIFO)</button>
+            </div>
+            <label class="lot-empty-toggle"><input type="checkbox" data-lotempty ${state.lotShowEmpty ? "checked" : ""}>
+              Hiện lô đã hết${hidden ? ` (${hidden})` : ""}</label>
+          </div>
+          ${lots.length ? `
+            <div class="table-wrap"><table class="grid compact lot-table">
+              <thead><tr><th>Mã lô</th><th>Ngày nhập</th><th>Ngày rang</th><th>HSD</th><th class="num">Còn</th><th class="num">Giá bán</th><th></th></tr></thead>
               <tbody>${rows}</tbody></table></div>`
-            : '<div class="empty">Biến thể chưa có gói bán.</div>'}`;
+            : `<div class="empty">${all.length ? "Các lô của biến thể đã bán hết." : "Biến thể chưa có lô nào. Lô được tạo khi nhập kho."}</div>`}`;
     }
 
     // ------------------------------------------------------------------ sự kiện
@@ -1108,7 +1295,7 @@
             "activate-variant": activateVariant,
             "deactivate-variant": deactivateVariant,
             "delete-variant": deleteVariant,
-            "add-package": () => packageForm(null),
+            "regen-name": regenName,
         };
         $$("[data-act]", main).forEach((el) => {
             el.onclick = () => actions[el.dataset.act]();
@@ -1178,6 +1365,17 @@
                     if (box.checked) note.focus();
                 };
             });
+            const suggestBtn = $("#brewSuggest", brewForm);
+            if (suggestBtn) suggestBtn.onclick = () => {
+                // Tick các phương pháp khuyên dùng cho độ xay; giữ nguyên các ô đã tick
+                $$("input[type=checkbox]", brewForm).forEach((box) => {
+                    if (brewFit(box.value, state.variant.grindSizeId) === "best" && !box.checked) {
+                        box.checked = true;
+                        $(`[name=note_${box.value}]`, brewForm).disabled = false;
+                    }
+                });
+                toast("Đã tick theo độ xay — bấm Lưu để lưu");
+            };
             brewForm.onsubmit = (e) => {
                 e.preventDefault();
                 const fields = formToObject(new FormData(brewForm));
@@ -1199,29 +1397,19 @@
             btn.onclick = () => deleteImage(state.variant.images.find((i) => i.imageId === Number(btn.dataset.image)));
         });
 
-        $$("[data-pkg]", body).forEach((btn) => {
-            const pkg = state.packages.find((p) => p.packageId === Number(btn.dataset.id));
-            btn.onclick = () => ({
-                lots: () => toggleLots(pkg),
-                edit: () => packageForm(pkg),
-                toggle: () => togglePackage(pkg),
-                delete: () => deletePackage(pkg),
-            })[btn.dataset.pkg]();
-        });
         $$("[data-lot]", body).forEach((btn) => {
-            const pkg = state.packages.find((p) => p.packageId === Number(btn.dataset.pkgId));
-            const lot = state.lotPanels[pkg.packageId].lots.find((l) => l.lotId === Number(btn.dataset.id));
-            btn.onclick = () => (btn.dataset.lot === "price" ? lotPriceForm(pkg, lot) : lotPriceHistory(lot));
+            const lot = state.lots.find((l) => l.lotId === Number(btn.dataset.id));
+            btn.onclick = () => (btn.dataset.lot === "price" ? lotPriceForm(lot) : lotPriceHistory(lot));
         });
         $$("[data-lotsort]", body).forEach((btn) => {
             btn.onclick = () => {
-                state.lotPanels[btn.dataset.pkgId].sort = btn.dataset.lotsort;
+                state.lotSort = btn.dataset.lotsort;
                 renderMain();
             };
         });
         $$("[data-lotempty]", body).forEach((box) => {
             box.onchange = () => {
-                state.lotPanels[box.dataset.lotempty].showEmpty = box.checked;
+                state.lotShowEmpty = box.checked;
                 renderMain();
             };
         });

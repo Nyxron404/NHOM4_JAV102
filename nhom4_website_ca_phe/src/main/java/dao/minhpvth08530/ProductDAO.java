@@ -145,7 +145,7 @@ public class ProductDAO {
     }
 
     /**
-     * UC58 - Ngừng kinh doanh sản phẩm: sản phẩm, các biến thể đang bán và gói bán của nó
+     * UC58 - Ngừng kinh doanh sản phẩm: sản phẩm, các biến thể đang bán của nó
      * cùng chuyển INACTIVE trong một giao dịch để quầy không chọn bán được nữa.
      */
     public boolean deactivate(int productId) throws SQLException {
@@ -159,18 +159,12 @@ public class ProductDAO {
                         UPDATE product_variants SET status = 'INACTIVE'
                         WHERE product_id = ? AND status = 'ACTIVE'
                         """, productId);
-                DaoSupport.update(c, """
-                        UPDATE packages pk SET status = 'INACTIVE'
-                        FROM product_variants v
-                        WHERE v.variant_id = pk.variant_id AND v.product_id = ?
-                          AND pk.status = 'ACTIVE'
-                        """, productId);
                 return changed == 1;
             });
         }
     }
 
-    /** Kinh doanh lại sản phẩm (biến thể và gói bán được kích hoạt lại riêng từng cái). */
+    /** Kinh doanh lại sản phẩm (biến thể được kích hoạt lại riêng từng cái). */
     public boolean activate(int productId) throws SQLException {
         try (Connection connection = DaoSupport.openConnection()) {
             return DaoSupport.update(connection, """

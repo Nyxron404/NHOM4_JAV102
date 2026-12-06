@@ -1,5 +1,6 @@
 package controllers.minhpvth08530;
 
+import dao.minhpvth08530.LotPriceDAO;
 import dao.minhpvth08530.ProductVariantDAO;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,19 +16,26 @@ import java.util.Map;
  * API biến thể — UC59..UC71.
  * <pre>
  * GET  /api/variants?productId=&amp;status=   danh sách biến thể (UC59)
- * GET  /api/variants?id=                      chi tiết kèm cách pha, nốt hương, ảnh
+ * GET  /api/variants?id=                      chi tiết kèm phương pháp pha, nốt hương, ảnh
+ * GET  /api/variants?supplierAttrs=           vùng/giống/sơ chế/rang NCC đang chào bán (lọc gợi ý)
+ * GET  /api/variants?lotsOf=                  danh sách lô của biến thể + giá bán từng lô
+ * GET  /api/variants?lotHistoryOf=            lịch sử giá của lô
  * POST /api/variants action=
  *      create (UC60) | update (UC61) | delete (UC62) | complete (UC63)
  *      activate (UC64) | deactivate (UC65)
  *      assign field=region|variety|process|roastLevel valueId= (UC66..UC69)
  *      brewMethods brewMethodId=..&amp;note_{id}=.. (UC70)
  *      flavorProfile aromaScore..aftertasteScore, flavorNoteId=.. (UC71)
+ *      lotPrice id=&lt;lot_id&gt;&amp;salePrice=&amp;reason=&amp;note=&amp;effectiveAt=   đổi giá / hẹn giờ đổi giá lô
+ *      lotPriceCancel id=&lt;lot_price_id&gt;                     hủy giá hẹn giờ chưa đến hạn
+ * create / update / complete nhận thêm grindSizeId, weightG, minStockLevel (biến thể = 1 loại túi bán).
  * </pre>
  */
 @WebServlet("/api/variants")
 public class VariantController extends BaseController {
 
     private final ProductVariantDAO variantDAO = new ProductVariantDAO();
+    private final LotPriceDAO lotPriceDAO = new LotPriceDAO();
 
     /** Thêm / sửa / xóa cần quyền PRODUCT_MANAGE (chủ cửa hàng); nhân viên quầy chỉ xem. */
     @Override
@@ -42,6 +50,19 @@ public class VariantController extends BaseController {
 
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
+        Integer supplierAttrs = optionalInt(request, "supplierAttrs");
+        if (supplierAttrs != null) {
+            return variantDAO.supplierAttributes(supplierAttrs);
+        }
+        Integer lotsOf = optionalInt(request, "lotsOf");
+        if (lotsOf != null) {
+            found(variantDAO.findById(lotsOf), "biến thể");
+            return lotPriceDAO.findByVariant(lotsOf);
+        }
+        String lotHistory = text(request, "lotHistoryOf");
+        if (lotHistory != null) {
+            return lotPriceDAO.findPriceHistory(Long.parseLong(lotHistory));
+        }
         Integer id = optionalInt(request, "id");
         if (id != null) {
             return found(variantDAO.findById(id), "biến thể");
@@ -66,6 +87,32 @@ public class VariantController extends BaseController {
                     ? "Đã thêm biến thể và mở bán"
                     : "Đã thêm biến thể ở trạng thái nháp";
             return ok(message, "id", id);
+        }
+
+        if ("lotPrice".equals(action)) {
+            // id = mã lô (lot_id); effectiveAt = "yyyy-MM-ddTHH:mm" giờ VN, trống = áp dụng ngay
+            String lotId = text(request, "id");
+            if (lotId == null) {
+                throw new IllegalArgumentException("Thiếu mã lô");
+            }
+            String at = text(request, "effectiveAt");
+            java.time.LocalDateTime effective;
+            try {
+                effective = at == null ? null : java.time.LocalDateTime.parse(at);
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new IllegalArgumentException("Ngày giờ áp dụng không hợp lệ");
+            }
+            boolean applied = lotPriceDAO.updatePrice(Long.parseLong(lotId), money(request, "salePrice", "Giá bán"),
+                    currentUserId(request), text(request, "reason"), text(request, "note"), effective);
+            return ok(applied ? "Đã đổi giá bán của lô" : "Đã hẹn giờ đổi giá, tự áp dụng khi đến giờ");
+        }
+        if ("lotPriceCancel".equals(action)) {
+            String priceId = text(request, "id");
+            if (priceId == null) {
+                throw new IllegalArgumentException("Thiếu mã giá hẹn giờ");
+            }
+            lotPriceDAO.cancelScheduled(Long.parseLong(priceId));
+            return ok("Đã hủy giá hẹn giờ");
         }
 
         int id = requiredInt(request, "id", "mã biến thể");
@@ -100,7 +147,7 @@ public class VariantController extends BaseController {
             }
             case "deactivate" -> {
                 found(variantDAO.deactivate(id), "biến thể đang kinh doanh");
-                return ok("Đã ngừng kinh doanh biến thể và các gói bán của nó");
+                return ok("Đã ngừng kinh doanh biến thể");
             }
             case "assign" -> {
                 return assign(request, id);
@@ -116,7 +163,7 @@ public class VariantController extends BaseController {
                 }
                 found(variantDAO.findById(id), "biến thể");
                 variantDAO.setBrewMethods(id, notes);
-                return ok("Đã lưu " + notes.size() + " phương pháp pha gợi ý");
+                return ok("Đã lưu " + notes.size() + " phương pháp pha cho biến thể");
             }
             case "flavorProfile" -> {
                 ProductVariant scores = new ProductVariant();
@@ -169,10 +216,15 @@ public class VariantController extends BaseController {
         return ok("Đã gán " + label + " cho biến thể");
     }
 
+    /** Trường chung của create / update / complete: mã, tên, độ xay, khối lượng, tồn tối thiểu. */
     private static ProductVariant read(HttpServletRequest request) {
         ProductVariant variant = new ProductVariant();
         variant.setVariantCode(text(request, "variantCode"));
         variant.setVariantName(text(request, "variantName"));
+        variant.setGrindSizeId(optionalInt(request, "grindSizeId"));
+        variant.setWeightG(optionalInt(request, "weightG"));
+        variant.setMinStockLevel(optionalInt(request, "minStockLevel"));
+        variant.setCodeHint(text(request, "codeHint"));
         return variant;
     }
 }
