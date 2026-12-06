@@ -3044,3 +3044,12 @@ button.pay-method.active {
 .rt-df-act { white-space: nowrap; }
 .rt-df-act .btn { display: inline-flex; align-items: center; gap: 4px; }
 #tabDefect .rt-summary { margin-top: 0; }
+
+/* ĐỔI / TRẢ 07/12: 2 nhóm tiêu chí, túi đã mở không nhận, trả NCC */
+.bag-table .c-group.g-customer { color: #8B5A2B; }
+.bag-table .c-group.g-product { color: #1D4ED8; }
+.bag-card.blocked { border-left-color: #7F1D1D; background: #FFFBFB; }
+.bag-card.blocked .bag-badge { background: #7F1D1D; color: #FFFFFF; }
+.rt-summary .sum-blocked b { color: #991B1B; }
+.rt-summary div small + small { margin-top: 2px; }
+.rt-cond.hold { background: #FEF3C7; color: #92400E; }
