@@ -293,7 +293,7 @@ function renderDetail() {
     document.getElementById("dWarn").hidden = !g.hasRejectedReturn;
 
     const deadlinePassed = g.returnDeadline && new Date(g.returnDeadline) < new Date();
-    document.getElementById("dSteps").innerHTML = stepsHtml(g, deadlinePassed);
+    document.getElementById("dSteps").innerHTML = stepsHtml(g);
 
     // KHỐI 1
     document.getElementById("dGeneral").innerHTML =
@@ -323,9 +323,8 @@ function renderDetail() {
         : detail.lines.map(l => `
         <tr>
           <td>${esc(l.variantName)}
-            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)}</div></td>
-          <td><span class="lot-code">${esc(l.lotCode)}</span>
-            <div class="sub">HSD ${dateText(l.expiryDate)}</div></td>
+            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)} · HSD ${dateText(l.expiryDate)}</div></td>
+          <td><span class="lot-code">${esc(l.lotCode)}</span></td>
           <td class="num">${l.quantity}</td>
           <td class="num">${l.returnedQty > 0 ? "<b>" + l.returnedQty + "</b>" : "0"}</td>
           <td class="num">${money(l.unitPrice)}</td>
@@ -355,27 +354,43 @@ function renderDetail() {
     document.getElementById("dReturnImages").innerHTML = detail.returnImages.map(i =>
         `<a href="${esc(i.imageUrl)}" target="_blank" title="${esc(i.returnNo)}"><img src="${esc(i.imageUrl)}" height="70" style="margin:4px;border:1px solid #EAE2D6;border-radius:4px"></a>`).join("");
 
-    // KHỐI 3: dòng tiền (cả giao dịch chờ / thất bại để đối soát)
+    // KHỐI 3: dòng tiền (cả giao dịch chờ / thất bại để đối soát). Thu vào nền xanh nhạt, chi hoàn nền đỏ nhạt
     document.getElementById("dPayments").innerHTML = detail.payments.length === 0
         ? '<div class="muted">Chưa có giao dịch.</div>'
-        : detail.payments.map(p => `
-        <div style="border-bottom:1px solid #EAE2D6;padding:4px 0">
-          <div class="kv"><span><b>${label(p.paymentKind)}</b> · ${esc(p.methodName)} · ${label(p.status)}</span>
-            <b>${p.paymentKind === "REFUND" ? "−" : ""}${money(p.amount)}</b></div>
-          <div class="sub">${dateTimeText(p.paidAt || p.createdAt)}
-            ${p.operatorName ? " · " + esc(p.operatorName) : ""}
-            ${p.returnNo ? " · Phiếu " + esc(p.returnNo) : ""}</div>
-          ${p.cashReceived != null ? `<div class="sub">Khách đưa ${money(p.cashReceived)} · Thối lại ${money(p.changeAmount)}</div>` : ""}
-          ${p.referenceCode || p.gatewayTxnNo ? `<div class="sub">Mã GD: ${esc(p.referenceCode || p.gatewayTxnNo)}${p.bankCode ? " · " + esc(p.bankCode) : ""}</div>` : ""}
-        </div>`).join("");
+        : `<table class="table table-sm inv-money">
+            <thead><tr><th>Thời gian</th><th>Loại</th><th>Phương thức</th><th>Trạng thái</th><th>Ghi chú</th>
+                       <th class="num">Số tiền</th><th class="num">Khách đưa</th><th class="num">Thối</th></tr></thead>
+            <tbody>${detail.payments.map(p => {
+                const refund = p.paymentKind === "REFUND";
+                const notes = [];
+                if (p.referenceCode || p.gatewayTxnNo) notes.push("Mã GD " + esc(p.referenceCode || p.gatewayTxnNo) + (p.bankCode ? " · " + esc(p.bankCode) : ""));
+                if (p.returnNo) notes.push("Phiếu " + esc(p.returnNo));
+                return `<tr class="${refund ? "row-refund" : "row-charge"} ${p.status === "SUCCESS" ? "" : "row-dim"}">
+                  <td class="nowrap">${shortDateTime(p.paidAt || p.createdAt)}</td>
+                  <td>${refund ? "Chi hoàn" : "Thu vào"}</td>
+                  <td>${esc(p.methodName)}</td>
+                  <td>${label(p.status)}</td>
+                  <td class="sub-cell">${notes.join("<br>") || "—"}</td>
+                  <td class="num"><b>${refund ? "−" : ""}${money(p.amount)}</b></td>
+                  <td class="num">${p.cashReceived != null ? money(p.cashReceived) : "—"}</td>
+                  <td class="num">${p.changeAmount != null ? money(p.changeAmount) : "—"}</td>
+                </tr>`;
+            }).join("")}</tbody>
+          </table>`;
 
     // KHỐI 4: lịch sử thao tác
-    document.getElementById("dTimeline").innerHTML = detail.timeline.map(t => `
-        <div style="border-left:3px solid #D97706;padding:2px 0 6px 8px;margin-left:4px">
-          <div><b>${esc(label(t.action))}</b>${t.amount != null ? " · " + money(t.amount) : ""}${t.note ? " · " + esc(t.note) : ""}</div>
-          <div class="sub">${t.at ? dateTimeText(t.at) : ""}
-            ${t.operatorName ? " · " + esc(t.operatorName) : ""}${t.accountUsername ? " (TK " + esc(t.accountUsername) + ")" : ""}</div>
-        </div>`).join("");
+    document.getElementById("dTimeline").innerHTML = detail.timeline.length === 0
+        ? '<div class="muted">Chưa có thao tác.</div>'
+        : `<table class="table table-sm inv-log">
+            <thead><tr><th>Thời gian</th><th>Thao tác</th><th>Người thực hiện</th><th>Tài khoản</th></tr></thead>
+            <tbody>${detail.timeline.map(t => `
+                <tr>
+                  <td class="nowrap">${t.at ? shortDateTime(t.at) : NO_TIME}</td>
+                  <td><b>${esc(label(t.action))}</b></td>
+                  <td>${esc(t.operatorName || "—")}</td>
+                  <td>${esc(t.accountUsername || "—")}</td>
+                </tr>`).join("")}</tbody>
+          </table>`;
 
     // Số dòng trên từng tab
     document.getElementById("cntGoods").textContent = detail.lines.length + (detail.returns.length ? " · " + detail.returns.length + " nhận về" : "");
@@ -401,57 +416,29 @@ function renderDetail() {
     document.getElementById("btnReturnText").textContent = block || "Đổi / trả hàng";
 }
 
-/* Thanh tiến trình 4 chặng. state: done | warn | current | cancel | idle */
-function stepsHtml(g, deadlinePassed) {
-    const paidMethods = [...new Set(detail.payments
-        .filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE").map(p => p.methodName))].join(" + ");
-    const steps = [];
+/* Thanh tiến trình 4 chặng: dưới mỗi chặng chỉ có ngày giờ (chưa tới: --/-- --:--).
+   state: done | warn | current | cancel | after | idle */
+const NO_TIME = "--/-- --:--";
 
-    // 1. Tạo đơn
-    steps.push({ title: "Tạo đơn", state: "done",
-        text: shortDateTime(g.createdAt) + " · " + esc(g.createdOperatorName || g.accountUsername || "") });
-
-    // 2. Thanh toán
+function stepsHtml(g) {
+    const charges = detail.payments.filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE");
+    const lastPaid = charges.map(p => p.paidAt || p.createdAt).filter(Boolean).sort().pop();
+    const firstReturn = detail.returns.map(r => r.createdAt).filter(Boolean).sort()[0];
+    const hasAfterSale = g.orderStatus === "COMPLETED"
+        && (detail.returns.length > 0 || g.returnStatus !== "NONE" || g.hasExchange);
     const paid = Number(g.paidAmount), total = Number(g.totalAmount);
-    if (g.paymentStatus === "PARTIALLY_PAID") {
-        steps.push({ title: "Thanh toán", state: "warn", text: "Thu thiếu · đã thu " + money(paid) + " / " + money(total) });
-    } else if (paid > 0 && paid >= total) {
-        steps.push({ title: "Thanh toán", state: "done",
-            text: "Đã thu đủ " + money(paid) + (paidMethods ? " · " + esc(paidMethods) : "")
-                  + (g.paymentStatus === "OVERPAID" ? " · khách trả dư" : "") });
-    } else {
-        steps.push({ title: "Thanh toán", state: g.orderStatus === "DRAFT" ? "current" : "idle", text: "Chưa thu" });
-    }
 
-    // 3. Hoàn thành / Hủy
-    if (g.orderStatus === "COMPLETED") {
-        steps.push({ title: "Hoàn thành", state: "done",
-            text: "Xác nhận " + new Date(g.confirmedAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
-                  + (g.returnDeadline ? " · " + (deadlinePassed ? "Hết hạn đổi/trả " : "Hạn đổi/trả ") + shortDate(g.returnDeadline) : "") });
-    } else if (g.orderStatus === "CANCELLED") {
-        steps.push({ title: "Đã hủy", state: "cancel",
-            text: (g.cancelledAt ? shortDateTime(g.cancelledAt) : "") + (g.cancelReason ? " · " + esc(g.cancelReason) : "") });
-    } else {
-        steps.push({ title: "Hoàn thành", state: "idle", text: "Chờ xác nhận" });
-    }
-
-    // 4. Hậu mãi: tóm tắt đổi / trả
-    const returnNos = [...new Set(detail.returns.map(r => r.returnNo))];
-    const pending = detail.returns.some(r => r.status === "PENDING");
-    if (g.orderStatus === "COMPLETED" && (returnNos.length || g.returnStatus !== "NONE" || g.hasExchange)) {
-        const parts = [];
-        if (g.hasExchange) parts.push("Đổi hàng");
-        else if (g.returnStatus === "FULL") parts.push("Trả toàn bộ");
-        else if (g.returnStatus === "PARTIAL") parts.push("Trả một phần");
-        if (pending) parts.push("Chờ chủ duyệt");
-        if (!parts.length && detail.returns.every(r => r.status === "REJECTED")) parts.push("Từ chối đổi/trả");
-        if (Number(g.refundedAmount) > 0) parts.push("Hoàn " + money(g.refundedAmount));
-        if (g.hasDefect) parts.push("Có hàng lỗi");
-        if (returnNos.length) parts.push("Phiếu " + returnNos.map(esc).join(", "));
-        steps.push({ title: "Hậu mãi", state: "after", text: parts.join(" · ") });
-    } else {
-        steps.push({ title: "Hậu mãi", state: "idle", text: "Không phát sinh đổi / trả" });
-    }
+    const steps = [
+        { title: "Tạo đơn", state: "done", at: g.createdAt },
+        { title: "Thanh toán", at: lastPaid,
+          state: g.paymentStatus === "PARTIALLY_PAID" ? "warn"
+               : paid > 0 && paid >= total ? "done"
+               : g.orderStatus === "DRAFT" ? "current" : "idle" },
+        g.orderStatus === "CANCELLED"
+            ? { title: "Đã hủy", state: "cancel", at: g.cancelledAt }
+            : { title: "Hoàn thành", state: g.orderStatus === "COMPLETED" ? "done" : "idle", at: g.confirmedAt },
+        { title: "Hậu mãi", state: hasAfterSale ? "after" : "idle", at: hasAfterSale ? firstReturn : null }
+    ];
 
     // Vạch nối sang chặng sau: xanh khi chặng sau đã xong, đỏ khi chặng sau là hủy, còn lại xám
     const lineOf = next => !next ? "" : next.state === "cancel" ? "line-cancel"
@@ -461,10 +448,8 @@ function stepsHtml(g, deadlinePassed) {
           <span class="inv-step-dot">${s.state === "cancel" ? '<i class="bi bi-x-lg"></i>'
               : s.state === "done" || s.state === "after" ? '<i class="bi bi-check-lg"></i>'
               : s.state === "warn" ? '<i class="bi bi-exclamation-lg"></i>' : i + 1}</span>
-          <div class="inv-step-body">
-            <div class="inv-step-title">${s.title}</div>
-            <div class="inv-step-text">${s.text}</div>
-          </div>
+          <div class="inv-step-title">${s.title}</div>
+          <div class="inv-step-text">${s.at ? shortDateTime(s.at) : NO_TIME}</div>
         </li>`).join("");
 }
 

@@ -2813,3 +2813,27 @@ button.pay-method.active {
 .inv-modal .table th { color: #5C4A3D; }
 .inv-modal .lot-code { font-family: Consolas, monospace; font-size: 13px; font-weight: 600; color: #2C1E16; white-space: nowrap; }
 .inv-modal .inv-step-text { color: #3E2F25; }
+
+/* Thanh tiến trình: nằm giữa khung, chữ + ngày giờ căn giữa theo vòng tròn; vạch nối từ tâm vòng này sang vòng kia */
+.inv-steps { max-width: 980px; margin: 0 auto; width: 100%; padding: 14px 20px 12px; border-bottom: 0; background: transparent; }
+.inv-modal > .inv-steps { border-bottom: 0; }
+.inv-step { flex-direction: column; align-items: center; text-align: center; gap: 4px; padding-right: 0; }
+.inv-step:not(:last-child)::after { top: 13px; left: calc(50% + 20px); right: calc(-50% + 20px); }
+.inv-step .inv-step-title { margin-top: 2px; }
+.inv-step .inv-step-text { margin-top: 0; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inv-step.is-idle .inv-step-title, .inv-step.is-idle .inv-step-text { opacity: .6; }
+.inv-modal-head { border-bottom: 0; }
+#dSteps { border-bottom: 1px solid #EAE2D6; }
+
+/* Dòng tiền + lịch sử thao tác dạng bảng */
+.inv-money td, .inv-log td { vertical-align: middle; }
+.inv-money .nowrap, .inv-log .nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.inv-money .sub-cell, .inv-log .sub-cell { font-size: 12.5px; color: #5C4A3D; }
+.inv-step .inv-step-dot { flex: none; width: 28px; height: 28px; }
+.inv-money th, .inv-money td:not(.sub-cell), .inv-log th, .inv-log td:not(.sub-cell) { white-space: nowrap; }
+.inv-pane { overflow-x: auto; }
+
+/* Dòng tiền: thu vào nền xanh nhạt, chi hoàn nền đỏ nhạt; giao dịch không thành công chữ nhạt hơn */
+.inv-money tr.row-charge > td { background-color: #EEF8F0; }
+.inv-money tr.row-refund > td { background-color: #FDF0F0; }
+.inv-money tr.row-dim > td { color: #8C7B6E; }
