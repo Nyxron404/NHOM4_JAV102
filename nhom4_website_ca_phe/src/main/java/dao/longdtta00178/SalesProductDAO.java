@@ -19,7 +19,11 @@ import uri.DBConnect;
  */
 public class SalesProductDAO {
 
-    /** 1 dòng = 1 biến thể ACTIVE; sắp xếp theo sản phẩm, biến thể, độ xay, khối lượng. */
+    /**
+     * 1 dòng = 1 biến thể ACTIVE + 1 khối lượng (07/12: khối lượng nằm ở LÔ, nhập kho cắt từ tên hàng trên
+     * hóa đơn nhập; 1 biến thể có thể có lô 250g và lô 500g -> 2 dòng "Tên biến thể 250g", "Tên biến thể 500g").
+     * Biến thể chưa nhập lô nào: 1 dòng, khối lượng trống.
+     */
     private static final String SQL_SELLABLE = """
             WITH params AS (
                 SELECT CAST(? AS TEXT)    AS keyword,
@@ -32,15 +36,21 @@ public class SalesProductDAO {
                        COALESCE((SELECT setting_value::int FROM system_settings
                                  WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_days
             ), lot_stock AS (            -- lô còn hạn bán (HSD > hôm nay + 3 ngày chờ xuất hủy), còn hàng
-                SELECT a.variant_id, a.lot_id, lo.expiry_date, GREATEST(a.available_qty, 0) AS qty
+                SELECT a.variant_id, lo.weight_g, a.lot_id, lo.expiry_date, GREATEST(a.available_qty, 0) AS qty
                 FROM v_lot_available a
                 JOIN lots lo ON lo.lot_id = a.lot_id
                 CROSS JOIN params
                 WHERE lo.expiry_date > fn_sell_cutoff() AND a.on_hand_qty > 0
-            ), variant_stock AS (        -- còn bán theo biến thể
-                SELECT variant_id, SUM(qty) AS sellable_qty, MIN(expiry_date) AS nearest_expiry
+            ), variant_weights AS (      -- các khối lượng biến thể đã từng nhập (kể cả đã hết hàng)
+                SELECT DISTINCT pil.variant_id, lo.weight_g
+                FROM lots lo
+                JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
+                JOIN purchase_invoices pi       ON pi.purchase_invoice_id = pil.purchase_invoice_id
+                WHERE pi.status <> 'CANCELLED'
+            ), weight_stock AS (         -- còn bán theo biến thể + khối lượng
+                SELECT variant_id, weight_g, SUM(qty) AS sellable_qty, MIN(expiry_date) AS nearest_expiry
                 FROM lot_stock
-                GROUP BY variant_id
+                GROUP BY variant_id, weight_g
             )
             SELECT v.variant_id, v.variant_code, v.variant_name, pr.product_name,
                    sp.species_name, r.region_name, pm.process_name, rl.roast_name,
@@ -49,7 +59,8 @@ public class SalesProductDAO {
                    (SELECT string_agg(f.note_name, ', ' ORDER BY f.note_name)
                     FROM variant_flavor_notes vf JOIN flavor_notes f ON f.flavor_note_id = vf.flavor_note_id
                     WHERE vf.variant_id = v.variant_id)                                       AS flavor_notes,
-                   v.weight_g, g.grind_name, g.is_whole_bean, v.min_stock_level,
+                   vw.weight_g, g.grind_name, g.is_whole_bean,
+                   COALESCE(m.min_stock_level, v.min_stock_level)                             AS min_stock_level,
                    COALESCE(vs.sellable_qty, 0)                                               AS sellable_qty,
                    COALESCE(vs.nearest_expiry <= params.today + params.near_days, false)      AS has_near_expiry
             FROM product_variants v
@@ -60,23 +71,27 @@ public class SalesProductDAO {
             LEFT JOIN coffee_species sp    ON sp.species_id = cv.species_id
             LEFT JOIN processing_methods pm ON pm.process_id = v.process_id
             LEFT JOIN roast_levels rl      ON rl.roast_level_id = v.roast_level_id
-            LEFT JOIN variant_stock vs     ON vs.variant_id = v.variant_id
+            LEFT JOIN variant_weights vw   ON vw.variant_id = v.variant_id
+            LEFT JOIN weight_stock vs      ON vs.variant_id = v.variant_id AND vs.weight_g IS NOT DISTINCT FROM vw.weight_g
+            LEFT JOIN variant_weight_min_stock m ON m.variant_id = v.variant_id AND m.weight_g = vw.weight_g
             CROSS JOIN params
             WHERE v.status = 'ACTIVE' AND pr.status = 'ACTIVE'
               AND (params.keyword IS NULL
                    OR v.variant_code ILIKE '%' || params.keyword || '%'
                    OR f_search_key(pr.product_name) LIKE '%' || f_search_key(params.keyword) || '%'
                    OR f_search_key(v.variant_name)  LIKE '%' || f_search_key(params.keyword) || '%'
+                   OR f_search_key(v.variant_name || ' ' || vw.weight_g || 'g') LIKE '%' || f_search_key(params.keyword) || '%'
                    OR EXISTS (SELECT 1 FROM lots lo2                                   -- tìm theo mã lô
                               JOIN purchase_invoice_lines pil2 ON pil2.purchase_line_id = lo2.purchase_line_id
                               WHERE pil2.variant_id = v.variant_id
+                                AND lo2.weight_g IS NOT DISTINCT FROM vw.weight_g
                                 AND lo2.lot_code ILIKE '%' || params.keyword || '%'))
               AND (params.species_name   IS NULL OR sp.species_name    = params.species_name)
               AND (params.whole_bean     IS NULL OR g.is_whole_bean     = params.whole_bean)
               AND (params.region_id      IS NULL OR v.region_id         = params.region_id)
               AND (params.roast_level_id IS NULL OR v.roast_level_id    = params.roast_level_id)
               AND (params.in_stock_only  IS NOT TRUE OR COALESCE(vs.sellable_qty, 0) > 0)
-            ORDER BY pr.product_name, v.display_order, v.variant_id
+            ORDER BY pr.product_name, v.display_order, v.variant_id, vw.weight_g NULLS LAST
             """;
 
     /**
@@ -92,7 +107,7 @@ public class SalesProductDAO {
     public List<SalesProductCard> findSellableCards(String keyword, String speciesName, Boolean wholeBean,
             Integer regionId, Integer roastLevelId, boolean inStockOnly) throws SQLException {
 
-        Map<Integer, SalesProductCard> cards = new LinkedHashMap<>();   // giữ đúng thứ tự ORDER BY
+        Map<String, SalesProductCard> cards = new LinkedHashMap<>();    // khóa "biến thể-khối lượng", giữ thứ tự
 
         try (Connection con = connect();
              PreparedStatement ps = con.prepareStatement(SQL_SELLABLE)) {
@@ -116,13 +131,13 @@ public class SalesProductDAO {
                     card.setRoastName(rs.getString("roast_name"));
                     card.setImageUrl(rs.getString("image_url"));
                     card.setFlavorNotes(rs.getString("flavor_notes"));
-                    card.setWeightG(rs.getInt("weight_g"));
+                    card.setWeightG((Integer) rs.getObject("weight_g"));
                     card.setGrindName(rs.getString("grind_name"));
                     card.setWholeBean(rs.getBoolean("is_whole_bean"));
                     card.setMinStockLevel(rs.getInt("min_stock_level"));
                     card.setSellableQty(rs.getInt("sellable_qty"));
                     card.setNearExpiry(rs.getBoolean("has_near_expiry"));
-                    cards.put(card.getVariantId(), card);
+                    cards.put(card.getCardKey(), card);
                 }
             }
         }
@@ -136,10 +151,11 @@ public class SalesProductDAO {
     }
 
     /** Gắn danh sách lô bán được vào từng biến thể (ô chọn lô) + đánh dấu lô khớp mã lô đang tìm */
-    private void attachLots(Map<Integer, SalesProductCard> byId, String keyword) throws SQLException {
-        if (byId.isEmpty()) return;
+    private void attachLots(Map<String, SalesProductCard> byKey, String keyword) throws SQLException {
+        if (byKey.isEmpty()) return;
+        Integer[] variantIds = byKey.values().stream().map(SalesProductCard::getVariantId).distinct().toArray(Integer[]::new);
         String sql = """
-                SELECT a.variant_id, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price,
+                SELECT a.variant_id, lo.weight_g, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price,
                        a.on_hand_qty, a.reserved_qty, GREATEST(a.available_qty, 0) AS qty,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
@@ -154,10 +170,11 @@ public class SalesProductDAO {
         String kw = keyword == null ? null : keyword.trim().toUpperCase();
         try (Connection con = connect();
              PreparedStatement ps = con.prepareStatement(sql)) {
-            ps.setArray(1, con.createArrayOf("integer", byId.keySet().toArray()));
+            ps.setArray(1, con.createArrayOf("integer", variantIds));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    SalesProductCard c = byId.get(rs.getInt("variant_id"));
+                    SalesProductCard c = byKey.get(SalesProductCard.key(rs.getInt("variant_id"), (Integer) rs.getObject("weight_g")));
+                    if (c == null) continue;
                     Map<String, Object> lot = new LinkedHashMap<>();
                     lot.put("lotId", rs.getLong("lot_id"));
                     lot.put("lotCode", rs.getString("lot_code"));
@@ -178,7 +195,7 @@ public class SalesProductDAO {
             // Tìm theo mã lô mà lô đó không bán được -> ghi chú, không chọn sẵn lô khác
             if (kw != null && !kw.isEmpty()) {
                 String sqlMatched = """
-                        SELECT pil.variant_id, lo.lot_code, lo.expiry_date,
+                        SELECT pil.variant_id, lo.weight_g, lo.lot_code, lo.expiry_date,
                                COALESCE(SUM(m.quantity_change), 0) AS qty,
                                lo.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS expired,
                                lo.expiry_date <= fn_sell_cutoff() AS to_dispose
@@ -186,16 +203,16 @@ public class SalesProductDAO {
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         LEFT JOIN stock_movements m     ON m.lot_id = lo.lot_id
                         WHERE pil.variant_id = ANY (?) AND lo.lot_code ILIKE '%' || ? || '%'
-                        GROUP BY pil.variant_id, lo.lot_id, lo.lot_code, lo.expiry_date
+                        GROUP BY pil.variant_id, lo.weight_g, lo.lot_id, lo.lot_code, lo.expiry_date
                         ORDER BY lo.expiry_date DESC
                         """;
                 try (PreparedStatement ps2 = con.prepareStatement(sqlMatched)) {
-                    ps2.setArray(1, con.createArrayOf("integer", byId.keySet().toArray()));
+                    ps2.setArray(1, con.createArrayOf("integer", variantIds));
                     ps2.setString(2, keyword.trim());
                     try (ResultSet rs = ps2.executeQuery()) {
                         while (rs.next()) {
-                            SalesProductCard c = byId.get(rs.getInt("variant_id"));
-                            if (c.getMatchedLotId() != null || c.getMatchedLotNote() != null) continue;
+                            SalesProductCard c = byKey.get(SalesProductCard.key(rs.getInt("variant_id"), (Integer) rs.getObject("weight_g")));
+                            if (c == null || c.getMatchedLotId() != null || c.getMatchedLotNote() != null) continue;
                             java.time.LocalDate exp = rs.getObject("expiry_date", java.time.LocalDate.class);
                             String hsd = exp.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
                             c.setMatchedLotNote("Lô " + rs.getString("lot_code") + (rs.getBoolean("expired")

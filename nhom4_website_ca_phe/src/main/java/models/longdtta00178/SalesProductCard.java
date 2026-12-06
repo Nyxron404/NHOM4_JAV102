@@ -74,6 +74,9 @@ public class SalesProductCard {
     public String getFlavorNotes() { return flavorNotes; }
     public void setFlavorNotes(String flavorNotes) { this.flavorNotes = flavorNotes; }
 
+    /** Khóa dòng bán ở POS: "biến thể-khối lượng" (khối lượng nằm ở lô, 1 biến thể có thể nhiều khối lượng) */
+    public static String key(Integer variantId, Integer weightG) { return variantId + "-" + (weightG == null ? 0 : weightG); }
+    public String getCardKey() { return key(variantId, weightG); }
     public Integer getWeightG() { return weightG; }
     public void setWeightG(Integer weightG) { this.weightG = weightG; }
     public String getGrindName() { return grindName; }

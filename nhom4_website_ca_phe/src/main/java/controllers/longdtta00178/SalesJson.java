@@ -43,6 +43,7 @@ public final class SalesJson {
         field(sb, "roastName", c.getRoastName()).append(',');
         field(sb, "imageUrl", c.getImageUrl()).append(',');
         field(sb, "flavorNotes", c.getFlavorNotes()).append(',');
+        field(sb, "cardKey", c.getCardKey()).append(',');
         field(sb, "weightG", c.getWeightG()).append(',');
         field(sb, "grindName", c.getGrindName()).append(',');
         field(sb, "wholeBean", c.getWholeBean()).append(',');

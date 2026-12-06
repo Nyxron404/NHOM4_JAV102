@@ -58,7 +58,7 @@ public class InvoiceDetailDAO {
 
     private static final String SQL_LINES = """
             SELECT l.sales_line_id, a.allocation_id, pv.variant_code, pr.product_name, pv.variant_name,
-                   gs.grind_name, gs.is_whole_bean, pv.weight_g,
+                   gs.grind_name, gs.is_whole_bean, COALESCE(lt.weight_g, l.weight_g) AS weight_g,
                    lt.lot_code, lt.expiry_date::text AS expiry_date,
                    a.quantity, l.unit_price, a.quantity * l.unit_price AS amount,
                    COALESCE((SELECT SUM(rl.quantity) FROM sales_return_lines rl
@@ -78,7 +78,7 @@ public class InvoiceDetailDAO {
             SELECT sr.sales_return_id, sr.return_no, sr.request_type, sr.channel, sr.status, sr.reason, sr.review_note,
                    sr.created_at, sr.reviewed_at, ni.invoice_no AS new_invoice_no,
                    (oc.operator_code || ' · ' || oc.full_name) AS created_operator_name, (orv.operator_code || ' · ' || orv.full_name) AS reviewed_operator_name,
-                   rl.return_line_id, pv.variant_code, pv.variant_name, pv.weight_g, lt.lot_code, rl.quantity,
+                   rl.return_line_id, pv.variant_code, pv.variant_name, lt.weight_g, lt.lot_code, rl.quantity,
                    rl.item_condition, rl.defect_status
             FROM sales_returns sr
             LEFT JOIN sales_invoices ni  ON ni.sales_invoice_id = sr.new_invoice_id
