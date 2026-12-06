@@ -41,21 +41,27 @@ public class InventoryDAO {
     // [3 lớp] Bảng packages đã bỏ: 1 biến thể = 1 loại túi (có độ xay, khối lượng, tồn tối thiểu).
     // Tồn lấy từ v_variant_stock. Giữ tên cột trả về package_id / sku (= variant_id / variant_code)
     // để giao diện cũ không phải đổi.
+    // [Tồn theo khối lượng] khối lượng túi nằm ở lô (lots.weight_g): 1 dòng = 1 biến thể + 1 khối lượng,
+    // lấy từ view v_variant_weight_stock (phần Sản phẩm - Minh) gồm tồn, tồn tối thiểu (tự động / chủ sửa),
+    // cờ tồn thấp / hết hàng. row_id = variant_id * 100000 + weight_g làm khóa dòng cho giao diện.
+    // Số lô, giá trị tồn, số túi đang giữ tính riêng cho đúng khối lượng đó.
     private static final String PACKAGE_STOCK = """
-            SELECT v.variant_id AS package_id, v.variant_code AS sku, pr.product_name, v.variant_name,
-                   v.weight_g, g.grind_name,
-                   s.quantity_on_hand, v.min_stock_level,
-                   CASE WHEN s.quantity_on_hand <= 0 THEN 'OUT_OF_STOCK'
+            SELECT v.variant_id * 100000 + s.weight_g AS row_id,
+                   v.variant_id AS package_id, v.variant_code AS sku, pr.product_name, v.variant_name,
+                   s.weight_g, g.grind_name,
+                   s.quantity_on_hand, s.min_stock_level, s.is_auto_min,
+                   s.quantity_on_hand * s.weight_g AS total_weight_g,
+                   CASE WHEN s.is_out_of_stock OR s.quantity_on_hand <= 0 THEN 'OUT_OF_STOCK'
                         WHEN s.is_low_stock THEN 'LOW_STOCK'
                         ELSE 'IN_STOCK' END AS stock_status,
-                   (SELECT COUNT(*) FROM v_lot_stock ls
-                     WHERE ls.variant_id = v.variant_id AND ls.quantity_on_hand <> 0) AS lot_count,
-                   COALESCE(sv.stock_value, 0) AS stock_value,
-                   (SELECT COALESCE(SUM(f_lot_reserved(ls.lot_id)), 0) FROM v_lot_stock ls
-                     WHERE ls.variant_id = v.variant_id AND ls.quantity_on_hand > 0) AS reserved_qty
-            FROM v_variant_stock s
+                   (SELECT COUNT(*) FROM v_lot_stock ls JOIN lots l ON l.lot_id = ls.lot_id
+                     WHERE ls.variant_id = v.variant_id AND l.weight_g = s.weight_g AND ls.quantity_on_hand <> 0) AS lot_count,
+                   (SELECT COALESCE(SUM(ls.quantity_on_hand * ls.unit_cost), 0) FROM v_lot_stock ls JOIN lots l ON l.lot_id = ls.lot_id
+                     WHERE ls.variant_id = v.variant_id AND l.weight_g = s.weight_g AND ls.quantity_on_hand > 0) AS stock_value,
+                   (SELECT COALESCE(SUM(f_lot_reserved(ls.lot_id)), 0) FROM v_lot_stock ls JOIN lots l ON l.lot_id = ls.lot_id
+                     WHERE ls.variant_id = v.variant_id AND l.weight_g = s.weight_g AND ls.quantity_on_hand > 0) AS reserved_qty
+            FROM v_variant_weight_stock s
             JOIN product_variants v ON v.variant_id = s.variant_id
-            LEFT JOIN v_stock_value sv ON sv.variant_id = v.variant_id
             JOIN products pr ON pr.product_id = v.product_id
             LEFT JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
             WHERE v.status = 'ACTIVE'
@@ -99,7 +105,8 @@ public class InventoryDAO {
                            COUNT(*) FILTER (WHERE stock_status = 'LOW_STOCK') AS low_stock,
                            COUNT(*) FILTER (WHERE stock_status = 'IN_STOCK') AS in_stock,
                            COALESCE(SUM(stock_value), 0) AS stock_value,
-                           COALESCE(SUM(reserved_qty), 0) AS reserved_qty
+                           COALESCE(SUM(reserved_qty), 0) AS reserved_qty,
+                           COALESCE(SUM(total_weight_g), 0) AS total_weight_g   -- [Tồn theo khối lượng] tổng gram
                     FROM (""" + PACKAGE_STOCK + ") t");
         }
     }
@@ -113,6 +120,12 @@ public class InventoryDAO {
     // UC108 Danh sách lô còn tồn, UC109 lọc theo hạn sử dụng / khoảng ngày / gói / từ khóa
     public List<Map<String, Object>> lots(String expiryStatus, LocalDate from, LocalDate to,
                                           Integer packageId, String keyword) throws SQLException {
+        return lots(expiryStatus, from, to, packageId, null, keyword);
+    }
+
+    /** [Tồn theo khối lượng] như trên, lọc thêm khối lượng túi (lots.weight_g). */
+    public List<Map<String, Object>> lots(String expiryStatus, LocalDate from, LocalDate to,
+                                          Integer packageId, Integer weightG, String keyword) throws SQLException {
         // Trạng thái hạn: EXPIRED (hết hạn), NEAR_EXPIRY (cận hạn), VALID (còn hạn)
         String status = expiryStatus == null ? null : expiryStatus.strip().toUpperCase();
         if (status != null && !List.of("EXPIRED", "NEAR_EXPIRY", "VALID").contains(status)) {
@@ -130,6 +143,7 @@ public class InventoryDAO {
             return list(connection, """
                     SELECT * FROM (
                       SELECT s.lot_id, s.lot_code, s.variant_id AS package_id, p.variant_code AS sku, s.roast_date, s.expiry_date,
+                             (SELECT x.weight_g FROM lots x WHERE x.lot_id = s.lot_id) AS weight_g,   -- [Tồn theo khối lượng]
                              s.quantity_on_hand, s.unit_cost, f_lot_reserved(s.lot_id) AS reserved_qty,
                              (SELECT x.qr_url FROM lots x WHERE x.lot_id = s.lot_id) AS qr_url,
                              s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
@@ -148,9 +162,10 @@ public class InventoryDAO {
                       AND (CAST(? AS DATE) IS NULL OR t.expiry_date >= CAST(? AS DATE))
                       AND (CAST(? AS DATE) IS NULL OR t.expiry_date <= CAST(? AS DATE))
                       AND (CAST(? AS INT) IS NULL OR t.package_id = CAST(? AS INT))
+                      AND (CAST(? AS INT) IS NULL OR t.weight_g = CAST(? AS INT))   -- [Tồn theo khối lượng]
                       AND (CAST(? AS TEXT) IS NULL OR t.lot_code ILIKE '%' || ? || '%' OR t.sku ILIKE '%' || ? || '%')
                     ORDER BY t.expiry_date, t.lot_id
-                    """.replace("{CUT}", InventorySupport.DISPOSE_CUTOFF), status, status, from, from, to, to, packageId, packageId, key, key, key);
+                    """.replace("{CUT}", InventorySupport.DISPOSE_CUTOFF), status, status, from, from, to, to, packageId, packageId, weightG, weightG, key, key, key);
         }
     }
 
@@ -531,15 +546,27 @@ public class InventoryDAO {
 
     /** UC115-B2: đặt ngưỡng tồn thấp cho 1 gói (>= 0). */
     // UC115-B2 Đặt ngưỡng tồn thấp cho 1 gói
-    public boolean updateMinStock(int packageId, Integer minStockLevel) throws SQLException {
+    public boolean updateMinStock(int packageId, Integer weightG, Integer minStockLevel) throws SQLException {
         // Ngưỡng bắt buộc, không âm
         int level = InventorySupport.nonNegative(minStockLevel, "Ngưỡng tồn thấp");
+        // [Tồn theo khối lượng] ngưỡng đặt riêng cho từng khối lượng (bảng variant_weight_min_stock, giống
+        // ProductVariantDAO.setWeightMinStock của Minh): bằng mức tự động fn_default_min_stock thì xóa dòng
+        // để quay về tự động; khác thì lưu mức chủ cửa hàng tự đặt.
+        if (weightG == null || weightG <= 0) {
+            throw new IllegalArgumentException("Thiếu khối lượng túi");
+        }
         try (Connection connection = open()) {
-            return exec(connection, """
-                    UPDATE product_variants   -- [3 lớp] tồn tối thiểu nằm ở biến thể
-                    SET min_stock_level = ?
-                    WHERE variant_id = ?
-                    """, level, packageId) == 1;
+            return inTransaction(connection, c -> {
+                if (one(c, "SELECT 1 AS found FROM product_variants WHERE variant_id = ?", packageId) == null) {
+                    return false;
+                }
+                exec(c, "DELETE FROM variant_weight_min_stock WHERE variant_id = ? AND weight_g = ?", packageId, weightG);
+                exec(c, """
+                        INSERT INTO variant_weight_min_stock (variant_id, weight_g, min_stock_level)
+                        SELECT ?, ?, ? WHERE ? <> fn_default_min_stock(?)
+                        """, packageId, weightG, level, level, weightG);
+                return true;
+            });
         }
     }
 

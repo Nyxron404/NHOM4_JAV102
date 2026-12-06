@@ -24,7 +24,7 @@ public class NotificationDAO {
 
     // Các loại hợp lệ của UC127, gồm báo cáo QR do phần sản phẩm tạo ra.
     private static final List<String> TYPES = List.of(
-            "NEAR_EXPIRY", "EXPIRED", "LOW_STOCK", "RETURN_REQ", "DEFECT_ITEM", "QR_REPORT");
+            "NEAR_EXPIRY", "EXPIRED", "LOW_STOCK", "OUT_OF_STOCK", "RETURN_REQ", "DEFECT_ITEM", "QR_REPORT");   // [Tồn theo khối lượng] + OUT_OF_STOCK
 
     // ================================================================== UC113, UC125, UC126
 
@@ -81,15 +81,20 @@ public class NotificationDAO {
     // UC126 Tạo thông báo cho gói đang bán có tồn <= ngưỡng tồn thấp
     public int detectLowStock() throws SQLException {
         try (Connection connection = open()) {
-            // SQL: v_package_stock.is_low_stock = tồn <= min_stock_level,
-            // ON CONFLICT DO NOTHING + unique index ux_notif_once_per_day: mỗi gói tối đa 1 lần/ngày
+            // [Tồn theo khối lượng] quét theo biến thể + khối lượng (view v_variant_weight_stock):
+            //   hết hàng -> OUT_OF_STOCK, còn hàng nhưng <= tồn tối thiểu -> LOW_STOCK; ghi notifications.weight_g.
+            // ON CONFLICT DO NOTHING + unique index ux_notif_once_per_day (có weight_g): mỗi loại túi tối đa 1 lần/ngày
             return exec(connection, """
-                    INSERT INTO notifications (notification_type, variant_id, message)
-                    SELECT 'LOW_STOCK', p.variant_id,
-                           'Biến thể ' || p.variant_code || ' còn ' || s.quantity_on_hand || ' (ngưỡng ' || p.min_stock_level || ')'
-                    FROM v_variant_stock s                                   -- [3 lớp] thay v_package_stock
-                    JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
-                    WHERE p.status = 'ACTIVE' AND s.is_low_stock
+                    INSERT INTO notifications (notification_type, variant_id, weight_g, message)
+                    SELECT CASE WHEN s.is_out_of_stock OR s.quantity_on_hand <= 0 THEN 'OUT_OF_STOCK' ELSE 'LOW_STOCK' END,
+                           p.variant_id, s.weight_g,
+                           CASE WHEN s.is_out_of_stock OR s.quantity_on_hand <= 0
+                                THEN 'Biến thể ' || p.variant_code || ' túi ' || s.weight_g || 'g đã hết hàng'
+                                ELSE 'Biến thể ' || p.variant_code || ' túi ' || s.weight_g || 'g còn ' || s.quantity_on_hand
+                                     || ' túi (ngưỡng ' || s.min_stock_level || ')' END
+                    FROM v_variant_weight_stock s
+                    JOIN product_variants p ON p.variant_id = s.variant_id
+                    WHERE p.status = 'ACTIVE' AND (s.is_low_stock OR s.is_out_of_stock OR s.quantity_on_hand <= 0)
                     ON CONFLICT DO NOTHING
                     """);
         }
@@ -186,7 +191,9 @@ public class NotificationDAO {
                     SELECT n.notification_id, n.notification_type, n.message, n.created_at,
                            n.lot_id, s.lot_code, s.expiry_date, s.quantity_on_hand AS lot_qty,
                            s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
-                           p.variant_id AS package_id, p.variant_code AS sku, p.min_stock_level, ps.quantity_on_hand AS package_qty,
+                           p.variant_id AS package_id, p.variant_code AS sku, n.weight_g,
+                           COALESCE(ws.min_stock_level, p.min_stock_level) AS min_stock_level,
+                           COALESCE(ws.quantity_on_hand, ps.quantity_on_hand) AS package_qty,   -- [Tồn theo khối lượng]
                            n.sales_return_id, sr.return_no, sr.status AS return_status,
                            n.qr_report_id, qr.scanned_token AS qr_scanned_token,
                            qr.reason AS qr_report_reason, qr.note AS qr_report_note,
@@ -202,6 +209,8 @@ public class NotificationDAO {
                     -- [3 lớp] packages -> product_variants, v_package_stock -> v_variant_stock
                     LEFT JOIN product_variants p ON p.variant_id = COALESCE(n.variant_id, s.variant_id)
                     LEFT JOIN v_variant_stock ps ON ps.variant_id = p.variant_id
+                    -- [Tồn theo khối lượng] thông báo tồn thấp / hết hàng: lấy tồn của đúng khối lượng túi
+                    LEFT JOIN v_variant_weight_stock ws ON ws.variant_id = n.variant_id AND ws.weight_g = n.weight_g
                     LEFT JOIN notification_reads r ON r.notification_id = n.notification_id AND r.user_id = ?
                     WHERE n.notification_id = ?
                     """, userId, notificationId);

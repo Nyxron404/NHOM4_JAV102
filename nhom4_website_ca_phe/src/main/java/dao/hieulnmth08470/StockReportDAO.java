@@ -184,6 +184,16 @@ public class StockReportDAO {
     public Map<String, Object> declareOpening(int packageId, Integer quantity, BigDecimal unitCost,
                                               LocalDate roastDate, LocalDate expiryDate, BigDecimal salePrice,
                                               String lotCodeInput, int userId) throws SQLException {
+        return declareOpening(packageId, quantity, unitCost, roastDate, expiryDate, salePrice, lotCodeInput, null, userId);
+    }
+
+    /** [Tồn theo khối lượng] khai báo tồn đầu kỳ kèm khối lượng túi của lô (lots.weight_g). */
+    public Map<String, Object> declareOpening(int packageId, Integer quantity, BigDecimal unitCost,
+                                              LocalDate roastDate, LocalDate expiryDate, BigDecimal salePrice,
+                                              String lotCodeInput, Integer weightG, int userId) throws SQLException {
+        if (weightG == null || weightG <= 0) {
+            throw new IllegalArgumentException("Nhập khối lượng túi (gram, lớn hơn 0)");
+        }
         // Kiểm dữ liệu nhập: SL >= 1, giá vốn >= 0, giá bán không âm
         if (quantity == null || quantity < 1) {
             throw new IllegalArgumentException("Số lượng tồn đầu kỳ phải từ 1 gói trở lên");
@@ -256,15 +266,15 @@ public class StockReportDAO {
                 // [3 lớp] Giá bán chỉ nằm ở lô: nhập tay, bỏ trống thì lấy giá của lô mới nhất cùng biến thể
                 // (view v_package_current_price đã bỏ). Lô không có giá thì POS không bán được.
                 Map<String, Object> lot = one(c, """
-                        INSERT INTO lots (purchase_line_id, lot_code, roast_date, expiry_date, sale_price)
-                        VALUES (?, ?, CAST(? AS DATE), ?,
+                        INSERT INTO lots (purchase_line_id, lot_code, roast_date, expiry_date, weight_g, sale_price)
+                        VALUES (?, ?, CAST(? AS DATE), ?, ?,   -- [Tồn theo khối lượng] khối lượng túi của lô
                                 COALESCE(CAST(? AS NUMERIC),
                                          (SELECT x.sale_price FROM lots x
                                             JOIN purchase_invoice_lines xl ON xl.purchase_line_id = x.purchase_line_id
-                                           WHERE xl.variant_id = ? AND x.sale_price IS NOT NULL
+                                           WHERE xl.variant_id = ? AND x.weight_g = ? AND x.sale_price IS NOT NULL   -- [Tồn theo khối lượng] cùng cỡ túi
                                            ORDER BY x.lot_id DESC LIMIT 1)))
                         RETURNING lot_id, sale_price
-                        """, lineId, code, roastDate, expiryDate, salePrice, packageId);
+                        """, lineId, code, roastDate, expiryDate, weightG, salePrice, packageId, weightG);
                 Object lotId = lot.get("lotId");
                 // [Giá bán > giá vốn] bỏ trống giá bán -> lấy giá lô gần nhất; giá đó cũng phải cao hơn giá vốn,
                 // không thì hủy cả giao dịch và yêu cầu nhập giá bán
