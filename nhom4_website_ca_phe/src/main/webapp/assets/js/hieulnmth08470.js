@@ -446,11 +446,12 @@ function renderRows() {
         const classes = [cat.rowClass ? cat.rowClass(r) : "", state.editingId === id ? "is-editing" : ""].join(" ");
         // Các ô theo khai báo columns
         const cells = cat.columns.map(c => `<td class="${c.cls || ""}">${c.html(r, ctx)}</td>`).join("");
-        // Cột thao tác: nút riêng + Sửa + Xóa (Xóa bị khóa nếu đang được dùng)
+        // Cột thao tác: nút riêng + Sửa + Xóa
+        // [Ẩn nút Xóa] đã có sản phẩm/nơi dùng -> không hiện nút Xóa nữa (trước là nút mờ);
+        // server vẫn chặn xóa (409) nên không lo xóa nhầm qua request trực tiếp
         const actions = (cat.extraActions ? cat.extraActions(r) : "")
             + `<button type="button" class="hl-btn hl-btn-sm" data-act="edit" data-id="${id}">Sửa</button>`
-            + `<button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-act="delete" data-id="${id}"
-                 ${used > 0 ? "disabled" : ""} title="${used > 0 ? esc(cat.blocked) : "Xóa"}">Xóa</button>`;
+            + (used > 0 ? "" : `<button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-act="delete" data-id="${id}" title="Xóa">Xóa</button>`);
         return `<tr class="${classes}">${cells}<td class="hl-act">${actions}</td></tr>`;
     }).join("");
 
@@ -802,14 +803,35 @@ function renderCaps() {
     }
     html += `</div>`;
     $("#cap-body").innerHTML = html;
+    updateCapSaveBar();
 }
 
 /** Đánh dấu có / không có thay đổi chưa lưu: bật tắt nút Lưu, Hủy và dòng nhắc. */
 function setCapDirty(dirty) {
     capDirty = dirty;
-    $("#cap-save").disabled = !dirty;
-    $("#cap-reset").disabled = !dirty;
-    $("#cap-state").textContent = dirty ? "Có thay đổi chưa lưu" : "";
+    updateCapSaveBar();
+}
+
+/** [Bắt buộc đủ 7/7] Các phần còn trống (độ xay chỉ tính khi có giao "Xay sẵn"). */
+function capMissing() {
+    if (!capData) return [];
+    const f = capData.forms, sel = capData.selected;
+    const missing = f.WHOLE || f.GROUND ? [] : ["Dạng hàng giao"];
+    for (const [part, label] of CAP_PARTS) {
+        if (part === "GRIND" && !f.GROUND) continue;
+        if (!sel[part].size) missing.push(label);
+    }
+    return missing;
+}
+
+/** Nút Lưu chỉ bật khi có thay đổi VÀ đã chọn đủ mọi phần; dòng nhắc nêu rõ phần còn thiếu. */
+function updateCapSaveBar() {
+    const missing = capMissing();
+    $("#cap-save").disabled = !capDirty || missing.length > 0;
+    $("#cap-reset").disabled = !capDirty;
+    $("#cap-state").textContent = missing.length
+        ? "Chưa đủ thông tin, còn thiếu: " + missing.join(", ")
+        : capDirty ? "Có thay đổi chưa lưu" : "";
 }
 
 // Bấm chip / thẻ dạng hàng: chỉ đổi trên màn hình (chưa lưu), rồi vẽ lại
