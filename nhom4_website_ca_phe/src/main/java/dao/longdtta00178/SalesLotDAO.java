@@ -21,7 +21,7 @@ import uri.DBConnect;
  * Đơn đang lập: mỗi lần thêm 1 túi là thêm vào đúng 1 lô -> lưu ở sales_line_allocations
  *   (chưa trừ kho). scanned_qty = số túi trong đó được QUÉT QR (máy quét / camera).
  * Xác nhận đơn: trừ kho đúng các lô đã chọn (deductLots).
- *   - Lô hết hạn: luôn chặn.
+ *   - Lô còn <= inventory.dispose_before_days (3) ngày đến HSD: chờ xuất hủy, luôn chặn (fn_sell_cutoff).
  *   - Lô không đủ tồn: phần vượt phải nằm trong số túi đã quét -> cho bán âm,
  *     tạo / cập nhật phiếu điều chỉnh chờ chủ duyệt (stock_counts ADJUSTMENT, ghi chú [BAN_AM]).
  *     Chọn lô bằng tay thì không được vượt tồn.
@@ -57,7 +57,7 @@ public class SalesLotDAO {
 
                 // 1. Lô + biến thể + giá bán của LÔ (mỗi lô nhập có giá riêng)
                 String sql = """
-                        SELECT lo.lot_id, lo.lot_code, lo.expiry_date, pil.variant_id,
+                        SELECT lo.lot_id, lo.lot_code, lo.expiry_date, pil.variant_id, fn_sell_cutoff() AS cutoff,
                                v.status AS variant_status, v.variant_name, v.weight_g, lo.sale_price,
                                (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                                 WHERE m.lot_id = lo.lot_id) AS stock
@@ -91,8 +91,12 @@ public class SalesLotDAO {
                                     + "g đã ngừng bán");
                         }
                         if (price == null) throw new IllegalArgumentException("Lô " + rs.getString("lot_code") + " chưa có giá bán");
-                        if (rs.getObject("expiry_date", LocalDate.class).isBefore(LocalDate.now(VIETNAM))) {
+                        LocalDate exp = rs.getObject("expiry_date", LocalDate.class);
+                        if (exp.isBefore(LocalDate.now(VIETNAM))) {
                             throw new IllegalArgumentException("Lô " + code + " đã hết hạn, không bán");
+                        }
+                        if (!exp.isAfter(rs.getObject("cutoff", LocalDate.class))) {     // 3 ngày cuối
+                            throw new IllegalArgumentException("Lô " + code + " sắp hết hạn, đã vào danh sách chờ xuất hủy, không bán");
                         }
                     }
                 }
@@ -356,13 +360,21 @@ public class SalesLotDAO {
             }
         }
 
-        // 3. Kiểm tra hạn + tồn; phần vượt tồn phải là túi đã quét
-        LocalDate today = LocalDate.now(VIETNAM);
+        // 3. Kiểm tra hạn + tồn; phần vượt tồn phải là túi đã quét.
+        //    Hạn bán: HSD > hôm nay + inventory.dispose_before_days (đơn lập hôm trước, qua ngày lô vào chờ xuất hủy)
+        LocalDate cutoff;
+        try (PreparedStatement ps = con.prepareStatement("SELECT fn_sell_cutoff()");
+             ResultSet rs = ps.executeQuery()) {
+            rs.next();
+            cutoff = rs.getObject(1, LocalDate.class);
+        }
         Set<Long> negativeLots = new LinkedHashSet<>();
         for (LotNeed n : needs) {
             exec(con, "SELECT lot_id FROM lots WHERE lot_id = ? FOR UPDATE", n.lotId());
-            if (n.expiry().isBefore(today)) {
-                throw new IllegalArgumentException("Lô " + n.code() + " đã hết hạn, bỏ khỏi đơn rồi chọn lô khác");
+            if (!n.expiry().isAfter(cutoff)) {
+                throw new IllegalArgumentException("Lô " + n.code() + " đã vào danh sách chờ xuất hủy (HSD "
+                        + n.expiry().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                        + "), bỏ khỏi đơn rồi chọn lô khác");
             }
             int stock = lotStock(con, n.lotId());
             int over = n.qty() - Math.max(stock, 0);          // số túi bán vượt tồn
