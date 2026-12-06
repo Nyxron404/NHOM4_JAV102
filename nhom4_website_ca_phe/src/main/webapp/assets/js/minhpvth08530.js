@@ -17,10 +17,9 @@
         ["bodyScore", "Độ đậm"],
         ["aftertasteScore", "Hậu vị"],
     ];
-    // Quy cách túi: bắt buộc khi biến thể rời trạng thái nháp (ck_variant_pack_info)
+    // Độ xay: bắt buộc khi biến thể rời trạng thái nháp (ck_variant_grind). Khối lượng nằm ở lô.
     const PACK_ATTRS = [
-        { key: "grindSizeId", label: "Độ xay" },
-        { key: "weightG", label: "Khối lượng" },
+        { key: "grindSizeId", list: "grindSizes", label: "Độ xay", allowKey: "grindSizeIds" },
     ];
     const STATUS_TEXT = { ACTIVE: "Đang bán", INACTIVE: "Ngừng KD", DRAFT: "Nháp" };
     const ATTRS = [
@@ -29,6 +28,8 @@
         { field: "process", key: "processId", list: "processes", label: "Phương pháp sơ chế", uc: "UC68", allowKey: "processIds" },
         { field: "roastLevel", key: "roastLevelId", list: "roastLevels", label: "Mức rang", uc: "UC69", allowKey: "roastLevelIds" },
     ];
+    // Thuộc tính nhập ở biến thể (vùng trồng lấy theo sản phẩm)
+    const VATTRS = ATTRS.filter((a) => a.key !== "regionId");
 
     const state = {
         lookups: null,
@@ -44,6 +45,7 @@
         tab: "info",
         // Lô của biến thể đang chọn (giá bán theo lô)
         lots: [],
+        weightStock: [],   // tồn theo khối lượng của biến thể đang chọn
         lotSort: "new",        // "new" | "old" (FIFO)
         lotShowEmpty: false,
     };
@@ -158,51 +160,43 @@
         return !!(varietyOf(v) || processOf(v)) && !isAutoName(v.variantName, varietyOf(v), processOf(v));
     }
 
-    /** Dòng mô tả = vùng · mức rang · khối lượng · độ xay. VD "Cầu Đất · Medium · 250g · Nguyên hạt". */
+    /** Dòng mô tả = vùng · mức rang · độ xay (khối lượng nằm ở từng lô). */
     function subLine(v) {
         return [v.regionName ?? lookupName("regions", v.regionId),
                 v.roastName ?? lookupName("roastLevels", v.roastLevelId),
-                v.weightG ? v.weightG + "g" : null,
                 v.grindName ?? lookupName("grindSizes", v.grindSizeId)].filter(Boolean).join(" · ");
     }
 
-    const LOCK_NOTE = `Biến thể đã có phiếu nhập / hóa đơn nên <b>khóa vùng trồng, giống, sơ chế, mức rang, độ xay và khối lượng</b>
-        (các túi đã nhập thuộc quy cách này). Cần quy cách khác thì <b>thêm biến thể mới</b>.
-        Tên, mã, tồn tối thiểu, ảnh, hương vị, phương pháp pha vẫn sửa được.`;
+    /** Khối lượng hiển thị: 250g, 1kg, 1,5kg. */
+    function weightLabel(w) {
+        const n = Number(w);
+        if (!n) return "—";
+        return n >= 1000 ? (n / 1000).toLocaleString("vi-VN") + "kg" : n + "g";
+    }
 
-    /** Ô độ xay, khối lượng, tồn tối thiểu dùng chung cho form thêm / sửa / hoàn thiện biến thể. */
-    function packFields(v, { required = false, locked = false, withMin = true } = {}) {
+    /** Giống thuộc loài của sản phẩm (sản phẩm chưa có loài thì hiện tất cả). */
+    function varietiesFor(product) {
+        const all = state.lookups.varieties || [];
+        if (!product || !product.speciesId) return all;
+        const speciesOf = new Map((state.lookups.varietySpecies || []).map((r) => [Number(r.id), Number(r.name)]));
+        return all.filter((x) => speciesOf.get(Number(x.id)) === Number(product.speciesId));
+    }
+
+    const LOCK_NOTE = `Biến thể đã có phiếu nhập / hóa đơn nên <b>khóa giống, sơ chế, mức rang và độ xay</b>.
+        Cần loại khác thì <b>thêm biến thể mới</b>.`;
+
+    /** Ô độ xay dùng chung cho form sửa / hoàn thiện biến thể. */
+    function packFields(v, { required = false, locked = false } = {}) {
         const req = required ? ' <span class="req">*</span>' : "";
         const lock = locked ? "disabled" : "";
         return `
           <div class="field"><label>Độ xay${req}</label>
-            <select name="grindSizeId" ${lock}>${options(state.lookups.grindSizes, v?.grindSizeId, "— Chọn —")}</select></div>
-          <div class="field"><label>Khối lượng (g)${req}</label>
-            <input name="weightG" type="number" min="1" max="100000" step="1" value="${esc(v?.weightG ?? "")}" placeholder="VD: 250" ${lock}>
-            <span class="hint">Nhập tay, 1 – 100.000 gram.</span></div>
-          ${withMin ? `<div class="field"><label>Tồn tối thiểu (túi)</label>
-            <input name="minStockLevel" type="number" min="0" value="${esc(v?.minStockLevel ?? "")}">
-            <span class="hint">Dùng để báo tồn thấp. Tự điền theo khối lượng (≤100g: 10 · 101–250g: 6 · 251–500g: 4 · trên 500g: 3), đổi khối lượng thì điền lại; sửa được.</span></div>` : ""}`;
-    }
-
-    /** Đổi khối lượng thì điền lại tồn tối thiểu theo ngưỡng; người dùng vẫn sửa tay được sau đó. */
-    function bindMinStock(form) {
-        const minStock = $("[name=minStockLevel]", form);
-        const weight = $("[name=weightG]", form);
-        if (!minStock || !weight) return;
-        weight.addEventListener("input", () => { minStock.value = defaultMinStock(weight.value); });
-    }
-
-    /** Kiểm tra khối lượng phía giao diện (DB: weight_g > 0). */
-    function checkWeight(fields) {
-        if (fields.weightG === undefined || fields.weightG === "") return;
-        const w = Number(fields.weightG);
-        if (!Number.isInteger(w) || w <= 0 || w > 100000) throw new Error("Khối lượng phải là số nguyên từ 1 đến 100.000 gram");
+            <select name="grindSizeId" ${lock}>${options(state.lookups.grindSizes, v?.grindSizeId, "— Chọn —")}</select></div>`;
     }
 
     /** Ô bị khóa (disabled) không có trong FormData -> gửi lại giá trị cũ của biến thể. */
     function keepLocked(fields, v) {
-        ["regionId", "varietyId", "processId", "roastLevelId", "grindSizeId", "weightG"].forEach((key) => {
+        ["varietyId", "processId", "roastLevelId", "grindSizeId"].forEach((key) => {
             if (!(key in fields) && v[key] != null) fields[key] = v[key];
         });
         return fields;
@@ -459,23 +453,31 @@
         renderMain();
     }
 
+    /** Thêm / sửa sản phẩm: Tên | Loài | Vùng trồng | Mã | Mô tả. Tên = "Cà phê + loài + vùng", mã = "LOÀI-VÙNG". */
     function productForm(product) {
         const editing = !!product;
+        const lk = state.lookups;
+        const holding = product?.productCode === "CHO-PHAN-LOAI";
+        const req = holding ? "" : ' <span class="req">*</span>';
         const form = openModal({
             title: editing ? "Sửa sản phẩm" : "Thêm sản phẩm",
             submitText: editing ? "Lưu thay đổi" : "Thêm sản phẩm",
             body: `
               <div class="form-grid">
+                <div class="field"><label>Loài cà phê${req}</label>
+                  <select name="speciesId">${options(lk.species, product?.speciesId, "— Chọn —")}</select></div>
+                <div class="field"><label>Vùng trồng${req}</label>
+                  <select name="regionId">${options(lk.regions, product?.regionId, "— Chọn —")}</select></div>
                 <div class="field"><label>Tên sản phẩm <span class="req">*</span></label>
-                  <input name="productName" maxlength="200" required value="${esc(product?.productName)}" placeholder="VD: Cà phê Robusta Khe Sanh"></div>
+                  <input name="productName" maxlength="200" required value="${esc(product?.productName)}"></div>
                 <div class="field"><label>Mã sản phẩm</label>
-                  <input name="productCode" maxlength="40" value="${esc(product?.productCode)}" placeholder="Tự tạo theo tên">
-                  <span class="hint">Tự tạo theo tên (bỏ dấu, viết hoa). Có thể sửa lại nếu muốn.</span></div>
+                  <input name="productCode" maxlength="40" value="${esc(product?.productCode)}"></div>
                 <div class="field full"><label>Mô tả</label>
                   <textarea name="description" placeholder="Giới thiệu ngắn hiển thị trên trang QR">${esc(product?.description)}</textarea></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
+                if (!holding && (!fields.speciesId || !fields.regionId)) throw new Error("Chọn loài cà phê và vùng trồng");
                 if (editing) fields.id = product.productId;
                 const result = await post("products", editing ? "update" : "create", fields);
                 await loadProducts();
@@ -483,7 +485,21 @@
                 return result;
             },
         });
-        if (!editing) bindAutoCode(form, "productName", "productCode");
+        // Tên / mã tự tạo từ loài + vùng; người dùng sửa tay thì giữ nguyên
+        const nameInput = $("[name=productName]", form);
+        const codeInput = $("[name=productCode]", form);
+        let nameTouched = editing, codeTouched = editing;
+        nameInput.addEventListener("input", () => { nameTouched = nameInput.value.trim() !== ""; });
+        codeInput.addEventListener("input", () => { codeTouched = codeInput.value.trim() !== ""; });
+        const autoFill = () => {
+            const species = lookupName("species", $("[name=speciesId]", form).value);
+            const region = lookupName("regions", $("[name=regionId]", form).value);
+            const name = ["Cà phê", species, region].filter(Boolean).join(" ");
+            if (!nameTouched && species && region) nameInput.value = name;
+            if (!codeTouched && species && region) codeInput.value = autoCode(`${species} ${region}`);
+        };
+        $("[name=speciesId]", form).addEventListener("change", autoFill);
+        $("[name=regionId]", form).addEventListener("change", autoFill);
     }
 
     function deleteProduct() {
@@ -528,12 +544,14 @@
 
     async function loadVariant(render = true) {
         try {
-            const [variant, lots] = await Promise.all([
+            const [variant, lots, weightStock] = await Promise.all([
                 api("variants", { params: { id: state.variantId } }),
                 api("variants", { params: { lotsOf: state.variantId } }),
+                api("variants", { params: { weightStockOf: state.variantId } }),
             ]);
             state.variant = variant;
             state.lots = lots;
+            state.weightStock = weightStock;
         } catch (e) {
             toast(e.message, "error");
             state.variantId = null;
@@ -570,26 +588,20 @@
             submitText: "Thêm biến thể",
             wide: true,
             body: `
-              <div class="callout">Thêm vào sản phẩm <b>${esc(p.productName)}</b>. Mỗi biến thể là <b>1 loại túi bán</b>.
-                Chọn đủ vùng trồng, giống, sơ chế, mức rang, độ xay và khối lượng thì biến thể được mở bán ngay${p.status !== "ACTIVE" ? " <i>(sản phẩm đang ngừng kinh doanh nên sẽ lưu nháp)</i>" : ""};
-                thiếu thì lưu <b>nháp</b> để hoàn thiện sau. Giá bán đặt theo từng lô khi nhập kho.</div>
+              <div class="callout">Thêm vào sản phẩm <b>${esc(p.productName)}</b>${p.regionName ? ` (vùng ${esc(p.regionName)})` : ""}.
+                Chọn đủ giống, sơ chế, mức rang và độ xay thì biến thể được mở bán ngay${p.status !== "ACTIVE" ? " <i>(sản phẩm đang ngừng kinh doanh nên sẽ lưu nháp)</i>" : ""};
+                thiếu thì lưu <b>nháp</b>. Khối lượng, giá bán và tồn tối thiểu theo từng lô khi nhập kho.</div>
               <div class="form-grid">
-                <div class="field full"><label>Nhà cung cấp <span class="muted small">(tùy chọn — chỉ để lọc gợi ý, không lưu vào biến thể)</span></label>
+                <div class="field full"><label>Nhà cung cấp <span class="muted small">(tùy chọn — chỉ để lọc gợi ý)</span></label>
                   <select name="supplierId" data-nosend>${options(lk.suppliers, null, "— Tất cả —")}</select>
                   <span class="hint" id="supplierHint"></span></div>
-                ${ATTRS.map((a) => `
+                ${VATTRS.concat(PACK_ATTRS).map((a) => `
                   <div class="field"><label>${a.label}</label>
-                    <select name="${a.key}">${options(lk[a.list], null, "— Chọn —")}</select></div>`).join("")}
-                ${packFields(null, { withMin: false })}
+                    <select name="${a.key}"></select></div>`).join("")}
                 <div class="field"><label>Tên gốc <span class="req">*</span></label>
-                  <input name="baseName" maxlength="200" value="${esc(p.productName)}">
-                  <span class="hint">Tự điền bằng tên sản phẩm, sửa được. Giống và sơ chế được ghép tự động vào sau (gõ trùng cũng không bị lặp chữ).</span></div>
+                  <input name="baseName" maxlength="200" value="${esc(p.productName)}"></div>
                 <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40">
-                  <span class="hint">Tự sinh từ tên biến thể, sinh lại khi tên đổi; trùng thì hệ thống thêm -2, -3. Sửa tay thì giữ nguyên.</span></div>
-                <div class="field"><label>Tồn tối thiểu (túi)</label>
-                  <input name="minStockLevel" type="number" min="0">
-                  <span class="hint">≤100g: 10 · 101–250g: 6 · 251–500g: 4 · trên 500g: 3. Đổi khối lượng thì điền lại; sửa được.</span></div>
+                  <input name="variantCode" maxlength="40"></div>
                 <div class="field full" style="border:1px dashed #d9b98f;background:#fffaf3;border-radius:10px;padding:10px 14px">
                   <label>Tên biến thể sẽ lưu <span class="muted small">(POS, hóa đơn, kho, báo cáo hiện đúng tên này)</span></label>
                   <div id="pvName" style="font-size:17px;font-weight:700"></div>
@@ -600,7 +612,6 @@
                 const fields = formToObject(formData);
                 delete fields.supplierId;
                 delete fields.baseName;
-                checkWeight(fields);
                 fields.productId = state.productId;
                 fields.variantName = storedName(current());
                 if (!fields.variantName) throw new Error("Tên gốc không được để trống");
@@ -620,9 +631,8 @@
         const storedName = (v) => composeName(v.baseName, lookupName("varieties", v.varietyId),
                 lookupName("processes", v.processId));
         const current = () => {
-            const v = { baseName: field("baseName").value.trim() };
-            ATTRS.concat(PACK_ATTRS).forEach((a) => { v[a.key] = field(a.key).value || null; });
-            if (v.weightG) v.weightG = Number(v.weightG);
+            const v = { baseName: field("baseName").value.trim(), regionId: p.regionId };
+            VATTRS.concat(PACK_ATTRS).forEach((a) => { v[a.key] = field(a.key).value || null; });
             return v;
         };
         const refresh = () => {
@@ -630,15 +640,17 @@
             $("#pvName", form).textContent = storedName(v) || "—";
             $("#pvSub", form).textContent = subLine(v) || "(chưa đủ thông tin)";
             if (!codeTouched) field("variantCode").value = autoCode(storedName(v));
-            const ready = ATTRS.concat(PACK_ATTRS).every((a) => v[a.key]) && p.status === "ACTIVE";
+            const ready = VATTRS.concat(PACK_ATTRS).every((a) => v[a.key]) && p.regionId && p.status === "ACTIVE";
             $("#pvStatus", form).innerHTML = `Khi lưu: ${badge(ready ? "ACTIVE" : "DRAFT")}`;
         };
+        // Giống: chỉ giống thuộc loài của sản phẩm; giống / sơ chế / rang / độ xay lọc thêm theo NCC
         const fillAttrs = () => {
-            ATTRS.forEach((a) => {
+            VATTRS.concat(PACK_ATTRS).forEach((a) => {
                 const select = field(a.key);
-                const ids = allowed ? new Set(allowed[a.allowKey]) : null;
-                const keep = select.value && (!ids || ids.has(Number(select.value))) ? select.value : null;
-                const list = ids ? (lk[a.list] || []).filter((x) => ids.has(Number(x.id))) : lk[a.list];
+                const ids = allowed ? new Set(allowed[a.allowKey] || []) : null;
+                const base = a.key === "varietyId" ? varietiesFor(p) : (lk[a.list] || []);
+                const list = ids ? base.filter((x) => ids.has(Number(x.id))) : base;
+                const keep = select.value && list.some((x) => String(x.id) === select.value) ? select.value : null;
                 select.innerHTML = options(list, keep, "— Chọn —");   // giá trị không còn -> về "Chọn"
             });
         };
@@ -667,7 +679,7 @@
         field("variantCode").addEventListener("input", (e) => { codeTouched = e.target.value.trim() !== ""; });
         form.addEventListener("input", refresh);
         form.addEventListener("change", refresh);
-        bindMinStock(form);
+        fillAttrs();
         refresh();
     }
 
@@ -681,23 +693,19 @@
               ${locked ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
               <div class="form-grid">
                 <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40" value="${esc(v.variantCode)}">
-                  <span class="hint">Xóa trống để sinh lại từ tên biến thể.</span></div>
+                  <input name="variantCode" maxlength="40" value="${esc(v.variantCode)}"></div>
                 <div class="field"><label>Tên biến thể <span class="req">*</span></label>
                   <input name="variantName" maxlength="200" value="${esc(v.variantName)}">
-                  <span class="hint">Tên đầy đủ (gồm giống, sơ chế) — POS, hóa đơn, kho hiện đúng tên này. Tự sửa tên thì hệ thống ngừng tự sinh lại khi đổi giống / sơ chế.</span>
                   <div id="nameWarn"></div></div>
                 <div class="field full"><label>Thuộc sản phẩm</label>
                   <select name="productId">${state.products.map((p) =>
-                      `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select>
-                  <span class="hint">Chuyển sang sản phẩm khác nếu biến thể đang nằm nhầm sản phẩm (VD hàng tự tạo khi nhập kho).</span></div>
+                      `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select></div>
                 ${packFields(v, { required: v.status !== "DRAFT", locked })}
               </div>`,
             onSubmit: async (formData) => {
                 const fields = keepLocked(formToObject(formData), v);
-                checkWeight(fields);
-                if (v.status !== "DRAFT" && (!fields.grindSizeId || !fields.weightG)) {
-                    throw new Error("Biến thể đang bán phải có độ xay và khối lượng");
+                if (v.status !== "DRAFT" && !fields.grindSizeId) {
+                    throw new Error("Biến thể đang bán phải có độ xay");
                 }
                 fields.id = v.variantId;
                 const result = await post("variants", "update", fields);
@@ -707,7 +715,6 @@
                 return result;
             },
         });
-        bindMinStock(form);
         // Cảnh báo tên không khớp giống / sơ chế + nút sinh lại
         const nameInput = $("[name=variantName]", form);
         const warn = () => {
@@ -743,24 +750,22 @@
               <div class="form-grid">
                 <div class="field full"><label>Tên gốc <span class="req">*</span></label>
                   <input name="baseName" maxlength="200" value="${esc(stripAttrs(v.variantName))}">
-                  <span class="hint">Giống và sơ chế được ghép tự động. Tên sẽ lưu: <b id="pvDraftName"></b></span></div>
+                  <div class="muted small">Tên sẽ lưu: <b id="pvDraftName"></b></div></div>
                 <div class="field"><label>Thuộc sản phẩm <span class="req">*</span></label>
                   <select name="productId">${state.products.map((p) =>
-                      `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select>
-                  <span class="hint">Hàng tự tạo từ nhập kho nằm ở sản phẩm "Hàng chờ phân loại" — chuyển sang đúng sản phẩm.</span></div>
+                      `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select></div>
                 <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40" value="${/^(VAR_)?DRAFT/i.test(v.variantCode) ? "" : esc(v.variantCode)}" placeholder="Tự sinh từ tên biến thể">
-                  <span class="hint">Để trống thì sinh từ tên biến thể; mã nháp (DRAFT…) được thay luôn.</span></div>
-                ${ATTRS.map((a) => `
+                  <input name="variantCode" maxlength="40" value="${/^(VAR_)?DRAFT/i.test(v.variantCode) ? "" : esc(v.variantCode)}"></div>
+                ${VATTRS.map((a) => `
                   <div class="field"><label>${a.label} <span class="req">*</span></label>
-                    <select name="${a.key}" ${lockOf(a.key)}>${options(lk[a.list], v[a.key], "— Chọn —")}</select></div>`).join("")}
-                ${packFields(v, { required: true, locked: v.traded && v.grindSizeId != null && v.weightG != null })}
+                    <select name="${a.key}" ${lockOf(a.key)}>${options(a.key === "varietyId"
+                        ? varietiesFor(state.products.find((x) => x.productId === v.productId)) : lk[a.list], v[a.key], "— Chọn —")}</select></div>`).join("")}
+                ${packFields(v, { required: true, locked: v.traded && v.grindSizeId != null })}
               </div>`,
             onSubmit: async (formData) => {
                 const fields = keepLocked(formToObject(formData), v);
-                const missing = PACK_ATTRS.concat(ATTRS).filter((a) => !fields[a.key]).map((a) => a.label.toLowerCase());
+                const missing = VATTRS.concat(PACK_ATTRS).filter((a) => !fields[a.key]).map((a) => a.label.toLowerCase());
                 if (missing.length) throw new Error("Chưa chọn " + missing.join(", "));
-                checkWeight(fields);
                 fields.id = v.variantId;
                 fields.variantName = draftName(fields.baseName, fields.varietyId, fields.processId);
                 delete fields.baseName;
@@ -773,7 +778,15 @@
                 return result;
             },
         });
-        bindMinStock(form);
+        // Đổi sản phẩm -> ô Giống chỉ còn giống thuộc loài của sản phẩm mới
+        const productSelect = $("[name=productId]", form);
+        const varietySelect = $("[name=varietyId]", form);
+        productSelect.addEventListener("change", () => {
+            if (varietySelect.disabled) return;
+            const list = varietiesFor(state.products.find((x) => x.productId === Number(productSelect.value)));
+            const keep = list.some((x) => String(x.id) === varietySelect.value) ? varietySelect.value : null;
+            varietySelect.innerHTML = options(list, keep, "— Chọn —");
+        });
         const preview = () => {
             const val = (k) => $(`[name=${k}]`, form).value || v[k];
             $("#pvDraftName", form).textContent =
@@ -794,8 +807,7 @@
         run(async () => {
             const result = await post("variants", "update", {
                 id: v.variantId, variantName: regenPreview(v), variantCode: v.variantCode,
-                productId: v.productId, grindSizeId: v.grindSizeId, weightG: v.weightG,
-                minStockLevel: v.minStockLevel,
+                productId: v.productId, grindSizeId: v.grindSizeId,
             });
             await afterVariantChange();
             return result;
@@ -1012,6 +1024,7 @@
             <div>
               <h2>${esc(p.productName)} ${badge(p.status)}</h2>
               <div class="meta"><span class="chip-code">${esc(p.productCode)}</span>
+                ${p.speciesName || p.regionName ? `<span>${esc([p.speciesName, p.regionName].filter(Boolean).join(" · "))}</span>` : ""}
                 <span>Tạo lúc ${dateTime(p.createdAt)}</span>
                 <a class="link" href="../../qr.html" title="Xem / in mã QR của sản phẩm">🔳 Xem QR</a></div>
               ${p.description ? `<div class="desc">${esc(p.description)}</div>` : ""}
@@ -1040,10 +1053,10 @@
             return `
             <tr class="clickable ${v.variantId === state.variantId ? "selected" : ""}" data-variant="${v.variantId}">
               <td><b>${esc(fullName(v))}</b>
-                <div class="muted small">${sub ? esc(sub) : "Chưa đủ thông tin vùng / rang / khối lượng / độ xay"}</div>
+                <div class="muted small">${sub ? esc(sub) : "Chưa đủ thông tin rang / độ xay"}</div>
                 ${nameMismatch(v) ? '<div class="small" style="color:#b26a00">⚠ tên không khớp giống / sơ chế</div>' : ""}</td>
               <td class="nowrap"><span class="chip-code">${esc(v.variantCode)}</span></td>
-              <td class="num nowrap">${v.lowStock && v.status === "ACTIVE" ? '<span class="badge badge-LOW">thấp</span> ' : ""}<b>${esc(v.quantityOnHand ?? 0)}</b><span class="muted"> / ${esc(v.minStockLevel ?? 0)}</span></td>
+              <td class="num nowrap">${stockBadge(v)}<b>${esc(v.quantityOnHand ?? 0)}</b></td>
               <td class="num nowrap">${v.currentPrice != null ? money(v.currentPrice) : '<span class="muted">—</span>'}</td>
               <td class="nowrap">${badge(v.status)}</td>
             </tr>`;
@@ -1056,7 +1069,7 @@
             </div>
             ${list.length ? `
               <div class="table-wrap"><table class="grid grid-compact">
-                <thead><tr><th>Biến thể <span class="muted small">(vùng · rang · khối lượng · độ xay)</span></th><th>Mã</th><th class="num" title="Tồn hiện tại / tồn tối thiểu (túi)">Tồn / tối thiểu</th><th class="num" title="Giá của lô còn hàng sẽ bán trước (FIFO theo hạn dùng)">Giá bán</th><th>Trạng thái</th></tr></thead>
+                <thead><tr><th>Biến thể <span class="muted small">(vùng · rang · độ xay)</span></th><th>Mã</th><th class="num" title="Tổng túi còn bán được (mọi khối lượng); chi tiết ở tab Lô &amp; giá bán">Tồn</th><th class="num" title="Giá của lô còn hàng sẽ bán trước (FIFO theo hạn dùng)">Giá bán</th><th>Trạng thái</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>`
             : `<div class="empty">Chưa có biến thể${state.variantStatus ? " ở trạng thái này" : ""}.</div>`}
           </div>`;
@@ -1108,30 +1121,38 @@
         }
     }
 
+    /** Nhãn cảnh báo tồn: có khối lượng hết hàng / tồn thấp (chỉ biến thể đang bán). */
+    function stockBadge(v) {
+        if (v.status !== "ACTIVE") return "";
+        if (v.outOfStock) return '<span class="badge badge-LOW" title="Có khối lượng đã hết hàng">hết</span> ';
+        if (v.lowStock) return '<span class="badge badge-LOW" title="Có khối lượng dưới tồn tối thiểu">thấp</span> ';
+        return "";
+    }
+
     function renderInfoTab() {
         const v = state.variant;
-        // Đã có phiếu nhập / hóa đơn: khóa ô đã có giá trị (ô trống của nháp vẫn gán được)
-        const lockOf = (a) => (v.traded && v[a.key] != null ? "disabled" : "");
+        // Đã có phiếu nhập / hóa đơn: khóa ô đã có giá trị (ô trống của nháp vẫn gán được). Vùng trồng theo sản phẩm.
+        const lockOf = (a) => (a.key === "regionId" || (v.traded && v[a.key] != null) ? "disabled" : "");
+        const lockLabel = (a) => (a.key === "regionId" ? "theo sản phẩm" : lockOf(a) ? "đã khóa" : "chọn để gán");
         return `
           ${v.traded ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
           ${nameMismatch(v) ? `<div class="callout">⚠ Tên biến thể <b>${esc(v.variantName)}</b> không còn khớp giống / sơ chế
               (${esc([varietyOf(v), processOf(v)].filter(Boolean).join(" "))}) vì đã được đặt tay.
               <button type="button" class="btn btn-sm" data-act="regen-name">Sinh lại tên: ${esc(regenPreview(v))}</button></div>` : ""}
-          <p class="muted small">Đổi giống / sơ chế thì tên tự sinh lại (nếu tên chưa từng sửa tay).</p>
           <div class="attr-grid">
             ${ATTRS.map((a) => `
               <div class="attr-card">
-                <label>${a.label}<span class="uc">${lockOf(a) ? "đã khóa" : "chọn để gán"}</span></label>
-                <select data-assign="${a.field}" ${lockOf(a)}>${options(state.lookups[a.list], v[a.key], "— Chưa gán —")}</select>
+                <label>${a.label}<span class="uc">${lockLabel(a)}</span></label>
+                <select data-assign="${a.field}" ${lockOf(a)}>${options(a.key === "varietyId"
+                    ? varietiesFor(state.product) : state.lookups[a.list], v[a.key], "— Chưa gán —")}</select>
               </div>`).join("")}
           </div>
           <div class="info-list">
-            <div><span>Độ xay · khối lượng</span><b>${v.grindName && v.weightG ? `${esc(v.grindName)} · ${esc(v.weightG)}g` : '<span class="missing">chưa có độ xay / khối lượng</span>'}</b></div>
-            <div><span>Tồn hiện tại / tối thiểu</span><b>${esc(v.quantityOnHand ?? 0)} / ${esc(v.minStockLevel ?? 0)} túi</b>${v.lowStock && v.status === "ACTIVE" ? ' <span class="badge badge-LOW">tồn thấp</span>' : ""}</div>
+            <div><span>Độ xay</span><b>${v.grindName ? esc(v.grindName) : '<span class="missing">chưa có độ xay</span>'}</b></div>
+            <div><span>Tồn (mọi khối lượng)</span><b>${esc(v.quantityOnHand ?? 0)} túi</b> ${stockBadge(v)}</div>
             <div><span>Giá bán hiện tại</span><b>${v.currentPrice != null ? money(v.currentPrice) : "—"}</b></div>
             <div><span>Ngày tạo</span><b>${dateTime(v.createdAt)}</b></div>
-          </div>
-          <p class="muted">Đổi độ xay, khối lượng, tồn tối thiểu bằng nút <b>Sửa</b>. Giá bán đặt theo lô ở tab <b>Lô &amp; giá bán</b>.</p>`;
+          </div>`;
     }
 
     function renderFlavorTab() {
@@ -1248,6 +1269,7 @@
         const rows = lots.map((l) => `
             <tr class="${l.quantityOnHand <= 0 ? "lot-empty" : ""}">
               <td><span class="chip-code">${esc(l.lotCode)}</span>${l.expired ? ' <span class="badge badge-LOW">hết hạn</span>' : ""}</td>
+              <td class="nowrap"><b>${weightLabel(l.weightG)}</b></td>
               <td class="nowrap">${shortDate(l.importDate)}</td>
               <td class="nowrap">${shortDate(l.roastDate)}</td>
               <td class="nowrap">${shortDate(l.expiryDate)}</td>
@@ -1259,11 +1281,30 @@
                 <button class="btn-link" data-lot="history" data-id="${l.lotId}">Lịch sử</button>
               </div></td>
             </tr>`).join("");
+        const ws = state.weightStock || [];
+        const stockRows = ws.map((w) => {
+            const status = w.outOfStock ? '<span class="badge badge-LOW">Hết hàng</span>'
+                : w.lowStock ? '<span class="badge badge-LOW">Tồn thấp</span>'
+                : '<span class="badge badge-ACTIVE">Đủ hàng</span>';
+            return `
+            <tr>
+              <td><b>${weightLabel(w.weightG)}</b></td>
+              <td class="muted small">${esc(w.lotBreakdown || "—")}</td>
+              <td class="num"><b>${esc(w.quantityOnHand)}</b></td>
+              <td class="num nowrap"><input class="min-input" type="number" min="0" data-wmin="${w.weightG}" value="${esc(w.minStockLevel)}" style="width:70px;text-align:right">
+                <div class="muted small">${w.isAutoMin ? "tự động"
+                    : `đã sửa · <a href="#" data-wreset="${w.weightG}">↺ tự động (${esc(w.autoMin)})</a>`}</div></td>
+              <td>${status}</td>
+            </tr>`;
+        }).join("");
         return `
-          <div class="section-head">
-            <span class="muted">Lô được tạo khi nhập kho (mỗi dòng nhập = 1 lô). Giá bán đặt theo từng lô;
-              quầy bán theo giá của lô được quét/chọn. Lịch sử giá được lưu lại, không ghi đè.</span>
-          </div>
+          <h4 style="margin:4px 0 8px">Tồn theo khối lượng</h4>
+          ${ws.length ? `
+            <div class="table-wrap"><table class="grid compact">
+              <thead><tr><th>Khối lượng</th><th>Các lô còn hàng</th><th class="num">Tồn</th><th class="num">Tối thiểu</th><th>Trạng thái</th></tr></thead>
+              <tbody>${stockRows}</tbody></table></div>`
+            : '<div class="empty">Chưa có lô nào.</div>'}
+          <h4 style="margin:16px 0 8px">Lô &amp; giá bán</h4>
           ${unpriced ? `<div class="callout">Có <b>${unpriced}</b> lô còn hàng <b>chưa có giá</b> — lô chưa có giá thì quầy không bán được.</div>` : ""}
           <div class="lot-panel-head">
             <b>Lô của ${esc(fullName(v))}</b>
@@ -1276,7 +1317,7 @@
           </div>
           ${lots.length ? `
             <div class="table-wrap"><table class="grid compact lot-table">
-              <thead><tr><th>Mã lô</th><th>Ngày nhập</th><th>Ngày rang</th><th>HSD</th><th class="num">Còn</th><th class="num">Giá bán</th><th></th></tr></thead>
+              <thead><tr><th>Mã lô</th><th>Khối lượng</th><th>Ngày nhập</th><th>Ngày rang</th><th>HSD</th><th class="num">Còn</th><th class="num">Giá bán</th><th></th></tr></thead>
               <tbody>${rows}</tbody></table></div>`
             : `<div class="empty">${all.length ? "Các lô của biến thể đã bán hết." : "Biến thể chưa có lô nào. Lô được tạo khi nhập kho."}</div>`}`;
     }
@@ -1405,6 +1446,27 @@
             btn.onclick = () => {
                 state.lotSort = btn.dataset.lotsort;
                 renderMain();
+            };
+        });
+        // Tồn tối thiểu theo khối lượng: sửa trong ô (Enter / rời ô) hoặc về mức tự động
+        $$("[data-wmin]", body).forEach((input) => {
+            input.onchange = () => run(async () => {
+                const value = input.value.trim();
+                if (value !== "" && (!/^\d+$/.test(value))) throw new Error("Tồn tối thiểu phải là số nguyên ≥ 0");
+                const result = await post("variants", "weightMin",
+                    { id: state.variantId, weightG: input.dataset.wmin, minStockLevel: value });
+                await afterVariantChange();
+                return result;
+            }, "Đã lưu tồn tối thiểu");
+        });
+        $$("[data-wreset]", body).forEach((link) => {
+            link.onclick = (e) => {
+                e.preventDefault();
+                run(async () => {
+                    const result = await post("variants", "weightMin", { id: state.variantId, weightG: link.dataset.wreset });
+                    await afterVariantChange();
+                    return result;
+                }, "Đã về mức tự động");
             };
         });
         $$("[data-lotempty]", body).forEach((box) => {

@@ -18,6 +18,7 @@ import java.util.Map;
  * GET  /api/variants?productId=&amp;status=   danh sách biến thể (UC59)
  * GET  /api/variants?id=                      chi tiết kèm phương pháp pha, nốt hương, ảnh
  * GET  /api/variants?supplierAttrs=           vùng/giống/sơ chế/rang NCC đang chào bán (lọc gợi ý)
+ * GET  /api/variants?weightStockOf=           tồn theo khối lượng + tồn tối thiểu + cờ tồn thấp / hết hàng
  * GET  /api/variants?lotsOf=                  danh sách lô của biến thể + giá bán từng lô
  * GET  /api/variants?lotHistoryOf=            lịch sử giá của lô
  * POST /api/variants action=
@@ -53,6 +54,10 @@ public class VariantController extends BaseController {
         Integer supplierAttrs = optionalInt(request, "supplierAttrs");
         if (supplierAttrs != null) {
             return variantDAO.supplierAttributes(supplierAttrs);
+        }
+        Integer weightStockOf = optionalInt(request, "weightStockOf");
+        if (weightStockOf != null) {
+            return variantDAO.findWeightStock(weightStockOf);
         }
         Integer lotsOf = optionalInt(request, "lotsOf");
         if (lotsOf != null) {
@@ -116,6 +121,13 @@ public class VariantController extends BaseController {
         }
 
         int id = requiredInt(request, "id", "mã biến thể");
+        if ("weightMin".equals(action)) {
+            // minStockLevel trống = về mức tự động theo khối lượng
+            found(variantDAO.findById(id), "biến thể");
+            variantDAO.setWeightMinStock(id, requiredInt(request, "weightG", "khối lượng"),
+                    optionalInt(request, "minStockLevel"));
+            return ok("Đã lưu tồn tối thiểu");
+        }
         switch (action) {
             case "update" -> {
                 ProductVariant variant = read(request);
