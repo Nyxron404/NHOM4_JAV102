@@ -350,6 +350,10 @@ const CATALOGS = {
     },
 };
 
+// [Danh mục cố định] Sơ chế, Mức rang, Độ xay: bỏ màn hình quản lý (dữ liệu cố định trong CSDL,
+// server cũng chặn ghi). Vẫn dùng ở trang Thông tin cung cấp NCC và Gán độ xay cho phương pháp pha.
+for (const key of ["so-che", "muc-rang", "do-xay"]) delete CATALOGS[key];
+
 // ===================================================== 3. DANH SÁCH + FORM THÊM/SỬA/XÓA
 
 // Trạng thái màn hình hiện tại
@@ -701,7 +705,7 @@ async function openGrind(id) {
             ${choices.map(([v, text]) => `<td class="hl-choice"><input type="radio" name="grind_${g.grindSizeId}"
                 value="${v}" ${sel === v ? "checked" : ""} aria-label="${text}" /></td>`).join("")}
         </tr>`;
-    }).join("") : `<tr><td colspan="5" class="hl-empty">Chưa có độ xay nào. Hãy <a class="hl-link" href="#do-xay">thêm độ xay</a> trước.</td></tr>`;
+    }).join("") : `<tr><td colspan="5" class="hl-empty">Chưa có độ xay nào trong dữ liệu cố định.</td></tr>`;
 }
 
 // UC46-B2 Lưu gán độ xay rồi quay về danh sách phương pháp pha

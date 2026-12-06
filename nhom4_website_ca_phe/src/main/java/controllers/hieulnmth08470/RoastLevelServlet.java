@@ -19,6 +19,8 @@ public class RoastLevelServlet extends CrudServlet<RoastLevel> {
 
     // Tên dùng trong câu thông báo
     @Override protected String label() { return "mức rang"; }
+    // [Danh mục cố định] chỉ đọc: tab đã bỏ khỏi thanh Phân loại, dữ liệu cố định trong CSDL
+    @Override protected boolean readOnly() { return true; }
 
     // UC34 Xem danh sách mức rang, lọc theo ô tìm kiếm q
     @Override
