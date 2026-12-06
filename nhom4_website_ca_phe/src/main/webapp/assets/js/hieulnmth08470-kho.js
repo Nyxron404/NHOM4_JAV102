@@ -1308,7 +1308,7 @@
             $("#countHead").innerHTML = pairs(items);
 
             const head = `<th>Mã lô</th><th>Mã biến thể</th><th>Hạn sử dụng</th><th class="num">SL hệ thống</th>
-                <th class="num">SL thực tế</th><th class="num">Chênh lệch</th><th class="num">Giá trị lệch</th><th>Ghi chú</th>
+                <th class="num">SL thực tế</th><th class="num">Chênh lệch</th><th class="num">Giá trị lệch</th><th style="min-width:380px">Lý do thiếu / Ghi chú</th>
                 ${pending ? '<th class="num">Tồn hiện tại</th>' : ""}`;
             // Mỗi lô 1 dòng: SL hệ thống, ô nhập SL thực tế (khi nháp), chênh lệch, giá trị lệch
             const rows = c.lines.map((l) => `<tr data-line="${l.countLineId}" class="${l.diffQty ? "diff" : ""}">
@@ -1337,6 +1337,9 @@
             if (draft) {
                 $$("#lineBox tr[data-line]").forEach((tr) => {
                     const input = $(".qty-input", tr);
+                    // Chọn lý do -> bỏ viền đỏ nhắc
+                    const reasonBox = $(".reason-select", tr);
+                    reasonBox.addEventListener("change", () => reasonBox.classList.toggle("missing", !reasonBox.value));
                     input.addEventListener("input", () => {
                         const line = c.lines.find((l) => String(l.countLineId) === tr.dataset.line);
                         // Ô trống coi như bằng SL hệ thống (không lệch)
@@ -1358,6 +1361,7 @@
                         tr.classList.toggle("diff", diff !== 0);
                         // Thiếu hàng -> hiện ô chọn lý do (bắt buộc); không lệch -> ẩn
                         $(".reason-select", tr).hidden = diff >= 0;
+                        $(".reason-select", tr).classList.toggle("missing", !$(".reason-select", tr).value);
                         updateSum();
                     });
                 });
@@ -1378,11 +1382,13 @@
             const code = Object.keys(SHORTAGE_REASONS).find((k) => saved.startsWith(SHORTAGE_REASONS[k])) || "";
             const text = code ? saved.slice(SHORTAGE_REASONS[code].length).replace(/^\s*–\s*/, "") : saved;
             const short = Number(l.countedQty) < Number(l.systemQty);
-            return `<select class="reason-select" ${short ? "" : "hidden"}>
-                      <option value="">— Lý do thiếu * —</option>
+            // Lý do + ghi chú nằm ngang 1 hàng; chưa chọn lý do -> viền đỏ (class missing)
+            return `<div class="reason-cell"><select class="reason-select ${code ? "" : "missing"}" ${short ? "" : "hidden"}
+                        title="Bắt buộc khi thiếu hàng">
+                      <option value="">Chọn lý do thiếu *</option>
                       ${Object.entries(SHORTAGE_REASONS).map(([k, v]) => `<option value="${k}" ${k === code ? "selected" : ""}>${v}</option>`).join("")}
                     </select>
-                    <input class="note-input" maxlength="400" value="${esc(text)}" placeholder="Ghi chú thêm">`;
+                    <input class="note-input" maxlength="400" value="${esc(text)}" placeholder="Ghi chú thêm (không bắt buộc)"></div>`;
         }
 
         // Dòng tổng: số lô, số lô lệch, tổng SL lệch, tổng giá trị lệch

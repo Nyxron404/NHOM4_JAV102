@@ -33,6 +33,9 @@
 .badge-DISPOSAL { background: var(--red-bg); color: var(--red); }
 
 td.num, th.num { text-align: right; white-space: nowrap; }
+/* Tiêu đề cột số căn phải cho thẳng hàng với số bên dưới
+   (table.staff th { text-align: left } ở CSS dùng chung mạnh hơn th.num nên phải ghi rõ table.staff) */
+table.staff th.num { text-align: right; }
 .qty-plus { color: var(--green); font-weight: bold; }
 .qty-minus { color: var(--red); font-weight: bold; }
 .muted { color: var(--muted); }
@@ -128,4 +131,11 @@ table.staff td.row-actions { white-space: nowrap; }
 .xnt-detail span { display: flex; flex-direction: column; }
 .xnt-detail small { color: #8a7560; font-size: 12px; }
 /* [Kiểm kê] ô chọn lý do thiếu + ghi chú trên cùng 1 ô */
-.reason-select { margin-bottom: 4px; width: 100%; }
+/* Ô lý do + ghi chú nằm ngang trên cùng 1 hàng, cùng kiểu với ô nhập số đếm */
+.reason-cell { display: flex; gap: 8px; align-items: center; }
+table.staff select.reason-select { flex: 0 0 170px; height: 36px; border: 1px solid #e0a96d; border-radius: 6px;
+    padding: 0 8px; font-family: inherit; font-size: 14px; background: #fff8ef; color: #7a3e0a; cursor: pointer; }
+table.staff select.reason-select:focus { outline: 0; border-color: var(--brown); }
+/* Chưa chọn lý do: viền đỏ nhắc bắt buộc */
+table.staff select.reason-select.missing { border-color: #d92d20; background: #fef3f2; color: #b42318; }
+.reason-cell input.note-input { flex: 1; border-radius: 6px; }
