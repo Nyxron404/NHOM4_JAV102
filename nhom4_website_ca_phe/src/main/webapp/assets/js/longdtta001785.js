@@ -49,6 +49,8 @@ function msg(id, text, ok) {
     box.classList.toggle("msg-ok", !!ok);
 }
 function criteria() { return current ? current.criteria : []; }
+/** Tại quầy (còn trong thời hạn, khách chưa rời quầy): không kiểm bao bì */
+function isCounter() { return !!current && document.getElementById("fChannel").value === "COUNTER"; }
 function crit(key) { return criteria().find(c => c.key === key); }
 
 async function getJson(params) {
@@ -454,6 +456,8 @@ function updateForm(e) {
     document.getElementById("newInvoiceBox").style.display = type === "EXCHANGE" ? "" : "none";
     document.getElementById("customerBox").style.display = afterLeave ? "" : "none";
     document.getElementById("btnReject").style.display = afterLeave && me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
+    document.getElementById("rtStep3").style.display = afterLeave ? "" : "none";
+    if (!afterLeave) closeCamera();
     if (!afterLeave) document.getElementById("rejectBox").style.display = "none";
 
     const s = stepState();
@@ -468,8 +472,8 @@ function updateForm(e) {
     submit.textContent = afterLeave
         ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
         : (type === "EXCHANGE" ? "Xác nhận đổi tại quầy" : "Xác nhận hoàn tại quầy");
-    submit.disabled = !canAct || s.bags === 0 || s.checked < s.bags || s.uploading > 0;
-    submit.title = s.uploading ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
+    submit.disabled = !canAct || s.bags === 0 || s.checked < s.bags || (afterLeave && s.uploading > 0);
+    submit.title = s.uploading && afterLeave ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
     renderSteps();
 }
 
@@ -479,8 +483,10 @@ function updateForm(e) {
 function stepState() {
     const s = { step: 1, bags: bags.length, total: 0, checked: 0, resalable: 0, defective: 0, uploading: 0, photos: 0 };
     if (!current) return s;
+    const counter = isCounter();
     bags.forEach(bag => {
         s.total += Number(bag.item.unitPrice);
+        if (counter) { s.checked++; s.resalable++; return; }     // tại quầy: không kiểm, nhập lại bán được
         const p = bagProgress(bag);
         if (p.done === p.total) {
             s.checked++;
@@ -492,6 +498,7 @@ function stepState() {
         });
     });
     s.step = s.bags === 0 ? 2 : s.checked < s.bags ? 3 : 4;
+    s.counter = counter;
     return s;
 }
 
@@ -500,19 +507,23 @@ function renderSteps() {
     const afterLeave = current && document.getElementById("fChannel").value === "AFTER_LEAVE";
     document.getElementById("st1").textContent = current ? current.invoice.invoiceNo : "Nhập / quét mã hóa đơn";
     document.getElementById("st2").textContent = s.bags ? s.bags + " túi · " + money(s.total) : "Chưa chọn";
-    document.getElementById("st3").textContent = s.bags ? s.checked + "/" + s.bags + " túi · " + s.photos + " ảnh" : "10 tiêu chí mỗi túi";
+    document.getElementById("st3").textContent = s.counter ? "Không cần, khách còn tại quầy"
+        : s.bags ? s.checked + "/" + s.bags + " túi · " + s.photos + " ảnh" : "10 tiêu chí mỗi túi";
     document.getElementById("st4").textContent = afterLeave && me.canApprove ? "Chủ duyệt luôn, rồi hoàn tiền"
         : afterLeave ? "Gửi chủ duyệt" : "Hoàn / đổi ngay tại quầy";
     document.querySelectorAll("#rtSteps li").forEach(li => {
         const n = Number(li.dataset.step);
+        const skip = n === 3 && !!s.counter;
         li.classList.toggle("active", n === s.step);
-        li.classList.toggle("done", n < s.step);
+        li.classList.toggle("done", n < s.step && !skip);
+        li.classList.toggle("skip", skip);
         li.classList.toggle("disabled", n > 1 && !current);
     });
 }
 
 function goStep(n) {
     if (n > 1 && !current) return;
+    if (n === 3 && isCounter()) n = 4;          // tại quầy: không có bước kiểm bao bì
     const target = document.getElementById("rtStep" + n);
     target.scrollIntoView({ behavior: "smooth", block: "start" });
     if (n === 1) document.getElementById("invNo").focus();
@@ -556,8 +567,10 @@ function buildForm(action, reason) {
     form.append("requestType", document.getElementById("fType").value);
     form.append("reason", reason);
     form.append("newInvoiceNo", document.getElementById("fNewInvoice").value);
+    const counter = channel === "COUNTER";
     form.append("bags", bags.map(bag => {
         const q = new URLSearchParams({ a: bag.allocationId });
+        if (counter) return q.toString();       // tại quầy: chỉ gửi túi, không kết quả kiểm
         criteria().forEach(c => {
             if (c.mode === "AUTO") return;
             if (bag.ok[c.key] !== undefined) q.append(c.key, bag.ok[c.key] ? "1" : "0");
@@ -587,7 +600,7 @@ async function submit(action) {
         reason = document.getElementById("fReason").value.trim();
         if (!reason) { msg("submitMsg", "Nhập lý do khách đổi / trả"); document.getElementById("fReason").focus(); return; }
     }
-    if (s.uploading) { msg("submitMsg", "Đợi tải xong " + s.uploading + " ảnh"); return; }
+    if (s.uploading && channel !== "COUNTER") { msg("submitMsg", "Đợi tải xong " + s.uploading + " ảnh"); return; }
 
     const refund = money(Math.min(s.total, Number(current.invoice.paidAmount)));
     const question = action === "reject"

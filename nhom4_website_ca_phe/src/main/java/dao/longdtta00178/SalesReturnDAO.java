@@ -23,7 +23,7 @@ import uri.DBConnect;
  * ĐỔI / TRẢ HÀNG (UC 169, 181–189).
  *
  *   169 Hoàn, đổi tại quầy        channel COUNTER     : nhân viên tự làm, <= return.counter_minutes sau xác nhận,
- *                                                       duyệt ngay, hoàn kho + hoàn tiền mặt trong cùng transaction
+ *                                                       không kiểm bao bì, duyệt ngay, hoàn kho + hoàn tiền mặt trong cùng transaction
  *   181 Yêu cầu sau rời cửa hàng  channel AFTER_LEAVE : <= return.max_days ngày, bắt buộc checklist + ảnh + họ tên, SĐT,
  *                                                       PENDING chờ chủ duyệt (chưa cộng kho)
  *   183 Ghi nhận từ chối                              : REJECTED ngay, bắt buộc lý do + ảnh, gắn cờ cảnh báo lên đơn gốc
@@ -232,6 +232,9 @@ public class SalesReturnDAO {
 
                 // 4. Kiểm từng túi: thuộc đơn gốc, không vượt số còn trả được, đủ ảnh / ghi chú theo tiêu chí
                 int minShelf = setting(con, "return.min_shelf_days", 30);
+                // Tại quầy (còn trong return.counter_minutes, khách chưa rời quầy): hàng chưa rời tay cửa hàng,
+                // không kiểm bao bì, không ảnh, mọi túi nhập lại là bán lại được
+                boolean inspect = !"COUNTER".equals(r.channel);
                 Map<Long, Map<String, Object>> sold = new LinkedHashMap<>();
                 for (Map<String, Object> it : list(con, SQL_ITEMS, r.invoiceId)) {
                     sold.put(((Number) it.get("allocationId")).longValue(), it);
@@ -247,6 +250,14 @@ public class SalesReturnDAO {
                     Map<String, Object> it = sold.get(bag.allocationId);
                     if (it == null) throw new IllegalArgumentException("Có túi không thuộc đơn " + invoiceNo);
                     String who = "Túi " + (b + 1) + " (" + it.get("variantName") + ", lô " + it.get("lotCode") + "): ";
+                    if (!inspect) {
+                        bag.ok.clear();
+                        bag.note.clear();
+                        bag.image.clear();
+                        wanted.merge(bag.allocationId, 1, Integer::sum);
+                        groups.computeIfAbsent(bag.allocationId + "|RESALABLE", k -> new ArrayList<>()).add(bag);
+                        continue;
+                    }
                     int daysLeft = ((Number) it.get("daysLeft")).intValue();
                     bag.ok.put("shelfLife", daysLeft >= minShelf);          // AUTO: không tin dữ liệu gửi lên
                     bag.note.put("shelfLife", daysLeft >= minShelf ? null : "Còn " + daysLeft + " ngày đến HSD");
@@ -293,7 +304,8 @@ public class SalesReturnDAO {
                 for (Map.Entry<String, List<Bag>> g : groups.entrySet()) {
                     if (g.getKey().endsWith("|DEFECTIVE")) defectiveBags += g.getValue().size();
                 }
-                String summary = "{\"version\":2,\"bags\":" + r.bags.size() + ",\"defective\":" + defectiveBags + "}";
+                String summary = inspect
+                        ? "{\"version\":2,\"bags\":" + r.bags.size() + ",\"defective\":" + defectiveBags + "}" : null;
                 long returnId;
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO sales_returns (return_no, sales_invoice_id, channel, request_type, status, reason,
@@ -338,7 +350,7 @@ public class SalesReturnDAO {
                         ps.setString(4, defect ? "DEFECTIVE" : "RESALABLE");
                         ps.setString(5, defect ? defectNote(bags) : null);
                         ps.setString(6, defect ? "HOLD" : null);
-                        ps.setString(7, bagsJson(bags));
+                        ps.setString(7, inspect ? bagsJson(bags) : null);
                         try (ResultSet rs = ps.executeQuery()) {
                             rs.next();
                             lineId = rs.getLong(1);
