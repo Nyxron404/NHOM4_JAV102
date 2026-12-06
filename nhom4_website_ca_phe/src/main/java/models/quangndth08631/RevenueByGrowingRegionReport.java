@@ -22,8 +22,7 @@ public class RevenueByGrowingRegionReport {
             FROM sales_invoice_lines sil
             JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id
             JOIN paid ON paid.sales_invoice_id = si.sales_invoice_id
-            JOIN packages pa ON pa.package_id = sil.package_id
-            JOIN product_variants pv ON pv.variant_id = pa.variant_id
+            JOIN product_variants pv ON pv.variant_id = sil.variant_id
             JOIN growing_regions gr ON gr.region_id = pv.region_id
             WHERE si.status = 'PAID'
               AND (paid.paid_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date BETWEEN ? AND ?

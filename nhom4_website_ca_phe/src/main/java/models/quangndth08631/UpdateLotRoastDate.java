@@ -12,7 +12,7 @@ public class UpdateLotRoastDate {
             UPDATE lots
             SET roast_date = ?
             WHERE lot_id = ?
-                            AND (CAST(? AS date) IS NULL OR ? <= expiry_date)
+              AND (CAST(? AS date) IS NULL OR ? <= expiry_date)
             """;
 
     public boolean update(Connection connection, long lotId, LocalDate roastDate)

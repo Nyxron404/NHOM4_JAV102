@@ -10,7 +10,7 @@ public class UpdatePurchaseInvoiceLine {
 
     private static final String SQL = """
             UPDATE purchase_invoice_lines pil
-            SET package_id = ?, supplier_item_code = ?, supplier_item_name = ?,
+            SET variant_id = ?, supplier_item_code = ?, supplier_item_name = ?,
                 quantity = ?, unit_cost = ?
             FROM purchase_invoices pi
             WHERE pil.purchase_line_id = ?
@@ -18,14 +18,14 @@ public class UpdatePurchaseInvoiceLine {
               AND pi.status = 'DRAFT'
             """;
 
-    public boolean update(Connection connection, long purchaseLineId, int packageId,
+    public boolean update(Connection connection, long purchaseLineId, int variantId,
                           String supplierItemCode, String supplierItemName, int quantity,
                           BigDecimal unitCost) throws SQLException {
         if (quantity < 1 || unitCost == null || unitCost.signum() < 0) {
             throw new IllegalArgumentException("Invalid purchase line values");
         }
         try (PreparedStatement statement = connection.prepareStatement(SQL)) {
-            statement.setInt(1, packageId);
+            statement.setInt(1, variantId);
             statement.setString(2, supplierItemCode);
             statement.setString(3, supplierItemName);
             statement.setInt(4, quantity);

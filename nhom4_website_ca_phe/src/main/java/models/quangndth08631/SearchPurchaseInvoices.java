@@ -6,7 +6,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
-/** Tìm và lọc phiếu nhập theo từ khóa, ngày xác nhận và nhà cung cấp. */
+/** Tìm và lọc phiếu nhập theo từ khóa, ngày hóa đơn và nhà cung cấp. */
 public class SearchPurchaseInvoices {
 
     private static final String SQL = """
@@ -17,10 +17,10 @@ public class SearchPurchaseInvoices {
             FROM v_purchase_invoice_totals pit
             JOIN purchase_invoices pi ON pi.purchase_invoice_id = pit.purchase_invoice_id
             JOIN suppliers s ON s.supplier_id = pit.supplier_id
-                        WHERE (CAST(? AS integer) IS NULL OR pit.supplier_id = ?)
-                              AND (CAST(? AS date) IS NULL OR pi.invoice_date >= ?)
-                              AND (CAST(? AS date) IS NULL OR pi.invoice_date <= ?)
-                            AND (CAST(? AS text) IS NULL OR pit.invoice_no ILIKE '%' || ? || '%'
+            WHERE (CAST(? AS integer) IS NULL OR pit.supplier_id = ?)
+              AND (CAST(? AS date) IS NULL OR pi.invoice_date >= ?)
+              AND (CAST(? AS date) IS NULL OR pi.invoice_date <= ?)
+              AND (CAST(? AS text) IS NULL OR pit.invoice_no ILIKE '%' || ? || '%'
                    OR s.supplier_name ILIKE '%' || ? || '%')
             ORDER BY pi.created_at DESC, pit.purchase_invoice_id DESC
             """;

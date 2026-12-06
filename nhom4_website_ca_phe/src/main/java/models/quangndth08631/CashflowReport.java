@@ -37,7 +37,7 @@ public class CashflowReport {
             ORDER BY entry_date
             """;
 
-    public List<Map<String, Object>> get(Connection connection, LocalDate from, LocalDate to)
+       public List<Map<String, Object>> get(Connection connection, LocalDate from, LocalDate to)
             throws SQLException {
         return JdbcReportQuery.query(connection, SQL, from, to);
     }
