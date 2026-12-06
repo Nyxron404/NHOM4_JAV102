@@ -153,7 +153,7 @@ table.staff select.reason-select.missing { border-color: #d92d20; background: #f
 /* ===== [Quy chuẩn giao diện] (06/12) - chỉ áp trong trang kho của hieulnmth08470, giữ nâu #8B5A2B chung
    Số: chữ số đều bề rộng (tabular-nums) + đậm vừa để số thẳng cột, liếc đối chiếu nhanh */
 td.num, th.num, .qty-input, .sum-line { font-variant-numeric: tabular-nums; }
-td.num { font-weight: 600; }
+td.num { font-weight: normal; }   /* bỏ đậm cả cột (khó nhìn); chỉ cột Tồn giữ đậm như cũ */
 /* Nhãn trạng thái: nền nhạt + chữ đậm màu (đủ tương phản cho chữ nhỏ, không dùng chữ trắng trên cam)
    Xanh = còn hàng / còn hạn / đã duyệt · Cam = cận hạn / tồn thấp / chờ duyệt · Đỏ = hết hàng / hết hạn / từ chối / hủy
    Nâu nhạt = trung tính (nháp, loại phiếu) */

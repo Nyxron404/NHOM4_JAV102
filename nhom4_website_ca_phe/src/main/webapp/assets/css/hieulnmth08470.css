@@ -354,7 +354,7 @@
 
 /* ===== [Quy chuẩn giao diện] (06/12) - số thẳng cột + đậm vừa; cam chỉ dành cho cảnh báo / chờ
    "Nguyên hạt", "★ khuyến nghị" là thông tin trung tính -> nâu nhạt thay cho cam */
-.hl-num { font-weight: 600; }
+.hl-num { font-weight: normal; }   /* bỏ đậm (khó nhìn), vẫn giữ số thẳng cột */
 .hl-badge-rec { background: #f3e6d6; color: #5a3a1c; font-weight: bold; }
 .cap-count, .cap-progress { font-variant-numeric: tabular-nums; }
 /* [Quy chuẩn giao diện] cột "#" chỉ là số thứ tự -> chữ thường, màu nhạt (không đậm như số liệu) */
