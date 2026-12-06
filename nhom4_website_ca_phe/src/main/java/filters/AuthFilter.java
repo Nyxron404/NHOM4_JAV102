@@ -79,7 +79,6 @@ public class AuthFilter implements Filter {
         PATH_PERMISSIONS.put("/qr.html", "PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/products", "PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/variants", "PRODUCT_MANAGE");
-        PATH_PERMISSIONS.put("/api/packages", "PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/variant-images", "PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/product-lookups", "PRODUCT_MANAGE");
         // Danh mục & nhà cung cấp

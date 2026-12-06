@@ -71,7 +71,7 @@ public class ProductController extends BaseController {
             case "deactivate" -> {
                 found(productDAO.deactivate(requiredInt(request, "id", "mã sản phẩm")),
                         "sản phẩm đang kinh doanh");
-                return ok("Đã ngừng kinh doanh sản phẩm cùng các biến thể và gói bán của nó");
+                return ok("Đã ngừng kinh doanh sản phẩm cùng các biến thể của nó");
             }
             case "activate" -> {
                 found(productDAO.activate(requiredInt(request, "id", "mã sản phẩm")),
