@@ -31,16 +31,13 @@ public class SalesProductDAO {
                        (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS today,
                        COALESCE((SELECT setting_value::int FROM system_settings
                                  WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_days
-            ), lot_stock AS (            -- tồn từng lô còn hạn, còn hàng
-                SELECT pil.variant_id, lo.lot_id, lo.expiry_date, SUM(m.quantity_change) AS qty
-                FROM lots lo
-                JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
-                JOIN stock_movements m          ON m.lot_id = lo.lot_id
+            ), lot_stock AS (            -- lô còn hạn, còn hàng: còn bán = tồn - đơn chờ đang giữ
+                SELECT a.variant_id, a.lot_id, lo.expiry_date, GREATEST(a.available_qty, 0) AS qty
+                FROM v_lot_available a
+                JOIN lots lo ON lo.lot_id = a.lot_id
                 CROSS JOIN params
-                WHERE lo.expiry_date >= params.today
-                GROUP BY pil.variant_id, lo.lot_id, lo.expiry_date
-                HAVING SUM(m.quantity_change) > 0
-            ), variant_stock AS (        -- tồn theo biến thể
+                WHERE lo.expiry_date >= params.today AND a.on_hand_qty > 0
+            ), variant_stock AS (        -- còn bán theo biến thể
                 SELECT variant_id, SUM(qty) AS sellable_qty, MIN(expiry_date) AS nearest_expiry
                 FROM lot_stock
                 GROUP BY variant_id
@@ -142,17 +139,16 @@ public class SalesProductDAO {
     private void attachLots(Map<Integer, SalesProductCard> byId, String keyword) throws SQLException {
         if (byId.isEmpty()) return;
         String sql = """
-                SELECT pil.variant_id, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price, SUM(m.quantity_change) AS qty,
+                SELECT a.variant_id, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price,
+                       a.on_hand_qty, a.reserved_qty, GREATEST(a.available_qty, 0) AS qty,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
                                        WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_expiry
-                FROM lots lo
-                JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
-                JOIN stock_movements m          ON m.lot_id = lo.lot_id
-                WHERE pil.variant_id = ANY (?)
+                FROM v_lot_available a
+                JOIN lots lo ON lo.lot_id = a.lot_id
+                WHERE a.variant_id = ANY (?)
                   AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-                GROUP BY pil.variant_id, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price
-                HAVING SUM(m.quantity_change) > 0
+                  AND a.on_hand_qty > 0
                 ORDER BY lo.expiry_date, lo.lot_id
                 """;
         String kw = keyword == null ? null : keyword.trim().toUpperCase();
@@ -166,7 +162,9 @@ public class SalesProductDAO {
                     lot.put("lotId", rs.getLong("lot_id"));
                     lot.put("lotCode", rs.getString("lot_code"));
                     lot.put("expiryDate", rs.getObject("expiry_date", java.time.LocalDate.class));
-                    lot.put("qty", rs.getInt("qty"));
+                    lot.put("qty", rs.getInt("qty"));                 // còn bán
+                    lot.put("onHand", rs.getInt("on_hand_qty"));      // tồn kho
+                    lot.put("reserved", rs.getInt("reserved_qty"));   // đơn chờ đang giữ
                     lot.put("nearExpiry", rs.getBoolean("near_expiry"));
                     lot.put("salePrice", rs.getBigDecimal("sale_price"));      // null = lô chưa có giá, không bán
                     c.getLots().add(lot);
@@ -207,6 +205,29 @@ public class SalesProductDAO {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * "Phiên bản" tồn kho + đơn chờ: màn bán hàng hỏi mỗi 3 giây, khác lần trước mới tải lại danh sách.
+     * Đổi khi: có phiếu kho mới (bán, nhập, hủy, kiểm kê), đơn chờ được thêm / sửa / xóa hàng / tạo / đóng,
+     * giá lô đổi.
+     */
+    public String findStockVersion() throws SQLException {
+        String sql = """
+                SELECT md5(
+                    COALESCE((SELECT max(movement_id) FROM stock_movements)::text, '0') || '|' ||
+                    COALESCE((SELECT string_agg(sales_invoice_id || '@' || floor(extract(epoch FROM last_activity_at) * 1000),
+                                                ',' ORDER BY sales_invoice_id)
+                              FROM sales_invoices WHERE order_status = 'DRAFT'), '') || '|' ||
+                    COALESCE((SELECT string_agg(lot_id || ':' || COALESCE(sale_price::text, ''), ',' ORDER BY lot_id)
+                              FROM lots), ''))
+                """;
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            rs.next();
+            return rs.getString(1);
         }
     }
 

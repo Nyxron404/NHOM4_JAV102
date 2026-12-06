@@ -17,8 +17,6 @@ import jakarta.servlet.http.HttpServletRequest;
 public final class SepayConfig {
 
     public static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
-    /** QR chờ thanh toán quá bao nhiêu phút thì coi là hết hạn */
-    public static final int EXPIRE_MINUTES = 15;
 
     private static final String BANK_ACC = env("BANK_ACC");
     private static final String BANK_CODE = env("BANK_CODE");

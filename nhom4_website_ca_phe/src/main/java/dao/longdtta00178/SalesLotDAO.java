@@ -97,6 +97,13 @@ public class SalesLotDAO {
                     }
                 }
 
+                // 1b. Khóa lô rồi mới đếm tồn + số đang giữ: 2 quầy thêm cùng lúc túi cuối thì quầy sau
+                //     phải chờ quầy trước xong, đọc lại số mới (không sinh "lô ma")
+                exec(con, "SELECT lot_id FROM lots WHERE lot_id = ? FOR UPDATE", foundLotId);
+                stock = lotStock(con, foundLotId);
+                int heldByOthers = reservedByOthers(con, foundLotId, invoiceId);
+                int available = stock - heldByOthers;          // còn bán cho đơn này
+
                 // 2. Số túi lô này đã có trong đơn + giá đã chốt (lô đã có trong đơn thì giữ giá lúc thêm lần đầu,
                 //    chủ đổi giá lô giữa chừng cũng không làm nhảy giá đơn đang chờ)
                 int inOrder = 0;
@@ -115,19 +122,19 @@ public class SalesLotDAO {
                     }
                 }
                 String warning = null;
-                if (inOrder + 1 > stock) {
+                if (inOrder + 1 > available) {
+                    String held = heldByOthers > 0 ? " (đơn chờ khác đang giữ " + heldByOthers + ")" : "";
                     if (!scanned) {
-                        throw new IllegalArgumentException(stock <= 0
-                                ? "Lô " + code + " đã hết hàng trên hệ thống. Quét QR trên túi nếu có hàng thật."
-                                : "Lô " + code + " chỉ còn " + stock + " túi, trong đơn đã có " + inOrder);
+                        throw new IllegalArgumentException(available - inOrder <= 0
+                                ? "Lô " + code + " đã hết hàng để bán" + held + ". Quét QR trên túi nếu có hàng thật."
+                                : "Lô " + code + " chỉ còn bán được " + Math.max(available, 0) + " túi" + held
+                                  + ", trong đơn đã có " + inOrder);
                     }
                     if (!overConfirmed) {
-                        throw new OverStockException(stock <= 0
-                                ? "Lô " + code + " đã hết tồn trên hệ thống. Vẫn bán túi này?"
-                                : "Lô " + code + " chỉ còn " + stock + " túi trên hệ thống, trong đơn đã có " + inOrder
-                                  + ". Vẫn bán thêm túi này?");
+                        throw new OverStockException("Lô " + code + " còn bán được " + Math.max(available, 0)
+                                + " túi" + held + ", trong đơn đã có " + inOrder + ". Vẫn bán thêm túi này?");
                     }
-                    warning = "Lô " + code + " vượt tồn hệ thống (còn " + Math.max(stock, 0)
+                    warning = "Lô " + code + " vượt tồn hệ thống (còn bán " + Math.max(available, 0)
                             + "). Xác nhận đơn sẽ bán âm và gửi chủ cửa hàng duyệt điều chỉnh kho.";
                 }
 
@@ -178,6 +185,7 @@ public class SalesLotDAO {
                     ps.executeUpdate();
                 }
 
+                SalesOrderDAO.touch(con, invoiceId);
                 con.commit();
                 return new AddResult(invoiceId, warning);
             } catch (SQLException | RuntimeException e) {
@@ -198,10 +206,9 @@ public class SalesLotDAO {
             try {
                 requirePending(con, invoiceId);
                 int current, scannedQty;
+                String lotCode;
                 try (PreparedStatement ps = con.prepareStatement("""
-                        SELECT a.quantity, a.scanned_qty, lo.lot_code,
-                               (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
-                                WHERE m.lot_id = a.lot_id) AS stock
+                        SELECT a.quantity, a.scanned_qty, lo.lot_code
                         FROM sales_line_allocations a
                         JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
                         JOIN lots lo               ON lo.lot_id = a.lot_id
@@ -215,12 +222,16 @@ public class SalesLotDAO {
                         if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy lô trong đơn");
                         current = rs.getInt("quantity");
                         scannedQty = rs.getInt("scanned_qty");
-                        int stock = rs.getInt("stock");
-                        // phần chọn tay (không quét) không được vượt tồn
-                        if (quantity > current && quantity - Math.min(scannedQty, quantity) > Math.max(stock, 0)) {
-                            throw new IllegalArgumentException("Lô " + rs.getString("lot_code") + " chỉ còn "
-                                    + Math.max(stock, 0) + " túi. Quét QR trên túi nếu có hàng thật.");
-                        }
+                        lotCode = rs.getString("lot_code");
+                    }
+                }
+                if (quantity > current) {
+                    // Tăng: khóa lô, phần chọn tay (không quét) không vượt số còn bán (tồn - đơn chờ khác đang giữ)
+                    exec(con, "SELECT lot_id FROM lots WHERE lot_id = ? FOR UPDATE", lotId);
+                    int available = lotStock(con, lotId) - reservedByOthers(con, lotId, invoiceId);
+                    if (quantity - Math.min(scannedQty, quantity) > Math.max(available, 0)) {
+                        throw new IllegalArgumentException("Lô " + lotCode + " chỉ còn bán được "
+                                + Math.max(available, 0) + " túi. Quét QR trên túi nếu có hàng thật.");
                     }
                 }
 
@@ -239,6 +250,7 @@ public class SalesLotDAO {
                     }
                 }
                 syncLine(con, lineId);
+                SalesOrderDAO.touch(con, invoiceId);
                 con.commit();
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
@@ -261,6 +273,7 @@ public class SalesLotDAO {
                         lineId, invoiceId) == 0) {
                     throw new IllegalArgumentException("Không tìm thấy dòng hàng trong đơn");
                 }
+                SalesOrderDAO.touch(con, invoiceId);
                 con.commit();
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
@@ -486,6 +499,24 @@ public class SalesLotDAO {
                 ps.setInt(1, total);
                 ps.setLong(2, lineId);
                 ps.executeUpdate();
+            }
+        }
+    }
+
+    /** Số túi của lô đang nằm trong các đơn chờ KHÁC (đơn DRAFT, chưa trừ kho) */
+    private int reservedByOthers(Connection con, long lotId, long invoiceId) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("""
+                SELECT COALESCE(SUM(a.quantity), 0)
+                FROM sales_line_allocations a
+                JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
+                JOIN sales_invoices si     ON si.sales_invoice_id = l.sales_invoice_id
+                WHERE a.lot_id = ? AND si.order_status = 'DRAFT' AND si.sales_invoice_id <> ?
+                """)) {
+            ps.setLong(1, lotId);
+            ps.setLong(2, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
             }
         }
     }
