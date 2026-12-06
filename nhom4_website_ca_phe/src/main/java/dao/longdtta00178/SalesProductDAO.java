@@ -31,12 +31,12 @@ public class SalesProductDAO {
                        (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS today,
                        COALESCE((SELECT setting_value::int FROM system_settings
                                  WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_days
-            ), lot_stock AS (            -- lô còn hạn, còn hàng: còn bán = tồn - đơn chờ đang giữ
+            ), lot_stock AS (            -- lô còn hạn bán (HSD > hôm nay + 3 ngày chờ xuất hủy), còn hàng
                 SELECT a.variant_id, a.lot_id, lo.expiry_date, GREATEST(a.available_qty, 0) AS qty
                 FROM v_lot_available a
                 JOIN lots lo ON lo.lot_id = a.lot_id
                 CROSS JOIN params
-                WHERE lo.expiry_date >= params.today AND a.on_hand_qty > 0
+                WHERE lo.expiry_date > fn_sell_cutoff() AND a.on_hand_qty > 0
             ), variant_stock AS (        -- còn bán theo biến thể
                 SELECT variant_id, SUM(qty) AS sellable_qty, MIN(expiry_date) AS nearest_expiry
                 FROM lot_stock
@@ -147,7 +147,7 @@ public class SalesProductDAO {
                 FROM v_lot_available a
                 JOIN lots lo ON lo.lot_id = a.lot_id
                 WHERE a.variant_id = ANY (?)
-                  AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                  AND lo.expiry_date > fn_sell_cutoff()              -- 3 ngày cuối: chờ xuất hủy, không bán
                   AND a.on_hand_qty > 0
                 ORDER BY lo.expiry_date, lo.lot_id
                 """;
@@ -180,7 +180,8 @@ public class SalesProductDAO {
                 String sqlMatched = """
                         SELECT pil.variant_id, lo.lot_code, lo.expiry_date,
                                COALESCE(SUM(m.quantity_change), 0) AS qty,
-                               lo.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS expired
+                               lo.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS expired,
+                               lo.expiry_date <= fn_sell_cutoff() AS to_dispose
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         LEFT JOIN stock_movements m     ON m.lot_id = lo.lot_id
@@ -196,9 +197,11 @@ public class SalesProductDAO {
                             SalesProductCard c = byId.get(rs.getInt("variant_id"));
                             if (c.getMatchedLotId() != null || c.getMatchedLotNote() != null) continue;
                             java.time.LocalDate exp = rs.getObject("expiry_date", java.time.LocalDate.class);
+                            String hsd = exp.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
                             c.setMatchedLotNote("Lô " + rs.getString("lot_code") + (rs.getBoolean("expired")
-                                    ? " đã hết hạn ngày " + exp.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-                                      + ", không bán được"
+                                    ? " đã hết hạn ngày " + hsd + ", không bán được"
+                                    : rs.getBoolean("to_dispose")
+                                    ? " HSD " + hsd + ", đã vào danh sách chờ xuất hủy, không bán được"
                                     : " đã hết hàng trên hệ thống (tồn " + rs.getInt("qty")
                                       + "). Có hàng thật thì quét QR trên túi"));
                         }

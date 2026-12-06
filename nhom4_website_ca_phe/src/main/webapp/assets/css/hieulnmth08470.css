@@ -351,3 +351,17 @@
 .cap-actions { position: sticky; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 16px; padding: 12px 16px; background: #fffdfa; border: 1px solid #eadfd2; border-radius: 12px; box-shadow: 0 -4px 14px rgba(59,42,28,.06); z-index: 5; }
 .cap-state { margin-right: auto; color: #b54708; font-size: 13px; font-weight: bold; }
 .cap-actions .hl-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ===== [Quy chuẩn giao diện] (06/12) - số thẳng cột + đậm vừa; cam chỉ dành cho cảnh báo / chờ
+   "Nguyên hạt", "★ khuyến nghị" là thông tin trung tính -> nâu nhạt thay cho cam */
+.hl-num { font-weight: normal; }   /* bỏ đậm (khó nhìn), vẫn giữ số thẳng cột */
+.hl-badge-rec { background: #f3e6d6; color: #5a3a1c; font-weight: bold; }
+.cap-count, .cap-progress { font-variant-numeric: tabular-nums; }
+/* [Quy chuẩn giao diện] cột "#" chỉ là số thứ tự -> chữ thường, màu nhạt (không đậm như số liệu) */
+.hl-table td.hl-num:first-child { font-weight: normal; color: #8b7764; }
+.hl-tnum { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Trạng thái NCC: xanh = đang hợp tác; ngừng hợp tác là trung tính (không phải lỗi) -> nâu nhạt */
+.hl-status.on { background: #e7f4ec; color: #146c43; }
+.hl-status.off { background: #f3e6d6; color: #5a3a1c; }
+/* Dòng nhắc "còn thiếu" khi khai báo thông tin cung cấp: cảnh báo -> cam đậm (đủ tương phản) */
+.cap-state { color: #92400e; }

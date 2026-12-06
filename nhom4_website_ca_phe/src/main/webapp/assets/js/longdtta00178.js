@@ -540,19 +540,20 @@ function renderExchangeNote(inv) {
 
 /* =====================================================================
    BỘ ĐẾM TỰ HỦY ĐƠN CHỜ (đầu đơn, cạnh nút xóa)
-   Server tự hủy đơn chờ không thao tác quá pos.draft_expire_minutes (30) phút.
-   Dừng thao tác đủ 5 phút mới hiện thời gian còn lại; thao tác lại (thêm / sửa / xóa hàng, tạo QR) thì ẩn.
+   Server tự hủy đơn chờ không thao tác quá pos.draft_expire_minutes (10) phút.
+   Dừng thao tác được nửa thời hạn mới hiện thời gian còn lại; thao tác lại (thêm / sửa / xóa hàng, tạo QR) thì ẩn.
+   Còn dưới 2 phút thì tô đỏ.
    ===================================================================== */
-const TIMER_SHOW_AFTER_MS = 5 * 60 * 1000;
+const TIMER_URGENT_SEC = 2 * 60;
 let orderExpireAt = null;        // giờ máy này lúc đơn tự hủy (ms)
-let orderExpireMs = 30 * 60 * 1000;
+let orderExpireMs = 10 * 60 * 1000;
 let orderExpiredSynced = false;
 
 function setOrderExpiry(order) {
     const inv = order && order.invoice;
     if (inv && inv.orderStatus === "DRAFT" && inv.expireInSeconds != null) {
         orderExpireAt = Date.now() + inv.expireInSeconds * 1000;    // tính theo giờ server, không lệch đồng hồ máy
-        orderExpireMs = (inv.expireMinutes || 30) * 60 * 1000;
+        orderExpireMs = (inv.expireMinutes || 10) * 60 * 1000;
     } else {
         orderExpireAt = null;
     }
@@ -565,12 +566,12 @@ function tickOrderTimer() {
     if (!orderExpireAt) { box.hidden = true; return; }
     const left = orderExpireAt - Date.now();
     const idle = orderExpireMs - left;                   // đã dừng thao tác bao lâu
-    if (idle < TIMER_SHOW_AFTER_MS) { box.hidden = true; return; }
+    if (idle < orderExpireMs / 2) { box.hidden = true; return; }
     const sec = Math.max(0, Math.ceil(left / 1000));
     document.getElementById("orderTimerText").textContent = sec > 0
         ? "Tự hủy sau " + Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0")
         : "Đang tự hủy";
-    box.classList.toggle("is-urgent", sec <= 5 * 60);
+    box.classList.toggle("is-urgent", sec <= TIMER_URGENT_SEC);
     box.hidden = false;
     if (sec <= 0 && !orderExpiredSynced) {               // hết hạn: hỏi server để dọn đơn khỏi màn hình
         orderExpiredSynced = true;
@@ -1425,7 +1426,7 @@ function loadScript(url) {
 /* =====================================================================
    ĐỒNG BỘ GIỮA CÁC QUẦY (3 giây)
    Hỏi "phiên bản" tồn kho + đơn chờ; khác lần trước thì tải lại ngầm: số còn bán, tab đơn chờ,
-   và đơn đang mở (bị máy khác sửa / xác nhận / hủy, hoặc tự hủy quá 30 phút).
+   và đơn đang mở (bị máy khác sửa / xác nhận / hủy, hoặc tự hủy khi quá hạn không thao tác).
    Chỉ để HIỂN THỊ: chặn bán trùng là việc của server (khóa lô khi thêm hàng).
    ===================================================================== */
 const SYNC_MS = 3000;

@@ -5,19 +5,19 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 
-/** Tồn kho hiện tại theo gói và theo lô từ các view tồn dẫn xuất. */
+/** Tồn kho hiện tại theo biến thể và theo lô từ v_variant_stock và v_lot_stock. */
 public class InventoryReport {
 
     private static final String SQL = """
-            SELECT p.package_id, p.sku, p.min_stock_level,
-                   ps.quantity_on_hand AS package_quantity_on_hand,
-                   ps.is_low_stock,
+            SELECT pv.variant_id, pv.variant_code, pv.variant_name, pv.min_stock_level,
+                   vs.quantity_on_hand AS variant_quantity_on_hand,
+                   vs.is_low_stock,
                    ls.lot_id, ls.lot_code, ls.roast_date, ls.expiry_date,
-                   ls.unit_cost, ls.quantity_on_hand AS lot_quantity_on_hand
-            FROM packages p
-            JOIN v_package_stock ps ON ps.package_id = p.package_id
-            LEFT JOIN v_lot_stock ls ON ls.package_id = p.package_id
-            ORDER BY p.sku, ls.expiry_date, ls.lot_id
+                   ls.unit_cost, ls.sale_price, ls.quantity_on_hand AS lot_quantity_on_hand
+            FROM product_variants pv
+            JOIN v_variant_stock vs ON vs.variant_id = pv.variant_id
+            LEFT JOIN v_lot_stock ls ON ls.variant_id = pv.variant_id
+            ORDER BY pv.variant_code, ls.expiry_date, ls.lot_id
             """;
 
     public List<Map<String, Object>> get(Connection connection) throws SQLException {

@@ -20,6 +20,8 @@ import static dao.hieulnmth08470.InventorySupport.open;
  * <p>Tồn kho không lưu thành cột: luôn tính từ sổ cái stock_movements qua view
  * v_lot_stock / v_package_stock. Câu SQL bám theo cột "Truy vấn SQL" trong file phân công.</p>
  */
+// [Giờ VN] mọi "hôm nay" trong SQL lớp này dùng (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date thay CURRENT_DATE
+// (Supabase chạy giờ UTC: 0h-7h sáng VN, CURRENT_DATE còn là hôm qua -> lệch 1 ngày so với POS).
 public class InventoryDAO {
     // DAO kho hàng: tồn theo gói, lô, lịch sử, xuất hủy, ngưỡng cảnh báo (UC105-UC116)
 
@@ -130,15 +132,17 @@ public class InventoryDAO {
                       SELECT s.lot_id, s.lot_code, s.variant_id AS package_id, p.variant_code AS sku, s.roast_date, s.expiry_date,
                              s.quantity_on_hand, s.unit_cost, f_lot_reserved(s.lot_id) AS reserved_qty,
                              (SELECT x.qr_url FROM lots x WHERE x.lot_id = s.lot_id) AS qr_url,
-                             s.expiry_date - CURRENT_DATE AS days_left,
-                             CASE WHEN s.expiry_date < CURRENT_DATE THEN 'EXPIRED'
-                                  WHEN s.expiry_date <= CURRENT_DATE + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
+                             s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
+                             CASE WHEN s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date THEN 'EXPIRED'
+                                  WHEN s.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
                                   ELSE 'VALID' END AS expiry_status
                       FROM v_lot_stock s
                       JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                       CROSS JOIN (SELECT setting_value FROM system_settings
                                   WHERE setting_key = 'inventory.near_expiry_days') st
                       WHERE s.quantity_on_hand <> 0
+                        -- [Chờ xuất hủy] lô còn <= N ngày hoặc đã hết hạn: chuyển sang tab Xuất hủy, không hiện ở đây
+                        AND s.expiry_date > {CUT}
                     ) t
                     WHERE (CAST(? AS TEXT) IS NULL OR t.expiry_status = ?)
                       AND (CAST(? AS DATE) IS NULL OR t.expiry_date >= CAST(? AS DATE))
@@ -146,7 +150,7 @@ public class InventoryDAO {
                       AND (CAST(? AS INT) IS NULL OR t.package_id = CAST(? AS INT))
                       AND (CAST(? AS TEXT) IS NULL OR t.lot_code ILIKE '%' || ? || '%' OR t.sku ILIKE '%' || ? || '%')
                     ORDER BY t.expiry_date, t.lot_id
-                    """, status, status, from, from, to, to, packageId, packageId, key, key, key);
+                    """.replace("{CUT}", InventorySupport.DISPOSE_CUTOFF), status, status, from, from, to, to, packageId, packageId, key, key, key);
         }
     }
 
@@ -159,7 +163,7 @@ public class InventoryDAO {
             return one(connection, """
                     SELECT s.lot_id, s.lot_code, l.qr_url, s.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name, p.weight_g,
                            s.roast_date, s.expiry_date, s.unit_cost,
-                           s.expiry_date - CURRENT_DATE AS days_left,
+                           s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            pil.quantity AS imported_qty, s.quantity_on_hand,
                            pi.invoice_no, pi.invoice_date, pi.supplier_id, sp.supplier_name
                     FROM v_lot_stock s
@@ -229,12 +233,14 @@ public class InventoryDAO {
             return list(connection, """
                     SELECT s.lot_id, s.lot_code, p.variant_code AS sku, s.expiry_date, s.quantity_on_hand, s.unit_cost,
                            s.quantity_on_hand * s.unit_cost AS loss_amount,
-                           CURRENT_DATE - s.expiry_date AS days_over
+                           (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - s.expiry_date AS days_over,
+                           s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left   -- [Chờ xuất hủy] >= 0: còn hạn mấy ngày
                     FROM v_lot_stock s
                     JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
-                    WHERE s.expiry_date < CURRENT_DATE AND s.quantity_on_hand > 0
+                    -- [Chờ xuất hủy] trước: chỉ lô đã hết hạn; nay: cả lô còn <= N ngày (mặc định 3)
+                    WHERE s.expiry_date <= {CUT} AND s.quantity_on_hand > 0
                     ORDER BY s.expiry_date
-                    """);
+                    """.replace("{CUT}", InventorySupport.DISPOSE_CUTOFF));
         }
     }
 
@@ -273,7 +279,7 @@ public class InventoryDAO {
                           SELECT s.lot_id, CAST(s.quantity_on_hand AS INT) AS qty
                           FROM v_lot_stock s
                           WHERE s.lot_id = ANY (CAST(? AS BIGINT[]))
-                            AND s.expiry_date < CURRENT_DATE AND s.quantity_on_hand > 0
+                            AND s.expiry_date <= {CUT} AND s.quantity_on_hand > 0   -- [Chờ xuất hủy]
                         ), d AS (
                           INSERT INTO disposals (created_by, disposal_reason_id, note)
                           SELECT ?, ?, ?
@@ -287,10 +293,10 @@ public class InventoryDAO {
                         INSERT INTO stock_movements (lot_id, movement_type, quantity_change, disposal_id, performed_by)
                         SELECT lot_id, 'DISPOSAL', -quantity, disposal_id, ? FROM dl
                         RETURNING disposal_id, lot_id, quantity_change
-                        """, ids, userId, reason.get("disposalReasonId"), note, userId);
+                        """.replace("{CUT}", InventorySupport.DISPOSE_CUTOFF), ids, userId, reason.get("disposalReasonId"), note, userId);
                 // Không lô nào hợp lệ -> báo lỗi
                 if (rows.isEmpty()) {
-                    throw new IllegalStateException("Các lô đã chọn không còn hết hạn hoặc đã hết tồn");
+                    throw new IllegalStateException("Các lô đã chọn chưa tới mốc xuất hủy hoặc đã hết tồn");
                 }
                 // Cộng tổng số gói đã hủy (quantity_change âm nên lấy trừ)
                 long quantity = 0;
@@ -364,7 +370,7 @@ public class InventoryDAO {
                 Map<String, Object> lot = one(c, """
                         SELECT s.lot_id, s.lot_code, s.expiry_date, s.unit_cost,
                                CAST(s.quantity_on_hand AS INT) AS qty,
-                               s.expiry_date < CURRENT_DATE AS expired
+                               s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS expired
                         FROM v_lot_stock s
                         WHERE s.lot_id = ?
                         """, lotId);
@@ -443,10 +449,10 @@ public class InventoryDAO {
                            gr.region_name, pv.province_name, cv.variety_name, pm.process_name, rl.roast_name,
                            p.weight_g, g.grind_name,
                            s.roast_date, s.expiry_date,
-                           s.expiry_date - CURRENT_DATE AS days_left,
+                           s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            CAST(st.setting_value AS INT) AS near_expiry_days,
-                           CASE WHEN s.expiry_date < CURRENT_DATE THEN 'EXPIRED'
-                                WHEN s.expiry_date <= CURRENT_DATE + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
+                           CASE WHEN s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date THEN 'EXPIRED'
+                                WHEN s.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
                                 ELSE 'OK' END AS expiry_status,
                            s.quantity_on_hand, s.unit_cost, p.variant_code AS sku, s.variant_id AS package_id,
                            sp.supplier_name, pi.invoice_no AS purchase_invoice_no, pi.invoice_date AS purchase_invoice_date
@@ -542,7 +548,10 @@ public class InventoryDAO {
     public Map<String, Object> nearExpirySetting() throws SQLException {
         try (Connection connection = open()) {
             return one(connection, """
-                    SELECT CAST(s.setting_value AS INT) AS near_expiry_days, s.updated_at, u.full_name AS updated_by_name
+                    SELECT CAST(s.setting_value AS INT) AS near_expiry_days, s.updated_at, u.full_name AS updated_by_name,
+                           -- [Chờ xuất hủy] số ngày trước hạn thì chuyển sang chờ xuất hủy (mặc định 3)
+                           COALESCE((SELECT CAST(d.setting_value AS INT) FROM system_settings d
+                                     WHERE d.setting_key = 'inventory.dispose_before_days'), 3) AS dispose_before_days
                     FROM system_settings s
                     LEFT JOIN users u ON u.user_id = s.updated_by
                     WHERE s.setting_key = 'inventory.near_expiry_days'
@@ -553,13 +562,34 @@ public class InventoryDAO {
     /** UC116-B2: cập nhật số ngày cận hạn (1..365). */
     // UC116-B2 Cập nhật số ngày cận hạn (1..365) trong system_settings
     public boolean updateNearExpiry(Integer days, int userId) throws SQLException {
+        return updateNearExpiry(days, null, userId);
+    }
+
+    /** [Chờ xuất hủy] Cập nhật cả số ngày cận hạn và số ngày chuyển sang chờ xuất hủy (cận hạn phải lớn hơn). */
+    public boolean updateNearExpiry(Integer days, Integer disposeDays, int userId) throws SQLException {
         if (days == null) {
             throw new IllegalArgumentException("Nhập số ngày cận hạn");
         }
         if (days <= 0 || days > 365) {
             throw new IllegalArgumentException("Số ngày cận hạn phải từ 1 đến 365");
         }
+        if (disposeDays != null && (disposeDays < 0 || disposeDays > 60)) {
+            throw new IllegalArgumentException("Số ngày chuyển sang xuất hủy phải từ 0 đến 60");
+        }
+        if (disposeDays != null && disposeDays >= days) {
+            throw new IllegalArgumentException("Số ngày cận hạn phải lớn hơn số ngày chuyển sang xuất hủy");
+        }
         try (Connection connection = open()) {
+            if (disposeDays != null) {
+                // [Chờ xuất hủy] chưa có dòng cấu hình thì thêm mới, có rồi thì sửa
+                exec(connection, """
+                        INSERT INTO system_settings (setting_key, setting_value, description, updated_by, updated_at)
+                        VALUES ('inventory.dispose_before_days', CAST(CAST(? AS INT) AS TEXT),
+                                'Số ngày trước hạn sử dụng thì chuyển lô sang chờ xuất hủy', ?, now())
+                        ON CONFLICT (setting_key) DO UPDATE
+                        SET setting_value = EXCLUDED.setting_value, updated_by = EXCLUDED.updated_by, updated_at = now()
+                        """, disposeDays, userId);
+            }
             return exec(connection, """
                     UPDATE system_settings
                     SET setting_value = CAST(CAST(? AS INT) AS TEXT),

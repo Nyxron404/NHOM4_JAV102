@@ -6,17 +6,17 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
-/** Tạo ánh xạ mã hàng nhà cung cấp sang gói bán. */
+/** Tạo ánh xạ mã hàng nhà cung cấp sang biến thể (product_variants). */
 public class CreateSupplierItemMapping {
 
     private static final String SQL = """
             INSERT INTO supplier_item_mappings
-                (supplier_id, supplier_item_code, package_id)
+                (supplier_id, supplier_item_code, variant_id)
             VALUES (?, ?, ?)
             """;
 
     public int create(Connection connection, int supplierId, String supplierItemCode,
-                      int packageId) throws SQLException {
+                      int variantId) throws SQLException {
         if (supplierItemCode == null || supplierItemCode.isBlank()) {
             throw new IllegalArgumentException("supplierItemCode is required");
         }
@@ -24,7 +24,7 @@ public class CreateSupplierItemMapping {
                 Statement.RETURN_GENERATED_KEYS)) {
             statement.setInt(1, supplierId);
             statement.setString(2, supplierItemCode.trim());
-            statement.setInt(3, packageId);
+            statement.setInt(3, variantId);
             statement.executeUpdate();
             try (ResultSet keys = statement.getGeneratedKeys()) {
                 if (!keys.next()) {

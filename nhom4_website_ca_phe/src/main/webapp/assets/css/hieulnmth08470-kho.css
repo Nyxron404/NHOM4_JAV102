@@ -139,3 +139,25 @@ table.staff select.reason-select:focus { outline: 0; border-color: var(--brown);
 /* Chưa chọn lý do: viền đỏ nhắc bắt buộc */
 table.staff select.reason-select.missing { border-color: #d92d20; background: #fef3f2; color: #b42318; }
 .reason-cell input.note-input { flex: 1; border-radius: 6px; }
+
+/* [Nhóm tab] nhãn cụm trên hàng tab Tồn kho: "Xem tồn" | "Nghiệp vụ" */
+#mainTabs { align-items: center; flex-wrap: wrap; }
+#mainTabs .tab-group {
+  font-size: 11px; font-weight: bold; letter-spacing: .6px; text-transform: uppercase;
+  color: #a08870; padding: 0 6px 0 2px;
+}
+#mainTabs .tab-group[hidden] { display: none; }
+#mainTabs .tab-group + button { margin-left: 0; }
+#mainTabs #tabGroupOps { margin-left: 14px; padding-left: 14px; border-left: 1px solid #e2d6c6; }
+
+/* ===== [Quy chuẩn giao diện] (06/12) - chỉ áp trong trang kho của hieulnmth08470, giữ nâu #8B5A2B chung
+   Số: chữ số đều bề rộng (tabular-nums) + đậm vừa để số thẳng cột, liếc đối chiếu nhanh */
+td.num, th.num, .qty-input, .sum-line { font-variant-numeric: tabular-nums; }
+td.num { font-weight: normal; }   /* bỏ đậm cả cột (khó nhìn); chỉ cột Tồn giữ đậm như cũ */
+/* Nhãn trạng thái: nền nhạt + chữ đậm màu (đủ tương phản cho chữ nhỏ, không dùng chữ trắng trên cam)
+   Xanh = còn hàng / còn hạn / đã duyệt · Cam = cận hạn / tồn thấp / chờ duyệt · Đỏ = hết hàng / hết hạn / từ chối / hủy
+   Nâu nhạt = trung tính (nháp, loại phiếu) */
+.badge-IN_STOCK, .badge-VALID, .badge-APPROVED, .badge-IMPORT, .badge-SALE_RETURN { background: #e7f4ec; color: #146c43; }
+.badge-LOW_STOCK, .badge-NEAR_EXPIRY, .badge-PENDING { background: #fdf0d9; color: #92400e; }
+.badge-OUT_OF_STOCK, .badge-EXPIRED, .badge-REJECTED, .badge-DISPOSAL { background: #fdecea; color: #b3261e; }
+.badge-DRAFT, .badge-COUNT, .badge-ADJUSTMENT { background: #f3e6d6; color: #5a3a1c; }

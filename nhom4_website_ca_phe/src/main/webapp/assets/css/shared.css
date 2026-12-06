@@ -359,6 +359,26 @@ body.cms .logo img { height: 44px; width: 44px; }
 .cms-sidebar-foot { padding: 12px 18px; font-size: 12px; color: #a08870; border-top: 1px solid var(--cms-line); white-space: nowrap; overflow: hidden; }
 .cms-backdrop { display: none; }
 
+/* [Menu con - hieulnmth08470] mục cha có mũi tên, mục con trượt xuống (chỉ thêm class mới) */
+/* (06/12 tối) chỉnh cho mục con hòa với menu: cùng cỡ chữ/màu chữ với mục thường, đường dẫn dọc
+   thẳng dưới icon mục cha; mục cha đang mở thì không tô nền (chỉ mục con đang xem được tô) */
+.cms-nav-caret { margin-left: auto; font-size: 11px; color: #a08870; transition: transform .2s; }
+.cms-nav-parent.open .cms-nav-caret { transform: rotate(180deg); }
+.cms-nav-parent .cms-nav-toggle.active { background: transparent; box-shadow: none; color: var(--cms-brown-dark); }
+.cms-nav-parent .cms-nav-toggle.active:hover { background: #f6eee3; }
+.cms-nav-sub { max-height: 0; overflow: hidden; transition: max-height .25s ease;
+  margin-left: 23px; border-left: 1px solid var(--cms-line); }
+.cms-nav-parent.open .cms-nav-sub { max-height: 400px; margin-bottom: 4px; }
+.cms-nav-subitem {
+  display: block; padding: 8px 12px 8px 22px; margin: 1px 0 1px -1px; border-radius: 0 8px 8px 0;
+  font-size: 14px; color: #3d2b1f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-left: 2px solid transparent;
+}
+.cms-nav-subitem[hidden] { display: none; }
+.cms-nav-subitem:hover { background: #f6eee3; color: var(--cms-brown); }
+.cms-nav-subitem.active { background: #f3e6d6; color: var(--cms-brown-dark); font-weight: bold; border-left-color: var(--cms-amber); }
+body.cms-collapsed .cms-nav-sub, body.cms-collapsed .cms-nav-caret { display: none; }
+
 /* Thu gọn sidebar (màn rộng, bấm ☰) */
 body.cms.cms-collapsed { padding-left: var(--cms-side-mini); }
 body.cms-collapsed .cms-sidebar { width: var(--cms-side-mini); }
