@@ -53,6 +53,7 @@ const CMS_MENU = [
    - Yêu cầu nào chờ quá 0,4 giây -> hiện "Đang tải..." ở góc trên (để người dùng không tưởng lỗi)
    - Không gọi được server (mất mạng / server tắt) -> hiện thanh đỏ "Không kết nối được máy chủ"
    Bọc window.fetch nên tự áp dụng cho JS của mọi thành viên, không phải sửa từng trang.
+   - Lệnh tự chạy nền (hỏi định kỳ) truyền fetch(url, { cmsSilent: true }) -> không hiện "Đang tải...".
    --------------------------------------------------------------------- */
 (function () {
     if (window.__cmsFetchWrapped || typeof window.fetch !== "function") return;
@@ -83,9 +84,12 @@ const CMS_MENU = [
     };
 
     window.fetch = function () {
-        pending++;
-        if (!timer) {
-            timer = setTimeout(function () { if (pending > 0) loading().hidden = false; }, 400);
+        const silent = !!(arguments[1] && arguments[1].cmsSilent);
+        if (!silent) {
+            pending++;
+            if (!timer) {
+                timer = setTimeout(function () { if (pending > 0) loading().hidden = false; }, 400);
+            }
         }
         return originalFetch.apply(window, arguments).then(function (response) {
             const off = document.getElementById("cmsOffline");
@@ -95,6 +99,7 @@ const CMS_MENU = [
             offline().hidden = false;
             throw error;
         }).finally(function () {
+            if (silent) return;
             pending = Math.max(0, pending - 1);
             if (pending === 0) {
                 clearTimeout(timer);

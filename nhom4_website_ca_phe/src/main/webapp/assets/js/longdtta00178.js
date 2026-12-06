@@ -35,8 +35,9 @@ function esc(text) {
 }
 
 /* ---------- Gọi API ---------- */
-async function getJson(url) {
-    const response = await fetch(url);
+// silent = true: lệnh tự chạy nền (đồng bộ 3 giây, hỏi trạng thái QR) -> không hiện "Đang tải..."
+async function getJson(url, silent) {
+    const response = await fetch(url, silent ? { cmsSilent: true } : undefined);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || ("Lỗi " + response.status));
     return data;
@@ -83,7 +84,7 @@ async function loadProducts(silent) {
     if (filter.inStock) params.set("inStock", "true");
 
     try {
-        lastCards = await getJson(API_PRODUCTS + "?" + params.toString());
+        lastCards = await getJson(API_PRODUCTS + "?" + params.toString(), silent);
         renderRows();
     } catch (error) {
         if (!silent) body.innerHTML = `<tr><td colspan="8" class="empty empty-error">${esc(error.message)}</td></tr>`;
@@ -568,7 +569,7 @@ let draftTabsReq = 0;            // chỉ nhận kết quả của lần gọi m
 async function loadDraftTabs() {
     const req = ++draftTabsReq;
     try {
-        const data = await getJson("../../api/hoa-don?" + new URLSearchParams({ action: "list", status: "DRAFT", page: 1 }));
+        const data = await getJson("../../api/hoa-don?" + new URLSearchParams({ action: "list", status: "DRAFT", page: 1 }), true);
         if (req !== draftTabsReq) return;
         draftTabs = data.rows.map(r => ({ id: r.salesInvoiceId, no: r.invoiceNo }));
     } catch (error) {
@@ -1218,7 +1219,7 @@ async function checkSepayStatus() {
     if (!payment) return;
     let status;
     try {
-        status = await getJson(API_ORDER + "?action=paymentStatus&paymentId=" + payment.paymentId);
+        status = await getJson(API_ORDER + "?action=paymentStatus&paymentId=" + payment.paymentId, true);
     } catch (error) {
         return;                                    // lỗi mạng tạm thời: lần sau hỏi lại
     }
@@ -1407,7 +1408,7 @@ async function syncTick(force) {
     if (!syncForce && document.hidden) return;               // tab ẩn: thôi hỏi
     syncBusy = true;
     try {
-        const data = await getJson(API_PRODUCTS + "?action=version");
+        const data = await getJson(API_PRODUCTS + "?action=version", true);
         const changed = data.version !== syncVersion;
         if (!changed && !syncForce) return;
         // Đang mở ô chọn lô: để lần sau, tránh danh sách bị vẽ lại dưới tay nhân viên
@@ -1433,7 +1434,7 @@ async function checkCurrentOrder() {
     const id = currentOrder.invoice.salesInvoiceId;
     let order;
     try {
-        order = await getJson(API_ORDER + "?id=" + id);
+        order = await getJson(API_ORDER + "?id=" + id, true);
     } catch (error) {
         return;
     }
