@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261202a" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261206x1" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261206d2" />
     <link rel="stylesheet" href="../../assets/css/longdtta-theme.css?v=20261205a" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261202a" />
     <title>Đổi / trả hàng</title>
@@ -152,44 +152,53 @@
         </div>
       </div>
 
-      <!-- ================= DANH SÁCH PHIẾU ================= -->
+      <!-- ================= DANH SÁCH PHIẾU [185] =================
+           Tab nhanh theo trạng thái (đếm trên danh sách đã tải), bấm dòng để mở chi tiết, không có cột thao tác -->
       <div id="tabList" style="display: none">
-        <div class="panel filter-bar">
-          <div class="field field-grow">
-            <label>Mã phiếu / mã đơn / SĐT</label>
-            <input type="text" id="lKeyword" />
+        <div class="panel rt-filter">
+          <div class="rt-quick" id="lQuick">
+            <button class="active" data-status="">Tất cả <span data-count="ALL">0</span></button>
+            <button data-status="PENDING">Chờ duyệt <span data-count="PENDING">0</span></button>
+            <button data-status="APPROVED">Đã duyệt <span data-count="APPROVED">0</span></button>
+            <button data-status="REJECTED">Từ chối <span data-count="REJECTED">0</span></button>
           </div>
-          <div class="field">
-            <label>Trạng thái</label>
-            <select id="lStatus">
-              <option value="">Tất cả</option>
-              <option value="PENDING">Chờ duyệt</option>
-              <option value="APPROVED">Đã duyệt</option>
-              <option value="REJECTED">Từ chối</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>Kênh</label>
-            <select id="lChannel">
-              <option value="">Tất cả</option>
-              <option value="COUNTER">Tại quầy</option>
-              <option value="AFTER_LEAVE">Sau khi rời cửa hàng</option>
-            </select>
-          </div>
-          <div class="filter-actions">
-            <button class="btn btn-primary" id="btnList">Lọc</button>
+          <div class="rt-row">
+            <div class="field field-grow">
+              <label for="lKeyword">Mã phiếu, mã đơn, SĐT khách</label>
+              <input type="text" id="lKeyword" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="lType">Loại</label>
+              <select id="lType">
+                <option value="">Tất cả</option>
+                <option value="RETURN">Trả hàng</option>
+                <option value="EXCHANGE">Đổi hàng</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="lChannel">Kênh</label>
+              <select id="lChannel">
+                <option value="">Tất cả</option>
+                <option value="COUNTER">Tại quầy</option>
+                <option value="AFTER_LEAVE">Sau khi rời cửa hàng</option>
+              </select>
+            </div>
+            <div class="field rt-field-btn">
+              <button class="btn btn-primary" id="btnList"><i class="bi bi-search"></i> Lọc</button>
+            </div>
           </div>
         </div>
         <div class="panel">
-          <table class="table">
+          <table class="table rt-list">
             <thead>
               <tr>
                 <th>Phiếu</th>
                 <th>Đơn gốc</th>
-                <th>Kênh / loại</th>
+                <th>Loại</th>
                 <th>Khách</th>
+                <th class="num">Túi</th>
                 <th class="num">Giá trị</th>
-                <th class="num">Đã hoàn</th>
+                <th class="num">Hoàn / cấn trừ</th>
                 <th>Trạng thái</th>
               </tr>
             </thead>
@@ -219,17 +228,30 @@
       </div>
     </div>
 
-    <!-- ================= CHI TIẾT PHIẾU ================= -->
+    <!-- ================= CHI TIẾT PHIẾU [184][186][187] ================= -->
     <div id="modal-phieu" class="modal">
-      <div class="modal-box" style="max-width: 820px">
+      <div class="modal-box rt-detail">
         <div class="modal-head">
-          <span>Phiếu <span id="dNo"></span></span>
-          <a href="#" class="icon-btn"><i class="bi bi-x-lg"></i></a>
+          <span class="rt-detail-title"><span id="dNo"></span><span id="dBadges"></span></span>
+          <a href="#" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
         </div>
-        <div id="dBody"></div>
-        <div id="dActions"></div>
-        <div class="order-msg" id="dMsg"></div>
+        <div class="rt-detail-body" id="dBody"></div>
+        <div class="rt-detail-foot">
+          <div class="order-msg" id="dMsg"></div>
+          <div id="dActions"></div>
+        </div>
       </div>
+    </div>
+
+    <!-- Xem ảnh lớn: mũi tên trái / phải chuyển ảnh, Esc đóng -->
+    <div class="lightbox" id="lightbox" style="display: none" role="dialog" aria-modal="true">
+      <button class="lb-btn lb-close" id="lbClose" title="Đóng"><i class="bi bi-x-lg"></i></button>
+      <button class="lb-btn lb-prev" id="lbPrev" title="Ảnh trước"><i class="bi bi-chevron-left"></i></button>
+      <figure class="lb-figure">
+        <img id="lbImg" alt="Ảnh bằng chứng" />
+        <figcaption id="lbCap"></figcaption>
+      </figure>
+      <button class="lb-btn lb-next" id="lbNext" title="Ảnh sau"><i class="bi bi-chevron-right"></i></button>
     </div>
 
     <!-- ================= CHỤP ẢNH TIÊU CHÍ ================= -->
@@ -254,6 +276,6 @@
     </div>
 
     <script src="../../assets/js/shared.js?v=20261205c"></script>
-    <script src="../../assets/js/longdtta001785.js?v=20261206r3"></script>
+    <script src="../../assets/js/longdtta001785.js?v=20261206d2"></script>
   </body>
 </html>

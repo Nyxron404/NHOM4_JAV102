@@ -138,17 +138,7 @@ public class SalesReturnDAO {
                     SELECT COUNT(*) AS n FROM sales_returns WHERE sales_invoice_id = ? AND status = 'REJECTED'
                     """, id);
             result.put("rejectedCount", ((Number) rejected.get("n")).intValue());
-            List<Map<String, Object>> criteria = new ArrayList<>();
-            for (Criterion c : CRITERIA) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("key", c.key());
-                m.put("group", c.group());
-                m.put("label", c.label());
-                m.put("hint", c.hint());
-                m.put("mode", c.mode());
-                criteria.add(m);
-            }
-            result.put("criteria", criteria);
+            result.put("criteria", criteriaList());
             return result;
         }
     }
@@ -436,23 +426,38 @@ public class SalesReturnDAO {
     public List<Map<String, Object>> list(String status, String channel, String keyword) throws SQLException {
         try (Connection con = connect()) {
             return list(con, """
-                    SELECT r.sales_return_id, r.return_no, si.invoice_no, r.channel, r.request_type, r.status,
-                           r.reason, r.customer_name, r.customer_phone, r.created_at, u.full_name AS created_by_name,
-                           ni.invoice_no AS new_invoice_no,
+                    SELECT r.sales_return_id, r.return_no, r.sales_invoice_id, si.invoice_no, r.channel, r.request_type,
+                           r.status, r.reason, r.review_note, r.customer_name, r.customer_phone, r.created_at, r.reviewed_at,
+                           COALESCE(oc.operator_code || ' · ' || oc.full_name, u.full_name) AS created_by_name,
+                           r.new_invoice_id, ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
                            COALESCE((SELECT SUM(rl.quantity * l.unit_price)
                                      FROM sales_return_lines rl
                                      JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
                                      JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
                                      WHERE rl.sales_return_id = r.sales_return_id), 0) AS return_value,
                            COALESCE((SELECT SUM(p.amount) FROM payments p
-                                     WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'), 0)
-                               AS refunded_amount,
+                                     JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                                     WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
+                                       AND pm.method_code <> 'EXCHANGE_CREDIT'), 0) AS refunded_amount,
+                           COALESCE((SELECT SUM(p.amount) FROM payments p
+                                     JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                                     WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
+                                       AND pm.method_code = 'EXCHANGE_CREDIT'), 0) AS credit_amount,
+                           COALESCE((SELECT SUM(rl.quantity) FROM sales_return_lines rl
+                                     WHERE rl.sales_return_id = r.sales_return_id AND rl.item_condition = 'RESALABLE'), 0)::int
+                               AS resalable_qty,
+                           COALESCE((SELECT SUM(rl.quantity) FROM sales_return_lines rl
+                                     WHERE rl.sales_return_id = r.sales_return_id AND rl.item_condition = 'DEFECTIVE'), 0)::int
+                               AS defective_qty,
+                           (SELECT COUNT(*) FROM sales_return_images im WHERE im.sales_return_id = r.sales_return_id)::int
+                               AS image_count,
                            (SELECT COUNT(*) FROM sales_return_lines rl
                             WHERE rl.sales_return_id = r.sales_return_id AND rl.defect_status = 'HOLD')::int
                                AS defect_hold_lines
                     FROM sales_returns r
                     JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
                     JOIN users u           ON u.user_id = r.created_by
+                    LEFT JOIN operators oc ON oc.operator_id = r.created_operator_id
                     LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
                     WHERE (CAST(? AS TEXT) IS NULL OR r.status = ?)
                       AND (CAST(? AS TEXT) IS NULL OR r.channel = ?)
@@ -471,12 +476,18 @@ public class SalesReturnDAO {
     public Map<String, Object> detail(long returnId) throws SQLException {
         try (Connection con = connect()) {
             Map<String, Object> head = one(con, """
-                    SELECT r.*, si.invoice_no, ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
-                           u.full_name AS created_by_name, rv.full_name AS reviewed_by_name
+                    SELECT r.*, si.invoice_no, si.confirmed_at AS invoice_confirmed_at,
+                           ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
+                           (SELECT COALESCE(SUM(quantity * unit_price), 0) FROM sales_invoice_lines
+                            WHERE sales_invoice_id = r.new_invoice_id) AS new_invoice_total,
+                           COALESCE(oc.operator_code || ' · ' || oc.full_name, u.full_name) AS created_by_name,
+                           COALESCE(orv.operator_code || ' · ' || orv.full_name, rv.full_name) AS reviewed_by_name
                     FROM sales_returns r
                     JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
                     JOIN users u           ON u.user_id = r.created_by
+                    LEFT JOIN operators oc ON oc.operator_id = r.created_operator_id
                     LEFT JOIN users rv     ON rv.user_id = r.reviewed_by
+                    LEFT JOIN operators orv ON orv.operator_id = r.reviewed_operator_id
                     LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
                     WHERE r.sales_return_id = ?
                     """, returnId);
@@ -521,13 +532,16 @@ public class SalesReturnDAO {
                     WHERE sales_return_id = ? ORDER BY return_line_id NULLS LAST, bag_no, image_id
                     """, returnId));
             result.put("refunds", list(con, """
-                    SELECT p.payment_id, p.amount, p.paid_at, pm.method_name, u.full_name AS confirmed_by_name
+                    SELECT p.payment_id, p.amount, p.paid_at, pm.method_code, pm.method_name,
+                           COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS confirmed_by_name
                     FROM payments p
                     JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
                     LEFT JOIN users u       ON u.user_id = p.confirmed_by
+                    LEFT JOIN operators op  ON op.operator_id = p.operator_id
                     WHERE p.sales_return_id = ? AND p.status = 'SUCCESS'
                     ORDER BY p.payment_id
                     """, returnId));
+            result.put("criteria", criteriaList());
             return result;
         }
     }
@@ -946,6 +960,20 @@ public class SalesReturnDAO {
         } catch (NumberFormatException e) {
             return fallback;
         }
+    }
+
+    private static List<Map<String, Object>> criteriaList() {
+        List<Map<String, Object>> criteria = new ArrayList<>();
+        for (Criterion c : CRITERIA) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("key", c.key());
+            m.put("group", c.group());
+            m.put("label", c.label());
+            m.put("hint", c.hint());
+            m.put("mode", c.mode());
+            criteria.add(m);
+        }
+        return criteria;
     }
 
     /** Túi có tiêu chí không đạt = hàng lỗi */
