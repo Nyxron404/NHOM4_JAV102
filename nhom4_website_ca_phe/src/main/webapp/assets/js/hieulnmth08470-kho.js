@@ -1083,6 +1083,9 @@
                     const n = Number(data.quantity);
                     if (!Number.isInteger(n) || n < 1) throw new Error("Số lượng phải là số nguyên từ 1 trở lên");
                     if (data.unitCost === "" || Number(data.unitCost) < 0) throw new Error("Nhập giá vốn từ 0 trở lên");
+                    // [Giá bán > giá vốn] có nhập giá bán thì phải cao hơn giá vốn
+                    if (data.salePrice !== "" && data.salePrice != null && Number(data.salePrice) <= Number(data.unitCost))
+                        throw new Error("Giá bán phải cao hơn giá vốn");
                     if (!data.expiryDate) throw new Error("Nhập hạn sử dụng");
                     // POST action=opening
                     const result = await api("kho", { form: { action: "opening", ...data } });

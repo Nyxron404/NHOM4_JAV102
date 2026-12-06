@@ -192,6 +192,10 @@ public class StockReportDAO {
         if (salePrice != null && salePrice.signum() < 0) {
             throw new IllegalArgumentException("Giá bán không được âm");
         }
+        // [Giá bán > giá vốn] có nhập giá bán thì phải cao hơn giá vốn (bán bằng / thấp hơn vốn là lỗ)
+        if (salePrice != null && salePrice.compareTo(unitCost) <= 0) {
+            throw new IllegalArgumentException("Giá bán phải cao hơn giá vốn (" + unitCost.toPlainString() + " đ)");
+        }
         // Hạn sử dụng bắt buộc, ngày rang không được sau hạn
         if (expiryDate == null) {
             throw new IllegalArgumentException("Nhập hạn sử dụng");
@@ -260,6 +264,14 @@ public class StockReportDAO {
                         RETURNING lot_id, sale_price
                         """, lineId, code, roastDate, expiryDate, salePrice, packageId);
                 Object lotId = lot.get("lotId");
+                // [Giá bán > giá vốn] bỏ trống giá bán -> lấy giá lô gần nhất; giá đó cũng phải cao hơn giá vốn,
+                // không thì hủy cả giao dịch và yêu cầu nhập giá bán
+                if (lot.get("salePrice") != null
+                        && new BigDecimal(lot.get("salePrice").toString()).compareTo(unitCost) <= 0) {
+                    throw new IllegalArgumentException("Giá bán lấy từ lô gần nhất ("
+                            + new BigDecimal(lot.get("salePrice").toString()).toPlainString()
+                            + " đ) không cao hơn giá vốn, hãy nhập giá bán cao hơn giá vốn");
+                }
                 // Có giá bán -> ghi 1 dòng lịch sử giá lô
                 if (lot.get("salePrice") != null) {
                     exec(c, """
