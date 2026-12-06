@@ -38,7 +38,7 @@
 
     <div class="card">
       <c:if test="${not empty confirmMessage}">
-        <div class="msg">${confirmMessage}</div>
+        <div class="msg"><c:out value="${confirmMessage}" /></div>
       </c:if>
 
       <form method="post" action="${pageContext.request.contextPath}/quangndth08631/ai-stock-in" onsubmit="return checkForm()">
@@ -61,7 +61,7 @@
             <thead>
               <tr>
                 <th style="width:32px;"><input type="checkbox" checked onclick="toggleAll(this.checked)"></th>
-                <th>Biến thể</th>
+                <th>Sản phẩm</th>
                 <th>Biến thể</th>
                 <th>Mã lô</th>
                 <th>Ngày rang</th>
@@ -79,6 +79,7 @@
   </div>
 
   <script>
+    const AI_STOCK_IN_URL = "${pageContext.request.contextPath}/quangndth08631/ai-stock-in";
     let idx = 0;
     const imgInput = document.getElementById("imgInput");
     const preview = document.getElementById("preview");
@@ -157,7 +158,7 @@
       fd.append("image", f);
 
       try {
-        const res = await fetch("${pageContext.request.contextPath}/quangndth08631/ai-stock-in", { method: "POST", body: fd });
+        const res = await fetch(AI_STOCK_IN_URL, { method: "POST", body: fd });
         const data = await res.json();
         if (!res.ok) { st.textContent = "Lỗi: " + (data.error || "Không đọc được ảnh"); return; }
 
