@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.Map;
 
+import dao.hieulnmth08470.SupplierCapabilityDAO;
 import dao.hieulnmth08470.SupplierDAO;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,6 +24,8 @@ public class SupplierServlet extends CrudServlet<Supplier> {
 
     // DAO bảng suppliers
     private final SupplierDAO dao = new SupplierDAO();
+    // [Thông tin cung cấp NCC] NCC cung cấp những gì (dạng hàng, vùng, loài, giống, sơ chế, mức rang, độ xay)
+    private final SupplierCapabilityDAO capDao = new SupplierCapabilityDAO();
 
     // Tên dùng trong câu thông báo
     @Override protected String label() { return "nhà cung cấp"; }
@@ -36,6 +39,8 @@ public class SupplierServlet extends CrudServlet<Supplier> {
         data.put("items", dao.search(Form.clean(req.getParameter("q")), status));
         // usage = {mã NCC: số hóa đơn nhập} để khóa nút xóa
         data.put("usage", dao.invoiceCountMap());
+        // [Thông tin cung cấp NCC] tóm tắt cho cột "Cung cấp" ở danh sách
+        data.put("caps", capDao.summary());
         // Trả lại trạng thái đang lọc để trang giữ lựa chọn
         data.put("status", status == null ? "" : status.name());
     }
@@ -88,6 +93,33 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     protected boolean handleExtraPost(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
         // Không phải action=status -> không xử lý
+        // [Thông tin cung cấp NCC] tick / bỏ tick 1 lựa chọn: action=cap&id=NCC&part=REGION&valueId=3&on=true
+        if ("cap".equals(action) || "form".equals(action)) {
+            Integer id = Form.parseId(req.getParameter("id"));
+            if (id == null || dao.getById(id) == null) {           // NCC hệ thống TON-DAU-KY -> null
+                fail(resp, 404, "Không tìm thấy nhà cung cấp");
+                return true;
+            }
+            boolean on = "true".equals(req.getParameter("on"));
+            try {
+                if ("form".equals(action)) {
+                    // action=form&form=WHOLE|GROUND&on=..: dạng hàng giao
+                    capDao.setForm(id, req.getParameter("form"), on);
+                } else {
+                    Integer valueId = Form.parseId(req.getParameter("valueId"));
+                    if (valueId == null) throw new IllegalArgumentException("Thiếu lựa chọn");
+                    capDao.toggle(id, req.getParameter("part"), valueId, on);
+                }
+                ok(resp, on ? "Đã lưu" : "Đã bỏ chọn");
+            } catch (IllegalArgumentException e) {
+                fail(resp, 400, e.getMessage());
+            } catch (SQLException e) {
+                // 23503: mục danh mục vừa bị xóa
+                if ("23503".equals(e.getSQLState())) fail(resp, 400, "Lựa chọn không còn tồn tại, hãy tải lại trang");
+                else throw e;
+            }
+            return true;
+        }
         if (!"status".equals(action)) return false;
         Integer id = Form.parseId(req.getParameter("id"));
         ActiveStatus status = parseStatus(req.getParameter("status"));
@@ -106,6 +138,26 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     }
 
     // Đổi chuỗi thành enum ActiveStatus; sai giá trị thì trả null
+    /**
+     * [Thông tin cung cấp NCC] GET ?action=caps&amp;id=5
+     * -> {"supplier", "forms":{WHOLE,GROUND}, "options":{phần:[{id,name,..}]}, "selected":{phần:[id]}}
+     */
+    @Override
+    protected boolean handleExtraGet(String action, HttpServletRequest req, HttpServletResponse resp)
+            throws IOException, SQLException {
+        if (!"caps".equals(action)) return false;
+        Integer id = Form.parseId(req.getParameter("id"));
+        Supplier supplier = id == null ? null : dao.getById(id);
+        if (supplier == null) {
+            fail(resp, 404, "Không tìm thấy nhà cung cấp");
+            return true;
+        }
+        Map<String, Object> data = new java.util.LinkedHashMap<>(capDao.detail(id));
+        data.put("supplier", supplier);
+        Json.send(resp, 200, data);
+        return true;
+    }
+
     private static ActiveStatus parseStatus(String raw) {
         if (raw == null) return null;
         try {

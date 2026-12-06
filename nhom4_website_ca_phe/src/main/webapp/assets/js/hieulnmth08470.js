@@ -335,12 +335,16 @@ const CATALOGS = {
                 title: "Trạng thái", html: r => r.status === "ACTIVE"
                     ? `<span class="hl-status on">Đang hợp tác</span>` : `<span class="hl-status off">Ngừng hợp tác</span>`
             },
+            // [Thông tin cung cấp NCC] tóm tắt NCC cung cấp những gì; phần trống hiện "Chưa khai báo"
+            { title: "Cung cấp", cls: "hl-cap", raw: true, html: (r, c) => capSummary((c.data.caps || {})[r.supplierId]) },
             { title: "Hóa đơn nhập", cls: "hl-num", html: (r, c) => c.used },
         ],
         // NCC ngừng hợp tác: dòng hiện mờ
         rowClass: r => r.status === "INACTIVE" ? "is-inactive" : "",
         // Nút đổi trạng thái: đang hợp tác -> Ngừng, ngừng -> Hợp tác lại
-        extraActions: r => `<button type="button" class="hl-btn hl-btn-sm" data-act="status" data-id="${r.supplierId}"
+        // [Thông tin cung cấp NCC] nút mở màn hình chọn thông tin cung cấp
+        extraActions: r => `<a class="hl-btn hl-btn-sm" href="#nha-cung-cap/thong-tin?id=${r.supplierId}">Thông tin cung cấp</a>`
+            + `<button type="button" class="hl-btn hl-btn-sm" data-act="status" data-id="${r.supplierId}"
                 data-status="${r.status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}">${r.status === "ACTIVE" ? "Ngừng hợp tác" : "Hợp tác lại"}</button>`,
         blocked: "Đã có hóa đơn nhập, hãy dùng Ngừng hợp tác",
     },
@@ -584,8 +588,20 @@ async function saveForm(event) {
     const { status, body } = await api(state.key, formParams($("#item-form"), extra), "POST");
     // Thành công -> đóng form, báo xanh, tải lại danh sách
     if (status === 200) {
+        // [Thông tin cung cấp NCC] vừa THÊM NCC mới -> tìm NCC theo mã rồi mở thẳng màn hình chọn thông tin cung cấp
+        const newSupplierCode = state.key === "nha-cung-cap" && !state.editingId
+            ? $("#item-form").elements.supplierCode.value.trim().toUpperCase() : null;
         closeForm();
         showAlert("success", body.message);
+        if (newSupplierCode) {
+            const found = await api("nha-cung-cap", { q: newSupplierCode });
+            const created = (found.body.items || []).find(x => x.supplierCode === newSupplierCode);
+            if (created) {
+                flash = { type: "success", message: body.message + ". Hãy chọn những gì NCC này cung cấp." };
+                location.hash = "#nha-cung-cap/thong-tin?id=" + created.supplierId;
+                return;
+            }
+        }
         loadList();
     // Lỗi nhập (400) -> hiện lỗi dưới từng ô
     } else if (status === 400 && body.errors) {
@@ -699,6 +715,87 @@ $("#grind-form").addEventListener("submit", async (e) => {
 
 // ===================================================== 5. ĐIỀU HƯỚNG THEO # TRÊN ĐỊA CHỈ
 
+// ===================================================== [Thông tin cung cấp NCC]
+// NCC cung cấp những gì: chọn từ danh mục có sẵn (chip bấm chọn nhiều), bấm là lưu ngay.
+// Độ xay chỉ hiện khi NCC có giao "Rang xay sẵn". Giống chỉ hiện của các loài đã chọn.
+
+// Tên và thứ tự các phần trên màn hình
+const CAP_PARTS = [["REGION", "Vùng trồng"], ["SPECIES", "Loài cà phê"], ["VARIETY", "Giống cà phê"],
+    ["PROCESS", "Phương pháp sơ chế"], ["ROAST", "Mức rang"], ["GRIND", "Độ xay (hàng rang xay sẵn)"]];
+
+/** Ô tóm tắt ở danh sách NCC: dạng hàng + số mục từng phần; còn trống thì nhắc "Chưa khai báo". */
+function capSummary(s) {
+    if (!s) return muted("Chưa khai báo");
+    const forms = [s.wholeBean ? "Nguyên hạt" : "", s.ground ? "Xay sẵn" : ""].filter(Boolean).join(", ");
+    const parts = [[s.regions, "vùng"], [s.species, "loài"], [s.varieties, "giống"], [s.processes, "sơ chế"], [s.roasts, "mức rang"]]
+        .filter(([n]) => Number(n) > 0).map(([n, t]) => `${n} ${t}`);
+    if (!forms && !parts.length) return muted("Chưa khai báo");
+    return (forms ? `<div><strong>${esc(forms)}</strong></div>` : "") + `<div class="hl-muted">${esc(parts.join(" · ") || "Chưa chọn thuộc tính")}</div>`;
+}
+
+let capData = null;   // dữ liệu màn hình đang mở: {supplier, forms, options, selected}
+
+async function openCaps(id) {
+    const { status, body } = await api("nha-cung-cap", { action: "caps", id });
+    if (status !== 200) {
+        flash = { type: "error", message: body.message };
+        location.hash = "#nha-cung-cap";
+        return;
+    }
+    capData = body;
+    // selected: đổi sang Set để tra nhanh
+    for (const k of Object.keys(capData.selected)) capData.selected[k] = new Set(capData.selected[k].map(Number));
+    $("#cap-title").textContent = `Thông tin cung cấp của “${body.supplier.supplierName}”`;
+    renderCaps();
+}
+
+/** 1 chip bấm chọn: data-part / data-id để biết lưu vào đâu. */
+const chip = (part, id, name, on) =>
+    `<button type="button" class="hl-chip ${on ? "on" : ""}" data-part="${part}" data-id="${id}" aria-pressed="${on}">${esc(name)}</button>`;
+
+function renderCaps() {
+    const f = capData.forms, sel = capData.selected, opt = capData.options;
+    // Dạng hàng giao: 2 chip, chọn được cả hai
+    let html = `<section class="hl-panel"><h2>Dạng hàng giao <span class="hl-muted">(chọn 1 hoặc cả 2)</span></h2>
+        <div class="hl-chips">${chip("FORM", "WHOLE", "Rang nguyên hạt", f.WHOLE)}${chip("FORM", "GROUND", "Rang xay sẵn", f.GROUND)}</div></section>`;
+    for (const [part, label] of CAP_PARTS) {
+        if (part === "GRIND" && !f.GROUND) continue;   // chỉ hiện độ xay khi giao hàng xay sẵn
+        let items = opt[part] || [];
+        let note = "";
+        if (part === "VARIETY") {
+            // Giống: chỉ hiện giống của loài đã chọn, nhóm theo loài
+            items = items.filter(o => sel.SPECIES.has(Number(o.groupId)));
+            if (!sel.SPECIES.size) note = "Chọn loài trước để hiện giống.";
+        }
+        const count = sel[part].size;
+        const body = items.length
+            ? (part === "VARIETY"
+                ? [...new Set(items.map(o => o.groupName))].map(g => `<div class="hl-chip-group"><small>${esc(g)}</small>
+                    <div class="hl-chips">${items.filter(o => o.groupName === g).map(o => chip(part, o.id, o.name, sel[part].has(Number(o.id)))).join("")}</div></div>`).join("")
+                : `<div class="hl-chips">${items.map(o => chip(part, o.id, o.name, sel[part].has(Number(o.id)))).join("")}</div>`)
+            : `<p class="hl-hint">${note || "Danh mục chưa có dữ liệu."}</p>`;
+        html += `<section class="hl-panel"><h2>${label} <span class="hl-muted">${count ? `· đã chọn ${count}` : "· chưa khai báo"}</span></h2>${body}</section>`;
+    }
+    $("#cap-body").innerHTML = html;
+}
+
+// Bấm chip: đổi trạng thái ngay trên màn hình rồi lưu; lỗi thì trả lại như cũ
+$("#cap-body").addEventListener("click", async (e) => {
+    const b = e.target.closest("button.hl-chip");
+    if (!b) return;
+    const part = b.dataset.part, on = !b.classList.contains("on");
+    b.disabled = true;
+    const params = part === "FORM"
+        ? { action: "form", id: capData.supplier.supplierId, form: b.dataset.id, on }
+        : { action: "cap", id: capData.supplier.supplierId, part, valueId: b.dataset.id, on };
+    const { status, body } = await api("nha-cung-cap", params, "POST");
+    b.disabled = false;
+    if (status !== 200) { showAlert("error", body.message); return; }
+    $("#cap-saved").textContent = "Đã lưu lúc " + new Date().toLocaleTimeString("vi-VN");
+    // Tải lại để đồng bộ các quy tắc server (chọn giống -> tự chọn loài, bỏ xay sẵn -> bỏ độ xay...)
+    openCaps(capData.supplier.supplierId);
+});
+
 // Điều hướng theo phần # của địa chỉ: chọn màn hình và tab
 function route() {
     // Tách đường dẫn và tham số, VD #vung-trong?q=cau
@@ -712,7 +809,11 @@ function route() {
 
     let tab = "tong-quan", view = "view-home";
     // #phuong-phap-pha/gan-do-xay -> màn hình gán độ xay
-    if (path === "phuong-phap-pha/gan-do-xay") {
+    if (path === "nha-cung-cap/thong-tin") {
+        // [Thông tin cung cấp NCC]
+        tab = "nha-cung-cap"; view = "view-caps";
+        openCaps(params.id);
+    } else if (path === "phuong-phap-pha/gan-do-xay") {
         tab = "phuong-phap-pha"; view = "view-grind";
         openGrind(params.id);
     // Tên danh mục hợp lệ -> màn hình danh sách
@@ -721,7 +822,7 @@ function route() {
         openList(path, params);
     }
     // Hiện đúng 1 màn hình, tô tab đang chọn, đổi tiêu đề trang
-    for (const id of ["view-home", "view-list", "view-grind"]) $("#" + id).hidden = id !== view;
+    for (const id of ["view-home", "view-list", "view-grind", "view-caps"]) $("#" + id).hidden = id !== view;
     document.querySelectorAll(".hl-tab").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
     document.title = (tab === "tong-quan" ? "Tổng quan" : CATALOGS[tab].title) + " - Danh mục";
 }
