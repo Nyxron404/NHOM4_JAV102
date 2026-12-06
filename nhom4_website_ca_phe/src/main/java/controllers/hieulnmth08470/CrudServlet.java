@@ -60,6 +60,14 @@ public abstract class CrudServlet<T> extends HttpServlet {
     // Lớp con trả về tên danh mục, VD "vùng trồng"
     protected abstract String label();
 
+    /**
+     * [Danh mục cố định] true = danh mục chỉ đọc: không thêm / sửa / xóa qua API (dữ liệu cố định trong CSDL).
+     * Mặc định false; Độ xay, Mức rang, Sơ chế trả true.
+     */
+    protected boolean readOnly() {
+        return false;
+    }
+
     /** Đọc danh sách theo ô tìm kiếm/bộ lọc, ghi vào data ("items", "usage", danh sách cho ô chọn...). */
     // Lớp con đọc danh sách (UC Xem) và ghi vào map data
     protected abstract void loadList(HttpServletRequest req, Map<String, Object> data) throws SQLException;
@@ -166,6 +174,11 @@ public abstract class CrudServlet<T> extends HttpServlet {
         // Kiểm quyền CATALOG_MANAGE: không có -> 403
         if (!controllers.minhpvth08530.AuthSession.can(session, MANAGE_PERMISSION)) {
             fail(resp, 403, "Chỉ chủ cửa hàng (quyền quản lý danh mục) mới được thay đổi " + label());
+            return;
+        }
+        // [Danh mục cố định] danh mục chỉ đọc -> chặn mọi thao tác ghi, kể cả gọi thẳng API
+        if (readOnly()) {
+            fail(resp, 403, "Danh mục " + label() + " là dữ liệu cố định, không thể thêm / sửa / xóa");
             return;
         }
         String action = req.getParameter("action");

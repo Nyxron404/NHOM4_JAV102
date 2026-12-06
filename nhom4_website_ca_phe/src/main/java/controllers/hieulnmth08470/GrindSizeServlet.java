@@ -19,6 +19,8 @@ public class GrindSizeServlet extends CrudServlet<GrindSize> {
 
     // Tên dùng trong câu thông báo
     @Override protected String label() { return "độ xay"; }
+    // [Danh mục cố định] chỉ đọc: tab đã bỏ khỏi thanh Phân loại, dữ liệu cố định trong CSDL
+    @Override protected boolean readOnly() { return true; }
 
     // UC42 Xem danh sách độ xay, lọc theo ô tìm kiếm q
     @Override
