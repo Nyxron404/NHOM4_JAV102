@@ -35,14 +35,17 @@ public class NotificationDAO {
             return exec(connection, """
                     INSERT INTO notifications (notification_type, lot_id, message)
                     SELECT 'EXPIRED', s.lot_id,
-                           'Lô ' || s.lot_code || ' đã hết hạn ngày ' || to_char(s.expiry_date, 'DD/MM/YYYY')
-                           || ', còn ' || s.quantity_on_hand
+                           'Lô ' || s.lot_code
+                           || CASE WHEN s.expiry_date < CURRENT_DATE THEN ' đã hết hạn ngày ' ELSE ' sắp hết hạn ngày ' END
+                           || to_char(s.expiry_date, 'DD/MM/YYYY')
+                           || ', còn ' || s.quantity_on_hand || ' - cần xuất hủy'
                     FROM v_lot_stock s
-                    WHERE s.expiry_date < CURRENT_DATE AND s.quantity_on_hand > 0
+                    -- [Chờ xuất hủy] báo cả lô còn <= N ngày (mặc định 3), không đợi tới khi hết hạn
+                    WHERE s.expiry_date <= {CUT} AND s.quantity_on_hand > 0
                       AND NOT EXISTS (SELECT 1 FROM notifications n
                                       WHERE n.lot_id = s.lot_id AND n.notification_type = 'EXPIRED')
                     ON CONFLICT DO NOTHING
-                    """);
+                    """.replace("{CUT}", InventorySupport.DISPOSE_CUTOFF));
         }
     }
 
@@ -62,12 +65,12 @@ public class NotificationDAO {
                     CROSS JOIN (SELECT CAST(setting_value AS INT) AS days FROM system_settings
                                 WHERE setting_key = 'inventory.near_expiry_days') st
                     WHERE s.quantity_on_hand > 0
-                      AND s.expiry_date >= CURRENT_DATE
+                      AND s.expiry_date > {CUT}   -- [Chờ xuất hủy] lô tới mốc xuất hủy thì báo kiểu EXPIRED
                       AND s.expiry_date <= CURRENT_DATE + st.days
                       AND NOT EXISTS (SELECT 1 FROM notifications n
                                       WHERE n.lot_id = s.lot_id AND n.notification_type = 'NEAR_EXPIRY')
                     ON CONFLICT DO NOTHING
-                    """);
+                    """.replace("{CUT}", InventorySupport.DISPOSE_CUTOFF));
         }
     }
 

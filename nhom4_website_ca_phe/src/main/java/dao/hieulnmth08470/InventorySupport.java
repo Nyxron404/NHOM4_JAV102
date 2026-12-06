@@ -31,6 +31,14 @@ final class InventorySupport {
 
     /** Mở kết nối; DBConnect trả null khi lỗi nên đổi thành SQLException để báo "Không kết nối được". */
     // Mở kết nối tới PostgreSQL qua DBConnect
+    /**
+     * [Chờ xuất hủy] Mốc chuyển lô sang "chờ xuất hủy": lô có hạn <= ngày này (còn <= N ngày hoặc đã hết hạn)
+     * thì không còn nằm trong danh sách lô hàng. N = system_settings 'inventory.dispose_before_days'
+     * (chưa chạy SQL thêm cấu hình thì mặc định 3). Dùng chung cho InventoryDAO và NotificationDAO.
+     */
+    static final String DISPOSE_CUTOFF = "(CURRENT_DATE + COALESCE((SELECT CAST(setting_value AS INT) FROM system_settings"
+            + " WHERE setting_key = 'inventory.dispose_before_days'), 3))";
+
     static Connection open() throws SQLException {
         Connection connection = DBConnect.getConnection();
         if (connection == null) {

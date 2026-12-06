@@ -185,11 +185,8 @@ public class InventoryController extends InventoryBaseController {
                 yield ok("Đã cập nhật ngưỡng tồn thấp");
             }
             // UC116-B2 Đổi số ngày cận hạn rồi quét lại lô cận hạn
-            case "nearExpiry" -> {
-                found(inventory.updateNearExpiry(optionalInt(request, "days"), userId), "cấu hình cận hạn");
-                notifications.detectNearExpiry();
-                yield ok("Đã cập nhật số ngày cận hạn");
-            }
+            // [Mốc cố định] không cho đổi ngưỡng qua API nữa (cận hạn 7 ngày, xuất hủy 3 ngày set sẵn trong CSDL)
+            case "nearExpiry" -> throw new IllegalArgumentException("Ngưỡng cận hạn / xuất hủy là cố định, không đổi được");
             // UC-K01, K02 Lập phiếu trả NCC và trừ kho
             case "supplierReturn" -> {
                 Map<String, Object> result = supplierReturns.create(requiredInt(request, "supplierId", "nhà cung cấp"),
