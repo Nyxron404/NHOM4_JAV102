@@ -48,7 +48,7 @@ public class ProductDAO {
                        OR p.product_code ILIKE '%' || ? || '%')
                   AND (CAST(? AS text) IS NULL OR p.status = ?)
                 GROUP BY p.product_id
-                ORDER BY p.product_name, p.product_id
+                ORDER BY p.created_at DESC, p.product_id DESC   -- sản phẩm mới thêm lên đầu
                 """;
         try (Connection connection = DaoSupport.openConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
