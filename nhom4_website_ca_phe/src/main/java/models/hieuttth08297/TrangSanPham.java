@@ -24,6 +24,7 @@ public final class TrangSanPham {
                           String brewTime, String guide, String note) {}
 
     public record BienThe(int variantId, String variantCode, String variantName,
+                          String grindName, Integer weightG,
                           VungTrong region, Giong variety, TenMoTa process, TenMoTa roast,
                           DiemHuongVi scores, List<NotHuong> flavorNotes,
                           List<CachPha> brewMethods, List<String> images) {}

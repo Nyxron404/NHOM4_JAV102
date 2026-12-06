@@ -106,9 +106,11 @@
   (function () {
     "use strict";
     const m = location.pathname.match(/^(.*?)\/p(\/|$)/);
-    const token = m ? decodeURIComponent(location.pathname.slice(m[0].length).split("/")[0] || "") : "";
+    const rawToken = m ? location.pathname.slice(m[0].length).split("/")[0] || "" : "";
+    let token = rawToken;
+    try { token = decodeURIComponent(rawToken); } catch (e) { /* giữ token thô để vẫn hiện trang báo QR lỗi */ }
     const $ = (id) => document.getElementById(id);
-    const state = { page: null, currentId: null };
+    const state = { page: null, currentId: null, reportReason: "OTHER" };
     const SCORES = [["aroma","Hương thơm"],["acidity","Độ chua"],["sweetness","Độ ngọt"],
                     ["bitterness","Độ đắng"],["body","Độ đậm"],["aftertaste","Hậu vị"]];
 
@@ -143,6 +145,8 @@
       $("khErrorTitle").textContent = titles[body.code] || "Mã QR không hợp lệ";
       $("khErrorText").textContent = body.error || "Đã có lỗi xảy ra.";
       $("khReportForm").hidden = body.code === "SERVER_ERROR";
+      state.reportReason = body.code === "DISCONTINUED" ? "INACTIVE"
+        : body.code === "INVALID_QR" ? "NOT_FOUND" : "OTHER";
     }
 
     $("khReportForm").addEventListener("submit", async (ev) => {
@@ -151,7 +155,11 @@
       const out = $("khReportResult");
       btn.disabled = true;
       try {
-        const form = new URLSearchParams({ token: token, note: $("khReportNote").value });
+        const form = new URLSearchParams({
+          token: token,
+          reason: state.reportReason,
+          note: $("khReportNote").value
+        });
         const res = await fetch("api/khach/bao-loi", {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
@@ -200,7 +208,11 @@
     function renderVariant() {
       const v = current();
       $("khVariantName").textContent = v.variantName;
-      $("khVariantMeta").textContent = v.variantCode || "";
+      $("khVariantMeta").textContent = [
+        v.variantCode,
+        v.grindName,
+        v.weightG == null ? null : `${v.weightG} g`
+      ].filter(Boolean).join(" · ");
       renderGallery(v);
       renderRegion(v);
       renderVariety(v);
@@ -282,6 +294,8 @@
       $("khCompare").hidden = vs.length < 2;
       if (vs.length < 2) return;
       const rows = [
+        ["Độ xay", (v) => v.grindName],
+        ["Khối lượng", (v) => v.weightG == null ? null : `${v.weightG} g`],
         ["Vùng trồng", (v) => v.region?.regionName],
         ["Giống", (v) => v.variety?.varietyName],
         ["Sơ chế", (v) => v.process?.name],

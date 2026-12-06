@@ -22,6 +22,8 @@ import static dao.hieulnmth08470.InventorySupport.open;
  * nên báo cáo luôn khớp với tồn hiện tại. Giá trị = số lượng x giá nhập của đúng lô (giá vốn đích danh).</p>
  */
 // DAO báo cáo kho: UC-K09 xuất - nhập - tồn, UC-K06 giá trị tồn, UC-K08 tồn đầu kỳ
+// [Giờ VN] mọi "hôm nay" trong SQL lớp này dùng (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date thay CURRENT_DATE
+// (Supabase chạy giờ UTC: 0h-7h sáng VN, CURRENT_DATE còn là hôm qua -> lệch 1 ngày so với POS).
 public class StockReportDAO {
 
     // Múi giờ Việt Nam để tính ngày cho đúng
@@ -192,6 +194,10 @@ public class StockReportDAO {
         if (salePrice != null && salePrice.signum() < 0) {
             throw new IllegalArgumentException("Giá bán không được âm");
         }
+        // [Giá bán > giá vốn] có nhập giá bán thì phải cao hơn giá vốn (bán bằng / thấp hơn vốn là lỗ)
+        if (salePrice != null && salePrice.compareTo(unitCost) <= 0) {
+            throw new IllegalArgumentException("Giá bán phải cao hơn giá vốn (" + unitCost.toPlainString() + " đ)");
+        }
         // Hạn sử dụng bắt buộc, ngày rang không được sau hạn
         if (expiryDate == null) {
             throw new IllegalArgumentException("Nhập hạn sử dụng");
@@ -232,7 +238,7 @@ public class StockReportDAO {
                 Object invoiceId = one(c, """
                         INSERT INTO purchase_invoices (supplier_id, invoice_no, invoice_date, input_method,
                                                        status, created_by, confirmed_at)
-                        VALUES (?, ?, CURRENT_DATE, 'OPENING', 'CONFIRMED', ?, now())
+                        VALUES (?, ?, (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'OPENING', 'CONFIRMED', ?, now())
                         RETURNING purchase_invoice_id
                         """, supplier.get("supplierId"), invoiceNo, userId).get("purchaseInvoiceId");
                 // Tạo 1 dòng hóa đơn: gói, số lượng, giá vốn
@@ -260,6 +266,14 @@ public class StockReportDAO {
                         RETURNING lot_id, sale_price
                         """, lineId, code, roastDate, expiryDate, salePrice, packageId);
                 Object lotId = lot.get("lotId");
+                // [Giá bán > giá vốn] bỏ trống giá bán -> lấy giá lô gần nhất; giá đó cũng phải cao hơn giá vốn,
+                // không thì hủy cả giao dịch và yêu cầu nhập giá bán
+                if (lot.get("salePrice") != null
+                        && new BigDecimal(lot.get("salePrice").toString()).compareTo(unitCost) <= 0) {
+                    throw new IllegalArgumentException("Giá bán lấy từ lô gần nhất ("
+                            + new BigDecimal(lot.get("salePrice").toString()).toPlainString()
+                            + " đ) không cao hơn giá vốn, hãy nhập giá bán cao hơn giá vốn");
+                }
                 // Có giá bán -> ghi 1 dòng lịch sử giá lô
                 if (lot.get("salePrice") != null) {
                     exec(c, """
