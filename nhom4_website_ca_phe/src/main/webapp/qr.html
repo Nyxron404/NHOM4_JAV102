@@ -177,7 +177,7 @@ function loadProducts(){
     .then(function(list){
       PRODUCTS = list.map(function(p){
         return { product_id: p.productId, product_name: p.productName, qr_token: p.qrToken };
-      });
+      }).sort(function(a, b){ return a.product_id - b.product_id; });
       render();
     })
     .catch(function(e){
