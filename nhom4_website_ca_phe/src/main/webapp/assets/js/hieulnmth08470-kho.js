@@ -1223,7 +1223,9 @@
                            ${packages.filter((p) => Number(p.lotCount) > 0).map((p) => `<option value="${p.packageId}" ${String(p.packageId) === String(packageId) ? "selected" : ""}>
                              ${esc(p.sku)} — ${esc(p.productName)} · ${esc(p.variantName)} (${num(p.lotCount)} lô)</option>`).join("")}</select>
                          <span class="acc-hint" id="previewHint"></span></div>
-                       <div class="acc-field"><label>Ghi chú</label><textarea name="note" maxlength="500" placeholder="VD: kiểm kê cuối tháng 11"></textarea></div>`,
+                       <!-- [Thời gian tạo] bỏ ô ghi chú nhập tay: thời gian tạo do server tự ghi (created_at = lúc bấm Tạo phiếu) -->
+                       <div class="acc-field"><label>Thời gian tạo</label>
+                         <input value="${dateTime(new Date().toISOString())} (tự ghi khi bấm Tạo phiếu)" readonly></div>`,
                 onOpen: (form) => {
                     // UC117-B1 Xem trước số lô, số gói sẽ kiểm mỗi khi đổi gói
                     const preview = async () => {
@@ -1310,7 +1312,9 @@
             // Thanh nút: Lưu nháp / Gửi (phiếu nháp), Duyệt / Từ chối (chủ cửa hàng, phiếu chờ duyệt)
             const bar = $("#countBar");
             const buttons = draft
-                ? button("save", "light", ICON.save, "Lưu nháp") + button("submit", "primary", ICON.send, "Gửi báo cáo chênh lệch")
+                // [Quản lý duyệt luôn] quản lý: 1 nút chốt & điều chỉnh luôn; nhân viên: gửi chờ duyệt
+                ? button("save", "light", ICON.save, "Lưu nháp")
+                  + button("submit", "primary", c.canManage ? ICON.check : ICON.send, c.canManage ? "Chốt & điều chỉnh tồn" : "Gửi báo cáo chênh lệch")
                 : pending && c.canManage
                     ? button("reject", "warn", ICON.close, "Từ chối") + button("approve", "success", ICON.check, "Xác nhận điều chỉnh")
                     : pending ? '<span class="acc-hint">Đang chờ chủ cửa hàng duyệt</span>' : "";
@@ -1323,7 +1327,12 @@
                     const input = $(".qty-input", tr);
                     // Chọn lý do -> bỏ viền đỏ nhắc
                     const reasonBox = $(".reason-select", tr);
-                    reasonBox.addEventListener("change", () => reasonBox.classList.toggle("missing", !reasonBox.value));
+                    reasonBox.addEventListener("change", () => {
+                        reasonBox.classList.toggle("missing", !reasonBox.value);
+                        // [Lý do thiếu - mở rộng] chọn "Khác" thì nhắc ghi rõ lý do
+                        $(".note-input", tr).placeholder = reasonBox.value === "KHAC"
+                            ? "Ghi rõ lý do (bắt buộc khi chọn Khác)" : "Ghi chú thêm (không bắt buộc)";
+                    });
                     input.addEventListener("input", () => {
                         const line = c.lines.find((l) => String(l.countLineId) === tr.dataset.line);
                         // Ô trống coi như bằng SL hệ thống (không lệch)
@@ -1357,7 +1366,12 @@
         }
 
         // [Kiểm kê] Lý do thiếu cố định (khớp StockCountDAO.SHORTAGE_REASONS)
-        const SHORTAGE_REASONS = { HAO_HUT: "Hao hụt", HONG: "Hỏng", MAT: "Mất", DEM_NHAM: "Đếm nhầm trước đó" };
+        // [Lý do thiếu - mở rộng] thêm lý do sát thực tế; giữ 4 nhãn cũ để đọc được phiếu cũ
+        const SHORTAGE_REASONS = {
+            RACH_BAO: "Rách / xì bao bì", AM_MOC: "Ẩm mốc / biến chất", HONG: "Hỏng", HAO_HUT: "Hao hụt",
+            PHA_MAU: "Pha mẫu / thử nếm", NOI_BO: "Dùng nội bộ", TANG: "Tặng / khuyến mãi chưa ghi",
+            BAN_SOT: "Bán chưa ghi hóa đơn", MAT: "Mất", DEM_NHAM: "Đếm nhầm trước đó", KHAC: "Khác",
+        };
 
         /** Ô lý do của 1 dòng phiếu nháp: ô chọn lý do (chỉ hiện khi thiếu) + ghi chú tự do. */
         function reasonCell(l) {
@@ -1372,7 +1386,8 @@
                       <option value="">Chọn lý do thiếu *</option>
                       ${Object.entries(SHORTAGE_REASONS).map(([k, v]) => `<option value="${k}" ${k === code ? "selected" : ""}>${v}</option>`).join("")}
                     </select>
-                    <input class="note-input" maxlength="400" value="${esc(text)}" placeholder="Ghi chú thêm (không bắt buộc)"></div>`;
+                    <input class="note-input" maxlength="400" value="${esc(text)}"
+                      placeholder="${code === "KHAC" ? "Ghi rõ lý do (bắt buộc khi chọn Khác)" : "Ghi chú thêm (không bắt buộc)"}"></div>`;
         }
 
         // Dòng tổng: số lô, số lô lệch, tổng SL lệch, tổng giá trị lệch
@@ -1413,10 +1428,14 @@
         // UC119 Gửi báo cáo chênh lệch: lưu số đếm trước rồi chuyển phiếu sang chờ duyệt
         function submitCount() {
             const diffLines = current.lines.filter((l) => Number(l.diffQty) !== 0).length;
+            const manager = current.canManage;   // [Quản lý duyệt luôn]
             openModal({
-                title: "Gửi báo cáo chênh lệch",
-                submitText: "Gửi báo cáo",
-                body: `<div class="callout">Phiếu #${current.stockCountId} có <b>${diffLines}</b> dòng lệch.
+                title: manager ? "Chốt phiếu kiểm kê" : "Gửi báo cáo chênh lệch",
+                submitText: manager ? "Chốt & điều chỉnh" : "Gửi báo cáo",
+                body: manager
+                    ? `<div class="callout">Phiếu #${current.stockCountId} có <b>${diffLines}</b> dòng lệch.
+                         Bạn là quản lý nên phiếu được <b>duyệt ngay</b>: tồn kho các lô lệch được điều chỉnh luôn, không sửa lại được.</div>`
+                    : `<div class="callout">Phiếu #${current.stockCountId} có <b>${diffLines}</b> dòng lệch.
                          Sau khi gửi, phiếu chuyển sang <b>Chờ duyệt</b> và không sửa được nữa.</div>`,
                 onSubmit: async () => {
                     // Lưu số đếm, sau đó POST action=submit

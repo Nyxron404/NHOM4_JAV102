@@ -82,6 +82,14 @@ public class StockCountController extends InventoryBaseController {
             case "submit" -> {
                 long id = requiredLong(request, "id", "mã phiếu");
                 Map<String, Object> diff = counts.submit(id, userId);
+                // [Quản lý duyệt luôn] người có quyền quản lý kho gửi thì duyệt ngay, không phải chờ;
+                // nhân viên quầy gửi thì vẫn chờ chủ cửa hàng duyệt như cũ
+                if (canManage(request)) {
+                    int movements = counts.approve(id, userId);
+                    notifications.detectLowStock();
+                    yield ok("Đã chốt phiếu #" + id + " và điều chỉnh tồn " + movements + " lô"
+                            + " (quản lý tự duyệt)", "diff", diff);
+                }
                 yield ok("Đã gửi báo cáo chênh lệch phiếu #" + id + " (" + diff.get("diffLines")
                         + " dòng lệch), chờ chủ cửa hàng duyệt", "diff", diff);
             }
