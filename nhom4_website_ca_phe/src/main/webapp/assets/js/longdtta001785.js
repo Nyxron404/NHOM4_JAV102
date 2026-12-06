@@ -30,6 +30,17 @@ const CRITERIA_LABEL = {
 const LEGACY_CHECK = { tearNotch: "Mép xé, zip", body: "Thân túi", seal: "Đường ép nhiệt", valve: "Van một chiều" };
 
 /* ---------- Tiện ích ---------- */
+function weightText(gram) {
+    if (gram == null) return "";
+    return gram >= 1000 ? (gram / 1000) + "kg" : gram + "g";
+}
+
+/** Tên hàng = tên biến thể + khối lượng của lô (07/12: khối lượng nằm ở lô) */
+function itemName(name, gram) {
+    const w = weightText(gram);
+    return w ? name + " " + w : name;
+}
+
 function money(v) { return Number(v || 0).toLocaleString("vi-VN") + "đ"; }
 function esc(t) {
     if (t === null || t === undefined) return "";
@@ -139,7 +150,7 @@ function renderInvoice() {
 
     document.getElementById("itemRows").innerHTML = current.items.map((it, i) => `
         <tr>
-          <td>${esc(it.productName)} · ${esc(it.variantName)}<div class="sub">${it.weightG}g · ${esc(it.grindName)}</div></td>
+          <td>${esc(itemName(it.variantName, it.weightG))}<div class="sub">${esc(it.grindName)} · ${esc(it.productName)}</div></td>
           <td>${esc(it.lotCode)}<div class="sub">HSD ${dateOnly(it.expiryDate)}</div>
               ${it.toDispose ? '<div class="sub text-danger">Lô chờ xuất hủy: nhận lại không bán nữa</div>' : ""}</td>
           <td class="num">${money(it.unitPrice)}</td>
@@ -279,8 +290,8 @@ function bagHtml(bag, b) {
     }).join("");
     return `<div class="bag-card ${cls}" data-bag="${b}">
         <div class="bag-head">
-          <div><span class="bag-name">Túi ${b + 1} · ${esc(it.productName)} · ${esc(it.variantName)}</span>
-               <div class="sub">${it.weightG}g · ${esc(it.grindName)} · Lô ${esc(it.lotCode)} · HSD ${dateOnly(it.expiryDate)}</div></div>
+          <div><span class="bag-name">Túi ${b + 1} · ${esc(itemName(it.variantName, it.weightG))}</span>
+               <div class="sub">${esc(it.grindName)} · Lô ${esc(it.lotCode)} · HSD ${dateOnly(it.expiryDate)}</div></div>
           <div class="bag-tools">
             <span class="bag-badge">${badge}</span>
             <button type="button" class="btn btn-sm" data-allok="${b}"><i class="bi bi-check2-all"></i> Tất cả đạt</button>
@@ -762,7 +773,7 @@ function bagsHtml(line, crits, imgs, lineNo) {
                     </li>`;
         }).join("");
         return `<div class="rt-bag ${failed.length ? "defect" : "ok"}">
-                  <div class="rt-bag-head"><b>Dòng ${lineNo} · Túi ${b.bag}</b> · ${esc(line.variantName)} · Lô ${esc(line.lotCode)}
+                  <div class="rt-bag-head"><b>Dòng ${lineNo} · Túi ${b.bag}</b> · ${esc(itemName(line.variantName, line.weightG))} · Lô ${esc(line.lotCode)}
                     <span class="bag-badge">${opened ? "Dấu hiệu đã mở" : failed.length ? "Lỗi sản phẩm · " + failed.length + " mục" : "Đạt " + crits.length + "/" + crits.length}</span></div>
                   <ul class="rt-crit">${chips}</ul>
                 </div>`;
@@ -837,7 +848,7 @@ async function openDetail(id) {
           </tr></thead><tbody>` + d.lines.map((l, i) => `
             <tr>
               <td>${i + 1}</td>
-              <td>${esc(l.variantName)}<div class="sub">${l.weightG}g · ${esc(l.grindName)}</div></td>
+              <td>${esc(itemName(l.variantName, l.weightG))}<div class="sub">${esc(l.grindName)}</div></td>
               <td>${esc(l.lotCode)}<div class="sub">HSD ${dateOnly(l.expiryDate)}</div>${l.otherDefectReports > 0
                   ? `<div class="sub text-danger"><i class="bi bi-exclamation-triangle"></i> Lô còn ${l.otherDefectReports} phiếu khác báo lỗi</div>` : ""}</td>
               <td class="num">${l.quantity}</td>
@@ -1012,7 +1023,7 @@ async function loadDefects() {
             : defectRows.map((r, i) => `
             <tr>
               <td><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
-              <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
+              <td>${esc(itemName(r.variantName, r.weightG))}<div class="sub">${esc(r.grindName)}</div></td>
               <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div>
                   <div class="sub">${esc(r.supplierName || "Tồn đầu kỳ")}</div></td>
               <td class="num">${r.quantity}</td>
@@ -1038,7 +1049,7 @@ async function loadDefects() {
             : defectRows.map(r => `
             <tr>
               <td><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
-              <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
+              <td>${esc(itemName(r.variantName, r.weightG))}<div class="sub">${esc(r.grindName)}</div></td>
               <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div></td>
               <td class="num">${r.quantity}</td>
               <td>${r.defectStatus === "DISPOSED"
@@ -1062,7 +1073,7 @@ function openResolve(i, decision) {
     document.getElementById("rsTitle").textContent = (dispose ? "Xuất hủy " : supplier ? "Trả nhà cung cấp " : "Trả về bán ")
         + r.quantity + " túi lô " + r.lotCode;
     document.getElementById("rsInfo").innerHTML = `
-        <div class="rt-kv"><span>Hàng</span><span>${esc(r.variantName)} · ${r.weightG}g · ${esc(r.grindName)}</span></div>
+        <div class="rt-kv"><span>Hàng</span><span>${esc(itemName(r.variantName, r.weightG))} · ${esc(r.grindName)}</span></div>
         <div class="rt-kv"><span>Phiếu</span><span>${esc(r.returnNo)} · đơn ${esc(r.invoiceNo)}</span></div>
         <div class="rt-kv"><span>Lỗi khi nhận</span><span class="text-danger">${esc(failedText(r))}</span></div>
         ${dispose ? `<div class="rt-kv"><span>Lỗ theo giá nhập</span><b class="text-danger">${r.lossAmount != null ? money(r.lossAmount) : "--"}</b></div>`

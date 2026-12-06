@@ -23,7 +23,14 @@ function money(value) {
 }
 
 function weightText(gram) {
+    if (gram == null) return "";
     return gram >= 1000 ? (gram / 1000) + "kg" : gram + "g";
+}
+
+/** Tên hàng = tên biến thể + khối lượng của lô (07/12: khối lượng nằm ở lô, không còn ở biến thể) */
+function itemName(name, gram) {
+    const w = weightText(gram);
+    return w ? name + " " + w : name;
 }
 
 // Chống chèn mã HTML từ dữ liệu DB
@@ -67,9 +74,9 @@ async function loadProducts(silent) {
     const body = document.getElementById("productRows");
     keptLots = {};
     if (silent) {
-        body.querySelectorAll("tr[data-variant-id]").forEach(tr => {
+        body.querySelectorAll("tr[data-card-key]").forEach(tr => {
             const select = tr.querySelector(".lot-select");
-            if (select && select.value) keptLots[tr.dataset.variantId] = Number(select.value);
+            if (select && select.value) keptLots[tr.dataset.cardKey] = Number(select.value);
         });
     } else {
         body.innerHTML = '<tr><td colspan="8" class="empty">Đang tải sản phẩm…</td></tr>';
@@ -93,7 +100,7 @@ async function loadProducts(silent) {
 
 /* ---------- Vẽ bảng hàng: mỗi hàng 1 biến thể (độ xay + khối lượng), chọn lô ở cột Lô ---------- */
 const LOW_STOCK = 3;           // còn bán ≤ 3 túi: tô đỏ
-let keptLots = {};             // {variantId: lotId} lô đang chọn trước khi tải lại ngầm
+let keptLots = {};             // {"biến thể-khối lượng": lotId} lô đang chọn trước khi tải lại ngầm
 
 // Hạn của lô cận hạn sớm nhất còn bán được (null = không có lô cận hạn)
 function nearestNearExpiry(v) {
@@ -122,7 +129,7 @@ function renderRows() {
 function defaultLot(p) {
     const lots = p.lots || [];
     if (p.matchedLotNote) return null;                 // lô đang tìm không bán được: bắt chọn lô khác
-    const kept = lots.find(l => l.lotId === keptLots[p.variantId] && l.salePrice != null);
+    const kept = lots.find(l => l.lotId === keptLots[p.cardKey] && l.salePrice != null);
     if (kept) return kept;                             // tải lại ngầm: giữ lô nhân viên đang chọn
     if (p.matchedLotId) return lots.find(l => l.lotId === p.matchedLotId) || null;
     if (filter.near) {
@@ -152,13 +159,13 @@ function rowHtml(p) {
            ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`;
 
     return `
-      <tr data-variant-id="${p.variantId}" class="${lots.length ? "" : "row-off"} ${lot && lot.nearExpiry ? "row-near" : ""}">
+      <tr data-card-key="${esc(p.cardKey)}" class="${lots.length ? "" : "row-off"} ${lot && lot.nearExpiry ? "row-near" : ""}">
         <td class="col-prod">
           <div class="prod">
             ${image}
             <div class="min-w-0">
-              <div class="prod-name text-truncate" title="${esc(p.variantName)}">${esc(p.variantName)}</div>
-              <div class="prod-meta">${formBadge}<span>${weightText(p.weightG)}</span><span class="prod-pname text-truncate">${esc(p.productName)}</span></div>
+              <div class="prod-name" title="${esc(itemName(p.variantName, p.weightG))}">${esc(itemName(p.variantName, p.weightG))}</div>
+              <div class="prod-meta">${formBadge}<span class="prod-pname text-truncate">${esc(p.productName)}</span></div>
             </div>
           </div>
         </td>
@@ -189,8 +196,8 @@ function lotCellsHtml(p, lot) {
             <td class="col-price text-end money">${lot.salePrice == null ? "—" : money(lot.salePrice)}</td>`;
 }
 
-function findVariant(variantId) {
-    return lastCards.find(v => v.variantId === variantId) || null;
+function findCard(cardKey) {
+    return lastCards.find(v => v.cardKey === cardKey) || null;
 }
 
 // Ảnh lỗi: thay bằng ô biểu tượng
@@ -284,7 +291,7 @@ function bindFilters() {
         const select = e.target.closest(".lot-select");
         if (!select || !select.value) return;
         const tr = select.closest("tr");
-        const p = findVariant(Number(tr.dataset.variantId));
+        const p = findCard(tr.dataset.cardKey);
         const lot = p && p.lots.find(l => l.lotId === Number(select.value));
         if (!lot) return;
         tr.querySelectorAll(LOT_CELLS).forEach(td => td.remove());
@@ -658,9 +665,9 @@ function rowHtmlOrder(r, i) {
     return `
       <div class="oline" ${ids}>
         <div class="oline-main">
-          <div class="oline-name text-truncate" title="${esc(l.variantName)}"><span class="oline-no">${i + 1}.</span>${esc(l.variantName)}</div>
+          <div class="oline-name text-truncate" title="${esc(itemName(l.variantName, l.weightG))}"><span class="oline-no">${i + 1}.</span>${esc(itemName(l.variantName, l.weightG))}</div>
           <div class="oline-meta">
-            <span class="oline-spec">${esc(form)} · ${weightText(l.weightG)}</span>
+            <span class="oline-spec">${esc(form)}</span>
             <span class="badge lot-badge">${esc(a.lotCode)}</span>
             ${a.scannedQty ? `<i class="bi bi-qr-code-scan oline-scan" title="Quét ${a.scannedQty} túi"></i>` : ""}
             ${over > 0 ? `<span class="badge text-bg-danger oline-over" title="Vượt tồn hệ thống, chủ kiểm kê sau">Vượt tồn ${over}</span>` : ""}
@@ -682,7 +689,7 @@ function missingLotHtml(l) {
     return `
       <div class="oline oline-warn">
         <div class="oline-main">
-          <div class="oline-name text-truncate">${esc(l.variantName)} · ${weightText(l.weightG)}</div>
+          <div class="oline-name text-truncate">${esc(itemName(l.variantName, l.weightG))}</div>
           <div class="oline-meta small text-warn">Dòng chưa chọn lô. Bỏ dòng rồi thêm lại theo lô.</div>
         </div>
         <div class="oline-side"></div>
@@ -935,7 +942,7 @@ function showConfirmModal() {
 
     const rows = order.allocations.map(a => `
         <tr>
-          <td>${esc(a.variantName)} ${weightText(a.weightG)}</td>
+          <td>${esc(itemName(a.variantName, a.weightG))}</td>
           <td>${esc(a.grindName || (a.wholeBean ? "Nguyên hạt" : "Xay sẵn"))}</td>
           <td class="mono">${esc(a.lotCode)}</td>
           <td class="num">${new Date(a.expiryDate).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
@@ -1009,7 +1016,7 @@ function showBill() {
 
     // Mỗi hàng 2 dòng: tên đủ chiều ngang; dòng dưới: loại xay · SL · thành tiền
     document.getElementById("billItems").innerHTML = order.lines.map(l => `
-        <tr class="bill-item-name"><td colspan="3">${esc(l.variantName)} ${weightText(l.weightG)}</td></tr>
+        <tr class="bill-item-name"><td colspan="3">${esc(itemName(l.variantName, l.weightG))}</td></tr>
         <tr class="bill-item-nums">
           <td>${esc(l.grindName || (l.wholeBean ? "Nguyên hạt" : "Xay sẵn"))}</td>
           <td class="r">${l.quantity}</td>

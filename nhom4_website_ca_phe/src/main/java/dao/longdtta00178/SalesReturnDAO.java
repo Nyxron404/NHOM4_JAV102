@@ -147,7 +147,7 @@ public class SalesReturnDAO {
 
     /** Lô đã bán của đơn + số đã trả (đã duyệt) + đang chờ duyệt + còn trả được */
     private static final String SQL_ITEMS = """
-            SELECT a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, v.weight_g,
+            SELECT a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, lo.weight_g,
                    g.grind_name, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
                    (lo.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) AS days_left,
                    lo.expiry_date <= fn_sell_cutoff() AS to_dispose,
@@ -165,7 +165,7 @@ public class SalesReturnDAO {
             LEFT JOIN sales_return_lines rl ON rl.allocation_id = a.allocation_id
             LEFT JOIN sales_returns r       ON r.sales_return_id = rl.sales_return_id
             WHERE l.sales_invoice_id = ?
-            GROUP BY a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, v.weight_g,
+            GROUP BY a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, lo.weight_g,
                      g.grind_name, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price
             ORDER BY l.sales_line_id, lo.expiry_date
             """;
@@ -516,7 +516,7 @@ public class SalesReturnDAO {
             result.put("header", head);
             result.put("lines", list(con, """
                     SELECT rl.return_line_id, rl.quantity, rl.item_condition, rl.defect_note, rl.defect_status,
-                           rl.disposal_id, rl.resolved_at, rl.checklist::text AS checklist, v.variant_code, v.variant_name, v.weight_g, g.grind_name,
+                           rl.disposal_id, rl.resolved_at, rl.checklist::text AS checklist, v.variant_code, v.variant_name, lo.weight_g, g.grind_name,
                            lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
                            lo.expiry_date <= fn_sell_cutoff() AS to_dispose,
                            rl.quantity * l.unit_price AS line_value,
@@ -729,7 +729,7 @@ public class SalesReturnDAO {
                    r.sales_return_id, r.return_no, r.channel, si.invoice_no, r.reviewed_at,
                    GREATEST(0, (now()::date - r.reviewed_at::date))::int AS hold_days,
                    lo.lot_id, lo.lot_code, lo.expiry_date,
-                   v.variant_code, v.variant_name, v.weight_g, g.grind_name,
+                   v.variant_code, v.variant_name, lo.weight_g, g.grind_name,
                    pil.unit_cost, rl.quantity * pil.unit_cost AS loss_amount,
                    COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS resolved_by_name,
                    su.supplier_id, su.supplier_name,

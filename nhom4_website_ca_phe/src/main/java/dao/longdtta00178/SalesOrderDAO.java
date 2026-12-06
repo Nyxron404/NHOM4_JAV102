@@ -280,12 +280,13 @@ public class SalesOrderDAO {
     public List<SalesInvoiceLine> findLines(long invoiceId) throws SQLException {
         String sql = """
                 SELECT l.sales_line_id, l.sales_invoice_id, l.variant_id, l.quantity, l.unit_price,
-                       v.variant_code, v.weight_g, v.variant_name, g.is_whole_bean, g.grind_name,
+                       v.variant_code, l.weight_g, v.variant_name, g.is_whole_bean, g.grind_name,
                        (SELECT COALESCE(SUM(m.quantity_change), 0)
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         JOIN stock_movements m          ON m.lot_id = lo.lot_id
                         WHERE pil.variant_id = l.variant_id
+                          AND lo.weight_g IS NOT DISTINCT FROM l.weight_g          -- cùng khối lượng của dòng
                           AND lo.expiry_date > fn_sell_cutoff()) AS max_qty
                 FROM sales_invoice_lines l
                 JOIN product_variants v ON v.variant_id = l.variant_id
@@ -306,7 +307,7 @@ public class SalesOrderDAO {
                     line.setQuantity(rs.getInt("quantity"));
                     line.setUnitPrice(rs.getBigDecimal("unit_price"));
                     line.setVariantCode(rs.getString("variant_code"));
-                    line.setWeightG(rs.getInt("weight_g"));
+                    line.setWeightG((Integer) rs.getObject("weight_g"));
                     line.setVariantName(rs.getString("variant_name"));
                     line.setWholeBean(rs.getBoolean("is_whole_bean"));
                     line.setGrindName(rs.getString("grind_name"));
@@ -416,7 +417,7 @@ public class SalesOrderDAO {
                                 SELECT a.allocation_id, a.sales_line_id, a.lot_id, a.quantity, a.scanned_qty,
                        (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                         WHERE m.lot_id = a.lot_id) AS lot_stock,
-                       v.variant_name, v.weight_g, g.is_whole_bean, g.grind_name,
+                       v.variant_name, lo.weight_g, g.is_whole_bean, g.grind_name,
                        lo.lot_code, lo.expiry_date,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
@@ -441,7 +442,7 @@ public class SalesOrderDAO {
                     a.setLotId(rs.getLong("lot_id"));
                     a.setQuantity(rs.getInt("quantity"));
                     a.setVariantName(rs.getString("variant_name"));
-                    a.setWeightG(rs.getInt("weight_g"));
+                    a.setWeightG((Integer) rs.getObject("weight_g"));
                     a.setWholeBean(rs.getBoolean("is_whole_bean"));
                     a.setGrindName(rs.getString("grind_name"));
                     a.setLotCode(rs.getString("lot_code"));

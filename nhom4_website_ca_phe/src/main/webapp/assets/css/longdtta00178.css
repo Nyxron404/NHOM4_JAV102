@@ -3053,3 +3053,6 @@ button.pay-method.active {
 .rt-summary .sum-blocked b { color: #991B1B; }
 .rt-summary div small + small { margin-top: 2px; }
 .rt-cond.hold { background: #FEF3C7; color: #92400E; }
+
+/* POS 07/12: tên hàng = biến thể + khối lượng, tối đa 2 dòng để không cắt mất khối lượng ở cuối */
+.prod-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }

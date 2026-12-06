@@ -35,7 +35,14 @@ function number(value) {
 }
 
 function weightText(gram) {
+    if (gram == null) return "";
     return gram >= 1000 ? (gram / 1000) + "kg" : gram + "g";
+}
+
+/** Tên hàng = tên biến thể + khối lượng của lô (07/12: khối lượng nằm ở lô) */
+function itemName(name, gram) {
+    const w = weightText(gram);
+    return w ? name + " " + w : name;
 }
 
 function esc(text) {
@@ -323,8 +330,8 @@ function renderDetail() {
         ? '<tr><td colspan="6" class="muted">Chưa có hàng.</td></tr>'
         : detail.lines.map(l => `
         <tr>
-          <td>${esc(l.variantName)}
-            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)} · HSD ${dateText(l.expiryDate)}</div></td>
+          <td>${esc(itemName(l.variantName, l.weightG))}
+            <div class="sub">${esc(l.grindName)} · HSD ${dateText(l.expiryDate)}</div></td>
           <td><span class="lot-code">${esc(l.lotCode)}</span></td>
           <td class="num">${l.quantity}</td>
           <td class="num">${l.returnedQty > 0 ? "<b>" + l.returnedQty + "</b>" : "0"}</td>
@@ -367,7 +374,7 @@ function renderDetail() {
                     : r.status === "PENDING" ? "Cửa hàng đang giữ, chờ chủ duyệt"
                     : label(r.itemCondition) + (r.defectStatus ? " · " + label(r.defectStatus) : "");
                 return `<tr>
-                  <td>${esc(r.variantName)} ${weightText(r.weightG)}</td>
+                  <td>${esc(itemName(r.variantName, r.weightG))}</td>
                   <td><span class="lot-code">${esc(r.lotCode || "")}</span></td>
                   <td class="num">${r.quantity == null ? "" : r.quantity}</td>
                   <td>${target}</td>
@@ -537,7 +544,7 @@ function showReprint() {
         + billRow("Thu ngân", esc(g.confirmedOperatorName || inv.createdOperatorName || inv.cashierName || ""));
 
     document.getElementById("billItems").innerHTML = order.lines.map(l => `
-        <tr class="bill-item-name"><td colspan="3">${esc(l.variantName)} ${weightText(l.weightG)}</td></tr>
+        <tr class="bill-item-name"><td colspan="3">${esc(itemName(l.variantName, l.weightG))}</td></tr>
         <tr class="bill-item-nums">
           <td>${esc(l.grindName || (l.wholeBean ? "Nguyên hạt" : "Xay sẵn"))}</td>
           <td class="r">${l.quantity}</td>
