@@ -2837,3 +2837,18 @@ button.pay-method.active {
 .inv-money tr.row-charge > td { background-color: #EEF8F0; }
 .inv-money tr.row-refund > td { background-color: #FDF0F0; }
 .inv-money tr.row-dim > td { color: #8C7B6E; }
+
+/* Hàng nhận về: mỗi phiếu đổi/trả 1 khung thông tin như Thông tin chung */
+.ret-card { border: 1px solid #EAE2D6; border-radius: 4px; padding: 12px 14px; margin-bottom: 12px; background: #fff; }
+.ret-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 15px; color: #2C1E16; }
+.ret-head .st-sub { margin-left: 0; }
+.ret-status { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 3px; background: #F3EEEA; color: #5C4A3D; }
+.ret-status.is-approved { background: #E7F4EA; color: #15803D; }
+.ret-status.is-pending  { background: #FEF3E2; color: #B45309; }
+.ret-status.is-rejected { background: #FDECEC; color: #B91C1C; }
+.ret-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; row-gap: 2px; padding-bottom: 8px; border-bottom: 1px dashed #EAE2D6; }
+.ret-grid .kv { font-size: 14px; }
+.ret-items { margin: 8px 0 0; }
+.ret-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ret-images img { height: 70px; border: 1px solid #EAE2D6; border-radius: 3px; }
+@media (max-width: 900px) { .ret-grid { grid-template-columns: 1fr; } }
