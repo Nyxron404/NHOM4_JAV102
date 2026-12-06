@@ -82,6 +82,14 @@ public class StockCountController extends InventoryBaseController {
             case "submit" -> {
                 long id = requiredLong(request, "id", "mã phiếu");
                 Map<String, Object> diff = counts.submit(id, userId);
+                // [Quản lý duyệt luôn] người có quyền quản lý kho gửi thì duyệt ngay, không phải chờ;
+                // nhân viên quầy gửi thì vẫn chờ chủ cửa hàng duyệt như cũ
+                if (canManage(request)) {
+                    int movements = counts.approve(id, userId);
+                    notifications.detectLowStock();
+                    yield ok("Đã chốt phiếu #" + id + " và điều chỉnh tồn " + movements + " lô"
+                            + " (quản lý tự duyệt)", "diff", diff);
+                }
                 yield ok("Đã gửi báo cáo chênh lệch phiếu #" + id + " (" + diff.get("diffLines")
                         + " dòng lệch), chờ chủ cửa hàng duyệt", "diff", diff);
             }
@@ -102,6 +110,7 @@ public class StockCountController extends InventoryBaseController {
             }
             // UC124 Điều chỉnh tồn 1 lô: tạo phiếu ADJUSTMENT chờ duyệt
             case "adjust" -> {
+                requireManager(request);   // [Quyền quầy] quầy chỉ kiểm kê, không điều chỉnh lô
                 long id = counts.requestAdjustment(requiredLong(request, "lotId", "lô"),
                         optionalInt(request, "newQty"), text(request, "reason"), userId,
                         canManage(request));   // [Kiểm kê] chỉ chủ cửa hàng được điều chỉnh tăng

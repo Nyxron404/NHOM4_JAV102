@@ -7,22 +7,63 @@
 <link rel="stylesheet" href="assets/css/shared.css?v=20261128d">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
-  body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#faf7f3;color:#222}
   main{padding:0 0 32px}
-  .page-title{font-size:22px;color:#2c1e16;margin:0 0 16px}
-  h2{color:#8b5a2b;margin:0 0 12px}
-  .card{background:#fff;border:1px solid #eadfd3;border-radius:10px;padding:16px;margin-bottom:24px}
-  table{width:100%;border-collapse:collapse}
-  th,td{padding:10px;border-bottom:1px solid #f0e6da;text-align:left;font-size:14px}
-  th{background:#f6ece0;color:#8b5a2b}
-  button,a.btn{background:#8b5a2b;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:13px;text-decoration:none;display:inline-block;margin:2px}
-  button.alt{background:#e8871e}
-  button.red,a.btn.red{background:#c0392b}
-  code{font-size:12px;color:#555;word-break:break-all}
-  input{padding:6px 8px;border:1px solid #ccc;border-radius:6px;width:60%}
+  .card{margin:0 var(--ui-gap) 20px;padding:18px;background:var(--ui-card);border:1px solid var(--ui-line);border-radius:var(--ui-radius)}
+  .card h2{margin:0 0 14px;color:var(--ui-ink);font-size:18px}
+  .table-wrap{overflow-x:auto}
+  table{width:100%;min-width:900px;border-collapse:collapse}
+  th,td{padding:12px 14px;border-bottom:1px solid var(--ui-line);text-align:left;font-size:14px;vertical-align:middle}
+  th{background:#fbf7f1;color:var(--ui-muted);font-size:13px;font-weight:700;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:0}
+  .product-id{width:64px;color:var(--ui-muted)}
+  .product-link{display:inline-block;max-width:420px;color:var(--ui-muted);font:12px Consolas,monospace;overflow-wrap:anywhere}
+  .actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;width:max-content;white-space:nowrap}
+  .actions>*{flex-shrink:0}
+  th:last-child,td:last-child{min-width:360px}
+  button,a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:7px 12px;border:1px solid var(--ui-brown);border-radius:8px;background:var(--ui-brown);color:#fff;cursor:pointer;font:600 13px Arial,sans-serif;text-decoration:none;white-space:nowrap;transition:background .15s,border-color .15s,transform .15s}
+  button:hover,a.btn:hover{background:#70451f;border-color:#70451f}
+  button:focus-visible,a.btn:focus-visible{outline:3px solid #f5bd70;outline-offset:2px}
+  button:disabled{opacity:.6;cursor:wait}
+  button.alt{background:var(--ui-amber);border-color:var(--ui-amber)}
+  button.alt:hover{background:#b96000;border-color:#b96000}
+  .empty-state{padding:28px 14px;text-align:center;color:var(--ui-muted)}
   #modal{display:none;z-index:60;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);align-items:center;justify-content:center}
-  #modal .box{background:#fff;padding:24px;border-radius:12px;text-align:center;max-width:320px}
-  #qrbox{display:flex;justify-content:center;margin:12px 0}
+  #modal .box{width:min(360px,calc(100% - 32px));padding:24px;border:1px solid var(--ui-line);border-radius:16px;background:#fff;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.2)}
+  #modal .box b{display:block;color:var(--ui-ink);font-size:17px}
+  #qrbox{display:flex;justify-content:center;margin:18px 0}
+  .modal-actions{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+  .reports-backdrop{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(30,20,12,.5)}
+  .reports-backdrop[hidden]{display:none}
+  .reports-dialog{width:min(1080px,100%);max-height:90vh;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--ui-line);border-radius:16px;background:#fff;box-shadow:0 18px 50px rgba(0,0,0,.22)}
+  .employee-report-dialog{width:min(520px,100%);padding:22px}
+  .employee-report-dialog h2{margin:0 0 8px;color:var(--ui-ink);font-size:19px}
+  .employee-report-dialog p{margin:0 0 16px;color:var(--ui-muted);font-size:14px}
+  .employee-report-dialog label{display:block;margin:12px 0 6px;font-size:13px;font-weight:700;color:var(--ui-ink)}
+  .employee-report-dialog textarea{display:block;width:100%;min-height:110px;box-sizing:border-box;padding:10px;border:1px solid var(--ui-line);border-radius:8px;font:14px Arial,sans-serif;resize:vertical}
+  .employee-report-dialog .modal-actions{justify-content:flex-end;margin-top:16px}
+  .reports-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 20px;border-bottom:1px solid var(--ui-line)}
+  .reports-head h2{margin:0;color:var(--ui-ink);font-size:19px}
+  .reports-toolbar{display:flex;align-items:center;gap:10px;padding:14px 20px}
+  .reports-toolbar label{font-size:14px;font-weight:600;color:var(--ui-muted)}
+  .reports-toolbar select{height:36px;padding:0 10px;border:1px solid var(--ui-line);border-radius:8px;background:#fff;color:var(--ui-ink)}
+  .reports-table-wrap{overflow:auto;padding:0 20px 20px}
+  .reports-table{min-width:880px}
+  .report-reason,.report-status{white-space:nowrap}
+  .report-note{max-width:230px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .report-status{font-weight:700;color:var(--ui-amber)}
+  .report-status.resolved{color:#2e7d32}
+  .report-empty{padding:24px;text-align:center;color:var(--ui-muted)}
+  #printLabel{display:none}
+  @media(max-width:900px){.card{margin-left:14px;margin-right:14px}}
+  @media print{
+    @page{size:50mm 30mm;margin:0}
+    body>*:not(#printLabel){display:none!important}
+    #printLabel{display:flex!important;width:50mm;height:30mm;align-items:center;gap:2mm;padding:2mm;background:#fff;color:#111;overflow:hidden}
+    #printLabel img{width:24mm;height:24mm;object-fit:contain}
+    #printLabel .print-copy{min-width:0;font:7pt Arial,sans-serif;overflow-wrap:anywhere}
+    #printLabel strong{display:block;margin-bottom:1mm;font-size:8pt}
+    #printLabel small{display:block;font-size:6pt}
+  }
 </style>
 <link rel="stylesheet" href="assets/css/cms-theme.css?v=20261128d">
 </head>
@@ -34,29 +75,74 @@
 <main>
   <div class="ui-hero">
     <h1><span class="title-icon">🔳</span><span>QR sản phẩm<span class="ui-sub" style="display:block">Tạo QR, xem QR và mở trang thông tin sản phẩm cho khách</span></span></h1>
-  </div>
-  <div class="card">
-    <h2>Cấu hình</h2>
-    Địa chỉ gốc đưa vào QR (điện thoại quét thì dùng IP máy, ví dụ http://192.168.1.10:8080):<br><br>
-    <input id="base"> <button onclick="saveBase()">Lưu</button>
+    <div class="title-actions"><button type="button" hidden data-perm="PRODUCT_MANAGE" onclick="openReports()">Báo cáo QR lỗi</button></div>
   </div>
 
   <div class="card">
     <h2>Danh sách sản phẩm</h2>
-    <table>
-      <thead><tr><th>ID</th><th>Tên sản phẩm</th><th>Link khách</th><th>Thao tác</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>ID</th><th>Tên sản phẩm</th><th>Link khách</th><th>Thao tác</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
   </div>
 </main>
 
 <div id="modal" onclick="if(event.target===this)this.style.display='none'">
-  <div class="box">
+  <div class="box" role="dialog" aria-modal="true" aria-labelledby="mname">
     <b id="mname"></b>
     <div id="qrbox"></div>
-    <button onclick="downloadQR()">Tải PNG</button>
-    <button class="red" onclick="document.getElementById('modal').style.display='none'">Đóng</button>
+    <div class="modal-actions">
+      <button type="button" onclick="downloadQR()">Tải PNG</button>
+      <button type="button" class="alt" onclick="printQR()">In tem QR</button>
+      <button type="button" onclick="document.getElementById('modal').style.display='none'">Đóng</button>
+    </div>
   </div>
+</div>
+
+<div id="employeeReportModal" class="reports-backdrop" hidden onclick="if(event.target===this)closeEmployeeReport()">
+  <section class="reports-dialog employee-report-dialog" role="dialog" aria-modal="true" aria-labelledby="employeeReportTitle">
+    <form id="employeeReportForm">
+      <h2 id="employeeReportTitle">Báo QR sản phẩm không hợp lệ</h2>
+      <p>Sản phẩm: <strong id="employeeReportProduct"></strong>. Báo cáo sẽ được gửi đến quản trị viên.</p>
+      <input type="hidden" name="productId">
+      <label for="employeeReportNote">Mô tả lỗi (không bắt buộc)</label>
+      <textarea id="employeeReportNote" name="note" maxlength="500" placeholder="Ví dụ: QR in trên bao bì không quét được hoặc mở sai sản phẩm."></textarea>
+      <div class="modal-actions">
+        <button type="button" class="alt" onclick="closeEmployeeReport()">Hủy</button>
+        <button type="submit" id="employeeReportSubmit">Gửi báo cáo</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<div id="reportsModal" class="reports-backdrop" hidden onclick="if(event.target===this)closeReports()">
+  <section class="reports-dialog" role="dialog" aria-modal="true" aria-labelledby="reportsTitle">
+    <div class="reports-head">
+      <h2 id="reportsTitle">Báo cáo QR không hợp lệ</h2>
+      <button type="button" aria-label="Đóng báo cáo" onclick="closeReports()">Đóng</button>
+    </div>
+    <div class="reports-toolbar">
+      <label for="reportStatus">Trạng thái</label>
+      <select id="reportStatus" onchange="loadReports()">
+        <option value="NEW">Chưa xử lý</option>
+        <option value="RESOLVED">Đã xử lý</option>
+        <option value="ALL">Tất cả</option>
+      </select>
+    </div>
+    <div class="reports-table-wrap">
+      <table class="reports-table">
+        <thead><tr><th>Mã</th><th>Thời gian</th><th>Sản phẩm / QR</th><th>Người báo</th><th>Lý do</th><th>Ghi chú</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+        <tbody id="reportRows"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<div id="printLabel" aria-hidden="true">
+  <img id="printQrImage" alt="Mã QR sản phẩm">
+  <div class="print-copy"><strong id="printProductName"></strong><small>Quét mã để xem thông tin sản phẩm</small></div>
 </div>
 
 <script>
@@ -67,6 +153,7 @@ const APP = location.pathname.replace(/\/[^\/]*$/, '');
 
 // Danh sách sản phẩm lấy thẳng từ database qua /api/products
 var PRODUCTS = [];
+var canManageProducts = false;
 
 function escapeHtml(v){
   return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
@@ -90,7 +177,7 @@ function loadProducts(){
     .then(function(list){
       PRODUCTS = list.map(function(p){
         return { product_id: p.productId, product_name: p.productName, qr_token: p.qrToken };
-      });
+      }).sort(function(a, b){ return a.product_id - b.product_id; });
       render();
     })
     .catch(function(e){
@@ -99,66 +186,85 @@ function loadProducts(){
     });
 }
 
-const baseInput = document.getElementById('base');
-// Địa chỉ đã lưu chỉ dùng khi đang ở localhost/IP LAN; lên server thật thì luôn dùng domain hiện tại
-var savedBase = localStorage.getItem('qrBase');
-var isLocal = /^(localhost|127\.|192\.168\.|10\.)/.test(location.hostname);
-baseInput.value = (isLocal && savedBase) ? savedBase : location.origin;
-
-function saveBase(){
-  localStorage.setItem('qrBase', baseInput.value.trim());
-  render();
-  alert('Đã lưu');
-}
-
 function link(t){
-  return baseInput.value.trim().replace(/\/$/, '') + APP + '/p/' + t;
+  return location.origin + APP + '/p/' + t;
 }
 
 function render(){
-  document.getElementById('rows').innerHTML = PRODUCTS.map(function(p){
+  document.getElementById('rows').innerHTML = PRODUCTS.length ? PRODUCTS.map(function(p){
     var t = p.qr_token;
-    var bad = t ? t.slice(0, -5) + '46000' : '';
     var buttons = '';
     if (t) {
       buttons =
-        '<a class="btn" target="_blank" href="' + APP + '/p/' + t + '">Trang khách</a>' +
-        '<button class="alt" onclick="showQR(' + p.product_id + ')">Xem QR</button>' +
-        '<a class="btn" target="_blank" href="' + APP + '/api/khach/san-pham?token=' + t + '">API JSON</a>' +
-        '<a class="btn red" target="_blank" href="' + APP + '/p/' + bad + '">Test QR lỗi</a>';
+        '<a class="btn" target="_blank" rel="noopener" href="' + APP + '/p/' + t + '">Trang khách</a>' +
+        '<button class="alt" type="button" onclick="showQR(' + p.product_id + ')">Xem QR</button>';
     }
-    buttons += '<button onclick="genQR(' + p.product_id + ')">' + (t ? 'Tạo lại QR' : 'Tạo QR') + '</button>';
+    if (canManageProducts) {
+      buttons += '<button type="button" data-qr-action="' + p.product_id + '" onclick="genQR(' + p.product_id + ')">' + (t ? 'Tạo lại QR' : 'Tạo QR') + '</button>';
+    }
+    buttons += '<button class="alt" type="button" onclick="openEmployeeReport(' + p.product_id + ')">Báo QR lỗi</button>';
     return '<tr>' +
-      '<td>' + p.product_id + '</td>' +
+      '<td class="product-id">' + p.product_id + '</td>' +
       '<td>' + escapeHtml(p.product_name) + '</td>' +
-      '<td>' + (t ? '<code>' + link(t) + '</code>' : '<i>Chưa có QR</i>') + '</td>' +
-      '<td>' + buttons + '</td></tr>';
-  }).join('');
+      '<td>' + (t ? '<code class="product-link">' + escapeHtml(link(t)) + '</code>' : '<i>Chưa có QR</i>') + '</td>' +
+      '<td><div class="actions">' + buttons + '</div></td></tr>';
+  }).join('') : '<tr><td class="empty-state" colspan="4">Chưa có sản phẩm để tạo mã QR.</td></tr>';
 }
 
-function genQR(id){
+document.addEventListener('cms:user', function(event){
+  var permissions = event.detail && event.detail.permissions || [];
+  canManageProducts = permissions.indexOf('PRODUCT_MANAGE') !== -1;
+  render();
+});
+
+if (/^(localhost|127(?:\.\d{1,3}){1,3}|::1|\[::1\])$/i.test(location.hostname)) {
+  window.cmsToast('Để điện thoại quét được QR, hãy mở trang này bằng IP LAN hoặc domain của máy chủ trước khi tạo mã.', 'warn');
+}
+
+async function genQR(id){
   var p = PRODUCTS.find(function(x){ return x.product_id == id; });
   if (!p) return;
-  if (p.qr_token && !confirm('Tạo lại QR cho "' + p.product_name + '"?\nMã QR cũ đã in sẽ KHÔNG còn dùng được.')) return;
-  var body = new URLSearchParams({ action: 'regenerate-qr', id: id });
-  fetch(APP + '/api/products', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-    body: body
-  })
-    .then(function(r){ return r.json().then(function(data){ return { ok: r.ok, data: data }; }); })
-    .then(function(res){
-      if (!res.ok || !res.data.ok) throw new Error(res.data.error || 'Không tạo lại được QR');
-      p.qr_token = res.data.qrToken;
-      render();
-      showQR(id);
-    })
-    .catch(function(e){ alert(e.message); });
+  if (typeof QRCode !== 'function') {
+    window.cmsToast('Thư viện tạo QR chưa tải xong. Hãy tải lại trang rồi thử lại.', 'error');
+    return;
+  }
+  var isRegenerate = Boolean(p.qr_token);
+  if (isRegenerate && !await window.cmsConfirm(
+    'Tạo lại mã QR cho "' + p.product_name + '"? Mã QR cũ đã in sẽ không còn sử dụng được.',
+    { okText: 'Tạo lại QR', danger: true }
+  )) return;
+
+  var button = document.querySelector('[data-qr-action="' + id + '"]');
+  if (button) button.disabled = true;
+  window.cmsToast(isRegenerate ? 'Đang tạo lại QR...' : 'Đang tạo QR...', 'warn');
+  try {
+    var body = new URLSearchParams({ action: 'regenerate-qr', id: id });
+    var response = await fetch(APP + '/api/products', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body: body
+    });
+    var data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Không tạo lại được QR');
+    p.qr_token = data.qrToken;
+    render();
+    window.cmsToast(isRegenerate ? 'Đã tạo lại QR thành công.' : 'Đã tạo QR thành công.', 'ok');
+    showQR(id);
+  } catch (e) {
+    window.cmsToast(e.message, 'error');
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function showQR(id){
   var p = PRODUCTS.find(function(x){ return x.product_id == id; });
+  if (!p || !p.qr_token) return;
+  if (typeof QRCode !== 'function') {
+    window.cmsToast('Thư viện tạo QR chưa tải xong. Hãy tải lại trang rồi thử lại.', 'error');
+    return;
+  }
   document.getElementById('mname').textContent = p.product_name;
   var box = document.getElementById('qrbox');
   box.innerHTML = '';
@@ -170,13 +276,157 @@ function showQR(id){
 function downloadQR(){
   var box = document.getElementById('qrbox');
   var c = box.querySelector('canvas');
+  var image = box.querySelector('img');
+  if (!c && !image) {
+    window.cmsToast('Mã QR chưa sẵn sàng để tải.', 'error');
+    return;
+  }
   var a = document.createElement('a');
-  a.href = c ? c.toDataURL('image/png') : box.querySelector('img').src;
+  a.href = c ? c.toDataURL('image/png') : image.src;
   a.download = 'QR-' + box.dataset.name + '.png';
   a.click();
 }
 
+function printQR(){
+  var box = document.getElementById('qrbox');
+  var canvas = box.querySelector('canvas');
+  var image = box.querySelector('img');
+  if (!canvas && !image) {
+    window.cmsToast('Mã QR chưa sẵn sàng để in.', 'error');
+    return;
+  }
+  var printImage = document.getElementById('printQrImage');
+  printImage.src = canvas ? canvas.toDataURL('image/png') : image.src;
+  document.getElementById('printProductName').textContent = box.dataset.name || '';
+  window.print();
+}
+
+async function openReports(reportId){
+  if (reportId) document.getElementById('reportStatus').value = 'ALL';
+  document.getElementById('reportsModal').hidden = false;
+  await loadReports();
+  if (reportId) {
+    var reportRow = document.querySelector('[data-report-id="' + String(reportId).replace(/[^0-9]/g, '') + '"]');
+    if (reportRow) reportRow.scrollIntoView({ block: 'center' });
+  }
+}
+
+function closeReports(){
+  document.getElementById('reportsModal').hidden = true;
+}
+
+async function loadReports(){
+  var rows = document.getElementById('reportRows');
+  rows.innerHTML = '<tr><td colspan="8">Đang tải báo cáo...</td></tr>';
+  try {
+    var status = document.getElementById('reportStatus').value;
+    var response = await fetch(APP + '/api/qr-invalid-reports?status=' + encodeURIComponent(status), {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    var result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Không tải được báo cáo QR.');
+    renderReports(result.data || []);
+  } catch (e) {
+    rows.innerHTML = '<tr><td colspan="8" class="report-empty">' + escapeHtml(e.message) + '</td></tr>';
+  }
+}
+
+function renderReports(reports){
+  var rows = document.getElementById('reportRows');
+  if (!reports.length) {
+    rows.innerHTML = '<tr><td colspan="8" class="report-empty">Không có báo cáo ở trạng thái này.</td></tr>';
+    return;
+  }
+  var reasons = { NOT_FOUND: 'Không tìm thấy QR', INACTIVE: 'Sản phẩm ngừng kinh doanh',
+                  WRONG_INFO: 'Thông tin sai', OTHER: 'Khác' };
+  rows.innerHTML = reports.map(function(report){
+    var resolved = report.status === 'RESOLVED';
+    var action = resolved
+      ? '<span>' + escapeHtml(report.resolvedByName || 'Đã xử lý') + '</span>'
+      : '<button type="button" data-resolve-report="' + escapeHtml(report.reportId) + '">Đánh dấu đã xử lý</button>';
+    return '<tr data-report-id="' + escapeHtml(report.reportId) + '">' +
+      '<td>' + escapeHtml(report.reportId) + '</td>' +
+      '<td>' + escapeHtml(report.reportedAt || '—') + '</td>' +
+      '<td>' + escapeHtml(report.productName || '—') + '<br><code class="product-link">' + escapeHtml(report.scannedToken || '') + '</code></td>' +
+      '<td>' + escapeHtml(report.reportedByName || 'Khách hàng') + '</td>' +
+      '<td class="report-reason">' + escapeHtml(reasons[report.reason] || report.reason) + '</td>' +
+      '<td class="report-note">' + escapeHtml(report.note || '—') + '</td>' +
+      '<td><span class="report-status' + (resolved ? ' resolved' : '') + '">' + (resolved ? 'Đã xử lý' : 'Chưa xử lý') + '</span></td>' +
+      '<td>' + action + '</td></tr>';
+  }).join('');
+}
+
+function openEmployeeReport(productId){
+  var product = PRODUCTS.find(function(item){ return item.product_id == productId; });
+  if (!product) return;
+  document.getElementById('employeeReportForm').elements.productId.value = product.product_id;
+  document.getElementById('employeeReportProduct').textContent = product.product_name;
+  document.getElementById('employeeReportNote').value = '';
+  document.getElementById('employeeReportModal').hidden = false;
+}
+
+function closeEmployeeReport(){
+  document.getElementById('employeeReportModal').hidden = true;
+}
+
+document.getElementById('employeeReportForm').addEventListener('submit', async function(event){
+  event.preventDefault();
+  var form = event.currentTarget;
+  var submit = document.getElementById('employeeReportSubmit');
+  submit.disabled = true;
+  window.cmsToast('Đang gửi báo cáo QR...', 'warn');
+  try {
+    var response = await fetch(APP + '/api/qr-invalid-reports', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body: new URLSearchParams({
+        action: 'report',
+        productId: form.elements.productId.value,
+        note: form.elements.note.value
+      })
+    });
+    var result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Không gửi được báo cáo QR.');
+    closeEmployeeReport();
+    window.cmsToast(result.message || 'Đã gửi báo cáo QR cho quản trị viên.', 'ok');
+  } catch (e) {
+    window.cmsToast(e.message, 'error');
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+document.getElementById('reportRows').addEventListener('click', async function(event){
+  var button = event.target.closest('[data-resolve-report]');
+  if (!button) return;
+  var reportId = button.dataset.resolveReport;
+  if (!await window.cmsConfirm('Đánh dấu báo cáo #' + reportId + ' là đã xử lý?', {
+    okText: 'Đã xử lý'
+  })) return;
+
+  button.disabled = true;
+  try {
+    var response = await fetch(APP + '/api/qr-invalid-reports', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body: new URLSearchParams({ action: 'resolve', id: reportId })
+    });
+    var result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Không xử lý được báo cáo.');
+    window.cmsToast(result.message || 'Đã xử lý báo cáo QR.', 'ok');
+    await loadReports();
+  } catch (e) {
+    window.cmsToast(e.message, 'error');
+    button.disabled = false;
+  }
+});
+
 loadProducts();
+var initialReportId = new URLSearchParams(location.search).get('report');
+if (initialReportId && /^\d+$/.test(initialReportId)) openReports(initialReportId);
 </script>
 <script src="assets/js/shared.js?v=20261128d"></script>
 </body>

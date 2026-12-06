@@ -104,7 +104,16 @@ public final class SalesJson {
         field(sb, "createdOperatorName", inv.getCreatedOperatorName()).append(',');
         field(sb, "totalAmount", inv.getTotalAmount()).append(',');
         field(sb, "paidAmount", inv.getPaidAmount()).append(',');
-        field(sb, "dueAmount", inv.getDueAmount());
+        field(sb, "dueAmount", inv.getDueAmount()).append(',');
+        field(sb, "expireInSeconds", inv.getExpireInSeconds()).append(',');   // đơn chờ: còn n giây thì tự hủy
+        field(sb, "expireMinutes", inv.getExpireMinutes()).append(',');
+        // Đơn đổi hàng: phiếu gắn đơn, trạng thái phiếu, đơn gốc, số đang cấn trừ được
+        field(sb, "exchangeCredit", inv.getExchangeCredit()).append(',');
+        field(sb, "exchangeReturnId", inv.getExchangeReturnId()).append(',');
+        field(sb, "exchangeReturnNo", inv.getExchangeReturnNo()).append(',');
+        field(sb, "exchangeStatus", inv.getExchangeStatus()).append(',');
+        field(sb, "exchangeInvoiceId", inv.getExchangeInvoiceId()).append(',');
+        field(sb, "exchangeInvoiceNo", inv.getExchangeInvoiceNo());
         sb.append("},\"lines\":[");
         for (int i = 0; i < lines.size(); i++) {
             SalesInvoiceLine l = lines.get(i);
@@ -116,6 +125,7 @@ public final class SalesJson {
             field(sb, "variantName", l.getVariantName()).append(',');
             field(sb, "weightG", l.getWeightG()).append(',');
             field(sb, "wholeBean", l.getWholeBean()).append(',');
+            field(sb, "grindName", l.getGrindName()).append(',');
             field(sb, "quantity", l.getQuantity()).append(',');
             field(sb, "unitPrice", l.getUnitPrice()).append(',');
             field(sb, "lineAmount", l.getLineAmount()).append(',');
@@ -148,6 +158,7 @@ public final class SalesJson {
             field(sb, "variantName", a.getVariantName()).append(',');
             field(sb, "weightG", a.getWeightG()).append(',');
             field(sb, "wholeBean", a.getWholeBean()).append(',');
+            field(sb, "grindName", a.getGrindName()).append(',');
             field(sb, "lotCode", a.getLotCode()).append(',');
             field(sb, "expiryDate", a.getExpiryDate()).append(',');   // 2026-12-08
             field(sb, "nearExpiry", a.getNearExpiry()).append(',');

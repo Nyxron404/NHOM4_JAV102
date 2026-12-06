@@ -1,21 +1,33 @@
 /* =====================================================================
-   TRANG ĐỔI / TRẢ HÀNG (longdtta001785) - giao diện tạm, tập trung luồng nghiệp vụ
-   169 hoàn/đổi tại quầy · 181 yêu cầu sau rời cửa hàng · 182 checklist + ảnh webcam · 183 từ chối
+   TRANG ĐỔI / TRẢ HÀNG (longdtta001785)
+   169 hoàn/đổi tại quầy · 181 yêu cầu sau rời cửa hàng · 182 kiểm bao bì từng túi + ảnh · 183 từ chối
    184 lịch sử + cảnh báo · 185 danh sách · 186 duyệt · 187 hoàn tiền · 188 hàng lỗi
    API: ../../api/doi-tra (SalesReturnController)
+
+   Kiểm bao bì (06/12): mỗi túi kiểm theo danh sách tiêu chí lấy từ server, SalesReturnDAO.CRITERIA)
+     PHOTO: 1 ảnh riêng cho tiêu chí · TEXT: không đạt thì ghi điểm khác lạ · AUTO: hệ thống tự tính (hiện không còn tiêu chí nào)
+     Ảnh upload ngay khi chụp (action=uploadImage) -> token; tạo phiếu chỉ gửi token.
    ===================================================================== */
 
 const API_RETURN = "../../api/doi-tra";
 
 let me = {};              // {canCounter, canRequest, canApprove, canResolveDefect}
-let current = null;       // {invoice, items, returns, rejectedCount}
-let photos = [];          // [{blob, url}]
+let current = null;       // {invoice, items, returns, rejectedCount, criteria}
+let bagState = {};        // "allocationId-n" -> {allocationId, n, ok:{}, note:{}, img:{key:{token,url,status}}}
+let bags = [];            // danh sách túi theo thứ tự hiển thị (tham chiếu tới bagState)
 let camStream = null;
+let camTarget = null;     // {bag, key}
 
 const CHANNEL_TEXT = { COUNTER: "Tại quầy", AFTER_LEAVE: "Sau khi rời cửa hàng" };
 const TYPE_TEXT = { RETURN: "Trả hàng", EXCHANGE: "Đổi hàng" };
 const STATUS_TEXT = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
 const DEFECT_TEXT = { HOLD: "Đang giữ", DISPOSED: "Đã xuất hủy", RELEASED: "Đã trả về bán" };
+const CRITERIA_LABEL = {
+    lotMatch: "Đúng mã lô", labelLegible: "Nhãn còn đọc rõ", shelfLife: "Còn hạn bán",
+    tamperSeal: "Tem niêm phong", heatSeal: "Đường hàn miệng túi", zipClosed: "Khóa zip",
+    bodyIntact: "Thân túi", valveIntact: "Van một chiều", noOdor: "Ẩm, bẩn, mùi lạ", weightOk: "Khối lượng"
+};
+const LEGACY_CHECK = { tearNotch: "Mép xé, zip", body: "Thân túi", seal: "Đường ép nhiệt", valve: "Van một chiều" };
 
 /* ---------- Tiện ích ---------- */
 function money(v) { return Number(v || 0).toLocaleString("vi-VN") + "đ"; }
@@ -36,6 +48,10 @@ function msg(id, text, ok) {
     box.style.display = text ? "block" : "none";
     box.classList.toggle("msg-ok", !!ok);
 }
+function criteria() { return current ? current.criteria : []; }
+/** Tại quầy (còn trong thời hạn, khách chưa rời quầy): không kiểm bao bì */
+function isCounter() { return !!current && document.getElementById("fChannel").value === "COUNTER"; }
+function crit(key) { return criteria().find(c => c.key === key); }
 
 async function getJson(params) {
     const res = await fetch(API_RETURN + "?" + new URLSearchParams(params));
@@ -44,8 +60,9 @@ async function getJson(params) {
     return data;
 }
 
-async function postForm(form) {
-    const res = await fetch(API_RETURN, { method: "POST", body: form });   // multipart, trình duyệt tự đặt header
+async function postForm(form, silent) {
+    // multipart, trình duyệt tự đặt header; silent = không hiện "Đang tải..." (upload ảnh)
+    const res = await fetch(API_RETURN, { method: "POST", body: form, cmsSilent: !!silent });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || ("Lỗi " + res.status));
     return data;
@@ -61,7 +78,7 @@ function showTab(id) {
     document.querySelectorAll(".rt-tabs .btn").forEach(b => b.classList.toggle("active", b.dataset.tab === id));
     if (id === "tabList") loadList();
     if (id === "tabDefect") loadDefects();
-    if (id !== "tabCreate") stopCamera();
+    if (id !== "tabCreate") closeCamera();
 }
 
 /* =====================================================================
@@ -69,8 +86,9 @@ function showTab(id) {
    ===================================================================== */
 async function findInvoice(params) {
     msg("findMsg", "");
+    let data;
     try {
-        current = await getJson(Object.assign({ action: "invoice" }, params));
+        data = await getJson(Object.assign({ action: "invoice" }, params));
     } catch (e) {
         current = null;
         document.getElementById("formBox").style.display = "none";
@@ -78,27 +96,27 @@ async function findInvoice(params) {
         renderSteps();
         return;
     }
-    document.getElementById("invNo").value = current.invoice.invoiceNo;
     resetForm();
+    current = data;
+    document.getElementById("invNo").value = current.invoice.invoiceNo;
     renderInvoice();
     document.getElementById("formBox").style.display = "";
 }
 
 function renderInvoice() {
     const inv = current.invoice;
-    document.getElementById("iNo").textContent = inv.invoiceNo;
     const minutes = inv.minutesSince;
     const since = minutes < 60 ? minutes + " phút" : minutes < 1440 ? Math.floor(minutes / 60) + " giờ"
         : Math.floor(minutes / 1440) + " ngày";
-    document.getElementById("iNo").innerHTML = `<a class="link" href="longdtta001782.html?id=${inv.salesInvoiceId}" target="_blank" title="Mở chi tiết hóa đơn">${esc(inv.invoiceNo)} ↗</a>`;
-    document.getElementById("iInfo").textContent = "Xác nhận lúc " + dt(inv.confirmedAt) + " (" + since + " trước) · Tổng "
+    document.getElementById("iNo").innerHTML = `<a class="link" href="longdtta001782.html?id=${inv.salesInvoiceId}" target="_blank" title="Mở chi tiết hóa đơn">${esc(inv.invoiceNo)} <i class="bi bi-box-arrow-up-right"></i></a>`;
+    document.getElementById("iInfo").textContent = "Xác nhận lúc " + dt(inv.confirmedAt) + ", " + since + " trước · Tổng "
         + money(inv.totalAmount) + " · Đã thu thực tế " + money(inv.paidAmount);
 
     let warn = "";
-    if (inv.orderStatus !== "COMPLETED") warn += `<div class="rt-warn">Đơn ${inv.orderStatus === "CANCELLED" ? "đã hủy" : "chưa xác nhận"}, không đổi / trả được.</div>`;
-    else if (!inv.afterLeaveAllowed) warn += `<div class="rt-warn">Đơn đã quá ${inv.maxDays} ngày, không nhận đổi / trả.</div>`;
+    if (inv.orderStatus !== "COMPLETED") warn += `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn ${inv.orderStatus === "CANCELLED" ? "đã hủy" : "chưa xác nhận"}, không đổi / trả được.</span></div>`;
+    else if (!inv.afterLeaveAllowed) warn += `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn đã quá ${inv.maxDays} ngày, không nhận đổi / trả.</span></div>`;
     if (current.rejectedCount > 0) {
-        warn += `<div class="rt-warn">⚠️ Đơn này đã từng bị TỪ CHỐI đổi / trả ${current.rejectedCount} lần. Xem lịch sử bên dưới trước khi xử lý.</div>`;
+        warn += `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn này đã từng bị từ chối đổi / trả ${current.rejectedCount} lần. Xem lịch sử bên dưới trước khi xử lý.</span></div>`;
     }
     document.getElementById("iWarn").innerHTML = warn;
 
@@ -122,25 +140,323 @@ function renderInvoice() {
     document.getElementById("itemRows").innerHTML = current.items.map((it, i) => `
         <tr>
           <td>${esc(it.productName)} · ${esc(it.variantName)}<div class="sub">${it.weightG}g · ${esc(it.grindName)}</div></td>
-          <td>${esc(it.lotCode)}<div class="sub">HSD ${dateOnly(it.expiryDate)}</div></td>
+          <td>${esc(it.lotCode)}<div class="sub">HSD ${dateOnly(it.expiryDate)}</div>
+              ${it.toDispose ? '<div class="sub text-danger">Lô chờ xuất hủy: nhận lại không bán nữa</div>' : ""}</td>
           <td class="num">${money(it.unitPrice)}</td>
           <td class="num">${it.soldQty}</td>
-          <td class="num">${it.returnedQty} / ${it.pendingQty}</td>
+          <td class="num">${it.returnedQty}</td>
+          <td class="num">${it.pendingQty}</td>
           <td class="num">${it.returnableQty > 0
                 ? `<input class="rt-qty" type="number" inputmode="numeric" min="0" max="${it.returnableQty}" step="1"
-                          value="0" data-i="${i}" /><div class="sub">tối đa ${it.returnableQty}</div>`
+                          value="0" data-i="${i}" title="Tối đa ${it.returnableQty} túi" />`
                 : `<span class="sub">Đã trả hết</span>`}</td>
-          <td><select data-cond="${i}"><option value="RESALABLE">Bán lại được</option><option value="DEFECTIVE">Hàng lỗi</option></select></td>
-          <td><input type="text" data-note="${i}" maxlength="200" placeholder="Xì van, hở mép ép..." /></td>
         </tr>`).join("");
+    rebuildBags();
     updateForm();
 }
 
-/* ---------- Form: hiện / ẩn theo kênh, loại; tính tiền hoàn ---------- */
+/* =====================================================================
+   BƯỚC 3: DANH SÁCH TÚI + 10 TIÊU CHÍ
+   ===================================================================== */
+function qtyOf(i) {
+    const input = document.querySelector(`#itemRows input.rt-qty[data-i="${i}"]`);
+    if (!input) return 0;
+    const it = current.items[i];
+    return Math.min(Math.max(Math.floor(Number(input.value) || 0), 0), it.returnableQty);
+}
+
+/** Số túi đổi -> dựng lại danh sách túi, giữ kết quả đã kiểm; túi bị bỏ thì xóa ảnh đã upload */
+function rebuildBags() {
+    const keep = {};
+    const before = bags.map(x => x.allocationId + "-" + x.n).join(",");
+    bags = [];
+    current.items.forEach((it, i) => {
+        const q = qtyOf(i);
+        for (let n = 1; n <= q; n++) {
+            const key = it.allocationId + "-" + n;
+            if (!bagState[key]) bagState[key] = { allocationId: it.allocationId, item: it, n: n, ok: {}, note: {}, img: {} };
+            keep[key] = true;
+            bags.push(bagState[key]);
+        }
+    });
+    Object.keys(bagState).forEach(key => {
+        if (keep[key]) return;
+        Object.values(bagState[key].img).forEach(dropImage);
+        delete bagState[key];
+    });
+    // Không đổi số túi thì không vẽ lại (rời ô số lượng bằng cú bấm vào nút trong thẻ túi vẫn ăn)
+    if (before !== bags.map(x => x.allocationId + "-" + x.n).join(",") || !document.querySelector(".bag-card")) renderBags();
+}
+
+function autoOk(bag) { return true; }
+
+function evalOf(bag, c) { return c.mode === "AUTO" ? autoOk(bag) : bag.ok[c.key]; }
+
+/** {done, total, missing, failed} của 1 túi */
+function bagProgress(bag) {
+    let done = 0, failed = 0, opened = 0;
+    criteria().forEach(c => {
+        const v = evalOf(bag, c);
+        if (v === false) failed++;
+        if (v === false && c.fault === "CUSTOMER") opened++;     // dấu hiệu đã mở -> không nhận
+        if (c.mode === "AUTO") { done++; return; }
+        if (v === undefined) return;
+        if (c.mode === "PHOTO" && !(bag.img[c.key] && bag.img[c.key].status === "done")) return;
+        if (c.mode === "TEXT" && v === false && !(bag.note[c.key] || "").trim()) return;
+        done++;
+    });
+    return { done: done, total: criteria().length, failed: failed, opened: opened };
+}
+
+/** Trạng thái 1 túi: blocked (đã mở, không nhận) | defect (lỗi sản phẩm) | ok | "" (chưa kiểm xong) */
+function bagStatus(p) {
+    if (p.opened) return { cls: "blocked", text: "Không nhận · dấu hiệu đã mở" };
+    if (p.done < p.total) return { cls: "", text: "Còn " + (p.total - p.done) + "/" + p.total + " mục" };
+    if (p.failed) return { cls: "defect", text: "Hàng lỗi · " + p.failed + " mục lỗi sản phẩm" };
+    return { cls: "ok", text: "Đạt " + p.total + "/" + p.total };
+}
+
+const REASON_TEXT = { CHANGE_MIND: "Đổi ý, mua nhầm", EXPIRED: "Hàng hết hạn", DEFECT: "Khách báo lỗi sản phẩm", OTHER: "Khác" };
+
+function bagLabel(bag) {
+    return "Túi " + (bags.indexOf(bag) + 1);
+}
+
+function renderBags() {
+    const box = document.getElementById("bagList");
+    if (!bags.length) {
+        box.innerHTML = '<div class="muted" style="margin-top: 8px">Chọn số túi trả ở bước 2.</div>';
+        return;
+    }
+    box.innerHTML = bags.map((bag, b) => bagHtml(bag, b)).join("");
+}
+
+function renderBag(bag) {
+    const b = bags.indexOf(bag);
+    const el = document.querySelector(`.bag-card[data-bag="${b}"]`);
+    if (el) el.outerHTML = bagHtml(bag, b);
+}
+
+function bagHtml(bag, b) {
+    const it = bag.item;
+    const p = bagProgress(bag);
+    const st = bagStatus(p);
+    const cls = st.cls;
+    const badge = st.text + (st.cls === "ok" && it.toDispose ? " · về lô chờ xuất hủy" : "");
+    let lastGroup = "";
+    const rows = criteria().map(c => {
+        const v = evalOf(bag, c);
+        const group = c.group !== lastGroup ? esc(c.group) : "";
+        lastGroup = c.group;
+        let ev, proof;
+        if (c.mode === "AUTO") {
+            ev = `<span class="auto-chip ${v ? "ok" : "fail"}"><i class="bi ${v ? "bi-check-circle" : "bi-x-circle"}"></i>${v ? "Đạt" : "Không đạt"}</span>`;
+            proof = `<span class="sub">Hệ thống tự kiểm</span>`;
+        } else {
+            ev = `<div class="seg">
+                    <button type="button" class="${v === true ? "on-ok" : ""}" data-ev="${b}|${c.key}|1"><i class="bi bi-check-lg"></i>Đạt</button>
+                    <button type="button" class="${v === false ? "on-fail" : ""}" data-ev="${b}|${c.key}|0"><i class="bi bi-x-lg"></i>Không đạt</button>
+                  </div>`;
+            if (c.mode === "PHOTO") {
+                const im = bag.img[c.key];
+                proof = !im ? `<button type="button" class="btn-shot" data-shoot="${b}|${c.key}"><i class="bi bi-camera"></i> Chụp ảnh</button>`
+                    : `<span class="shot"><img src="${esc(im.url)}" alt="${esc(c.label)}" data-zoom="${esc(im.url)}" />
+                         <span class="shot-state ${im.status === "error" ? "err" : ""}">${im.status === "uploading" ? "Đang tải lên"
+                            : im.status === "error" ? "Lỗi tải lên" : "Đã lưu"}</span>
+                         <button type="button" class="btn btn-sm" data-shoot="${b}|${c.key}" title="Chụp lại"><i class="bi bi-arrow-repeat"></i></button></span>`;
+            } else {
+                proof = `<input type="text" maxlength="200" data-note="${b}|${c.key}" value="${esc(bag.note[c.key] || "")}"
+                           placeholder="${v === false ? "Ghi điểm khác lạ: ẩm, mốc, mùi lạ..." : "Không đạt thì ghi điểm khác lạ"}"
+                           ${v === false ? "" : "disabled"} />`;
+            }
+        }
+        return `<tr class="${v === false ? "fail" : ""}">
+                  <td class="c-group ${c.fault === "PRODUCT" ? "g-product" : "g-customer"}">${group}</td>
+                  <td class="c-label"><b>${esc(c.label)}</b><div class="sub">${esc(c.hint)}</div></td>
+                  <td class="c-eval">${ev}</td>
+                  <td class="c-proof">${proof}</td>
+                </tr>`;
+    }).join("");
+    return `<div class="bag-card ${cls}" data-bag="${b}">
+        <div class="bag-head">
+          <div><span class="bag-name">Túi ${b + 1} · ${esc(it.productName)} · ${esc(it.variantName)}</span>
+               <div class="sub">${it.weightG}g · ${esc(it.grindName)} · Lô ${esc(it.lotCode)} · HSD ${dateOnly(it.expiryDate)}</div></div>
+          <div class="bag-tools">
+            <span class="bag-badge">${badge}</span>
+            <button type="button" class="btn btn-sm" data-allok="${b}"><i class="bi bi-check2-all"></i> Tất cả đạt</button>
+            <button type="button" class="btn btn-sm btn-primary" data-shootall="${b}"><i class="bi bi-camera"></i> Chụp lần lượt</button>
+          </div>
+        </div>
+        <table class="bag-table"><tbody>${rows}</tbody></table>
+      </div>`;
+}
+
+function setEval(b, key, value) {
+    const bag = bags[b];
+    bag.ok[key] = value;
+    renderBag(bag);
+    updateForm();
+}
+
+function allOk(b) {
+    const bag = bags[b];
+    criteria().forEach(c => { if (c.mode !== "AUTO") bag.ok[c.key] = true; });
+    renderBag(bag);
+    updateForm();
+}
+
+/* =====================================================================
+   [182] CHỤP ẢNH TIÊU CHÍ: webcam hoặc chọn ảnh, nén JPEG, upload ngay
+   Trình duyệt chỉ cho mở webcam trên https hoặc localhost; không mở được thì chọn ảnh từ máy.
+   ===================================================================== */
+function nextMissing(fromBag, fromKey) {
+    const photoKeys = criteria().filter(c => c.mode === "PHOTO").map(c => c.key);
+    let started = fromKey === null;
+    for (let b = fromBag; b < bags.length; b++) {
+        for (const key of photoKeys) {
+            if (!started) { if (key === fromKey) started = true; continue; }
+            if (!bags[b].img[key]) return { bag: b, key: key };
+        }
+        started = true;
+    }
+    return null;
+}
+
+async function openCamera(b, key) {
+    camTarget = { bag: b, key: key };
+    const box = document.getElementById("camBox");
+    box.style.display = "";
+    renderCamTitle();
+    if (!camStream) {
+        try {
+            camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+            const video = document.getElementById("camVideo");
+            video.srcObject = camStream;
+            await video.play();
+            box.classList.remove("no-cam");
+        } catch (e) {
+            camStream = null;
+            box.classList.add("no-cam");
+        }
+    }
+    document.getElementById(camStream ? "camShot" : "camClose").focus();
+}
+
+function renderCamTitle() {
+    const c = crit(camTarget.key);
+    const bag = bags[camTarget.bag];
+    document.getElementById("camTitle").textContent = bagLabel(bag) + " · " + c.label;
+    document.getElementById("camHint").textContent = c.hint + " · Lô " + bag.item.lotCode;
+    let left = 0;
+    bags.forEach(x => criteria().forEach(cc => { if (cc.mode === "PHOTO" && !x.img[cc.key]) left++; }));
+    document.getElementById("camLeft").textContent = left ? "Còn " + left + " ảnh chưa chụp" : "Đã đủ ảnh";
+}
+
+function closeCamera() {
+    if (camStream) camStream.getTracks().forEach(t => t.stop());
+    camStream = null;
+    const video = document.getElementById("camVideo");
+    if (video) video.srcObject = null;
+    const box = document.getElementById("camBox");
+    if (box) box.style.display = "none";
+    camTarget = null;
+}
+
+/** Vẽ nguồn ảnh lên canvas, cạnh dài tối đa 1600px, JPEG 0.82 (~200-400KB) */
+function toJpeg(source, w, h) {
+    const scale = Math.min(1, 1600 / Math.max(w, h));
+    const canvas = document.getElementById("camCanvas");
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+    return new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.82));
+}
+
+let shooting = false;      // chống bấm chụp 2 lần vào cùng 1 ô khi ảnh đang nén
+
+async function shoot() {
+    if (!camTarget || !camStream || shooting) return;
+    shooting = true;
+    try {
+        const video = document.getElementById("camVideo");
+        const blob = await toJpeg(video, video.videoWidth, video.videoHeight);
+        afterShot(blob);
+    } finally {
+        shooting = false;
+    }
+}
+
+async function pickFile(file) {
+    if (!file || !camTarget) return;
+    const img = new Image();
+    img.src = URL.createObjectURL(file);
+    try { await img.decode(); } catch (e) { msg("submitMsg", "File không phải ảnh"); return; }
+    const blob = await toJpeg(img, img.naturalWidth, img.naturalHeight);
+    URL.revokeObjectURL(img.src);
+    afterShot(blob);
+}
+
+/** Lưu ảnh vào ô tiêu chí, upload nền; chuyển sang ô còn thiếu tiếp theo */
+function afterShot(blob) {
+    const { bag: b, key } = camTarget;
+    uploadImage(bags[b], key, blob);
+    const next = nextMissing(b, key);
+    if (next) {
+        camTarget = next;
+        renderCamTitle();
+    } else {
+        closeCamera();
+    }
+}
+
+async function uploadImage(bag, key, blob) {
+    const old = bag.img[key];
+    const im = { url: URL.createObjectURL(blob), status: "uploading", token: null, blob: blob };
+    bag.img[key] = im;
+    renderBag(bag);
+    updateForm();
+    const form = new FormData();
+    form.append("action", "uploadImage");
+    form.append("image", blob, key + ".jpg");
+    try {
+        const res = await postForm(form, true);
+        im.token = res.token;
+        im.status = "done";
+    } catch (e) {
+        im.status = "error";
+        msg("submitMsg", "Ảnh " + crit(key).label + ": " + e.message);
+    }
+    if (old) dropImage(old);
+    if (bag.img[key] !== im || !bags.includes(bag)) dropImage(im);   // bị chụp đè / bỏ túi trong lúc upload
+    if (bags.includes(bag)) renderBag(bag);
+    updateForm();
+}
+
+/** Bỏ ảnh: xóa bản upload trên server (nếu có) */
+function dropImage(im) {
+    if (!im) return;
+    if (im.url && im.url.startsWith("blob:")) URL.revokeObjectURL(im.url);
+    if (!im.token) return;
+    const form = new FormData();
+    form.append("action", "deleteImage");
+    form.append("token", im.token);
+    postForm(form, true).catch(() => {});
+    im.token = null;
+}
+
+/* =====================================================================
+   FORM: hiện / ẩn theo kênh, loại; tổng kết
+   ===================================================================== */
 function updateForm(e) {
     if (!current) return;
-    // Chỉ sửa lại ô số lượng khi rời ô (change); lúc đang gõ (input) không ghi đè, tránh xung đột bộ gõ tiếng Việt
-    const fixQty = !e || e.type !== "input";
+    // Chỉ sửa lại ô số lượng khi rời ô (change); lúc đang gõ (input) không ghi đè
+    if (e && e.target && e.target.classList && e.target.classList.contains("rt-qty")) {
+        if (e.type === "change") {
+            const it = current.items[Number(e.target.dataset.i)];
+            e.target.value = Math.min(Math.max(Math.floor(Number(e.target.value) || 0), 0), it.returnableQty);
+        }
+        rebuildBags();
+    }
     const inv = current.invoice;
     const channel = document.getElementById("fChannel").value;
     const type = document.getElementById("fType").value;
@@ -148,210 +464,220 @@ function updateForm(e) {
     const canAct = inv.orderStatus === "COMPLETED" && (afterLeave ? inv.afterLeaveAllowed && me.canRequest
         : inv.counterAllowed && me.canCounter);
 
-    document.getElementById("newInvoiceBox").style.display = type === "EXCHANGE" ? "" : "none";
-    document.getElementById("checkBox").style.display = afterLeave ? "" : "none";
+    const exchange = type === "EXCHANGE";
+    // Đổi hàng: tiền hàng trả cấn trừ khi phiếu được duyệt ngay (tại quầy, hoặc chủ tự làm)
+    const creditNow = !afterLeave || me.canApprove;
+    document.getElementById("typeHint").textContent = !exchange ? ""
+        : creditNow ? "Lập phiếu và đơn đổi, mở màn bán hàng chọn hàng mới. Tiền hàng trả cấn trừ vào đơn đổi."
+        : "Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, chủ duyệt xong hoàn tiền hàng trả riêng.";
+    document.getElementById("customerBox").style.display = afterLeave ? "" : "none";
     document.getElementById("btnReject").style.display = afterLeave && me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
-    if (!afterLeave) stopCamera();
+    document.getElementById("rtStep3").style.display = afterLeave ? "" : "none";
+    if (!afterLeave) closeCamera();
+    if (!afterLeave) document.getElementById("rejectBox").style.display = "none";
 
-    // Tiền hoàn = Σ số túi trả x đơn giá
-    let total = 0;
-    document.querySelectorAll("#itemRows input.rt-qty").forEach(input => {
-        const it = current.items[Number(input.dataset.i)];
-        let q = Math.floor(Number(input.value) || 0);
-        if (q < 0) q = 0;
-        if (q > it.returnableQty) q = it.returnableQty;
-        if (fixQty && String(q) !== input.value) input.value = q;
-        total += q * Number(it.unitPrice);
-    });
-    document.getElementById("refundTotal").textContent = (afterLeave ? "Tiền hoàn dự kiến (chủ duyệt rồi hoàn): " : "Tiền mặt trả lại khách: ")
-        + money(Math.min(total, Number(inv.paidAmount)));
+    const s = stepState();
+    document.getElementById("rtSummary").innerHTML = `
+        <div><small>Nhận lại</small><b>${s.resalable} túi</b>${s.toDispose ? `<small>${s.toDispose} túi về lô chờ xuất hủy</small>` : ""}</div>
+        <div><small>Hàng lỗi sản phẩm</small><b>${s.defective} túi</b></div>
+        ${s.blocked ? `<div class="sum-blocked"><small>Không nhận, đã mở</small><b>${s.blocked} túi</b></div>` : ""}
+        <div><small>Chưa kiểm xong</small><b>${s.bags - s.checked - s.blocked} túi</b></div>
+        <div><small>${exchange ? (creditNow ? "Cấn trừ vào đơn đổi tối đa" : "Hoàn sau khi chủ duyệt")
+                     : afterLeave ? "Tiền hoàn dự kiến, chủ duyệt rồi hoàn" : "Tiền mặt trả lại khách"}</small>
+             <b class="money-big">${money(Math.min(s.total, Number(inv.paidAmount)))}</b></div>`;
 
-    const allChecked = [...document.querySelectorAll("[data-chk]")].every(c => c.checked);
     const submit = document.getElementById("btnSubmit");
-    submit.textContent = afterLeave
-        ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
-        : (type === "EXCHANGE" ? "Xác nhận đổi tại quầy" : "Xác nhận hoàn tại quầy");
-    submit.disabled = !canAct || total <= 0 || (afterLeave && !allChecked);
-    submit.title = afterLeave && !allChecked ? "Bao bì chưa đạt đủ 4 điều kiện: chỉ được Ghi nhận từ chối" : "";
+    submit.innerHTML = exchange ? '<i class="bi bi-arrow-left-right"></i> Lập đơn đổi'
+        : afterLeave ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
+        : "Xác nhận hoàn tại quầy";
+    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || (afterLeave && s.uploading > 0);
+    submit.title = s.blocked ? "Có túi đã mở: không nhận đổi / trả, bỏ túi đó hoặc ghi nhận từ chối"
+        : s.uploading && afterLeave ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
+    document.getElementById("blockedNote").hidden = !s.blocked;
     renderSteps();
 }
 
 /* =====================================================================
-   THANH 4 BƯỚC: 1 Tra đơn · 2 Chọn hàng trả · 3 Kiểm bao bì + ảnh · 4 Xác nhận
-   Bước 3 chỉ cần khi khách đã rời cửa hàng (AFTER_LEAVE); tại quầy thì bỏ qua.
+   THANH 4 BƯỚC: 1 Tra đơn · 2 Chọn túi trả · 3 Kiểm bao bì · 4 Xác nhận
    ===================================================================== */
 function stepState() {
-    const s = { step: 1, qty: 0, total: 0, afterLeave: false, checked: 0, photos: photos.length };
+    const s = { step: 1, bags: bags.length, total: 0, checked: 0, resalable: 0, defective: 0, blocked: 0, toDispose: 0,
+                uploading: 0, photos: 0 };
     if (!current) return s;
-    s.afterLeave = document.getElementById("fChannel").value === "AFTER_LEAVE";
-    document.querySelectorAll("#itemRows input.rt-qty").forEach(input => {
-        const it = current.items[Number(input.dataset.i)];
-        const q = Math.min(Math.max(Math.floor(Number(input.value) || 0), 0), it.returnableQty);
-        s.qty += q;
-        s.total += q * Number(it.unitPrice);
+    const counter = isCounter();
+    bags.forEach(bag => {
+        s.total += Number(bag.item.unitPrice);
+        if (counter) { s.checked++; s.resalable++; if (bag.item.toDispose) s.toDispose++; return; }   // tại quầy: không kiểm
+        const p = bagProgress(bag);
+        if (p.opened) s.blocked++;
+        else if (p.done === p.total) {
+            s.checked++;
+            if (p.failed) s.defective++;
+            else { s.resalable++; if (bag.item.toDispose) s.toDispose++; }
+        }
+        Object.values(bag.img).forEach(im => {
+            if (im.status === "uploading") s.uploading++;
+            if (im.status === "done") s.photos++;
+        });
     });
-    s.checked = [...document.querySelectorAll("[data-chk]")].filter(c => c.checked).length;
-    s.step = s.qty === 0 ? 2 : s.afterLeave && (s.checked < 4 || s.photos === 0) ? 3 : 4;
+    s.step = s.bags === 0 ? 2 : (s.checked < s.bags || s.blocked) ? 3 : 4;
+    s.counter = counter;
     return s;
 }
 
 function renderSteps() {
     const s = stepState();
+    const afterLeave = current && document.getElementById("fChannel").value === "AFTER_LEAVE";
     document.getElementById("st1").textContent = current ? current.invoice.invoiceNo : "Nhập / quét mã hóa đơn";
-    document.getElementById("st2").textContent = s.qty ? s.qty + " túi · " + money(s.total) : "Chưa chọn";
-    document.getElementById("st3").textContent = !current ? "Chỉ khi khách đã rời quầy"
-        : s.afterLeave ? s.checked + "/4 mục · " + s.photos + " ảnh" : "Không cần (khách còn tại quầy)";
-    document.getElementById("st4").textContent = s.afterLeave && me.canApprove ? "Chủ duyệt luôn, rồi hoàn tiền"
-        : s.afterLeave ? "Gửi chủ duyệt" : "Hoàn / đổi ngay tại quầy";
+    document.getElementById("st2").textContent = s.bags ? s.bags + " túi · " + money(s.total) : "Chưa chọn";
+    document.getElementById("st3").textContent = s.counter ? "Không cần, khách còn tại quầy"
+        : s.bags ? s.checked + "/" + s.bags + " túi · " + s.photos + " ảnh" : criteria().length + " tiêu chí mỗi túi";
+    document.getElementById("st4").textContent = afterLeave && me.canApprove ? "Chủ duyệt luôn, rồi hoàn tiền"
+        : afterLeave ? "Gửi chủ duyệt" : "Hoàn / đổi ngay tại quầy";
     document.querySelectorAll("#rtSteps li").forEach(li => {
         const n = Number(li.dataset.step);
-        const skip = n === 3 && current && !s.afterLeave;
+        const skip = n === 3 && !!s.counter;
         li.classList.toggle("active", n === s.step);
         li.classList.toggle("done", n < s.step && !skip);
-        li.classList.toggle("skip", !!skip);
+        li.classList.toggle("skip", skip);
         li.classList.toggle("disabled", n > 1 && !current);
     });
 }
 
 function goStep(n) {
     if (n > 1 && !current) return;
-    if (n === 3 && document.getElementById("fChannel").value !== "AFTER_LEAVE") n = 4;   // tại quầy: không có bước 3
-    const target = document.getElementById(n === 3 ? "checkBox" : "rtStep" + n);
+    if (n === 3 && isCounter()) n = 4;          // tại quầy: không có bước kiểm bao bì
+    const target = document.getElementById("rtStep" + n);
     target.scrollIntoView({ behavior: "smooth", block: "start" });
     if (n === 1) document.getElementById("invNo").focus();
     if (n === 2) { const q = document.querySelector("#itemRows input.rt-qty"); if (q) q.focus({ preventScroll: true }); }
-    if (n === 4) document.getElementById("fReason").focus({ preventScroll: true });
+    if (n === 4) document.getElementById("fReasonCode").focus({ preventScroll: true });
+}
+
+/** Thanh bước dính trên đầu: thêm viền đáy + bóng khi đã cuộn qua */
+function watchSticky() {
+    const bar = document.getElementById("rtSteps");
+    const sentinel = document.getElementById("rtStepsSentinel");
+    const onScroll = () => {
+        const top = parseFloat(getComputedStyle(bar).top) || 0;
+        bar.classList.toggle("stuck", sentinel.getBoundingClientRect().top < top);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
 }
 
 function resetForm() {
-    stopCamera();
-    photos.forEach(p => URL.revokeObjectURL(p.url));
-    photos = [];
-    renderThumbs();
-    document.querySelectorAll("[data-chk]").forEach(c => { c.checked = false; });
-    ["fNewInvoice", "fCustomerName", "fCustomerPhone", "fReason"].forEach(id => { document.getElementById(id).value = ""; });
+    closeCamera();
+    Object.values(bagState).forEach(bag => Object.values(bag.img).forEach(dropImage));
+    bagState = {};
+    bags = [];
+    ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode"].forEach(id => { document.getElementById(id).value = ""; });
     document.getElementById("fType").value = "RETURN";
+    document.getElementById("rejectBox").style.display = "none";
     msg("submitMsg", "");
 }
 
 /* =====================================================================
-   [182] WEBCAM: bật, chụp (JPEG), xóa ảnh
-   Trình duyệt chỉ cho mở camera trên https hoặc localhost.
-   ===================================================================== */
-async function startCamera() {
-    try {
-        camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
-    } catch (e) {
-        msg("submitMsg", "Không mở được webcam: " + e.message);
-        return;
-    }
-    const video = document.getElementById("camVideo");
-    video.srcObject = camStream;
-    video.style.display = "";
-    await video.play();
-    document.getElementById("btnShot").disabled = false;
-    document.getElementById("btnCamOff").disabled = false;
-    document.getElementById("btnCamOn").disabled = true;
-}
-
-function stopCamera() {
-    if (camStream) camStream.getTracks().forEach(t => t.stop());
-    camStream = null;
-    const video = document.getElementById("camVideo");
-    if (video) { video.srcObject = null; video.style.display = "none"; }
-    ["btnShot", "btnCamOff"].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = true; });
-    const on = document.getElementById("btnCamOn");
-    if (on) on.disabled = false;
-}
-
-function takePhoto() {
-    if (photos.length >= 4) { msg("submitMsg", "Tối đa 4 ảnh"); return; }
-    const video = document.getElementById("camVideo");
-    const canvas = document.getElementById("camCanvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext("2d").drawImage(video, 0, 0);
-    canvas.toBlob(blob => {
-        photos.push({ blob: blob, url: URL.createObjectURL(blob) });
-        renderThumbs();
-        renderSteps();
-    }, "image/jpeg", 0.85);
-}
-
-function renderThumbs() {
-    document.getElementById("thumbs").innerHTML = photos.map((p, i) => `
-        <div><img src="${p.url}" alt="Ảnh ${i + 1}" /><button class="btn btn-sm" data-del="${i}">✕</button></div>`).join("");
-}
-
-/* =====================================================================
    [169] [181] [183] GỬI PHIẾU
+   bags: mỗi túi 1 dòng "a=<allocationId>&<tiêu chí>=1|0&<tiêu chí>_note=..&<tiêu chí>_img=<token>"
    ===================================================================== */
-function buildForm(action) {
+function buildForm(action, reason) {
     const form = new FormData();
     const channel = document.getElementById("fChannel").value;
     form.append("action", action);
     form.append("invoiceId", current.invoice.salesInvoiceId);
     form.append("channel", channel);
     form.append("requestType", document.getElementById("fType").value);
-    form.append("reason", document.getElementById("fReason").value);
-    form.append("newInvoiceNo", document.getElementById("fNewInvoice").value);
-    document.querySelectorAll("#itemRows input.rt-qty").forEach(input => {
-        const i = input.dataset.i;
-        const q = Number(input.value) || 0;
-        if (q <= 0) return;
-        form.append("itemAllocationId", current.items[i].allocationId);
-        form.append("itemQty", q);
-        form.append("itemCondition", document.querySelector(`[data-cond="${i}"]`).value);
-        form.append("itemNote", document.querySelector(`[data-note="${i}"]`).value);
-    });
+    form.append("reason", reason);
+    form.append("reasonCode", action === "reject" ? "" : document.getElementById("fReasonCode").value);
+    const counter = channel === "COUNTER";
+    form.append("bags", bags.map(bag => {
+        const q = new URLSearchParams({ a: bag.allocationId });
+        if (counter) return q.toString();       // tại quầy: chỉ gửi túi, không kết quả kiểm
+        criteria().forEach(c => {
+            if (c.mode === "AUTO") return;
+            if (bag.ok[c.key] !== undefined) q.append(c.key, bag.ok[c.key] ? "1" : "0");
+            if (c.mode === "TEXT" && bag.ok[c.key] === false && bag.note[c.key]) q.append(c.key + "_note", bag.note[c.key].trim());
+            const im = bag.img[c.key];
+            if (im && im.status === "done") q.append(c.key + "_img", im.token);
+        });
+        return q.toString();
+    }).join("\n"));
     if (channel === "AFTER_LEAVE") {
-        document.querySelectorAll("[data-chk]").forEach(c => form.append("chk_" + c.dataset.chk, c.checked));
         form.append("customerName", document.getElementById("fCustomerName").value);
         form.append("customerPhone", document.getElementById("fCustomerPhone").value);
-        photos.forEach((p, i) => form.append("images", p.blob, "anh-" + (i + 1) + ".jpg"));
     }
     return form;
 }
 
 async function submit(action) {
+    msg("submitMsg", "");
     const channel = document.getElementById("fChannel").value;
-    const reason = document.getElementById("fReason").value.trim();
-    if (!reason) { msg("submitMsg", "Nhập lý do"); return; }
-    if (channel === "AFTER_LEAVE" && photos.length === 0) { msg("submitMsg", "Chụp ít nhất 1 ảnh bao bì"); return; }
+    const s = stepState();
+    let reason;
+    if (action === "reject") {
+        reason = document.getElementById("fRejectReason").value.trim();
+        if (!reason) { msg("submitMsg", "Nhập lý do từ chối"); document.getElementById("fRejectReason").focus(); return; }
+        if (s.photos === 0) { msg("submitMsg", "Chụp ít nhất 1 ảnh bằng chứng ở bước 3"); goStep(3); return; }
+    } else {
+        const code = document.getElementById("fReasonCode").value;
+        if (!code) { msg("submitMsg", "Chọn lý do khách đổi / trả"); document.getElementById("fReasonCode").focus(); return; }
+        const note = document.getElementById("fReason").value.trim();
+        if (code === "OTHER" && !note) { msg("submitMsg", "Lý do khác: ghi rõ lý do"); document.getElementById("fReason").focus(); return; }
+        reason = REASON_TEXT[code] + (note ? ": " + note : "");
+    }
+    if (s.uploading && channel !== "COUNTER") { msg("submitMsg", "Đợi tải xong " + s.uploading + " ảnh"); return; }
 
+    const refund = money(Math.min(s.total, Number(current.invoice.paidAmount)));
+    const exchange = document.getElementById("fType").value === "EXCHANGE";
     const question = action === "reject"
-        ? "Ghi nhận TỪ CHỐI đổi / trả cho đơn này? Đơn sẽ bị gắn cảnh báo."
+        ? "Ghi nhận từ chối đổi / trả cho đơn này? Đơn sẽ bị gắn cờ cảnh báo."
+        : exchange
+            ? "Lập phiếu đổi " + s.bags + " túi và mở đơn đổi ở màn bán hàng?"
+              + (channel === "COUNTER" || me.canApprove ? " Hàng trả nhập lại kho ngay, tiền hàng trả cấn trừ vào đơn đổi."
+                 : " Phiếu chờ chủ duyệt, khách trả đủ đơn đổi.")
         : channel === "COUNTER"
-            ? "Hoàn hàng tại quầy và trả khách " + document.getElementById("refundTotal").textContent.split(": ")[1] + " tiền mặt?"
+            ? "Hoàn " + s.bags + " túi tại quầy và trả khách " + refund + " tiền mặt?"
+              + (s.defective ? " " + s.defective + " túi lỗi sẽ được giữ riêng." : "")
             : me.canApprove
-                ? "Duyệt luôn phiếu đổi / trả này và hoàn hàng về kho?"
+                ? "Duyệt luôn phiếu và hoàn " + s.bags + " túi về kho?"
                 : "Gửi yêu cầu cho chủ cửa hàng duyệt?";
-    if (!confirm(question)) return;
+    if (!(await cmsConfirm(question, { okText: action === "reject" ? "Từ chối" : "Xác nhận", danger: action === "reject" }))) return;
 
-    const buttons = [document.getElementById("btnSubmit"), document.getElementById("btnReject")];
+    const buttons = ["btnSubmit", "btnReject", "btnRejectOk"].map(id => document.getElementById(id));
     buttons.forEach(b => { b.disabled = true; });
     try {
-        const res = await postForm(buildForm(action));
-        alert(res.message);
+        const res = await postForm(buildForm(action, reason));
+        // Ảnh đã gắn phiếu: không xóa khi dọn form
+        Object.values(bagState).forEach(bag => Object.values(bag.img).forEach(im => { im.token = null; }));
+        cmsToast(res.message, "ok");
+        if (res.newInvoiceId) {                       // đổi hàng: sang màn bán hàng chọn hàng cho đơn đổi
+            location.href = "longdtta00178.html?open=" + res.newInvoiceId;
+            return;
+        }
         await findInvoice({ id: current.invoice.salesInvoiceId });
         loadCounts();
         if (res.autoApproved) openDetail(res.id);      // chủ tự duyệt -> mở phiếu để chọn cách hoàn tiền
     } catch (e) {
         msg("submitMsg", e.message);
-        buttons.forEach(b => { b.disabled = false; });
         updateForm();
+    } finally {
+        buttons.forEach(b => { if (b.id !== "btnSubmit") b.disabled = false; });
     }
 }
 
 /* =====================================================================
    [185] DANH SÁCH PHIẾU
+   Server lọc kênh + từ khóa; tab trạng thái và loại lọc ngay trên máy (đếm số phiếu mỗi tab).
+   Không có cột thao tác: bấm dòng để mở chi tiết.
    ===================================================================== */
+let listRows = [];
+let listStatus = "";
+
 async function loadList() {
-    let rows;
     try {
-        rows = await getJson({
+        listRows = await getJson({
             action: "list",
-            status: document.getElementById("lStatus").value,
             channel: document.getElementById("lChannel").value,
             keyword: document.getElementById("lKeyword").value.trim()
         });
@@ -359,88 +685,233 @@ async function loadList() {
         msg("pageMsg", e.message);
         return;
     }
+    renderList();
+}
+
+function statusBadge(status) {
+    const icon = { PENDING: "bi-hourglass-split", APPROVED: "bi-check-circle", REJECTED: "bi-x-circle" }[status];
+    return `<span class="rt-badge rt-badge-${status}"><i class="bi ${icon}"></i>${STATUS_TEXT[status]}</span>`;
+}
+
+function renderList() {
+    const type = document.getElementById("lType").value;
+    const byType = listRows.filter(r => !type || r.requestType === type);
+    const counts = { ALL: byType.length, PENDING: 0, APPROVED: 0, REJECTED: 0 };
+    byType.forEach(r => { counts[r.status]++; });
+    document.querySelectorAll("#lQuick [data-count]").forEach(el => { el.textContent = counts[el.dataset.count]; });
+    document.querySelectorAll("#lQuick button").forEach(b => b.classList.toggle("active", b.dataset.status === listStatus));
+    const rows = byType.filter(r => !listStatus || r.status === listStatus);
+
     document.getElementById("listRows").innerHTML = rows.length === 0
-        ? '<tr><td colspan="7" class="muted">Không có phiếu.</td></tr>'
-        : rows.map(r => `
+        ? '<tr><td colspan="8" class="muted rt-empty">Không có phiếu.</td></tr>'
+        : rows.map(r => {
+            const bags = r.resalableQty + r.defectiveQty;
+            const exchange = r.requestType === "EXCHANGE";
+            return `
         <tr class="rt-clickable" data-open="${r.salesReturnId}">
           <td><b>${esc(r.returnNo)}</b><div class="sub">${dt(r.createdAt)} · ${esc(r.createdByName)}</div></td>
-          <td>${esc(r.invoiceNo)}${r.newInvoiceNo ? `<div class="sub">Đơn mới ${esc(r.newInvoiceNo)}</div>` : ""}</td>
-          <td>${CHANNEL_TEXT[r.channel]}<div class="sub">${TYPE_TEXT[r.requestType]}</div></td>
+          <td>${esc(r.invoiceNo)}</td>
+          <td>${TYPE_TEXT[r.requestType]}
+              <div class="sub">${CHANNEL_TEXT[r.channel]}${exchange && r.newInvoiceNo
+                  ? " · Đơn đổi " + esc(r.newInvoiceNo) + (r.newInvoiceStatus === "DRAFT" ? ", đang lập" : r.newInvoiceStatus === "CANCELLED" ? ", đã hủy" : "") : ""}</div></td>
           <td>${esc(r.customerName || "")}<div class="sub">${esc(r.customerPhone || "")}</div></td>
+          <td class="num">${bags ? bags : `<span class="sub">--</span>`}
+              ${r.defectiveQty ? `<div class="sub text-danger">${r.defectiveQty} lỗi</div>` : ""}</td>
           <td class="num">${money(r.returnValue)}</td>
-          <td class="num">${money(r.refundedAmount)}</td>
-          <td><span class="rt-status-${r.status}">${STATUS_TEXT[r.status]}</span>
-              ${r.defectHoldLines > 0 ? '<div class="sub">Có hàng lỗi chờ xử lý</div>' : ""}</td>
-        </tr>`).join("");
+          <td class="num">${money(Number(r.refundedAmount) + Number(r.creditAmount))}
+              ${Number(r.creditAmount) > 0 ? `<div class="sub">Cấn trừ ${money(r.creditAmount)}</div>` : ""}</td>
+          <td>${statusBadge(r.status)}
+              ${r.defectHoldLines > 0 ? '<div class="sub">Hàng lỗi chờ xử lý</div>' : ""}</td>
+        </tr>`;
+        }).join("");
 }
 
 /* =====================================================================
-   [184] [186] [187] CHI TIẾT PHIẾU + THAO TÁC CỦA CHỦ
+   [184] [186] [187] CHI TIẾT PHIẾU
+   Thông tin chung · Tiền · Hàng trả · Kiểm bao bì từng túi (tiêu chí + ảnh, bấm ảnh để xem lớn) · Dòng tiền
    ===================================================================== */
+let detailImages = [];      // ảnh theo thứ tự hiện trong hộp chi tiết, dùng cho lightbox
+
+function kvRow(label, value) {
+    return value === "" || value === null || value === undefined ? ""
+        : `<div class="rt-kv"><span>${label}</span><span>${value}</span></div>`;
+}
+
+function imgThumb(img, caption) {
+    const i = detailImages.length;
+    detailImages.push({ url: img.imageUrl, caption: caption });
+    return `<figure class="rt-shot"><img src="${esc(img.imageUrl)}" alt="${esc(caption)}" data-lb="${i}" loading="lazy" />
+              <figcaption>${esc(caption)}</figcaption></figure>`;
+}
+
+/** Kết quả kiểm từng túi của 1 dòng hàng (checklist JSON trên dòng) + ảnh theo túi, tiêu chí */
+function bagsHtml(line, crits, imgs, lineNo) {
+    let bags = [];
+    try { bags = line.checklist ? JSON.parse(line.checklist) : []; } catch (e) { bags = []; }
+    if (!bags.length) return "";
+    return bags.map(b => {
+        const failed = crits.filter(c => b.criteria[c.key] && b.criteria[c.key].ok === false);
+        const opened = failed.some(c => c.fault === "CUSTOMER");
+        const chips = crits.map(c => {
+            const r = b.criteria[c.key];
+            if (!r) return "";
+            const im = imgs.find(x => x.returnLineId === line.returnLineId && x.bagNo === b.bag && x.criterionKey === c.key);
+            return `<li class="${r.ok ? "ok" : "fail"}">
+                      <span class="lbl">${esc(c.label)}${r.note ? `<small>${esc(r.note)}</small>` : ""}</span>
+                      ${im ? imgThumb(im, "Túi " + b.bag + " · " + c.label + " · Lô " + line.lotCode) : ""}
+                    </li>`;
+        }).join("");
+        return `<div class="rt-bag ${failed.length ? "defect" : "ok"}">
+                  <div class="rt-bag-head"><b>Dòng ${lineNo} · Túi ${b.bag}</b> · ${esc(line.variantName)} · Lô ${esc(line.lotCode)}
+                    <span class="bag-badge">${opened ? "Dấu hiệu đã mở" : failed.length ? "Lỗi sản phẩm · " + failed.length + " mục" : "Đạt " + crits.length + "/" + crits.length}</span></div>
+                  <ul class="rt-crit">${chips}</ul>
+                </div>`;
+    }).join("");
+}
+
 async function openDetail(id) {
     let d;
     try {
         d = await getJson({ action: "detail", id: id });
     } catch (e) {
-        alert(e.message);
+        cmsToast(e.message, "error");
         return;
     }
     const h = d.header;
-    document.getElementById("dNo").textContent = h.returnNo;
+    const crits = d.criteria || [];
+    const exchange = h.requestType === "EXCHANGE";
     const checklist = h.checklist ? JSON.parse(h.checklist) : null;
+    const legacy = checklist && checklist.tearNotch !== undefined;     // phiếu cũ: 4 mục kiểm cho cả phiếu
+    detailImages = [];
 
-    let html = `
-      <div class="kv"><span>Đơn gốc</span><span>${esc(h.invoiceNo)}${h.newInvoiceNo ? " → đơn mới " + esc(h.newInvoiceNo) : ""}</span></div>
-      <div class="kv"><span>Kênh / loại</span><span>${CHANNEL_TEXT[h.channel]} · ${TYPE_TEXT[h.requestType]}</span></div>
-      <div class="kv"><span>Trạng thái</span><span class="rt-status-${h.status}">${STATUS_TEXT[h.status]}</span></div>
-      <div class="kv"><span>Lập</span><span>${dt(h.createdAt)} · ${esc(h.createdByName)}</span></div>
-      ${h.reviewedAt ? `<div class="kv"><span>Xử lý</span><span>${dt(h.reviewedAt)} · ${esc(h.reviewedByName || "")}</span></div>` : ""}
-      <div class="kv"><span>Lý do</span><span>${esc(h.reason)}</span></div>
-      ${h.reviewNote ? `<div class="kv"><span>Ghi chú xử lý</span><span>${esc(h.reviewNote)}</span></div>` : ""}
-      ${h.customerName ? `<div class="kv"><span>Khách</span><span>${esc(h.customerName)} · ${esc(h.customerPhone || "")}</span></div>` : ""}
-      ${checklist ? `<div class="kv"><span>Kiểm tra bao bì</span><span>${["tearNotch", "body", "seal", "valve"]
-            .map(k => (checklist[k] ? "✅" : "❌")).join(" ")}</span></div>` : ""}
-      <div class="kv"><span>Giá trị hàng trả</span><span>${money(h.returnValue)}</span></div>
-      <div class="kv"><span>Đã hoàn</span><span>${money(h.refundedAmount)}</span></div>`;
+    document.getElementById("dNo").textContent = "Phiếu " + h.returnNo;
+    document.getElementById("dBadges").innerHTML = statusBadge(h.status)
+        + `<span class="rt-chip">${TYPE_TEXT[h.requestType]}</span><span class="rt-chip">${CHANNEL_TEXT[h.channel]}</span>`;
 
+    // ---- Thông tin chung ----
+    const newInv = h.newInvoiceNo
+        ? (h.newInvoiceStatus === "DRAFT"
+            ? `<a class="link" href="longdtta00178.html?open=${h.newInvoiceId}">${esc(h.newInvoiceNo)}</a> · Đang lập`
+            : `<a class="link" href="longdtta001782.html?id=${h.newInvoiceId}" target="_blank">${esc(h.newInvoiceNo)}</a> · `
+              + (h.newInvoiceStatus === "COMPLETED" ? "Đã xác nhận" : "Đã hủy"))
+        : "";
+    const rejectNote = h.status === "REJECTED" ? (h.reviewNote || h.reason) : "";
+    let html = `<div class="rt-sec"><div class="rt-sec-title">Thông tin chung</div><div class="rt-grid">
+        ${kvRow("Đơn gốc", `<a class="link" href="longdtta001782.html?id=${h.salesInvoiceId}" target="_blank">${esc(h.invoiceNo)}</a>`)}
+        ${kvRow("Đơn đổi", newInv)}
+        ${kvRow("Người lập", dt(h.createdAt) + " · " + esc(h.createdByName))}
+        ${kvRow(h.status === "REJECTED" ? "Người từ chối" : "Người duyệt", h.reviewedAt ? dt(h.reviewedAt) + " · " + esc(h.reviewedByName || "") : "")}
+        ${kvRow("Khách", h.customerName ? esc(h.customerName) + " · " + esc(h.customerPhone || "") : "")}
+        ${kvRow("Lý do khách", h.status === "REJECTED" && !h.reviewNote ? "" : esc(h.reason))}
+        ${kvRow("Lý do từ chối", rejectNote ? `<span class="text-danger">${esc(rejectNote)}</span>` : "")}
+        ${kvRow("Ghi chú duyệt", h.status === "APPROVED" && h.reviewNote ? esc(h.reviewNote) : "")}
+        ${legacy ? kvRow("Kiểm bao bì", Object.keys(LEGACY_CHECK).map(k =>
+            `<i class="bi ${checklist[k] ? "bi-check-circle text-success" : "bi-x-circle text-danger"}"></i> ${LEGACY_CHECK[k]}`).join(" · ")) : ""}
+      </div></div>`;
+
+    // ---- Tiền ----
     if (d.lines.length) {
-        html += `<table class="table table-sm"><thead><tr><th>Hàng</th><th>Lô</th><th class="num">SL</th><th>Tình trạng</th></tr></thead><tbody>`
-            + d.lines.map(l => `
-              <tr>
-                <td>${esc(l.variantName)}<div class="sub">${l.weightG}g · ${money(l.unitPrice)}</div></td>
-                <td>${esc(l.lotCode)}${l.otherDefectReports > 0
-                    ? `<div class="sub" style="color:#991B1B">⚠️ Lô này còn ${l.otherDefectReports} phiếu khác báo lỗi</div>` : ""}</td>
-                <td class="num">${l.quantity}</td>
-                <td>${l.itemCondition === "DEFECTIVE" ? "Hàng lỗi" + (l.defectNote ? ": " + esc(l.defectNote) : "")
-                    + (l.defectStatus ? `<div class="sub">${DEFECT_TEXT[l.defectStatus]}</div>` : "") : "Bán lại được"}</td>
-              </tr>`).join("") + `</tbody></table>`;
+        const value = Number(h.returnValue), credit = Number(h.creditAmount || 0);
+        const refunded = Number(h.refundedAmount) - credit;
+        let diff = "";
+        if (exchange && h.newInvoiceStatus === "COMPLETED" && credit > 0) {     // chỉ có ý nghĩa khi đã cấn trừ
+            const delta = Number(h.newInvoiceTotal) - value;
+            diff = kvRow("Chênh lệch", delta >= 0 ? `Khách trả thêm <b>${money(delta)}</b>` : `Cửa hàng hoàn <b>${money(-delta)}</b>`);
+        }
+        html += `<div class="rt-sec"><div class="rt-sec-title">Tiền</div><div class="rt-grid">
+            ${kvRow("Giá trị hàng trả", `<b>${money(value)}</b>`)}
+            ${exchange && h.newInvoiceNo ? kvRow("Tổng đơn đổi", money(h.newInvoiceTotal)) : ""}
+            ${diff}
+            ${credit > 0 ? kvRow("Đã cấn trừ", money(credit)) : ""}
+            ${kvRow("Đã hoàn tiền", money(refunded))}
+            ${h.status === "APPROVED" && Number(h.refundableAmount) > 0
+                ? kvRow("Còn phải hoàn", `<b id="dRefundable" class="text-danger">${money(h.refundableAmount)}</b>`) : ""}
+          </div></div>`;
     }
-    if (d.images.length) {
-        html += `<div class="rt-thumbs">` + d.images.map(img =>
-            `<a href="${esc(img.imageUrl)}" target="_blank"><img src="${esc(img.imageUrl)}" alt="Ảnh bằng chứng" /></a>`).join("") + `</div>`;
+
+    // ---- Hàng trả ----
+    if (d.lines.length) {
+        html += `<div class="rt-sec"><div class="rt-sec-title">Hàng trả</div>
+          <table class="table table-sm rt-lines"><thead><tr>
+            <th>#</th><th>Hàng</th><th>Lô</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th><th>Tình trạng</th>
+          </tr></thead><tbody>` + d.lines.map((l, i) => `
+            <tr>
+              <td>${i + 1}</td>
+              <td>${esc(l.variantName)}<div class="sub">${l.weightG}g · ${esc(l.grindName)}</div></td>
+              <td>${esc(l.lotCode)}<div class="sub">HSD ${dateOnly(l.expiryDate)}</div>${l.otherDefectReports > 0
+                  ? `<div class="sub text-danger"><i class="bi bi-exclamation-triangle"></i> Lô còn ${l.otherDefectReports} phiếu khác báo lỗi</div>` : ""}</td>
+              <td class="num">${l.quantity}</td>
+              <td class="num">${money(l.unitPrice)}</td>
+              <td class="num">${money(l.lineValue)}</td>
+              <td>${l.itemCondition === "DEFECTIVE"
+                  ? `<span class="rt-cond defect">Hàng lỗi</span>${l.defectStatus ? `<div class="sub">${DEFECT_TEXT[l.defectStatus] || ""}</div>` : ""}`
+                  : l.toDispose ? `<span class="rt-cond hold">Về lô chờ xuất hủy</span><div class="sub">Không bán lại, chờ Kho xác nhận hủy</div>`
+                  : `<span class="rt-cond ok">Bán lại được</span>`}</td>
+            </tr>`).join("") + `</tbody></table></div>`;
     }
+
+    // ---- Kiểm bao bì từng túi + ảnh ----
+    const bagBlocks = d.lines.map((l, i) => bagsHtml(l, crits, d.images, i + 1)).join("");
+    const loose = d.images.filter(im => !d.lines.some(l => l.returnLineId === im.returnLineId && l.checklist));
+    const critLabel = k => (crits.find(c => c.key === k) || {}).label || CRITERIA_LABEL[k] || "";
+    if (bagBlocks || loose.length) {
+        html += `<div class="rt-sec"><div class="rt-sec-title">Kiểm bao bì từng túi</div>${bagBlocks}`
+            + (loose.length ? `<div class="rt-loose">${loose.map(im => imgThumb(im,
+                [im.bagNo ? "Túi " + im.bagNo : "", critLabel(im.criterionKey)].filter(Boolean).join(" · ") || "Ảnh bằng chứng")).join("")}</div>` : "")
+            + `</div>`;
+    } else if (h.channel === "COUNTER" && d.lines.length) {
+        html += `<div class="rt-sec"><div class="rt-sec-title">Kiểm bao bì</div><div class="muted">Khách còn tại quầy, không cần kiểm.</div></div>`;
+    }
+
+    // ---- Dòng tiền ----
     if (d.refunds.length) {
-        html += `<div class="sub" style="margin-top: 8px">` + d.refunds.map(p =>
-            `Hoàn ${money(p.amount)} · ${esc(p.methodName)} · ${dt(p.paidAt)} · ${esc(p.confirmedByName || "")}`).join("<br>") + `</div>`;
+        html += `<div class="rt-sec"><div class="rt-sec-title">Dòng tiền</div>
+          <table class="table table-sm"><thead><tr><th>Thời gian</th><th>Phương thức</th><th>Người thực hiện</th><th class="num">Số tiền</th></tr></thead><tbody>`
+            + d.refunds.map(p => `<tr class="${p.methodCode === "EXCHANGE_CREDIT" ? "row-credit" : "row-refund"}">
+                <td>${dt(p.paidAt)}</td><td>${p.methodCode === "EXCHANGE_CREDIT" ? "Cấn trừ vào đơn đổi" : "Hoàn " + esc(p.methodName).toLowerCase()}</td>
+                <td>${esc(p.confirmedByName || "")}</td><td class="num">${money(p.amount)}</td></tr>`).join("")
+            + `</tbody></table></div>`;
     }
     document.getElementById("dBody").innerHTML = html;
 
-    // Thao tác của chủ
+    // ---- Thao tác ----
     let actions = "";
     if (me.canApprove && h.status === "PENDING") {
+        const defective = d.lines.filter(l => l.itemCondition === "DEFECTIVE").reduce((n, l) => n + l.quantity, 0);
+        const total = d.lines.reduce((n, l) => n + l.quantity, 0);
+        const approveText = exchange ? "Duyệt đổi hàng"
+            : defective === 0 ? "Duyệt, nhập " + total + " túi về kho"
+            : defective === total ? "Duyệt, giữ " + total + " túi lỗi"
+            : "Duyệt, nhập " + (total - defective) + " túi, giữ " + defective + " túi lỗi";
+        const approveHint = exchange
+            ? (h.newInvoiceStatus === "DRAFT" ? "Đơn đổi đang lập: duyệt xong tiền hàng trả tự cấn trừ khi xác nhận đơn."
+                : "Đơn đổi đã thanh toán đủ: duyệt xong hoàn tiền hàng trả cho khách ở phiếu này.")
+            : "Duyệt xong hàng nhập lại đúng lô, hàng lỗi giữ riêng chờ xử lý; liên hệ khách hoàn tiền.";
         actions = `
-          <div class="field"><label>Ghi chú (bắt buộc khi từ chối)</label><input type="text" id="dNote" maxlength="500" /></div>
+          <div class="rt-review">
+            <div class="field"><label for="dNote">Ghi chú duyệt</label><input type="text" id="dNote" maxlength="500" placeholder="Không bắt buộc" /></div>
+            <div class="field"><label for="dRejectNote">Lý do từ chối</label><textarea id="dRejectNote" rows="2" maxlength="500" placeholder="Bắt buộc khi từ chối"></textarea></div>
+          </div>
+          <div class="hint">${approveHint}</div>
           <div class="modal-actions">
-            <button class="btn btn-danger" data-act="rejectRequest" data-id="${h.salesReturnId}">Từ chối yêu cầu</button>
-            <button class="btn btn-primary" data-act="approve" data-id="${h.salesReturnId}">Duyệt, nhập hàng về kho</button>
+            <button class="btn btn-outline-danger" data-act="rejectRequest" data-id="${h.salesReturnId}"><i class="bi bi-x-octagon"></i> Từ chối yêu cầu</button>
+            <button class="btn btn-primary" data-act="approve" data-id="${h.salesReturnId}" data-label="${esc(approveText)}"><i class="bi bi-check2-circle"></i> ${esc(approveText)}</button>
           </div>`;
-    } else if (me.canApprove && h.status === "APPROVED" && Number(h.refundedAmount) === 0 && Number(h.returnValue) > 0) {
-        actions = `
-          <div class="hint">Đã duyệt nhưng chưa hoàn tiền. Liên hệ khách ${esc(h.customerName || "")} ${esc(h.customerPhone || "")}, hoàn xong thì ghi nhận.</div>
-          <div class="modal-actions">
-            <button class="btn" data-act="refund" data-method="CASH" data-id="${h.salesReturnId}">Đã hoàn tiền mặt</button>
-            <button class="btn btn-primary" data-act="refund" data-method="BANK_TRANSFER_MANUAL" data-id="${h.salesReturnId}">Đã chuyển khoản hoàn</button>
-          </div>`;
+    } else if (h.status === "APPROVED" && Number(h.refundableAmount) > 0) {
+        const staffCash = !me.canApprove && me.canCounter && h.channel === "COUNTER";
+        if (exchange && h.newInvoiceStatus === "DRAFT") {
+            actions = `<div class="hint">Đơn đổi ${esc(h.newInvoiceNo)} đang lập: tiền hàng trả sẽ cấn trừ khi xác nhận đơn.
+                         Khách bỏ đổi thì hủy đơn đổi ở màn bán hàng rồi hoàn tiền tại đây.</div>`;
+        } else if (me.canApprove || staffCash) {
+            const label = exchange ? "Hoàn tiền phần chưa đổi" : "Hoàn tiền";
+            actions = `
+              <div class="hint">${exchange ? "Phần giá trị hàng trả chưa cấn trừ hết vào đơn đổi." : "Đã duyệt nhưng chưa hoàn đủ tiền."}
+                ${h.customerName ? " Liên hệ khách " + esc(h.customerName) + " " + esc(h.customerPhone || "") + "." : ""}</div>
+              <div class="modal-actions">
+                <button class="btn" data-act="refund" data-method="CASH" data-id="${h.salesReturnId}"><i class="bi bi-cash"></i> ${label}: tiền mặt</button>
+                ${me.canApprove ? `<button class="btn btn-primary" data-act="refund" data-method="BANK_TRANSFER_MANUAL" data-id="${h.salesReturnId}"><i class="bi bi-bank"></i> ${label}: chuyển khoản</button>` : ""}
+              </div>`;
+        }
     }
     document.getElementById("dActions").innerHTML = actions;
     msg("dMsg", "");
@@ -450,13 +921,14 @@ async function openDetail(id) {
 async function detailAction(button) {
     const act = button.dataset.act;
     const id = button.dataset.id;
-    const noteBox = document.getElementById("dNote");
+    const noteBox = document.getElementById(act === "rejectRequest" ? "dRejectNote" : "dNote");
     const note = noteBox ? noteBox.value.trim() : "";
-    const question = act === "approve" ? "Duyệt yêu cầu? Hàng sẽ được nhập lại đúng lô (hàng lỗi giữ riêng)."
-        : act === "rejectRequest" ? "Từ chối yêu cầu này?"
-        : "Xác nhận đã " + (button.dataset.method === "CASH" ? "đưa tiền mặt" : "chuyển khoản") + " hoàn cho khách?";
-    if (act === "rejectRequest" && !note) { msg("dMsg", "Nhập lý do từ chối"); return; }
-    if (!confirm(question)) return;
+    const question = act === "approve" ? button.dataset.label + "?"
+        : act === "rejectRequest" ? "Từ chối yêu cầu này? Liên hệ khách đến lấy lại hàng."
+        : "Xác nhận đã " + (button.dataset.method === "CASH" ? "đưa tiền mặt" : "chuyển khoản") + " hoàn "
+          + (document.getElementById("dRefundable") ? document.getElementById("dRefundable").textContent : "") + " cho khách?";
+    if (act === "rejectRequest" && !note) { msg("dMsg", "Nhập lý do từ chối"); noteBox.focus(); return; }
+    if (!(await cmsConfirm(question, { danger: act === "rejectRequest" }))) return;
 
     const form = new FormData();
     form.append("action", act);
@@ -466,7 +938,7 @@ async function detailAction(button) {
     button.disabled = true;
     try {
         const res = await postForm(form);
-        alert(res.message);
+        cmsToast(res.message, "ok");
         await openDetail(id);
         loadList();
         loadCounts();
@@ -477,52 +949,166 @@ async function detailAction(button) {
     }
 }
 
+/* ---------- Xem ảnh lớn ---------- */
+let lbIndex = 0;
+function openLightbox(i) {
+    if (!detailImages.length) return;
+    lbIndex = (i + detailImages.length) % detailImages.length;
+    const im = detailImages[lbIndex];
+    document.getElementById("lbImg").src = im.url;
+    document.getElementById("lbCap").textContent = im.caption + " · " + (lbIndex + 1) + "/" + detailImages.length;
+    document.getElementById("lightbox").style.display = "";
+}
+function closeLightbox() { document.getElementById("lightbox").style.display = "none"; }
+
 /* =====================================================================
    [188] HÀNG LỖI ĐANG GIỮ
    ===================================================================== */
+let defectView = "hold";      // hold | history
+let defectRows = [];
+let resolving = null;          // {row, decision}
+
+/** Tiêu chí không đạt của các túi trên dòng (từ checklist) -> "Van một chiều..., Không ẩm...: ẩm" */
+function failedText(row) {
+    try {
+        const bags = row.checklist ? JSON.parse(row.checklist) : [];
+        const out = [];
+        bags.forEach(b => Object.keys(b.criteria).forEach(k => {
+            const r = b.criteria[k];
+            if (r.ok === false) out.push((bags.length > 1 ? "Túi " + b.bag + ": " : "") + (CRITERIA_LABEL[k] || k) + (r.note ? " (" + r.note + ")" : ""));
+        }));
+        if (out.length) return out.join("; ");
+    } catch (e) { /* phiếu cũ: dùng ghi chú lỗi */ }
+    return row.defectNote || "";
+}
+
 async function loadDefects() {
     if (!me.canResolveDefect) return;
-    let rows;
     try {
-        rows = await getJson({ action: "defects" });
+        defectRows = await getJson(defectView === "history" ? { action: "defects", view: "history" } : { action: "defects" });
     } catch (e) {
         msg("pageMsg", e.message);
         return;
     }
-    document.getElementById("defectBadge").textContent = rows.length;
-    document.getElementById("defectRows").innerHTML = rows.length === 0
-        ? '<tr><td colspan="6" class="muted">Không có hàng lỗi đang giữ.</td></tr>'
-        : rows.map(r => `
-        <tr>
-          <td><span class="rt-clickable" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
-          <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
-          <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div></td>
-          <td class="num">${r.quantity}</td>
-          <td>${esc(r.defectNote || "")}</td>
-          <td>
-            <button class="btn btn-sm btn-danger" data-defect="${r.returnLineId}" data-decision="DISPOSE">Xuất hủy</button>
-            <button class="btn btn-sm" data-defect="${r.returnLineId}" data-decision="RELEASE">Trả về bán</button>
-          </td>
-        </tr>`).join("");
+    document.querySelectorAll("#dfQuick button").forEach(b => b.classList.toggle("active", b.dataset.view === defectView));
+    if (defectView === "hold") {
+        document.getElementById("defectBadge").textContent = defectRows.length;
+        document.getElementById("dfHoldCount").textContent = defectRows.length;
+    }
+    const head = document.getElementById("defectHead");
+    const body = document.getElementById("defectRows");
+    const bags = defectRows.reduce((n, r) => n + r.quantity, 0);
+    const loss = defectRows.reduce((n, r) => n + Number(r.lossAmount || 0), 0);
+
+    if (defectView === "hold") {
+        const oldest = defectRows.reduce((m, r) => Math.max(m, r.holdDays), 0);
+        document.getElementById("dfSummary").innerHTML = `
+            <div><small>Đang giữ</small><b>${bags} túi</b></div>
+            <div><small>Giá nhập nếu xuất hủy hết</small><b class="money-big">${money(loss)}</b></div>
+            <div><small>Giữ lâu nhất</small><b>${oldest} ngày</b></div>`;
+        head.innerHTML = `<tr><th>Phiếu</th><th>Hàng</th><th>Lô · NCC</th><th class="num">Túi</th><th>Lỗi</th><th class="num">Giá nhập</th><th class="num">Đã giữ</th><th>Xử lý</th></tr>`;
+        body.innerHTML = defectRows.length === 0
+            ? '<tr><td colspan="8" class="muted rt-empty">Không có hàng lỗi đang giữ.</td></tr>'
+            : defectRows.map((r, i) => `
+            <tr>
+              <td><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
+              <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
+              <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div>
+                  <div class="sub">${esc(r.supplierName || "Tồn đầu kỳ")}</div></td>
+              <td class="num">${r.quantity}</td>
+              <td class="rt-fail-text">${esc(failedText(r))}</td>
+              <td class="num">${r.lossAmount != null ? money(r.lossAmount) : "--"}</td>
+              <td class="num ${r.holdDays >= 7 ? "text-danger" : ""}">${r.holdDays} ngày<div class="sub">${dateOnly(r.reviewedAt)}</div></td>
+              <td class="rt-df-act">
+                <button class="btn btn-sm btn-outline-danger" data-resolve="${i}" data-decision="DISPOSE"><i class="bi bi-trash3"></i> Xuất hủy</button>
+                <button class="btn btn-sm" data-resolve="${i}" data-decision="SUPPLIER" ${r.supplierId ? "" : 'disabled title="Lô tồn đầu kỳ, không có nhà cung cấp"'}><i class="bi bi-truck"></i> Trả NCC</button>
+                <button class="btn btn-sm" data-resolve="${i}" data-decision="RELEASE"><i class="bi bi-arrow-counterclockwise"></i> Trả về bán</button>
+              </td>
+            </tr>`).join("");
+    } else {
+        const disposed = defectRows.filter(r => r.defectStatus === "DISPOSED");
+        document.getElementById("dfSummary").innerHTML = `
+            <div><small>Đã xuất hủy</small><b>${disposed.reduce((n, r) => n + r.quantity, 0)} túi</b></div>
+            <div><small>Lỗ theo giá nhập</small><b class="money-big">${money(disposed.reduce((n, r) => n + Number(r.lossAmount || 0), 0))}</b></div>
+            <div><small>Trả nhà cung cấp</small><b>${defectRows.filter(r => r.defectStatus === "RETURNED").reduce((n, r) => n + r.quantity, 0)} túi</b></div>
+            <div><small>Trả về bán</small><b>${defectRows.filter(r => r.defectStatus === "RELEASED").reduce((n, r) => n + r.quantity, 0)} túi</b></div>`;
+        head.innerHTML = `<tr><th>Phiếu</th><th>Hàng</th><th>Lô</th><th class="num">Túi</th><th>Cách xử lý</th><th>Ghi chú</th><th>Người xử lý</th></tr>`;
+        body.innerHTML = defectRows.length === 0
+            ? '<tr><td colspan="7" class="muted rt-empty">Chưa xử lý hàng lỗi nào.</td></tr>'
+            : defectRows.map(r => `
+            <tr>
+              <td><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
+              <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
+              <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div></td>
+              <td class="num">${r.quantity}</td>
+              <td>${r.defectStatus === "DISPOSED"
+                  ? `<span class="rt-cond defect">Xuất hủy</span><div class="sub">Lỗ ${money(r.lossAmount)}</div>`
+                  : r.defectStatus === "RETURNED"
+                  ? `<span class="rt-cond hold">Trả NCC</span><div class="sub">${esc(r.supplierReturnNo || "")} · ${esc(r.supplierName || "")}</div>
+                     <div class="sub">${{ WAITING: "Chờ NCC quyết toán", REFUNDED: "NCC đã hoàn tiền", OFFSET: "Đã cấn trừ lần mua sau" }[r.supplierSettlement] || ""}</div>`
+                  : `<span class="rt-cond ok">Trả về bán</span>`}</td>
+              <td>${esc(r.resolveNote || "")}<div class="sub">Lỗi: ${esc(failedText(r))}</div></td>
+              <td>${esc(r.resolvedByName || "")}<div class="sub">${dt(r.resolvedAt)}</div></td>
+            </tr>`).join("");
+    }
 }
 
-async function resolveDefect(button) {
-    const dispose = button.dataset.decision === "DISPOSE";
-    const note = prompt(dispose ? "Ghi chú xuất hủy (có thể để trống):" : "Lý do trả về bán (VD kiểm tra lại thấy dùng được):", "");
-    if (note === null) return;
+/* ---------- Hộp xác nhận xử lý: ghi chú bắt buộc ---------- */
+function openResolve(i, decision) {
+    const r = defectRows[i];
+    const dispose = decision === "DISPOSE";
+    const supplier = decision === "SUPPLIER";
+    resolving = { row: r, decision: decision };
+    document.getElementById("rsTitle").textContent = (dispose ? "Xuất hủy " : supplier ? "Trả nhà cung cấp " : "Trả về bán ")
+        + r.quantity + " túi lô " + r.lotCode;
+    document.getElementById("rsInfo").innerHTML = `
+        <div class="rt-kv"><span>Hàng</span><span>${esc(r.variantName)} · ${r.weightG}g · ${esc(r.grindName)}</span></div>
+        <div class="rt-kv"><span>Phiếu</span><span>${esc(r.returnNo)} · đơn ${esc(r.invoiceNo)}</span></div>
+        <div class="rt-kv"><span>Lỗi khi nhận</span><span class="text-danger">${esc(failedText(r))}</span></div>
+        ${dispose ? `<div class="rt-kv"><span>Lỗ theo giá nhập</span><b class="text-danger">${r.lossAmount != null ? money(r.lossAmount) : "--"}</b></div>`
+          : supplier ? `<div class="rt-kv"><span>Nhà cung cấp</span><span>${esc(r.supplierName)}</span></div>
+                        <div class="rt-kv"><span>Giá trị đòi NCC</span><b>${r.lossAmount != null ? money(r.lossAmount) : "--"}</b></div>
+                        <div class="rt-kv"><span>Sau khi lập</span><span>Phiếu trả NCC chờ quyết toán ở phần Kho</span></div>`
+          : `<div class="rt-kv"><span>Sau khi trả về</span><span>Cộng lại ${r.quantity} túi vào tồn bán của lô</span></div>`}`;
+    document.getElementById("rsNoteLabel").textContent = dispose ? "Ghi chú xuất hủy" : supplier ? "Lý do trả nhà cung cấp" : "Lý do trả về bán";
+    document.getElementById("rsNote").placeholder = dispose ? "VD: Van hở, cà phê đã oxy hóa, không bán lại được"
+        : supplier ? "VD: Van một chiều hỏng từ nhà sản xuất, túi còn nguyên niêm phong"
+        : "VD: Kiểm tra lại van và mép hàn kín, chỉ trầy nhãn ngoài";
+    document.getElementById("rsNote").value = "";
+    const ok = document.getElementById("rsOk");
+    ok.className = "btn " + (dispose ? "btn-danger" : "btn-primary");
+    ok.innerHTML = dispose ? '<i class="bi bi-trash3"></i> Xuất hủy'
+        : supplier ? '<i class="bi bi-truck"></i> Lập phiếu trả NCC' : '<i class="bi bi-arrow-counterclockwise"></i> Trả về bán';
+    ok.disabled = false;
+    msg("rsMsg", "");
+    document.getElementById("resolveBox").style.display = "";
+    document.getElementById("rsNote").focus();
+}
+
+function closeResolve() {
+    document.getElementById("resolveBox").style.display = "none";
+    resolving = null;
+}
+
+async function resolveDefect() {
+    if (!resolving) return;
+    const note = document.getElementById("rsNote").value.trim();
+    if (!note) { msg("rsMsg", document.getElementById("rsNoteLabel").textContent + " là bắt buộc"); document.getElementById("rsNote").focus(); return; }
     const form = new FormData();
-    form.append("action", "resolveDefect");
-    form.append("lineId", button.dataset.defect);
-    form.append("decision", button.dataset.decision);
+    form.append("action", resolving.decision === "SUPPLIER" ? "returnSupplier" : "resolveDefect");
+    form.append("lineId", resolving.row.returnLineId);
+    form.append("decision", resolving.decision);
     form.append("note", note);
-    button.disabled = true;
+    const ok = document.getElementById("rsOk");
+    ok.disabled = true;
     try {
         const res = await postForm(form);
-        alert(res.message);
+        cmsToast(res.message, "ok");
+        closeResolve();
         loadDefects();
     } catch (e) {
-        alert(e.message);
-        button.disabled = false;
+        msg("rsMsg", e.message);
+        ok.disabled = false;
     }
 }
 
@@ -536,6 +1122,7 @@ async function loadCounts() {
         try {
             const defects = await getJson({ action: "defects" });
             document.getElementById("defectBadge").textContent = defects.length;
+            document.getElementById("dfHoldCount").textContent = defects.length;
         } catch (e) { /* bỏ qua */ }
     }
 }
@@ -553,37 +1140,117 @@ function bindEvents() {
     ["fChannel", "fType"].forEach(id => document.getElementById(id).addEventListener("change", updateForm));
     document.getElementById("itemRows").addEventListener("input", updateForm);
     document.getElementById("itemRows").addEventListener("change", updateForm);   // rời ô: chỉnh về 0..tối đa
-    document.getElementById("checkBox").addEventListener("change", updateForm);
-    document.getElementById("btnCamOn").addEventListener("click", startCamera);
-    document.getElementById("btnCamOff").addEventListener("click", stopCamera);
-    document.getElementById("btnShot").addEventListener("click", takePhoto);
-    document.getElementById("thumbs").addEventListener("click", e => {
-        const b = e.target.closest("button[data-del]");
-        if (!b) return;
-        const i = Number(b.dataset.del);
-        URL.revokeObjectURL(photos[i].url);
-        photos.splice(i, 1);
-        renderThumbs();
-        renderSteps();
+
+    // Bước 3: đánh giá, ghi chú, chụp ảnh
+    const bagList = document.getElementById("bagList");
+    bagList.addEventListener("click", e => {
+        const ev = e.target.closest("[data-ev]");
+        if (ev) { const [b, key, v] = ev.dataset.ev.split("|"); setEval(Number(b), key, v === "1"); return; }
+        const shot = e.target.closest("[data-shoot]");
+        if (shot) { const [b, key] = shot.dataset.shoot.split("|"); openCamera(Number(b), key); return; }
+        const all = e.target.closest("[data-shootall]");
+        if (all) {
+            const next = nextMissing(Number(all.dataset.shootall), null);
+            if (next && next.bag === Number(all.dataset.shootall)) openCamera(next.bag, next.key);
+            else cmsToast("Túi này đã đủ ảnh", "ok");
+            return;
+        }
+        const ok = e.target.closest("[data-allok]");
+        if (ok) { allOk(Number(ok.dataset.allok)); return; }
+        const zoom = e.target.closest("[data-zoom]");
+        if (zoom) window.open(zoom.dataset.zoom, "_blank");
     });
+    bagList.addEventListener("input", e => {
+        const n = e.target.closest("[data-note]");
+        if (!n) return;
+        const [b, key] = n.dataset.note.split("|");
+        bags[Number(b)].note[key] = n.value;
+        const bag = bags[Number(b)];
+        const p = bagProgress(bag);
+        const card = n.closest(".bag-card");
+        const st = bagStatus(p);
+        ["ok", "defect", "blocked"].forEach(c => card.classList.toggle(c, st.cls === c));
+        card.querySelector(".bag-badge").textContent = st.text;
+        updateForm();
+    });
+
+    // Hộp chụp ảnh
+    document.getElementById("camShot").addEventListener("click", shoot);
+    document.getElementById("camClose").addEventListener("click", closeCamera);
+    document.getElementById("camFile").addEventListener("change", e => { pickFile(e.target.files[0]); e.target.value = ""; });
+    document.addEventListener("keydown", e => {
+        if (document.getElementById("camBox").style.display === "none") return;
+        if (e.key === "Escape") closeCamera();
+        if ((e.key === " " || e.key === "Enter") && camStream && !e.target.closest("button, label, input")) {
+            e.preventDefault();
+            shoot();
+        }
+    });
+
     document.getElementById("btnSubmit").addEventListener("click", () => submit("create"));
     document.getElementById("rtSteps").addEventListener("click", e => {
         const li = e.target.closest("li[data-step]");
         if (li && !li.classList.contains("disabled")) goStep(Number(li.dataset.step));
     });
-    document.getElementById("btnReject").addEventListener("click", () => submit("reject"));
+    document.getElementById("btnReject").addEventListener("click", () => {
+        document.getElementById("rejectBox").style.display = "";
+        document.getElementById("fRejectReason").focus();
+    });
+    document.getElementById("btnRejectCancel").addEventListener("click", () => {
+        document.getElementById("rejectBox").style.display = "none";
+    });
+    document.getElementById("btnRejectOk").addEventListener("click", () => submit("reject"));
 
     document.getElementById("btnList").addEventListener("click", loadList);
+    document.getElementById("lKeyword").addEventListener("keydown", e => { if (e.key === "Enter") loadList(); });
+    document.getElementById("lChannel").addEventListener("change", loadList);
+    document.getElementById("lType").addEventListener("change", renderList);
+    document.getElementById("lQuick").addEventListener("click", e => {
+        const b = e.target.closest("button[data-status]");
+        if (!b) return;
+        listStatus = b.dataset.status;
+        renderList();
+    });
+    document.getElementById("dBody").addEventListener("click", e => {
+        const im = e.target.closest("img[data-lb]");
+        if (im) openLightbox(Number(im.dataset.lb));
+    });
+    document.getElementById("lbClose").addEventListener("click", closeLightbox);
+    document.getElementById("dfQuick").addEventListener("click", e => {
+        const b = e.target.closest("button[data-view]");
+        if (!b) return;
+        defectView = b.dataset.view;
+        loadDefects();
+    });
+    document.getElementById("rsOk").addEventListener("click", resolveDefect);
+    document.getElementById("rsCancel").addEventListener("click", closeResolve);
+    document.getElementById("rsClose").addEventListener("click", closeResolve);
+    document.getElementById("rsNote").addEventListener("keydown", e => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) resolveDefect();
+    });
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && document.getElementById("resolveBox").style.display !== "none") closeResolve();
+    });
+    document.getElementById("lbPrev").addEventListener("click", () => openLightbox(lbIndex - 1));
+    document.getElementById("lbNext").addEventListener("click", () => openLightbox(lbIndex + 1));
+    document.getElementById("lightbox").addEventListener("click", e => { if (e.target.id === "lightbox") closeLightbox(); });
+    document.addEventListener("keydown", e => {
+        if (document.getElementById("lightbox").style.display === "none") return;
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLightbox(); }
+        if (e.key === "ArrowLeft") openLightbox(lbIndex - 1);
+        if (e.key === "ArrowRight") openLightbox(lbIndex + 1);
+    }, true);
+    window.addEventListener("hashchange", () => { if (location.hash !== "#modal-phieu") closeLightbox(); });
     document.body.addEventListener("click", e => {
         const open = e.target.closest("[data-open]");
         if (open) openDetail(open.dataset.open);
         const act = e.target.closest("button[data-act]");
         if (act) detailAction(act);
-        const defect = e.target.closest("button[data-defect]");
-        if (defect) resolveDefect(defect);
+        const rs = e.target.closest("button[data-resolve]");
+        if (rs) openResolve(Number(rs.dataset.resolve), rs.dataset.decision);
     });
-    // ✕ là link href="#": bỏ :target nên hộp thoại tự đóng (CSS .modal:target)
-    window.addEventListener("beforeunload", stopCamera);
+    // Nút đóng là link href="#": bỏ :target nên hộp thoại tự đóng (CSS .modal:target)
+    window.addEventListener("beforeunload", closeCamera);
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -601,6 +1268,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (me.canResolveDefect) document.getElementById("tabDefectBtn").style.display = "";
     loadCounts();
     renderSteps();
+    watchSticky();
 
     // Mở từ trang hóa đơn: ?invoice=<id>  |  mở thẳng phiếu: ?return=<id>
     const params = new URLSearchParams(location.search);

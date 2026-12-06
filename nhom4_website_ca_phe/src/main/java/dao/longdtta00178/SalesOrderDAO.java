@@ -5,6 +5,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -24,6 +25,7 @@ import uri.DBConnect;
 import java.sql.Types;
 import models.enums.InvoicePaymentStatus;
 import models.enums.InvoiceReturnStatus;
+import java.sql.Statement;
 /**
  * Đơn đang lập ở màn bán hàng.
  * UC 130 tạo đơn, 132 thêm theo lô / đổi số lượng, 134 xóa dòng, 136 giới hạn theo tồn còn hạn.
@@ -42,38 +44,161 @@ public class SalesOrderDAO {
             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
             JOIN stock_movements m          ON m.lot_id = lo.lot_id
             WHERE pil.variant_id = ?
-              AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+              AND lo.expiry_date > fn_sell_cutoff()             -- 3 ngày cuối: chờ xuất hủy, không bán
             """;
 
     /* =========================================================
        [130] TẠO ĐƠN
        ========================================================= */
 
-    /** Tạo đơn DRAFT, mã dạng HDyyMMdd-0001. Trùng mã (2 quầy tạo cùng lúc) thì thử số tiếp theo. */
-    public long createInvoice(int userId) throws SQLException {
-        String prefix = "HD" + LocalDate.now(VIETNAM).format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
+    public static final int MAX_DRAFTS = 5;
 
+    /** Tạo đơn DRAFT, mã HDyyMMdd-0001. Tối đa 5 đơn chờ cùng lúc (cả cửa hàng). */
+    public long createInvoice(int userId) throws SQLException {
+        expireDrafts();                                   // dọn đơn quá hạn trước khi đếm
         try (Connection con = connect()) {
-            int seq = countTodayInvoices(con) + 1;
-            for (int attempt = 0; attempt < 5; attempt++, seq++) {
-                String invoiceNo = prefix + String.format("%04d", seq);
-                try (PreparedStatement ps = con.prepareStatement(
-                        "INSERT INTO sales_invoices (invoice_no, created_by) VALUES (?, ?) RETURNING sales_invoice_id")) {
-                    ps.setString(1, invoiceNo);
-                    ps.setInt(2, userId);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        rs.next();
-                        return rs.getLong(1);
-                    }
-                } catch (SQLException e) {
-                    if (!"23505".equals(e.getSQLState())) throw e;   // 23505 = trùng UNIQUE invoice_no
+            con.setAutoCommit(false);
+            try {
+                long id = insertDraft(con, userId);
+                con.commit();
+                return id;
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * Thêm 1 đơn DRAFT trong transaction do nơi gọi mở (dùng chung: tạo đơn ở POS, lập đơn đổi ở trang đổi / trả).
+     * Khóa chung việc tạo đơn: 2 quầy bấm cùng lúc không vượt quá 5 đơn chờ.
+     */
+    public static long insertDraft(Connection con, int userId) throws SQLException {
+        String prefix = "HD" + LocalDate.now(VIETNAM).format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
+        try (Statement st = con.createStatement()) {
+            st.execute("SELECT pg_advisory_xact_lock(20261206)");
+        }
+        if (countDrafts(con) >= MAX_DRAFTS) {
+            throw new IllegalArgumentException("Đã có " + MAX_DRAFTS
+                    + " đơn chờ. Thanh toán hoặc hủy bớt đơn trước khi tạo đơn mới");
+        }
+        int seq = countTodayInvoices(con) + 1;
+        for (int attempt = 0; attempt < 5; attempt++, seq++) {
+            Savepoint sp = con.setSavepoint();
+            try (PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO sales_invoices (invoice_no, created_by) VALUES (?, ?) RETURNING sales_invoice_id")) {
+                ps.setString(1, prefix + String.format("%04d", seq));
+                ps.setInt(2, userId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    long id = rs.getLong(1);
+                    con.releaseSavepoint(sp);
+                    return id;
                 }
+            } catch (SQLException e) {
+                if (!"23505".equals(e.getSQLState())) throw e;   // trùng mã -> thử số tiếp theo
+                con.rollback(sp);
             }
         }
         throw new SQLException("Không sinh được mã hóa đơn, hãy thử lại");
     }
 
-    private int countTodayInvoices(Connection con) throws SQLException {
+    private static int countDrafts(Connection con) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement(
+                "SELECT COUNT(*) FROM sales_invoices WHERE order_status = 'DRAFT'");
+             ResultSet rs = ps.executeQuery()) {
+            rs.next();
+            return rs.getInt(1);
+        }
+    }
+
+    /* =========================================================
+       TỰ HỦY ĐƠN CHỜ QUÁ HẠN (job mỗi phút + trước khi tạo đơn)
+       - Không thao tác quá pos.draft_expire_minutes (10) phút, hoặc đơn của ngày trước.
+       - Chỉ đơn chưa thu đồng nào (payment_status UNPAID); đã thu 1 phần thì để chủ xử lý.
+       - Nhả lô đang giữ, hủy QR SePay còn chờ (tiền về sau -> ACCEPT_LATE_PAYMENT).
+       ========================================================= */
+    public int expireDrafts() throws SQLException {
+        String sql = """
+                WITH params AS (
+                    SELECT COALESCE((SELECT setting_value::int FROM system_settings
+                                     WHERE setting_key = 'pos.draft_expire_minutes'), 10) AS minutes,
+                           ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)::timestamp
+                               AT TIME ZONE 'Asia/Ho_Chi_Minh' AS today_start
+                )
+                SELECT si.sales_invoice_id, si.created_by,
+                       si.created_at < params.today_start AS old_day, params.minutes
+                FROM sales_invoices si CROSS JOIN params
+                WHERE si.order_status = 'DRAFT' AND si.payment_status = 'UNPAID'
+                  AND (si.last_activity_at < now() - make_interval(mins => params.minutes)
+                       OR si.created_at < params.today_start)
+                ORDER BY si.sales_invoice_id
+                FOR UPDATE OF si SKIP LOCKED
+                """;
+        int count = 0;
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                List<Object[]> stale = new ArrayList<>();      // {id, createdBy, reason}
+                try (PreparedStatement ps = con.prepareStatement(sql);
+                     ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String reason = rs.getBoolean("old_day")
+                                ? "Tự hủy cuối ngày"
+                                : "Tự hủy do quá " + rs.getInt("minutes") + " phút không thao tác";
+                        stale.add(new Object[] {rs.getLong(1), rs.getInt(2), reason});
+                    }
+                }
+                for (Object[] row : stale) {
+                    long invoiceId = (Long) row[0];
+                    lotDao.releaseLots(con, invoiceId);
+                    try (PreparedStatement ps = con.prepareStatement(
+                            "UPDATE payments SET status = 'CANCELLED' WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
+                        ps.setLong(1, invoiceId);
+                        ps.executeUpdate();
+                    }
+                    try (PreparedStatement ps = con.prepareStatement("""
+                            UPDATE sales_invoices
+                            SET order_status = 'CANCELLED', cancelled_by = ?, cancelled_at = now(),
+                                cancel_reason = ?, is_restocked = false
+                            WHERE sales_invoice_id = ? AND order_status = 'DRAFT'
+                            """)) {
+                        ps.setInt(1, (Integer) row[1]);           // tài khoản lập đơn (ràng buộc cần cancelled_by)
+                        ps.setString(2, (String) row[2]);
+                        ps.setLong(3, invoiceId);
+                        count += ps.executeUpdate();
+                    }
+                    writeAudit(con, null, "AUTO_CANCEL_DRAFT", invoiceId, (String) row[2]);
+                }
+                con.commit();
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+        return count;
+    }
+
+    /** Số phút đơn chờ được giữ (QR SePay hết hạn theo) */
+    public int draftExpireMinutes() throws SQLException {
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement(
+                     "SELECT setting_value::int FROM system_settings WHERE setting_key = 'pos.draft_expire_minutes'");
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getInt(1) : 10;
+        }
+    }
+
+    /** Ghi nhận có thao tác trên đơn (thêm / sửa / xóa hàng, tạo QR) -> tính lại hạn tự hủy */
+    public static void touch(Connection con, long invoiceId) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement(
+                "UPDATE sales_invoices SET last_activity_at = now() WHERE sales_invoice_id = ?")) {
+            ps.setLong(1, invoiceId);
+            ps.executeUpdate();
+        }
+    }
+
+    private static int countTodayInvoices(Connection con) throws SQLException {
         String sql = """
                 SELECT COUNT(*) FROM sales_invoices
                 WHERE created_at >= ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)::timestamp
@@ -102,10 +227,22 @@ public class SalesOrderDAO {
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,
                                               (SELECT COALESCE(SUM(CASE WHEN p.payment_kind = 'CHARGE' THEN p.amount ELSE -p.amount END), 0)
                         FROM payments p
-                        WHERE p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS') AS paid_amount
+                        WHERE p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS') AS paid_amount,
+                       st.minutes AS expire_minutes,
+                       fn_exchange_credit(si.sales_invoice_id) AS exchange_credit,
+                       ex.sales_return_id AS exchange_return_id, ex.return_no AS exchange_return_no,
+                       ex.status AS exchange_status, ex.sales_invoice_id AS exchange_invoice_id,
+                       oi.invoice_no AS exchange_invoice_no,
+                       CASE WHEN si.order_status = 'DRAFT'
+                            THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM si.last_activity_at
+                                     + make_interval(mins => st.minutes) - now())))::int END AS expire_in
                 FROM sales_invoices si
+                CROSS JOIN (SELECT COALESCE((SELECT setting_value::int FROM system_settings
+                                             WHERE setting_key = 'pos.draft_expire_minutes'), 10) AS minutes) st
                 JOIN users u ON u.user_id = si.created_by
                 LEFT JOIN operators op ON op.operator_id = si.created_operator_id
+                LEFT JOIN sales_returns ex ON ex.new_invoice_id = si.sales_invoice_id
+                LEFT JOIN sales_invoices oi ON oi.sales_invoice_id = ex.sales_invoice_id
                 WHERE si.sales_invoice_id = ?
                 """;
         try (Connection con = connect();
@@ -127,6 +264,14 @@ public class SalesOrderDAO {
                 inv.setCreatedOperatorName(rs.getString("created_operator_name"));
                 inv.setTotalAmount(rs.getBigDecimal("total_amount"));
                 inv.setPaidAmount(rs.getBigDecimal("paid_amount"));
+                inv.setExpireMinutes(rs.getInt("expire_minutes"));
+                inv.setExpireInSeconds((Integer) rs.getObject("expire_in"));
+                inv.setExchangeCredit(rs.getBigDecimal("exchange_credit"));
+                inv.setExchangeReturnId((Long) rs.getObject("exchange_return_id"));
+                inv.setExchangeReturnNo(rs.getString("exchange_return_no"));
+                inv.setExchangeStatus(rs.getString("exchange_status"));
+                inv.setExchangeInvoiceId((Long) rs.getObject("exchange_invoice_id"));
+                inv.setExchangeInvoiceNo(rs.getString("exchange_invoice_no"));
                 return inv;
             }
         }
@@ -135,13 +280,13 @@ public class SalesOrderDAO {
     public List<SalesInvoiceLine> findLines(long invoiceId) throws SQLException {
         String sql = """
                 SELECT l.sales_line_id, l.sales_invoice_id, l.variant_id, l.quantity, l.unit_price,
-                       v.variant_code, v.weight_g, v.variant_name, g.is_whole_bean,
+                       v.variant_code, v.weight_g, v.variant_name, g.is_whole_bean, g.grind_name,
                        (SELECT COALESCE(SUM(m.quantity_change), 0)
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         JOIN stock_movements m          ON m.lot_id = lo.lot_id
                         WHERE pil.variant_id = l.variant_id
-                          AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) AS max_qty
+                          AND lo.expiry_date > fn_sell_cutoff()) AS max_qty
                 FROM sales_invoice_lines l
                 JOIN product_variants v ON v.variant_id = l.variant_id
                 JOIN grind_sizes g      ON g.grind_size_id = v.grind_size_id
@@ -164,6 +309,7 @@ public class SalesOrderDAO {
                     line.setWeightG(rs.getInt("weight_g"));
                     line.setVariantName(rs.getString("variant_name"));
                     line.setWholeBean(rs.getBoolean("is_whole_bean"));
+                    line.setGrindName(rs.getString("grind_name"));
                     line.setMaxQty(rs.getInt("max_qty"));
                     lines.add(line);
                 }
@@ -270,7 +416,7 @@ public class SalesOrderDAO {
                                 SELECT a.allocation_id, a.sales_line_id, a.lot_id, a.quantity, a.scanned_qty,
                        (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                         WHERE m.lot_id = a.lot_id) AS lot_stock,
-                       v.variant_name, v.weight_g, g.is_whole_bean,
+                       v.variant_name, v.weight_g, g.is_whole_bean, g.grind_name,
                        lo.lot_code, lo.expiry_date,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
@@ -297,6 +443,7 @@ public class SalesOrderDAO {
                     a.setVariantName(rs.getString("variant_name"));
                     a.setWeightG(rs.getInt("weight_g"));
                     a.setWholeBean(rs.getBoolean("is_whole_bean"));
+                    a.setGrindName(rs.getString("grind_name"));
                     a.setLotCode(rs.getString("lot_code"));
                     a.setExpiryDate(rs.getObject("expiry_date", LocalDate.class));
                     a.setNearExpiry(rs.getBoolean("near_expiry"));
@@ -363,6 +510,9 @@ public class SalesOrderDAO {
             }
         }
         if (lines.isEmpty()) throw new IllegalArgumentException("Đơn chưa có hàng nào");
+
+        // 2b. Đơn đổi hàng: phiếu đổi đã duyệt lúc xác nhận -> cấn trừ tiền hàng trả
+        applyExchangeCredit(con, invoiceId, userId);
 
         // 3. Thu tiền mặt phần còn thiếu (138). Ghi đúng số còn thiếu, phần dư là tiền thối.
         BigDecimal due = dueAmount(con, invoiceId);
@@ -611,16 +761,77 @@ public class SalesOrderDAO {
                 total = rs.getBigDecimal(1);
             }
         }
-        return total.subtract(paidAmount(con, invoiceId));
+        return total.subtract(paidAmount(con, invoiceId)).subtract(exchangeCredit(con, invoiceId));
     }
 
-    private void writeAudit(Connection con, int userId, String action, long invoiceId, String reason) throws SQLException {
+    /** Số cấn trừ được cho đơn đổi đang lập (0 nếu không phải đơn đổi / phiếu chưa duyệt) */
+    public static BigDecimal exchangeCredit(Connection con, long invoiceId) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("SELECT fn_exchange_credit(?)")) {
+            ps.setLong(1, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getBigDecimal(1);
+            }
+        }
+    }
+
+    /**
+     * Cấn trừ đổi hàng khi xác nhận đơn đổi (chạy trong transaction xác nhận):
+     *   phiếu đổi gắn đơn này đã APPROVED -> ghi CHARGE "Cấn trừ đổi hàng" trên đơn đổi
+     *   và REFUND cùng số tiền trên đơn gốc (gắn sales_return_id), doanh thu 2 đơn bù trừ nhau.
+     * Phiếu còn chờ duyệt: không cấn trừ, khách trả đủ đơn đổi, chủ duyệt xong hoàn tiền riêng.
+     * Phần giá trị hàng trả chưa cấn trừ hết (đơn đổi rẻ hơn) hoàn ở phiếu: "Hoàn tiền phần chưa đổi".
+     */
+    private void applyExchangeCredit(Connection con, long invoiceId, Integer userId) throws SQLException {
+        Long returnId = null, oldInvoiceId = null;
+        Integer reviewer = null;
+        try (PreparedStatement ps = con.prepareStatement("""
+                SELECT sales_return_id, sales_invoice_id, reviewed_by FROM sales_returns
+                WHERE new_invoice_id = ? AND request_type = 'EXCHANGE' AND status = 'APPROVED'
+                FOR UPDATE
+                """)) {
+            ps.setLong(1, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return;
+                returnId = rs.getLong(1);
+                oldInvoiceId = rs.getLong(2);
+                reviewer = (Integer) rs.getObject(3);
+            }
+        }
+        BigDecimal credit = exchangeCredit(con, invoiceId);
+        if (credit.signum() <= 0) return;
+        Integer by = userId != null ? userId : reviewer;      // SePay tự xác nhận: người duyệt phiếu
+        String sql = """
+                INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status, payment_kind,
+                                      confirmed_by, paid_at, sales_return_id)
+                VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = 'EXCHANGE_CREDIT'),
+                        ?, 'SUCCESS', ?, ?, now(), ?)
+                """;
+        try (PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setLong(1, invoiceId);                          // thu trên đơn đổi
+            ps.setBigDecimal(2, credit);
+            ps.setString(3, "CHARGE");
+            ps.setObject(4, by, Types.INTEGER);
+            ps.setNull(5, Types.BIGINT);
+            ps.addBatch();
+            ps.setLong(1, oldInvoiceId);                       // hoàn trên đơn gốc
+            ps.setBigDecimal(2, credit);
+            ps.setString(3, "REFUND");
+            ps.setObject(4, by, Types.INTEGER);
+            ps.setLong(5, returnId);
+            ps.addBatch();
+            ps.executeBatch();
+        }
+        writeAudit(con, by, "EXCHANGE_CREDIT", invoiceId, "Cấn trừ " + money(credit) + " từ phiếu đổi #" + returnId);
+    }
+
+    private void writeAudit(Connection con, Integer userId, String action, long invoiceId, String reason) throws SQLException {
         String sql = """
                 INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
                 VALUES (?, ?, 'sales_invoices', ?, CASE WHEN ? IS NULL THEN NULL ELSE jsonb_build_object('reason', ?) END)
                 """;
         try (PreparedStatement ps = con.prepareStatement(sql)) {
-            ps.setInt(1, userId);
+            ps.setObject(1, userId, Types.INTEGER);         // null = hệ thống tự làm
             ps.setString(2, action);
             ps.setLong(3, invoiceId);
             ps.setString(4, reason);

@@ -29,14 +29,23 @@ const CMS_MENU = [
     ] },
     { group: "Kho hàng", items: [
         { icon: "📥", text: "Nhập kho & lô hàng", href: "pages/quangndth08631/nhap-kho.html", perm: "INVENTORY_MANAGE" },
-        { icon: "📦", text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE" },
-        { icon: "📝", text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE" },
+        // [Quyền quầy - hieulnmth08470] perm "A|B" = có 1 trong các quyền là hiện
+        { icon: "📦", text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE|INVENTORY_VIEW" },
+        { icon: "📝", text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE|INVENTORY_COUNT" },
         { icon: "🔔", text: "Thông báo kho", href: "pages/hieulnmth08470/thong-bao.html", perm: "INVENTORY_MANAGE" },
     ] },
     { group: "Sản phẩm", items: [
         { icon: "📋", text: "Sản phẩm & giá bán", href: "pages/minhpvth08530/minhpvth08530.html", perm: "PRODUCT_MANAGE" },
         { icon: "🔳", text: "QR sản phẩm", href: "qr.html", perm: "PRODUCT_MANAGE" },
-        { icon: "🗂️", text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html", perm: "CATALOG_MANAGE" },
+        // [Menu con - hieulnmth08470] mục có children: bấm vào thì trượt xuống các mục con (trang + #hash)
+{ icon: "🗂️", text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html", perm: "CATALOG_MANAGE",
+          children: [
+            { text: "Vùng trồng", hash: "vung-trong" },
+            { text: "Loài cà phê", hash: "loai-ca-phe" },
+            { text: "Giống cà phê", hash: "giong-ca-phe" },
+            { text: "Phương pháp pha", hash: "phuong-phap-pha" },
+            { text: "Nhà cung cấp", hash: "nha-cung-cap" },
+          ] },
     ] },
     { group: "Báo cáo", items: [
         { icon: "📊", text: "Thống kê & báo cáo", href: "pages/quangndth08631/bao-cao.html", perm: "REPORT_VIEW" },
@@ -53,6 +62,7 @@ const CMS_MENU = [
    - Yêu cầu nào chờ quá 0,4 giây -> hiện "Đang tải..." ở góc trên (để người dùng không tưởng lỗi)
    - Không gọi được server (mất mạng / server tắt) -> hiện thanh đỏ "Không kết nối được máy chủ"
    Bọc window.fetch nên tự áp dụng cho JS của mọi thành viên, không phải sửa từng trang.
+   - Lệnh tự chạy nền (hỏi định kỳ) truyền fetch(url, { cmsSilent: true }) -> không hiện "Đang tải...".
    --------------------------------------------------------------------- */
 (function () {
     if (window.__cmsFetchWrapped || typeof window.fetch !== "function") return;
@@ -83,9 +93,12 @@ const CMS_MENU = [
     };
 
     window.fetch = function () {
-        pending++;
-        if (!timer) {
-            timer = setTimeout(function () { if (pending > 0) loading().hidden = false; }, 400);
+        const silent = !!(arguments[1] && arguments[1].cmsSilent);
+        if (!silent) {
+            pending++;
+            if (!timer) {
+timer = setTimeout(function () { if (pending > 0) loading().hidden = false; }, 400);
+            }
         }
         return originalFetch.apply(window, arguments).then(function (response) {
             const off = document.getElementById("cmsOffline");
@@ -95,6 +108,7 @@ const CMS_MENU = [
             offline().hidden = false;
             throw error;
         }).finally(function () {
+            if (silent) return;
             pending = Math.max(0, pending - 1);
             if (pending === 0) {
                 clearTimeout(timer);
@@ -121,9 +135,41 @@ function cmsIsCurrent(href) {
     return /index\.html$/.test(target) && here === target.replace(/index\.html$/, "");
 }
 
+/* [Menu con - hieulnmth08470] Mục cha có mũi tên, bấm thì trượt xuống/thu lên các mục con.
+   Chỉ mục nào khai báo children mới vẽ kiểu này; các mục khác giữ nguyên như cũ.
+   Đang ở trang cha thì mở sẵn và tô đậm mục con đang xem. */
+function cmsRenderParent(it) {
+    const current = cmsIsCurrent(it.href);
+    const perm = it.perm ? ` data-perm="${it.perm}"` : "";
+    const subs = it.children.map(function (c) {
+        return `<a class="cms-nav-subitem" href="${APP_ROOT + it.href}#${c.hash}" data-hash="${c.hash}"${perm}>${cmsEsc(c.text)}</a>`;
+    }).join("");
+    return `<div class="cms-nav-parent${current ? " open" : ""}">`
+        + `<a class="cms-nav-item cms-nav-toggle${current ? " active" : ""}" href="${APP_ROOT + it.href}" role="button"${perm}>`
+        + `<span class="cms-nav-icon">${it.icon}</span><span class="cms-nav-text">${cmsEsc(it.text)}</span><span class="cms-nav-caret">▾</span></a>`
+        + `<div class="cms-nav-sub">${subs}</div></div>`;
+}
+// [Menu con - hieulnmth08470] bấm mục cha: trượt xuống/thu lên (sidebar thu gọn thì vẫn đi thẳng tới trang)
+document.addEventListener("click", function (e) {
+    const t = e.target.closest(".cms-nav-toggle");
+    if (!t || document.body.classList.contains("cms-collapsed")) return;
+    e.preventDefault();
+    t.parentElement.classList.toggle("open");
+});
+// [Menu con - hieulnmth08470] tô đậm mục con theo # trên địa chỉ (#nha-cung-cap/thong-tin vẫn tính là Nhà cung cấp)
+function cmsMarkSub() {
+const h = decodeURIComponent(location.hash.slice(1)).split(/[/?]/)[0];
+    document.querySelectorAll(".cms-nav-parent").forEach(function (p) {
+        const on = p.querySelector(".cms-nav-toggle.active") !== null;
+        p.querySelectorAll(".cms-nav-subitem").forEach(function (a) { a.classList.toggle("active", on && a.dataset.hash === h); });
+    });
+}
+window.addEventListener("hashchange", cmsMarkSub);
+
 function renderSidebar() {
     const groups = CMS_MENU.map(function (g) {
         const items = g.items.map(function (it) {
+            if (it.children) return cmsRenderParent(it);   // [Menu con - hieulnmth08470]
             const current = cmsIsCurrent(it.href);
             return `<a class="cms-nav-item${current ? " active" : ""}" href="${APP_ROOT + it.href}"`
                 + (it.perm ? ` data-perm="${it.perm}"` : "")
@@ -161,7 +207,7 @@ function renderHeader() {
             <div class="account">
                 <div class="account-btn" onclick="toggleMenu()">
                     <div class="avatar"><svg viewBox="0 0 24 24" width="60%" height="60%" fill="currentColor" aria-hidden="true"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4.4 0-8 2.2-8 5v3h16v-3c0-2.8-3.6-5-8-5Z"/></svg></div>
-                    <span class="account-name" data-user-name>Tài khoản</span><span class="account-caret">▾</span>
+<span class="account-name" data-user-name>Tài khoản</span><span class="account-caret">▾</span>
                 </div>
 
                 <div class="dropdown" id="accountMenu">
@@ -215,13 +261,15 @@ function renderHeader() {
     });
 }
 renderHeader();
+cmsMarkSub();   // [Menu con - hieulnmth08470]
 
 /** Ẩn mục menu thiếu quyền + gắn class perm-<MÃ> lên <body> để CSS từng trang ẩn nút không được dùng. */
 function applyPermissions(permissions) {
     const set = new Set(permissions || []);
     // mục menu + thẻ ở trang Tổng quan (và bất kỳ phần tử nào có data-perm) thiếu quyền thì ẩn
-    document.querySelectorAll("[data-perm]").forEach(function (a) {
-        a.hidden = !set.has(a.dataset.perm);
+document.querySelectorAll("[data-perm]").forEach(function (a) {
+        // [Quyền quầy - hieulnmth08470] data-perm="A|B": có 1 trong các quyền là hiện (1 quyền vẫn như cũ)
+        a.hidden = !a.dataset.perm.split("|").some(function (p) { return set.has(p.trim()); });
     });
     document.querySelectorAll(".cms-nav-group").forEach(function (g) {
         const visible = g.querySelectorAll(".cms-nav-item:not([hidden])").length;
@@ -286,7 +334,7 @@ window.logout = logout;
 
 // Mở/đóng menu "Tài khoản" (dùng chung cho mọi trang; trang nào đã tự viết toggleMenu thì giữ bản của trang)
 if (typeof window.toggleMenu !== "function") {
-    window.toggleMenu = function () {
+window.toggleMenu = function () {
         const menu = document.getElementById("accountMenu");
         if (menu) menu.classList.toggle("show");
     };
@@ -352,7 +400,7 @@ renderHome();
                 + '<div class="cms-confirm-msg"></div>'
                 + '<div class="cms-confirm-actions"><button type="button" class="cms-btn-cancel">Hủy</button>'
                 + '<button type="button" class="cms-btn-ok"></button></div></div>';
-            wrap.querySelector(".cms-confirm-msg").textContent = message;
+wrap.querySelector(".cms-confirm-msg").textContent = message;
             const ok = wrap.querySelector(".cms-btn-ok");
             ok.textContent = o.okText || "Đồng ý";
             if (o.danger) ok.classList.add("danger");
@@ -401,7 +449,7 @@ renderHome();
     if (!document.querySelector('link[href*="bootstrap-icons"]')) {
         const bi = document.createElement("link");
         bi.rel = "stylesheet";
-        bi.href = "https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css";
+bi.href = "https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css";
         document.head.appendChild(bi);
     }
 
@@ -492,7 +540,7 @@ renderHome();
             + '  <div class="lk-group" id="cmsLockGroup">'
             + '    <span class="lk-addon" aria-hidden="true"><i class="bi bi-key"></i></span>'
             + '    <div class="lk-field">'
-            + '      <div class="lk-slots" id="cmsLockSlots" aria-hidden="true"></div>'
++ '      <div class="lk-slots" id="cmsLockSlots" aria-hidden="true"></div>'
             + '      <input id="cmsLockPin" class="lk-input" type="password" aria-label="Mã PIN"'
             + '             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />'
             + '    </div>'
@@ -541,7 +589,7 @@ renderHome();
         // Bắt phím ở pha capture: phím nào cũng vào ô PIN, không chạy phím tắt / ô quét của trang bên dưới
         document.addEventListener("keydown", function (e) {
             if (!isShown()) return;
-            $("cmsLockCaps").classList.toggle("on", !!(e.getModifierState && e.getModifierState("CapsLock")));
+$("cmsLockCaps").classList.toggle("on", !!(e.getModifierState && e.getModifierState("CapsLock")));
             if (e.key === "Escape") {
                 e.preventDefault();
                 pin.value = "";
@@ -610,7 +658,7 @@ renderHome();
         const bar = $("cmsLockBar");
         bar.style.transition = "none";
         bar.style.width = "100%";
-        void bar.offsetWidth;
+void bar.offsetWidth;
         bar.style.transition = "";
         function tick() {
             const m = Math.floor(left / 60), s = left % 60;
@@ -681,7 +729,7 @@ renderHome();
         tag.innerHTML = !st || !name ? ""
             : '<span class="cms-op-badge" title="Người đang thao tác: mọi đơn, phiếu ghi theo người này"'
               + ' style="background:#FEF3C7;border:1px solid #F59E0B;color:#78350F;border-radius:2px;padding:3px 10px;white-space:nowrap"><i class="bi bi-person-badge"></i> <b>'
-              + cmsEsc(label) + '</b></span>'
++ cmsEsc(label) + '</b></span>'
               + (st.isOwner ? ""
                 : '<button type="button" id="cmsLockNow" style="border:1px solid #D97706;color:#D97706;background:#fff;border-radius:4px;padding:4px 10px;cursor:pointer"><i class="bi bi-lock"></i> Đổi người</button>');
         const btn = document.getElementById("cmsLockNow");
@@ -752,7 +800,7 @@ renderHome();
     };
 
     window.lockNow = function () {
-        post({ action: "lock" }).finally(function () { show(); });
+post({ action: "lock" }).finally(function () { show(); });
     };
 
     baseFetch(API, { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {

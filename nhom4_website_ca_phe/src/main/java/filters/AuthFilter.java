@@ -56,7 +56,7 @@ public class AuthFilter implements Filter {
             return;
         }
         String required = requiredPermission(path);
-        if (required != null && !AuthSession.can(session, required)) {
+        if (required != null && !canAny(session, required)) {   // [Quyền quầy] hỗ trợ "A|B"
             if (api) {
                 json(response, 403, "Bạn không có quyền truy cập chức năng này");
             } else {
@@ -70,14 +70,15 @@ public class AuthFilter implements Filter {
     /**
      * Phân quyền theo đường dẫn: trang / API -> mã quyền cần có (bảng permissions).
      * Khóa kết thúc bằng "/" hoặc "*" = khớp theo tiền tố, còn lại khớp đúng đường dẫn (và cả "/..." bên dưới).
-     * Nhân viên quầy (STAFF) mặc định chỉ có SALES_POS, SALES_INVOICE_VIEW nên không vào được sản phẩm, danh mục, kho.
+     * Nhân viên quầy (STAFF) không vào trang quản lý sản phẩm, danh mục hoặc kho;
+     * trang QR là ngoại lệ chỉ đọc, còn các thao tác ghi vẫn được kiểm tra bởi ProductController.
      */
     private static final Map<String, String> PATH_PERMISSIONS = new LinkedHashMap<>();
     static {
-        // Sản phẩm & giá bán, QR sản phẩm
+        // Sản phẩm & giá bán
         PATH_PERMISSIONS.put("/pages/minhpvth08530/minhpvth08530.html", "PRODUCT_MANAGE");
-        PATH_PERMISSIONS.put("/qr.html", "PRODUCT_MANAGE");
-        PATH_PERMISSIONS.put("/api/products", "PRODUCT_MANAGE");
+        // /qr.html và GET /api/products cho nhân viên đăng nhập xem/báo lỗi QR;
+        // ProductController vẫn yêu cầu PRODUCT_MANAGE cho mọi thao tác ghi.
         PATH_PERMISSIONS.put("/api/variants", "PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/variant-images", "PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/product-lookups", "PRODUCT_MANAGE");
@@ -86,14 +87,17 @@ public class AuthFilter implements Filter {
         PATH_PERMISSIONS.put("/danh-muc", "CATALOG_MANAGE");
         PATH_PERMISSIONS.put("/api/danh-muc", "CATALOG_MANAGE");
         // Kho hàng: nhập kho, tồn kho, kiểm kê, thông báo kho
-        PATH_PERMISSIONS.put("/pages/hieulnmth08470/kho-hang.html", "INVENTORY_MANAGE");
-        PATH_PERMISSIONS.put("/pages/hieulnmth08470/kiem-ke.html", "INVENTORY_MANAGE");
+        // [Quyền quầy - hieulnmth08470] "A|B" = có 1 trong các quyền là vào được.
+        // Quầy: INVENTORY_VIEW xem tồn kho, INVENTORY_COUNT kiểm kê gửi chờ duyệt;
+        // các thao tác quản lý vẫn do controller kiểm tra INVENTORY_MANAGE.
+        PATH_PERMISSIONS.put("/pages/hieulnmth08470/kho-hang.html", "INVENTORY_MANAGE|INVENTORY_VIEW");
+        PATH_PERMISSIONS.put("/pages/hieulnmth08470/kiem-ke.html", "INVENTORY_MANAGE|INVENTORY_COUNT");
         PATH_PERMISSIONS.put("/pages/hieulnmth08470/thong-bao.html", "INVENTORY_MANAGE");
         PATH_PERMISSIONS.put("/pages/quangndth08631/nhap-kho.html", "INVENTORY_MANAGE");
         PATH_PERMISSIONS.put("/pages/quangndth08631/ai-nhap-hang.jsp", "INVENTORY_MANAGE");
         PATH_PERMISSIONS.put("/quangndth08631/ai-stock-in", "INVENTORY_MANAGE");
-        PATH_PERMISSIONS.put("/api/kho", "INVENTORY_MANAGE");
-        PATH_PERMISSIONS.put("/api/kiem-ke", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/api/kho", "INVENTORY_MANAGE|INVENTORY_VIEW|INVENTORY_COUNT");   // [Quyền quầy]
+        PATH_PERMISSIONS.put("/api/kiem-ke", "INVENTORY_MANAGE|INVENTORY_COUNT");               // [Quyền quầy]
         PATH_PERMISSIONS.put("/api/purchase-invoices", "INVENTORY_MANAGE");
         // Báo cáo
         PATH_PERMISSIONS.put("/pages/quangndth08631/bao-cao.html", "REPORT_VIEW");
@@ -103,6 +107,16 @@ public class AuthFilter implements Filter {
         PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001782.html", "SALES_INVOICE_VIEW");
         PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001784.html", "SALES_CONFIG");
                 PATH_PERMISSIONS.put("/pages/longdtta00178/nhan-vien-quay.html", "OPERATOR_MANAGE");
+    }
+
+    /** [Quyền quầy - hieulnmth08470] Có ít nhất 1 quyền trong chuỗi "A|B|C" (chuỗi 1 quyền vẫn như cũ). */
+    private static boolean canAny(HttpSession session, String required) {
+        for (String permission : required.split("\\|")) {
+            if (AuthSession.can(session, permission.strip())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String requiredPermission(String path) {

@@ -35,8 +35,9 @@ function esc(text) {
 }
 
 /* ---------- Gọi API ---------- */
-async function getJson(url) {
-    const response = await fetch(url);
+// silent = true: lệnh tự chạy nền (đồng bộ 3 giây, hỏi trạng thái QR) -> không hiện "Đang tải..."
+async function getJson(url, silent) {
+    const response = await fetch(url, silent ? { cmsSilent: true } : undefined);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || ("Lỗi " + response.status));
     return data;
@@ -61,9 +62,18 @@ function fillSelect(id, items, firstText) {
         + items.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join("");
 }
 
-async function loadProducts() {
+// silent = true: đồng bộ 3 giây / sau khi sửa đơn -> không hiện "Đang tải", giữ lô đang chọn từng hàng
+async function loadProducts(silent) {
     const body = document.getElementById("productRows");
-    body.innerHTML = '<tr><td colspan="6" class="empty">Đang tải sản phẩm…</td></tr>';
+    keptLots = {};
+    if (silent) {
+        body.querySelectorAll("tr[data-variant-id]").forEach(tr => {
+            const select = tr.querySelector(".lot-select");
+            if (select && select.value) keptLots[tr.dataset.variantId] = Number(select.value);
+        });
+    } else {
+        body.innerHTML = '<tr><td colspan="8" class="empty">Đang tải sản phẩm…</td></tr>';
+    }
 
     const params = new URLSearchParams();
     if (filter.q) params.set("q", filter.q);
@@ -74,31 +84,46 @@ async function loadProducts() {
     if (filter.inStock) params.set("inStock", "true");
 
     try {
-        lastCards = await getJson(API_PRODUCTS + "?" + params.toString());
+        lastCards = await getJson(API_PRODUCTS + "?" + params.toString(), silent);
         renderRows();
     } catch (error) {
-        body.innerHTML = `<tr><td colspan="6" class="empty empty-error">${esc(error.message)}</td></tr>`;
+        if (!silent) body.innerHTML = `<tr><td colspan="8" class="empty empty-error">${esc(error.message)}</td></tr>`;
     }
 }
 
 /* ---------- Vẽ bảng hàng: mỗi hàng 1 biến thể (độ xay + khối lượng), chọn lô ở cột Lô ---------- */
-const LOW_STOCK = 3;           // tồn lô ≤ 3 túi: tô đỏ
+const LOW_STOCK = 3;           // còn bán ≤ 3 túi: tô đỏ
+let keptLots = {};             // {variantId: lotId} lô đang chọn trước khi tải lại ngầm
+
+// Hạn của lô cận hạn sớm nhất còn bán được (null = không có lô cận hạn)
+function nearestNearExpiry(v) {
+    const lot = (v.lots || []).find(l => l.nearExpiry && l.salePrice != null);
+    return lot ? lot.expiryDate : null;
+}
 
 function renderRows() {
     const body = document.getElementById("productRows");
-    const rows = [];
-    lastCards.forEach(v => {
-        if (filter.near && !(v.lots || []).some(l => l.nearExpiry)) return;
-        rows.push(rowHtml(v));
-    });
+    // Hàng có lô cận hạn luôn lên đầu, hạn sớm nhất trước; các hàng khác giữ thứ tự cũ
+    const list = lastCards
+        .filter(v => !filter.near || nearestNearExpiry(v))
+        .map((v, i) => ({ v, i, near: nearestNearExpiry(v) }))
+        .sort((a, b) => {
+            if (a.near && b.near) return a.near < b.near ? -1 : a.near > b.near ? 1 : a.i - b.i;
+            if (a.near) return -1;
+            if (b.near) return 1;
+            return a.i - b.i;
+        });
+    const rows = list.map(x => rowHtml(x.v));
     body.innerHTML = rows.length ? rows.join("")
-        : '<tr><td colspan="6" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
+        : '<tr><td colspan="8" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
 }
 
 // Lô chọn sẵn: lô đang tìm theo mã > (lọc Cận hạn: lô cận hạn đầu tiên) > lô có giá, hạn gần nhất
 function defaultLot(p) {
     const lots = p.lots || [];
     if (p.matchedLotNote) return null;                 // lô đang tìm không bán được: bắt chọn lô khác
+    const kept = lots.find(l => l.lotId === keptLots[p.variantId] && l.salePrice != null);
+    if (kept) return kept;                             // tải lại ngầm: giữ lô nhân viên đang chọn
     if (p.matchedLotId) return lots.find(l => l.lotId === p.matchedLotId) || null;
     if (filter.near) {
         const near = lots.find(l => l.nearExpiry && l.salePrice != null);
@@ -127,7 +152,7 @@ function rowHtml(p) {
            ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`;
 
     return `
-      <tr data-variant-id="${p.variantId}" class="${lots.length ? "" : "row-off"}">
+      <tr data-variant-id="${p.variantId}" class="${lots.length ? "" : "row-off"} ${lot && lot.nearExpiry ? "row-near" : ""}">
         <td class="col-prod">
           <div class="prod">
             ${image}
@@ -140,51 +165,32 @@ function rowHtml(p) {
         <td class="col-lot">${lotCell}</td>
         ${lotCellsHtml(p, lot)}
         <td class="col-act text-end">
-          <button type="button" class="btn btn-sm btn-add" ${p.canSell && lot ? "" : "disabled"}>
-            <i class="bi bi-plus-lg"></i> Thêm${addBadgeHtml(lot)}
-          </button>
+          <button type="button" class="btn btn-sm btn-add" title="Thêm 1 túi vào đơn" aria-label="Thêm"
+              ${p.canSell && lot && lot.qty > 0 ? "" : "disabled"}><i class="bi bi-plus-lg"></i></button>
         </td>
       </tr>`;
 }
 
-// 3 ô theo lô đang chọn: HSD (+ Cận hạn) · Tồn · Đơn giá
+// 5 ô theo lô đang chọn: HSD · Tồn · Còn bán · Giữ (đơn chờ đang giữ) · Đơn giá
+const LOT_CELLS = ".col-exp, .col-stock, .col-onhand, .col-held, .col-price";
+
 function lotCellsHtml(p, lot) {
     if (!lot) {
         return `<td class="col-exp text-muted">—</td>
+                <td class="col-onhand text-center text-muted">—</td>
                 <td class="col-stock text-center"><span class="stock stock-low">0</span></td>
+                <td class="col-held text-center text-muted">—</td>
                 <td class="col-price text-end money">${p.salePrice == null ? "—" : money(p.salePrice)}</td>`;
     }
-    return `<td class="col-exp">${dateShort(lot.expiryDate)}${lot.nearExpiry ? '<div><span class="badge text-bg-warning">Cận hạn</span></div>' : ""}</td>
+    return `<td class="col-exp">${dateShort(lot.expiryDate)}</td>
+            <td class="col-onhand text-center">${lot.onHand}</td>
             <td class="col-stock text-center"><span class="stock ${lot.qty <= LOW_STOCK ? "stock-low" : ""}">${lot.qty}</span></td>
+            <td class="col-held text-center ${lot.reserved > 0 ? "held-on" : "text-muted"}">${lot.reserved}</td>
             <td class="col-price text-end money">${lot.salePrice == null ? "—" : money(lot.salePrice)}</td>`;
-}
-
-// Số túi của lô này đã có trong đơn đang lập
-function inOrderQty(lotId) {
-    if (!currentOrder || !lotId) return 0;
-    return (currentOrder.allocations || []).filter(a => a.lotId === lotId).reduce((n, a) => n + a.quantity, 0);
-}
-
-function addBadgeHtml(lot) {
-    const n = lot ? inOrderQty(lot.lotId) : 0;
-    return n ? ` <span class="badge add-count">${n}</span>` : "";
 }
 
 function findVariant(variantId) {
     return lastCards.find(v => v.variantId === variantId) || null;
-}
-
-// Đơn thay đổi: cập nhật số túi đã thêm trên nút Thêm (không vẽ lại bảng, giữ lô đang chọn)
-function refreshAddBadges() {
-    document.querySelectorAll("#productRows tr[data-variant-id]").forEach(tr => {
-        const select = tr.querySelector(".lot-select");
-        const btn = tr.querySelector(".btn-add");
-        if (!btn) return;
-        const old = btn.querySelector(".add-count");
-        if (old) old.remove();
-        const n = select && select.value ? inOrderQty(Number(select.value)) : 0;
-        if (n) btn.insertAdjacentHTML("beforeend", ` <span class="badge add-count">${n}</span>`);
-    });
 }
 
 // Ảnh lỗi: thay bằng ô biểu tượng
@@ -273,7 +279,7 @@ function bindFilters() {
         }
         addToOrder({ lotId: Number(select.value) });
     });
-    // Đổi lô -> cập nhật HSD, Tồn, Đơn giá, số túi đã thêm của hàng đó
+    // Đổi lô -> cập nhật HSD, Còn bán, Tồn, Giữ, Đơn giá + màu cận hạn của hàng đó
     rows.addEventListener("change", e => {
         const select = e.target.closest(".lot-select");
         if (!select || !select.value) return;
@@ -281,11 +287,11 @@ function bindFilters() {
         const p = findVariant(Number(tr.dataset.variantId));
         const lot = p && p.lots.find(l => l.lotId === Number(select.value));
         if (!lot) return;
-        tr.querySelectorAll(".col-exp, .col-stock, .col-price").forEach(td => td.remove());
+        tr.querySelectorAll(LOT_CELLS).forEach(td => td.remove());
         select.closest("td").insertAdjacentHTML("afterend", lotCellsHtml(p, lot));
+        tr.classList.toggle("row-near", !!lot.nearExpiry);
         const btn = tr.querySelector(".btn-add");
-        btn.disabled = !(p.canSell && lot.salePrice != null);
-        refreshAddBadges();
+        btn.disabled = !(p.canSell && lot.salePrice != null && lot.qty > 0);
     });
 }
 
@@ -334,6 +340,7 @@ function saveOrder(order) {
         document.getElementById("cashGiven").value = "";
     }
     currentOrder = order;
+    setOrderExpiry(order);
     if (order && order.invoice.orderStatus === "DRAFT") {
         localStorage.setItem(ORDER_KEY, order.invoice.salesInvoiceId);
     } else {
@@ -342,7 +349,6 @@ function saveOrder(order) {
         renderOrder();
     updatePayUI();
     refreshDraftTabs();
-    refreshAddBadges();
     // Đổi sang đơn khác / đơn mới: thôi theo dõi QR của đơn cũ
         if (sepPayment && (!order || order.invoice.salesInvoiceId !== sepPayment.invoiceId)) detachSepay();
     if (!sepPayment && order && order.invoice.orderStatus === "DRAFT") resumeSepay(order.invoice.salesInvoiceId);
@@ -393,6 +399,7 @@ async function addToOrderNow(lot) {
         saveOrder(order);
         showOrderMessage(order.warning || "", !!order.warning);
         flashLot(lot);
+        syncNow();                           // số còn bán giảm ngay
     } catch (error) {
         if (error.needConfirm) { askOverStock(lot, error.message); return; }
         showOrderMessage(error.message);
@@ -435,6 +442,7 @@ async function changeLotQtyNow(lineId, lotId, quantity) {
             quantity: quantity
         }));
         showOrderMessage("");
+        syncNow();
     } catch (error) {
         showOrderMessage(error.message);
         renderOrder();                       // trả ô số lượng về giá trị cũ
@@ -453,6 +461,7 @@ async function removeLineNow(lineId) {
             lineId: lineId
         }));
         showOrderMessage("");
+        syncNow();                           // trả lại số còn bán
     } catch (error) {
         showOrderMessage(error.message);
     }
@@ -481,6 +490,7 @@ function renderOrder() {
         document.getElementById("orderInfo").textContent = "Đơn mới";
         linesBox.innerHTML = '<div class="order-empty">Chưa có hàng nào trong đơn</div>';
         setSummary(0, 0, 0, 0, 0);
+        renderExchangeNote(null);
         updateLinesMore();
             return;
     }
@@ -490,8 +500,9 @@ function renderOrder() {
     // Đầu đơn: mã đơn · giờ tạo · người lập (mã NV)
     const time = new Date(inv.createdAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
     const creator = inv.createdOperatorCode || inv.cashierName || "";
-    document.getElementById("orderInfo").innerHTML =
-        `<b>${esc(inv.invoiceNo)}</b> • ${time}${creator ? " • Lập: " + esc(creator) : ""}`;
+    document.getElementById("orderInfo").innerHTML = `<b>${esc(inv.invoiceNo)}</b>`
+        + `<span class="info-sep"></span>${time}`
+        + (creator ? `<span class="info-sep"></span>Lập: ${esc(creator)}` : "");
     document.getElementById("orderInfo").title = inv.createdOperatorName
         ? "Lập: " + inv.createdOperatorCode + " - " + inv.createdOperatorName : "";
 
@@ -502,8 +513,70 @@ function renderOrder() {
         : rows.map(rowHtmlOrder).join("") + missing.map(missingLotHtml).join("");
 
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
-    setSummary(rows.length + missing.length, totalQty, inv.totalAmount, inv.paidAmount, inv.dueAmount);
+    setSummary(rows.length + missing.length, totalQty, inv.totalAmount, inv.paidAmount, inv.dueAmount, inv);
+    renderExchangeNote(inv);
     updateLinesMore();
+}
+
+/* =====================================================================
+   ĐƠN ĐỔI HÀNG (lập từ trang Đổi / trả, sales_returns.new_invoice_id)
+   Phiếu đã duyệt: còn phải thu = tổng - cấn trừ tiền hàng trả (server tính, fn_exchange_credit).
+   Phiếu chờ chủ duyệt: khách trả đủ, chủ duyệt xong hoàn tiền riêng. Chủ duyệt trong lúc đang lập
+   thì lần đồng bộ 3 giây kế tiếp tự hiện dòng cấn trừ (duyệt sinh phiếu nhập kho -> đổi phiên bản).
+   ===================================================================== */
+function renderExchangeNote(inv) {
+    const box = document.getElementById("exchangeNote");
+    if (!inv || !inv.exchangeReturnId) { box.hidden = true; return; }
+    const pending = inv.exchangeStatus === "PENDING";
+    const rejected = inv.exchangeStatus === "REJECTED";
+    box.className = "exchange-note" + (pending ? " is-pending" : rejected ? " is-rejected" : "");
+    box.innerHTML = `<i class="bi ${pending ? "bi-hourglass-split" : rejected ? "bi-x-octagon" : "bi-arrow-left-right"}"></i>
+        <span>Đơn đổi của phiếu <b>${esc(inv.exchangeReturnNo)}</b>, đơn gốc ${esc(inv.exchangeInvoiceNo)}.
+        ${pending ? "Phiếu chờ chủ duyệt: khách trả đủ đơn này, hoàn tiền hàng trả sau khi duyệt."
+          : rejected ? "Phiếu đã bị từ chối: không cấn trừ, khách trả đủ đơn này."
+          : "Tiền hàng trả cấn trừ vào đơn này."}</span>`;
+    box.hidden = false;
+}
+
+/* =====================================================================
+   BỘ ĐẾM TỰ HỦY ĐƠN CHỜ (đầu đơn, cạnh nút xóa)
+   Server tự hủy đơn chờ không thao tác quá pos.draft_expire_minutes (10) phút.
+   Dừng thao tác được nửa thời hạn mới hiện thời gian còn lại; thao tác lại (thêm / sửa / xóa hàng, tạo QR) thì ẩn.
+   Còn dưới 2 phút thì tô đỏ.
+   ===================================================================== */
+const TIMER_URGENT_SEC = 2 * 60;
+let orderExpireAt = null;        // giờ máy này lúc đơn tự hủy (ms)
+let orderExpireMs = 10 * 60 * 1000;
+let orderExpiredSynced = false;
+
+function setOrderExpiry(order) {
+    const inv = order && order.invoice;
+    if (inv && inv.orderStatus === "DRAFT" && inv.expireInSeconds != null) {
+        orderExpireAt = Date.now() + inv.expireInSeconds * 1000;    // tính theo giờ server, không lệch đồng hồ máy
+        orderExpireMs = (inv.expireMinutes || 10) * 60 * 1000;
+    } else {
+        orderExpireAt = null;
+    }
+    orderExpiredSynced = false;
+    tickOrderTimer();
+}
+
+function tickOrderTimer() {
+    const box = document.getElementById("orderTimer");
+    if (!orderExpireAt) { box.hidden = true; return; }
+    const left = orderExpireAt - Date.now();
+    const idle = orderExpireMs - left;                   // đã dừng thao tác bao lâu
+    if (idle < orderExpireMs / 2) { box.hidden = true; return; }
+    const sec = Math.max(0, Math.ceil(left / 1000));
+    document.getElementById("orderTimerText").textContent = sec > 0
+        ? "Tự hủy sau " + Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0")
+        : "Đang tự hủy";
+    box.classList.toggle("is-urgent", sec <= TIMER_URGENT_SEC);
+    box.hidden = false;
+    if (sec <= 0 && !orderExpiredSynced) {               // hết hạn: hỏi server để dọn đơn khỏi màn hình
+        orderExpiredSynced = true;
+        setTimeout(syncNow, 3000);
+    }
 }
 
 /* =====================================================================
@@ -511,25 +584,19 @@ function renderOrder() {
    Đơn đang mở luôn có tab (kể cả đơn ngày trước mở từ danh sách đầy đủ).
    Chưa có đơn (đơn trống chưa thêm hàng) -> tab "Mới" đang chọn.
    ===================================================================== */
-const MAX_DRAFT_TABS = 5;
-let draftTabs = [];              // [{id, no}] từ API, mới nhất trước
-let draftTabsKey = "";           // chỉ tải lại khi đổi đơn / đơn đổi trạng thái
-
-function todayIso() {
-    const d = new Date();
-    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-}
+const MAX_DRAFTS = 5;
+let draftTabs = [];              // [{id, no}] mọi đơn DRAFT, cũ trước
+let draftTabsKey = "";
+let draftTabsReq = 0;            // chỉ nhận kết quả của lần gọi mới nhất
 
 async function loadDraftTabs() {
-    const params = new URLSearchParams({ action: "list", status: "DRAFT", from: todayIso(), to: todayIso(), page: 1 });
+    const req = ++draftTabsReq;
     try {
-        const data = await getJson("../../api/hoa-don?" + params);
+        const data = await getJson("../../api/hoa-don?" + new URLSearchParams({ action: "list", status: "DRAFT", page: 1 }), true);
+        if (req !== draftTabsReq) return;
         draftTabs = data.rows.map(r => ({ id: r.salesInvoiceId, no: r.invoiceNo }));
-        // Số đơn chờ trên nút danh sách: lấy lại tổng (mọi ngày) cho khớp sau khi tạo / xác nhận / hủy đơn
-        getJson("../../api/hoa-don?" + new URLSearchParams({ action: "list", status: "DRAFT", page: 1 }))
-            .then(all => { document.getElementById("pendingBadge").textContent = all.total; })
-            .catch(() => {});
     } catch (error) {
+        if (req !== draftTabsReq) return;
         draftTabs = [];
     }
     renderDraftTabs();
@@ -538,19 +605,23 @@ async function loadDraftTabs() {
 function renderDraftTabs() {
     const box = document.getElementById("draftTabs");
     const currentId = currentOrder && currentOrder.invoice.orderStatus === "DRAFT" ? currentOrder.invoice.salesInvoiceId : null;
-    let tabs = draftTabs.slice(0, MAX_DRAFT_TABS);
-    if (currentId && !tabs.some(t => t.id === currentId)) {
-        tabs = [{ id: currentId, no: currentOrder.invoice.invoiceNo }].concat(tabs.slice(0, MAX_DRAFT_TABS - 1));
-    }
-    tabs = tabs.slice().sort((a, b) => a.id - b.id);
+    let tabs = draftTabs.slice();
+    // Đơn vừa tạo, danh sách chưa tải lại kịp
+    if (currentId && !tabs.some(t => t.id === currentId)) tabs.push({ id: currentId, no: currentOrder.invoice.invoiceNo });
+    tabs.sort((a, b) => a.id - b.id);
+
+    const full = tabs.length >= MAX_DRAFTS;
     const short = no => no.slice(no.lastIndexOf("-") + 1);       // HD261205-0003 -> 0003
     let html = tabs.map(t => `<button type="button" class="order-tab ${t.id === currentId ? "active" : ""}"
         data-id="${t.id}" title="${esc(t.no)}">${esc(short(t.no))}</button>`).join("");
-    if (!currentId) html += '<button type="button" class="order-tab active" data-id="new">Mới</button>';
+    if (!currentId && !full) html += '<button type="button" class="order-tab active" data-id="new">Mới</button>';
     box.innerHTML = html;
+
+    const btnNew = document.getElementById("btnNewOrder");
+    btnNew.disabled = full;
+    btnNew.title = full ? "Đã đủ " + MAX_DRAFTS + " đơn chờ" : "";
 }
 
-// Gọi sau mỗi lần đổi đơn: chỉ hỏi lại server khi đổi đơn hoặc đơn đổi trạng thái
 function refreshDraftTabs() {
     const key = currentOrder ? currentOrder.invoice.salesInvoiceId + ":" + currentOrder.invoice.orderStatus : "none";
     if (key === draftTabsKey) return;
@@ -581,47 +652,51 @@ function missingLotLines() {
 
 function rowHtmlOrder(r, i) {
     const a = r.a, l = r.line;
-    const form = l.wholeBean ? "Nguyên hạt" : "Xay sẵn";
+    const form = l.grindName || (l.wholeBean ? "Nguyên hạt" : "Xay sẵn");
     const over = a.quantity - Math.max(a.lotStock, 0);           // số túi vượt tồn hệ thống
+    const ids = `data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}"`;
     return `
-      <div class="oline" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}">
-        <div class="oline-top">
-          <span class="oline-name text-truncate"><span class="oline-no">${i + 1}.</span>${esc(l.variantName)}
-            <span class="oline-spec">• ${form} ${weightText(l.weightG)}</span></span>
-          <button type="button" class="oline-remove" title="Bỏ lô này khỏi đơn"
-                  data-action="lot-remove" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}"><i class="bi bi-x-lg"></i></button>
-        </div>
-        <div class="oline-bottom">
-          <span class="oline-lot">
+      <div class="oline" ${ids}>
+        <div class="oline-main">
+          <div class="oline-name text-truncate" title="${esc(l.variantName)}"><span class="oline-no">${i + 1}.</span>${esc(l.variantName)}</div>
+          <div class="oline-meta">
+            <span class="oline-spec">${esc(form)} · ${weightText(l.weightG)}</span>
             <span class="badge lot-badge">${esc(a.lotCode)}</span>
-            <span class="oline-price">${money(l.unitPrice)}</span>
             ${a.scannedQty ? `<i class="bi bi-qr-code-scan oline-scan" title="Quét ${a.scannedQty} túi"></i>` : ""}
             ${over > 0 ? `<span class="badge text-bg-danger oline-over" title="Vượt tồn hệ thống, chủ kiểm kê sau">Vượt tồn ${over}</span>` : ""}
-          </span>
-          <span class="qty">
-            <button type="button" data-action="lot-minus" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}">−</button>
-            <input class="qty-input lot-qty-input" type="number" min="0" value="${a.quantity}"
-                   data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}" aria-label="Số túi" />
-            <button type="button" data-action="lot-plus" data-line-id="${l.salesLineId}" data-lot-id="${a.lotId}">+</button>
-          </span>
-          <span class="oline-amount money">${money(a.quantity * l.unitPrice)}</span>
+          </div>
         </div>
+        <div class="oline-side">
+          <span class="qty">
+            <button type="button" data-action="lot-minus" ${ids} aria-label="Bớt 1 túi"><i class="bi bi-dash"></i></button>
+            <input class="qty-input lot-qty-input" type="number" min="0" value="${a.quantity}" ${ids} aria-label="Số túi" />
+            <button type="button" data-action="lot-plus" ${ids} aria-label="Thêm 1 túi"><i class="bi bi-plus"></i></button>
+          </span>
+          <span class="oline-amount money" title="${money(l.unitPrice)} / túi">${money(a.quantity * l.unitPrice)}</span>
+        </div>
+        <button type="button" class="oline-remove" title="Bỏ lô này khỏi đơn" data-action="lot-remove" ${ids}><i class="bi bi-x-lg"></i></button>
       </div>`;
 }
 
 function missingLotHtml(l) {
     return `
       <div class="oline oline-warn">
-        <div class="oline-top">
-          <span class="oline-name text-truncate">${esc(l.variantName)} • ${weightText(l.weightG)}</span>
-          <button type="button" class="oline-remove" title="Bỏ dòng" data-action="remove" data-line-id="${l.salesLineId}"><i class="bi bi-x-lg"></i></button>
+        <div class="oline-main">
+          <div class="oline-name text-truncate">${esc(l.variantName)} · ${weightText(l.weightG)}</div>
+          <div class="oline-meta small text-warn">Dòng chưa chọn lô. Bỏ dòng rồi thêm lại theo lô.</div>
         </div>
-        <div class="small text-warn">Dòng chưa chọn lô. Bỏ dòng rồi thêm lại theo lô.</div>
+        <div class="oline-side"></div>
+        <button type="button" class="oline-remove" title="Bỏ dòng" data-action="remove" data-line-id="${l.salesLineId}"><i class="bi bi-x-lg"></i></button>
       </div>`;
 }
 
-function setSummary(rows, bags, total, paid, due) {
-    document.getElementById("paidRows").hidden = !(Number(paid) > 0);
+function setSummary(rows, bags, total, paid, due, inv) {
+    const credit = inv ? Number(inv.exchangeCredit || 0) : 0;
+    document.getElementById("paidRows").hidden = !(Number(paid) > 0 || credit > 0);
+    document.getElementById("creditRow").hidden = !(credit > 0);
+    document.getElementById("paidRow").hidden = !(Number(paid) > 0);
+    document.getElementById("creditLabel").textContent = "Cấn trừ hàng trả" + (inv && inv.exchangeReturnNo ? " " + inv.exchangeReturnNo : "");
+    document.getElementById("sumCredit").textContent = "−" + money(credit);
     document.getElementById("sumRows").textContent = rows + " dòng";
     document.getElementById("sumBags").textContent = bags + " túi";
     document.getElementById("sumTotal").textContent = money(total);
@@ -660,7 +735,7 @@ function flashLot(lot) {
 function bindOrderEvents() {
     const linesBox = document.getElementById("orderLines");
 
-    // Nút −, + của từng lô; ✕ bỏ cả dòng
+    // Nút −, + của từng lô; nút X bỏ lô / bỏ dòng
     linesBox.addEventListener("click", e => {
         const button = e.target.closest("button[data-action]");
         if (!button || button.disabled || !currentOrder) return;
@@ -744,7 +819,6 @@ function cashSuggestions(due) {
 async function loadOverview() {
     try {
         const data = await getJson(API_ORDER + "?action=overview");
-        document.getElementById("pendingBadge").textContent = data.pendingCount;
         loadDraftTabs();                 // đơn chờ có thể đổi ở máy khác
         storeInfo = data;
         updatePayUI();
@@ -845,33 +919,33 @@ async function confirmOrder() {
 
 function showConfirmModal() {
     const { order, cashGiven, change } = lastConfirmed;
-    document.getElementById("confirmTitle").textContent = "✅ Đã xác nhận đơn " + order.invoice.invoiceNo;
+    document.getElementById("confirmTitle").innerHTML =
+        '<i class="bi bi-check-circle-fill text-success"></i> Đã xác nhận đơn ' + esc(order.invoice.invoiceNo);
     document.getElementById("confirmTotal").textContent = money(order.invoice.totalAmount);
     document.getElementById("confirmCash").textContent = money(cashGiven);
     document.getElementById("confirmChange").textContent = money(change);
-        document.getElementById("confirmMethod").textContent = order.payments
+    document.getElementById("confirmMethod").textContent = order.payments
         .filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE")
         .map(p => p.methodName).join(" + ");
     document.getElementById("confirmCashRow").style.display = cashGiven > 0 ? "" : "none";
+    const backBtn = document.querySelector('#modal-xac-nhan .modal-actions a.btn-primary');
+    backBtn.innerHTML = order.invoice.exchangeInvoiceId
+        ? '<i class="bi bi-arrow-left-right"></i> Về đổi / trả' : '<i class="bi bi-plus-lg"></i> Đơn mới';
     document.getElementById("confirmChangeRow").style.display = cashGiven > 0 ? "" : "none";
 
     const rows = order.allocations.map(a => `
         <tr>
-          <td>${esc(a.variantName)} ${weightText(a.weightG)} ${a.wholeBean ? "" : "xay"}</td>
-          <td>${esc(a.lotCode)} ${a.nearExpiry ? '<span class="tag-near">Cận hạn</span>' : ""}</td>
-          <td>${new Date(a.expiryDate).toLocaleDateString("vi-VN")}</td>
+          <td>${esc(a.variantName)} ${weightText(a.weightG)}</td>
+          <td>${esc(a.grindName || (a.wholeBean ? "Nguyên hạt" : "Xay sẵn"))}</td>
+          <td class="mono">${esc(a.lotCode)}</td>
+          <td class="num">${new Date(a.expiryDate).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
           <td class="num">${a.quantity}</td>
         </tr>`).join("");
     document.getElementById("confirmLots").innerHTML = `
-        <table class="table table-sm">
-          <tr><th>Hàng</th><th>Lô</th><th>Hạn dùng</th><th class="num">SL</th></tr>
-          ${rows}
+        <table class="table table-sm confirm-lots">
+          <thead><tr><th>Hàng</th><th>Loại</th><th>Lô</th><th class="num">Hạn dùng</th><th class="num">SL</th></tr></thead>
+          <tbody>${rows}</tbody>
         </table>`;
-
-    const hasNear = order.allocations.some(a => a.nearExpiry);
-    document.getElementById("confirmHint").textContent = hasNear
-        ? "Có lô cận hạn: lấy đúng túi thuộc lô cận hạn giao cho khách."
-        : "Lấy đúng túi thuộc các lô trên giao cho khách.";
 
     location.hash = "#modal-xac-nhan";
 }
@@ -898,6 +972,7 @@ async function cancelOrder() {
         saveOrder(null);
         location.hash = "#ban-hang";
         loadOverview();
+        syncNow();                           // nhả lô đơn vừa hủy
     } catch (error) {
         const box = document.getElementById("cancelMsg");
         box.textContent = error.message;
@@ -906,40 +981,57 @@ async function cancelOrder() {
 }
 
 
-/* ---------- In hóa đơn ---------- */
+/* ---------- In hóa đơn (khổ 80mm) ---------- */
+function billMoney(value) {
+    return Number(value).toLocaleString("vi-VN");
+}
+
+function billRow(label, value, cls) {
+    return `<div class="bill-kv ${cls || ""}"><span>${label}</span><span>${value}</span></div>`;
+}
+
 function showBill() {
     if (!lastConfirmed) return;
     const { order, cashGiven, change } = lastConfirmed;
     const inv = order.invoice;
+    const now = new Date();
 
     document.getElementById("billStore").textContent = (storeInfo.storeName || "").toUpperCase();
     document.getElementById("billAddress").textContent = storeInfo.address || "";
-        document.getElementById("billPhone").textContent = [
-        storeInfo.phone ? "ĐT: " + storeInfo.phone : ""
-    ].filter(Boolean).join(" · ");
-    document.getElementById("billNo").textContent = "Số: " + inv.invoiceNo;
-    document.getElementById("billMeta").textContent =
-        dateTimeText(new Date().toISOString()) + " · Thu ngân: " + (inv.cashierName || "");
+    document.getElementById("billPhone").textContent = storeInfo.phone ? "ĐT: " + storeInfo.phone : "";
+    document.getElementById("billMeta").innerHTML =
+        billRow("Số HĐ", esc(inv.invoiceNo))
+        + billRow("Ngày", now.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" })
+                  + " " + now.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }))
+        + billRow("Thu ngân", esc(inv.createdOperatorName
+            ? (inv.createdOperatorCode ? inv.createdOperatorCode + " · " : "") + inv.createdOperatorName
+            : inv.cashierName || ""));
 
+    // Mỗi hàng 2 dòng: tên đủ chiều ngang; dòng dưới: loại xay · SL · thành tiền
     document.getElementById("billItems").innerHTML = order.lines.map(l => `
-        <div class="bill-item">
-          <div>${esc(l.variantName)} ${weightText(l.weightG)} ${l.wholeBean ? "nguyên hạt" : "xay sẵn"}</div>
-          <div class="kv"><span>${l.quantity} x ${Number(l.unitPrice).toLocaleString("vi-VN")}</span>
-            <span>${Number(l.lineAmount).toLocaleString("vi-VN")}</span></div>
-        </div>`).join("");
-    document.getElementById("billTotal").textContent = money(inv.totalAmount);
+        <tr class="bill-item-name"><td colspan="3">${esc(l.variantName)} ${weightText(l.weightG)}</td></tr>
+        <tr class="bill-item-nums">
+          <td>${esc(l.grindName || (l.wholeBean ? "Nguyên hạt" : "Xay sẵn"))}</td>
+          <td class="r">${l.quantity}</td>
+          <td class="r">${billMoney(l.lineAmount)}</td>
+        </tr>`).join("");
 
-    // Các khoản đã thu; tiền mặt thì in số khách đưa + tiền thối
-    document.getElementById("billPayments").innerHTML = order.payments
-        .filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE")
-        .map(p => p.methodCode === "CASH" && cashGiven > 0
-            ? `<div class="kv"><span>Tiền mặt</span><span>${money(cashGiven)}</span></div>
-               <div class="kv"><span>Tiền thối</span><span>${money(change)}</span></div>`
-            : `<div class="kv"><span>${esc(p.methodName)}</span><span>${money(p.amount)}</span></div>`)
-        .join("");
+    const bags = order.lines.reduce((n, l) => n + l.quantity, 0);
+    const paid = order.payments.filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE");
+    document.getElementById("billSums").innerHTML =
+        billRow("Tổng số lượng", bags)
+        + billRow("TỔNG CỘNG", billMoney(inv.totalAmount), "bill-total")
+        + paid.map(p => billRow(esc(p.methodName), billMoney(p.amount))).join("")
+        + (cashGiven > 0 ? billRow("Khách đưa", billMoney(cashGiven)) + billRow("Tiền thối", billMoney(change)) : "");
 
-    document.getElementById("billFooter").innerHTML =
-        esc(storeInfo.footerNote || "Cảm ơn quý khách!") + "<br />Quét mã QR trên túi để xem thông tin cà phê.";
+    const exNote = inv.exchangeReturnId
+        ? `<div>Đơn đổi hàng, phiếu ${esc(inv.exchangeReturnNo)}, đơn gốc ${esc(inv.exchangeInvoiceNo)}.`
+          + (inv.exchangeStatus === "PENDING" ? " Tiền hàng trả hoàn sau khi cửa hàng duyệt.</div>" : "</div>")
+        : "";
+    document.getElementById("billFooter").innerHTML = exNote +
+        (storeInfo.footerNote ? `<div>${esc(storeInfo.footerNote)}</div>` : "")
+        + "<div>Quét mã QR trên túi để xem thông tin cà phê.</div>"
+        + '<div class="bill-thanks">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>';
 
     location.hash = "#modal-bill";
 }
@@ -980,6 +1072,21 @@ function bindPayEvents() {
         confirmOrder();
     });
     document.getElementById("btnCloseCash").addEventListener("click", () => openCash(false));
+    // Chỉ nhận chữ số (và phím điều khiển); dán chữ thì bỏ ký tự không phải số ở sự kiện input
+    cashInput.addEventListener("keydown", e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key.length === 1 && !/[0-9]/.test(e.key)) e.preventDefault();
+    });
+    // Ô tiền mặt đang mở: gõ số bằng bàn phím ở bất kỳ đâu trên màn cũng vào ô Khách đưa
+    document.addEventListener("keydown", e => {
+        if (!cashOpen() || location.hash.startsWith("#modal") || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!/^[0-9]$/.test(e.key) || e.target === cashInput) return;
+        if (e.target.closest("input, select, textarea")) return;
+        e.preventDefault();
+        cashInput.focus();
+        cashInput.value = (parseMoney(cashInput.value) * 10 + Number(e.key)).toLocaleString("vi-VN");
+        updatePayUI();
+    });
     cashInput.addEventListener("keydown", e => {
         if (e.key === "Enter") {
             e.preventDefault();
@@ -1037,21 +1144,18 @@ async function createSepay() {
     });
     storeSepay();
     fillSepayModal();
-    setsepStatus("⏳ Đang chờ khách thanh toán…", "");
+    setSepStatus("wait", "Đang chờ khách chuyển khoản");
     startSepayPolling();
     showSepayModal();
 }
 
 function fillSepayModal() {
     const p = sepPayment;
-    document.getElementById("sepTitle").textContent = "Chuyển khoản QR · " + p.invoiceNo;
+    document.getElementById("sepNo").textContent = p.invoiceNo;
     document.getElementById("sepAmount").textContent = money(p.amount);
-    document.getElementById("sepTxn").textContent = "Nội dung CK: " + p.txnRef;
+    document.getElementById("sepTxn").textContent = p.txnRef;
     document.getElementById("sepQr").src = p.qrImage;
     document.getElementById("sepOpen").href = p.qrImage;
-    document.getElementById("sepOpen").textContent = "Mở ảnh QR";
-    document.getElementById("sepHint").textContent =
-        "Khách quét QR bằng app ngân hàng, GIỮ NGUYÊN nội dung chuyển khoản. Nhận đủ tiền đơn tự xác nhận.";
 }
 
 function showSepayModal() {
@@ -1059,10 +1163,12 @@ function showSepayModal() {
     tickSepay();
 }
 
-function setsepStatus(text, cssClass) {
+// kind: wait (đang chờ) | ok | fail
+const SEP_ICONS = { wait: "bi-hourglass-split", ok: "bi-check-circle-fill", fail: "bi-exclamation-triangle-fill" };
+function setSepStatus(kind, text) {
     const box = document.getElementById("sepStatus");
-    box.textContent = text;
-    box.className = "wait " + cssClass;
+    box.className = "sepay-status is-" + kind;
+    box.innerHTML = `<i class="bi ${SEP_ICONS[kind]}"></i><span>${esc(text)}</span>`;
 }
 
 function startSepayPolling() {
@@ -1085,13 +1191,10 @@ function tickSepay() {
     const secondsLeft = Math.max(0, Math.round((sepPayment.expireAt - Date.now()) / 1000));
     if (secondsLeft <= 0) {
         clearSepay();
-        setsepStatus("⌛ QR đã hết hạn, bấm Tạo lại QR", "wait-fail");
+        setSepStatus("fail", "Đơn quá hạn nên đã tự hủy, QR hết hiệu lực");
         return;
     }
-    const time = Math.floor(secondsLeft / 60) + ":" + String(secondsLeft % 60).padStart(2, "0");
-    const box = document.getElementById("sepStatus");
-    if (box.className === "wait ") box.textContent = "⏳ Đang chờ khách thanh toán… · hết hạn sau " + time;
-    updateSepayButton(time);
+    updateSepayButton("");
 }
 
 // Có QR đang chờ: nút Sepay sáng viền + hiện giờ còn lại; không có: quay về Tiền mặt
@@ -1099,7 +1202,7 @@ function updateSepayButton(time) {
     const btn = document.getElementById("btnSepay");
     const waiting = !!sepPayment;
     btn.classList.toggle("active", waiting);
-    document.getElementById("btnSepayText").textContent = waiting && time ? "QR SePay · " + time : "QR SePay";
+    document.getElementById("btnSepayText").textContent = "Chuyển khoản";
 }
 
 // Đọc / ghi danh sách QR đang chờ theo từng đơn: { "<invoiceId>": payment }
@@ -1144,7 +1247,7 @@ function resumeSepay(invoiceId) {
     if (!saved) return;
     sepPayment = saved;
     fillSepayModal();
-    setsepStatus("⏳ Đang chờ khách thanh toán…", "");
+    setSepStatus("wait", "Đang chờ khách chuyển khoản");
     startSepayPolling();
 }
 
@@ -1153,7 +1256,7 @@ async function checkSepayStatus() {
     if (!payment) return;
     let status;
     try {
-        status = await getJson(API_ORDER + "?action=paymentStatus&paymentId=" + payment.paymentId);
+        status = await getJson(API_ORDER + "?action=paymentStatus&paymentId=" + payment.paymentId, true);
     } catch (error) {
         return;                                    // lỗi mạng tạm thời: lần sau hỏi lại
     }
@@ -1172,88 +1275,28 @@ async function checkSepayStatus() {
         // Đã nhận tiền chuyển khoản nhưng đơn chưa xác nhận: chuyển thiếu hoặc hết tồn
         clearSepay();
         const due = Number(status.due);
-        setsepStatus(due > 0
-            ? "⚠️ Khách chuyển thiếu " + money(due) + ". Thu thêm tiền mặt rồi bấm Xác nhận đơn."
-            : "✅ Đã nhận đủ tiền nhưng chưa xác nhận được đơn. Kiểm tra số lượng rồi bấm Xác nhận đơn.",
-            "wait-fail");
+        if (due > 0) setSepStatus("fail", "Khách chuyển thiếu " + money(due) + ". Thu thêm tiền mặt rồi bấm Xác nhận đơn.");
+        else setSepStatus("ok", "Đã nhận đủ tiền nhưng chưa xác nhận được đơn. Kiểm tra số lượng rồi bấm Xác nhận đơn.");
         saveOrder(await getJson(API_ORDER + "?id=" + status.salesInvoiceId));
         location.hash = "#modal-sepay";
     } else if (status.paymentStatus === "FAILED") {
         clearSepay();
-        setsepStatus("❌ Thanh toán không thành công hoặc QR đã bị đóng. Tạo lại QR hoặc thu tiền mặt.", "wait-fail");
+        setSepStatus("fail", "Thanh toán không thành công hoặc QR đã bị đóng. Tạo lại QR hoặc thu tiền mặt.");
     } else if (status.paymentStatus === "CANCELLED") {
         clearSepay();
-        setsepStatus("QR này đã bị hủy (đã tạo QR mới hoặc đơn bị hủy).", "wait-fail");
+        setSepStatus("fail", "QR này đã bị hủy do đã tạo QR mới hoặc đơn bị hủy.");
     }
 }
 
 function bindSepayEvents() {
     document.getElementById("btnSepay").addEventListener("click", openSepay);
     document.getElementById("btnsepRenew").addEventListener("click", createSepay);
-    // Đóng hộp thoại (✕ / Đóng) chỉ ẩn QR: vẫn đếm giờ + hỏi trạng thái ngầm
+    // Đóng hộp thoại chỉ ẩn QR: vẫn hỏi trạng thái ngầm
 }
 
 /* =====================================================================
-   MỞ LẠI ĐƠN CHỜ THANH TOÁN
-   Đơn để chờ (bấm "+ Đơn mới") vẫn nằm ở DB với trạng thái PENDING.
-   Mở lại -> đơn thành đơn đang lập: thêm/bớt hàng, thu tiền mặt / Sepay, xác nhận, hủy như bình thường.
-   Danh sách lấy từ API trang hóa đơn: ../../api/hoa-don?action=list&status=PENDING
+   MỞ ĐƠN CHỜ (bấm tab): đơn thành đơn đang lập, thêm/bớt hàng, thu tiền, xác nhận, hủy như bình thường
    ===================================================================== */
-
-const API_PENDING = "../../api/hoa-don";
-let pendingPage = 1;
-
-async function openPendingList() {
-    pendingPage = 1;
-    document.getElementById("pendingSearch").value = "";
-    location.hash = "#modal-don-cho";
-    await loadPendingList(false);
-    document.getElementById("pendingSearch").focus();
-}
-
-// append = true: bấm "Xem thêm" (nối thêm trang sau)
-async function loadPendingList(append) {
-    const params = new URLSearchParams({
-        action: "list",
-        status: "DRAFT",
-        keyword: document.getElementById("pendingSearch").value.trim(),
-        page: pendingPage
-    });
-    const list = document.getElementById("pendingList");
-    let data;
-    try {
-        data = await getJson(API_PENDING + "?" + params);
-    } catch (error) {
-        document.getElementById("pendingInfo").textContent = "Lỗi: " + error.message;
-        return;
-    }
-
-    const currentId = currentOrder ? currentOrder.invoice.salesInvoiceId : null;
-    const html = data.rows.map(r => `
-        <div class="pending-item ${r.salesInvoiceId === currentId ? "pending-current" : ""}" data-id="${r.salesInvoiceId}">
-          <div>
-            <b>${esc(r.invoiceNo)}</b>
-            <div class="sub">${dateTimeText(r.createdAt)} · ${esc(r.cashierName)}</div>
-          </div>
-          <div class="pending-right">
-            <b>${money(r.totalAmount)}</b>
-            ${r.salesInvoiceId === currentId
-                ? '<span class="sub">Đang mở</span>'
-                : '<button class="btn btn-sm btn-primary">Mở đơn</button>'}
-          </div>
-        </div>`).join("");
-    list.innerHTML = append ? list.innerHTML + html : html;
-
-    if (!append && data.rows.length === 0) {
-        list.innerHTML = '<div class="order-empty">Không có đơn chờ thanh toán.</div>';
-    }
-    document.getElementById("pendingInfo").textContent = data.total + " đơn đang chờ · mới nhất trước";
-    if (!document.getElementById("pendingSearch").value.trim()) {
-        document.getElementById("pendingBadge").textContent = data.total;
-    }
-    document.getElementById("btnPendingMore").style.display =
-        pendingPage * data.pageSize < data.total ? "" : "none";
-}
 
 // Mở 1 đơn chờ thành đơn đang lập
 async function openPendingOrder(id) {
@@ -1261,7 +1304,7 @@ async function openPendingOrder(id) {
         const order = await getJson(API_ORDER + "?id=" + id);
         if (order.invoice.orderStatus !== "DRAFT") {
             alert("Đơn " + order.invoice.invoiceNo + " đã được xác nhận hoặc hủy ở máy khác.");
-            loadPendingList(false);
+            loadDraftTabs();
             return;
         }                           // QR của đơn cũ (nếu đang mở) ngừng theo dõi
         document.getElementById("cashGiven").value = "";
@@ -1271,27 +1314,6 @@ async function openPendingOrder(id) {
     } catch (error) {
         alert("Không mở được đơn: " + error.message);
     }
-}
-
-function bindPendingEvents() {
-    document.getElementById("btnPendingList").addEventListener("click", openPendingList);
-
-    document.getElementById("pendingList").addEventListener("click", e => {
-        const item = e.target.closest(".pending-item");
-        if (item && !item.classList.contains("pending-current")) openPendingOrder(Number(item.dataset.id));
-    });
-
-    // Gõ tìm: đợi 300ms sau phím cuối mới gọi API
-    let timer = null;
-    document.getElementById("pendingSearch").addEventListener("input", () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => { pendingPage = 1; loadPendingList(false); }, 300);
-    });
-
-    document.getElementById("btnPendingMore").addEventListener("click", () => {
-        pendingPage++;
-        loadPendingList(true);
-    });
 }
 
 /* =====================================================================
@@ -1401,12 +1423,89 @@ function loadScript(url) {
     });
 }
 
+/* =====================================================================
+   ĐỒNG BỘ GIỮA CÁC QUẦY (3 giây)
+   Hỏi "phiên bản" tồn kho + đơn chờ; khác lần trước thì tải lại ngầm: số còn bán, tab đơn chờ,
+   và đơn đang mở (bị máy khác sửa / xác nhận / hủy, hoặc tự hủy khi quá hạn không thao tác).
+   Chỉ để HIỂN THỊ: chặn bán trùng là việc của server (khóa lô khi thêm hàng).
+   ===================================================================== */
+const SYNC_MS = 3000;
+let syncVersion = null;
+let syncBusy = false;
+let syncForce = false;
+
+// Sau thao tác của chính quầy này: tải lại ngay, không chờ 3 giây
+function syncNow() {
+    syncTick(true);
+}
+
+async function syncTick(force) {
+    if (force) syncForce = true;
+    if (syncBusy) return;                                    // lần đang chạy xong sẽ chạy bù
+    if (!syncForce && document.hidden) return;               // tab ẩn: thôi hỏi
+    syncBusy = true;
+    try {
+        const data = await getJson(API_PRODUCTS + "?action=version", true);
+        const changed = data.version !== syncVersion;
+        if (!changed && !syncForce) return;
+        // Đang mở ô chọn lô: để lần sau, tránh danh sách bị vẽ lại dưới tay nhân viên
+        if (!syncForce && document.activeElement && document.activeElement.closest("#productRows .lot-select")) return;
+        const first = syncVersion === null;
+        syncVersion = data.version;
+        syncForce = false;
+        if (first && !force) return;                         // lần đầu: trang vừa tải xong dữ liệu
+        await loadProducts(true);
+        loadDraftTabs();
+        await runInOrder(checkCurrentOrder);
+    } catch (error) {
+        // mất mạng / màn khóa (423): lần sau hỏi lại
+    } finally {
+        syncBusy = false;
+        if (syncForce) syncTick(false);
+    }
+}
+
+// Đơn đang mở còn là đơn chờ không; máy khác sửa thì vẽ lại
+async function checkCurrentOrder() {
+    if (!currentOrder || currentOrder.invoice.orderStatus !== "DRAFT") return;
+    const id = currentOrder.invoice.salesInvoiceId;
+    let order;
+    try {
+        order = await getJson(API_ORDER + "?id=" + id, true);
+    } catch (error) {
+        return;
+    }
+    if (!currentOrder || currentOrder.invoice.salesInvoiceId !== id) return;   // trong lúc hỏi đã đổi đơn
+    if (order.invoice.orderStatus === "DRAFT") {
+        if (JSON.stringify(order) !== JSON.stringify(currentOrder)) saveOrder(order);
+        return;
+    }
+    if (sepPayment && sepPayment.invoiceId === id && order.invoice.orderStatus === "COMPLETED") return;  // màn QR tự xử lý
+    saveOrder(null);
+    showOrderMessage("Đơn " + order.invoice.invoiceNo + (order.invoice.orderStatus === "CANCELLED"
+        ? " đã bị hủy (quá thời gian chờ hoặc hủy ở máy khác)."
+        : " đã được xác nhận ở máy khác."), true);
+}
+
+/* ---------- Đơn đổi hàng: đóng hộp xác nhận / hóa đơn in -> quay về trang Đổi / trả, điền sẵn đơn gốc ---------- */
+function bindExchangeReturn() {
+    window.addEventListener("hashchange", () => {
+        const inv = lastConfirmed && lastConfirmed.order.invoice;
+        if (!inv || !inv.exchangeInvoiceId) return;
+        if (location.hash === "#modal-xac-nhan" || location.hash === "#modal-bill") return;
+        const id = inv.exchangeInvoiceId;
+        lastConfirmed = null;
+        location.href = "longdtta001785.html?invoice=" + id;
+    });
+}
+
 /* ---------- Khởi động ---------- */
 document.addEventListener("DOMContentLoaded", async () => {
     bindFilters();
     bindOrderEvents();
     bindPayEvents();
     bindOverStock();
+    bindExchangeReturn();
         // Đến từ trang cấu hình (?open=id): mở đơn chờ đó
     const openId = new URLSearchParams(location.search).get("open");
         loadCurrentOrder().then(() => {
@@ -1417,12 +1516,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
     loadOverview();
     bindSepayEvents();
-        bindPendingEvents();
             bindScanEvents();
     try {
         await loadFilterOptions();
     } catch (error) {
         console.error("Không tải được bộ lọc:", error);
     }
-    loadProducts();
+    await loadProducts();
+    syncTick(false);                     // lấy phiên bản đầu tiên
+    setInterval(() => syncTick(false), SYNC_MS);
+    setInterval(tickOrderTimer, 1000);
 });

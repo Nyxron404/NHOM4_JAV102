@@ -7,7 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 
 /**
- * API thông báo — UC113, UC125..UC129 (Lê Nguyễn Minh Hiếu). Trang: pages/hieulnmth08470/thong-bao.html
+ * API thông báo — UC113, UC125..UC129 và báo cáo QR không hợp lệ.
  * <p>Thông báo dành cho chủ cửa hàng (quyền INVENTORY_MANAGE), giống chú thích bảng notification_reads.</p>
  * <pre>
  * GET  /api/thong-bao?view=count                                 số chưa đọc (chuông trên header)

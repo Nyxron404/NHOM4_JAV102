@@ -144,7 +144,7 @@ const CATALOGS = {
             { title: "Tỉnh/thành", html: (r, c) => esc((c.data.provinces || []).find(p => p.provinceId === r.provinceId)?.provinceName) },
             // Cột độ cao: hiện khoảng thấp - cao, hoặc chỉ 1 đầu
             {
-                title: "Độ cao (m)", html: r => {
+                title: "Độ cao (m)", cls: "hl-tnum", html: r => {   // [Quy chuẩn giao diện] số thẳng cột
                     const lo = r.altitudeMinM, hi = r.altitudeMaxM;
                     if (lo != null && hi != null) return `${lo} – ${hi}`;
                     if (lo != null) return `từ ${lo}`;
@@ -350,6 +350,10 @@ const CATALOGS = {
     },
 };
 
+// [Danh mục cố định] Sơ chế, Mức rang, Độ xay: bỏ màn hình quản lý (dữ liệu cố định trong CSDL,
+// server cũng chặn ghi). Vẫn dùng ở trang Thông tin cung cấp NCC và Gán độ xay cho phương pháp pha.
+for (const key of ["so-che", "muc-rang", "do-xay"]) delete CATALOGS[key];
+
 // ===================================================== 3. DANH SÁCH + FORM THÊM/SỬA/XÓA
 
 // Trạng thái màn hình hiện tại
@@ -442,11 +446,12 @@ function renderRows() {
         const classes = [cat.rowClass ? cat.rowClass(r) : "", state.editingId === id ? "is-editing" : ""].join(" ");
         // Các ô theo khai báo columns
         const cells = cat.columns.map(c => `<td class="${c.cls || ""}">${c.html(r, ctx)}</td>`).join("");
-        // Cột thao tác: nút riêng + Sửa + Xóa (Xóa bị khóa nếu đang được dùng)
+        // Cột thao tác: nút riêng + Sửa + Xóa
+        // [Ẩn nút Xóa] đã có sản phẩm/nơi dùng -> không hiện nút Xóa nữa (trước là nút mờ);
+        // server vẫn chặn xóa (409) nên không lo xóa nhầm qua request trực tiếp
         const actions = (cat.extraActions ? cat.extraActions(r) : "")
             + `<button type="button" class="hl-btn hl-btn-sm" data-act="edit" data-id="${id}">Sửa</button>`
-            + `<button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-act="delete" data-id="${id}"
-                 ${used > 0 ? "disabled" : ""} title="${used > 0 ? esc(cat.blocked) : "Xóa"}">Xóa</button>`;
+            + (used > 0 ? "" : `<button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-act="delete" data-id="${id}" title="Xóa">Xóa</button>`);
         return `<tr class="${classes}">${cells}<td class="hl-act">${actions}</td></tr>`;
     }).join("");
 
@@ -701,7 +706,7 @@ async function openGrind(id) {
             ${choices.map(([v, text]) => `<td class="hl-choice"><input type="radio" name="grind_${g.grindSizeId}"
                 value="${v}" ${sel === v ? "checked" : ""} aria-label="${text}" /></td>`).join("")}
         </tr>`;
-    }).join("") : `<tr><td colspan="5" class="hl-empty">Chưa có độ xay nào. Hãy <a class="hl-link" href="#do-xay">thêm độ xay</a> trước.</td></tr>`;
+    }).join("") : `<tr><td colspan="5" class="hl-empty">Chưa có độ xay nào trong dữ liệu cố định.</td></tr>`;
 }
 
 // UC46-B2 Lưu gán độ xay rồi quay về danh sách phương pháp pha
@@ -798,14 +803,35 @@ function renderCaps() {
     }
     html += `</div>`;
     $("#cap-body").innerHTML = html;
+    updateCapSaveBar();
 }
 
 /** Đánh dấu có / không có thay đổi chưa lưu: bật tắt nút Lưu, Hủy và dòng nhắc. */
 function setCapDirty(dirty) {
     capDirty = dirty;
-    $("#cap-save").disabled = !dirty;
-    $("#cap-reset").disabled = !dirty;
-    $("#cap-state").textContent = dirty ? "Có thay đổi chưa lưu" : "";
+    updateCapSaveBar();
+}
+
+/** [Bắt buộc đủ 7/7] Các phần còn trống (độ xay chỉ tính khi có giao "Xay sẵn"). */
+function capMissing() {
+    if (!capData) return [];
+    const f = capData.forms, sel = capData.selected;
+    const missing = f.WHOLE || f.GROUND ? [] : ["Dạng hàng giao"];
+    for (const [part, label] of CAP_PARTS) {
+        if (part === "GRIND" && !f.GROUND) continue;
+        if (!sel[part].size) missing.push(label);
+    }
+    return missing;
+}
+
+/** Nút Lưu chỉ bật khi có thay đổi VÀ đã chọn đủ mọi phần; dòng nhắc nêu rõ phần còn thiếu. */
+function updateCapSaveBar() {
+    const missing = capMissing();
+    $("#cap-save").disabled = !capDirty || missing.length > 0;
+    $("#cap-reset").disabled = !capDirty;
+    $("#cap-state").textContent = missing.length
+        ? "Chưa đủ thông tin, còn thiếu: " + missing.join(", ")
+        : capDirty ? "Có thay đổi chưa lưu" : "";
 }
 
 // Bấm chip / thẻ dạng hàng: chỉ đổi trên màn hình (chưa lưu), rồi vẽ lại
@@ -876,6 +902,11 @@ function route() {
     // Có thông báo chờ thì hiện ra
     if (flash) { showAlert(flash.type, flash.message); flash = null; }
 
+    // [Menu con] bỏ trang Tổng quan: không có # (hoặc #tong-quan) thì mở thẳng Vùng trồng
+    if (!CATALOGS[path] && path !== "nha-cung-cap/thong-tin" && path !== "phuong-phap-pha/gan-do-xay") {
+        location.replace("#vung-trong");
+        return;
+    }
     let tab = "tong-quan", view = "view-home";
     // #phuong-phap-pha/gan-do-xay -> màn hình gán độ xay
     // [Thông tin cung cấp NCC] đang có thay đổi chưa lưu mà rời màn hình -> hỏi lại

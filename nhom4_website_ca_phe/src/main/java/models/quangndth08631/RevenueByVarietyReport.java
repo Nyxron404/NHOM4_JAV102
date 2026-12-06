@@ -22,8 +22,7 @@ public class RevenueByVarietyReport {
             FROM sales_invoice_lines sil
             JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id
             JOIN paid ON paid.sales_invoice_id = si.sales_invoice_id
-            JOIN packages pa ON pa.package_id = sil.package_id
-            JOIN product_variants pv ON pv.variant_id = pa.variant_id
+            JOIN product_variants pv ON pv.variant_id = sil.variant_id
             JOIN coffee_varieties cv ON cv.variety_id = pv.variety_id
             JOIN coffee_species cs ON cs.species_id = cv.species_id
             WHERE si.status = 'PAID'

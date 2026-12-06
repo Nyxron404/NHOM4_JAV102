@@ -19,7 +19,7 @@ public class ConfirmPurchaseInvoice {
             FOR UPDATE
             """;
     private static final String LINES_SQL = """
-            SELECT purchase_line_id, line_no, quantity
+            SELECT purchase_line_id, line_no, variant_id, quantity
             FROM purchase_invoice_lines
             WHERE purchase_invoice_id = ?
             ORDER BY line_no
@@ -92,9 +92,20 @@ public class ConfirmPurchaseInvoice {
         int lineCount = 0;
         try (PreparedStatement lines = connection.prepareStatement(LINES_SQL);
              PreparedStatement insertLot = connection.prepareStatement("""
-                     INSERT INTO lots (purchase_line_id, lot_code, roast_date, expiry_date)
-                     VALUES (?, ?, ?, ?)
-                     """, Statement.RETURN_GENERATED_KEYS);
+                     INSERT INTO lots (purchase_line_id, lot_code, roast_date, expiry_date, sale_price)
+                     VALUES (?, ?, ?, ?, (
+                         SELECT lo.sale_price
+                         FROM lots lo
+                         JOIN purchase_invoice_lines pl ON pl.purchase_line_id = lo.purchase_line_id
+                         WHERE pl.variant_id = ? AND lo.sale_price IS NOT NULL
+                         ORDER BY lo.lot_id DESC LIMIT 1
+                     ))
+                     RETURNING lot_id, sale_price
+                     """);
+             PreparedStatement insertPriceHistory = connection.prepareStatement("""
+                     INSERT INTO lot_price_histories (lot_id, sale_price, changed_by, note)
+                     VALUES (?, ?, ?, 'Giá kế thừa khi xác nhận phiếu nhập')
+                     """);
              PreparedStatement insertMovement = connection.prepareStatement("""
                      INSERT INTO stock_movements
                          (lot_id, movement_type, quantity_change, performed_by)
@@ -105,6 +116,7 @@ public class ConfirmPurchaseInvoice {
                 while (result.next()) {
                     long lineId = result.getLong("purchase_line_id");
                     int lineNo = result.getInt("line_no");
+                    int variantId = result.getInt("variant_id");
                     int quantity = result.getInt("quantity");
                     LotDates dates = lotDatesByLine == null ? null : lotDatesByLine.get(lineId);
                     if (dates == null || dates.expiryDate() == null) {
@@ -120,13 +132,28 @@ public class ConfirmPurchaseInvoice {
                     insertLot.setString(2, "PI-" + purchaseInvoiceId + "-" + lineNo);
                     insertLot.setObject(3, dates.roastDate());
                     insertLot.setObject(4, dates.expiryDate());
-                    insertLot.executeUpdate();
-                    try (ResultSet generatedKeys = insertLot.getGeneratedKeys()) {
-                        if (!generatedKeys.next()) {
+                    insertLot.setInt(5, variantId);
+
+                    long newLotId;
+                    try (ResultSet lotRs = insertLot.executeQuery()) {
+                        if (!lotRs.next()) {
                             throw new SQLException("Database did not return the new lot id");
                         }
-                        insertMovement.setLong(1, generatedKeys.getLong(1));
+                        newLotId = lotRs.getLong("lot_id");
+                        var inheritedPrice = lotRs.getBigDecimal("sale_price");
+                        if (inheritedPrice != null) {
+                            insertPriceHistory.setLong(1, newLotId);
+                            insertPriceHistory.setBigDecimal(2, inheritedPrice);
+                            if (performedBy == null) {
+                                insertPriceHistory.setNull(3, java.sql.Types.INTEGER);
+                            } else {
+                                insertPriceHistory.setInt(3, performedBy);
+                            }
+                            insertPriceHistory.executeUpdate();
+                        }
                     }
+
+                    insertMovement.setLong(1, newLotId);
                     insertMovement.setInt(2, quantity);
                     if (performedBy == null) {
                         insertMovement.setNull(3, java.sql.Types.INTEGER);

@@ -51,6 +51,17 @@ public class SalesInvoice {
     private BigDecimal totalAmount = BigDecimal.ZERO;
     /** Đã thu = SUM(payments.amount) các giao dịch SUCCESS */
     private BigDecimal paidAmount = BigDecimal.ZERO;
+    /** Đơn chờ: còn bao nhiêu giây thì tự hủy (last_activity_at + pos.draft_expire_minutes - now); null nếu đã đóng */
+    private Integer expireInSeconds;
+    // Đơn đổi hàng (lập từ trang đổi / trả): phiếu gắn đơn + số cấn trừ được lúc này
+    private BigDecimal exchangeCredit = BigDecimal.ZERO;
+    private Long exchangeReturnId;
+    private String exchangeReturnNo;
+    private String exchangeStatus;
+    private Long exchangeInvoiceId;
+    private String exchangeInvoiceNo;
+    /** pos.draft_expire_minutes (30) */
+    private Integer expireMinutes;
 
     public SalesInvoice() {}
 
@@ -89,7 +100,24 @@ public class SalesInvoice {
     public BigDecimal getPaidAmount() { return paidAmount; }
     public void setPaidAmount(BigDecimal paidAmount) { this.paidAmount = paidAmount; }
     /** Còn phải thu = tổng tiền - đã thu */
-    public BigDecimal getDueAmount() { return totalAmount.subtract(paidAmount); }
+    public Integer getExpireInSeconds() { return expireInSeconds; }
+    public void setExpireInSeconds(Integer expireInSeconds) { this.expireInSeconds = expireInSeconds; }
+    public Integer getExpireMinutes() { return expireMinutes; }
+    public void setExpireMinutes(Integer expireMinutes) { this.expireMinutes = expireMinutes; }
+    /** Còn phải thu = tổng - đã thu - cấn trừ đổi hàng (chỉ đơn đổi đang lập, phiếu đã duyệt) */
+    public BigDecimal getDueAmount() { return totalAmount.subtract(paidAmount).subtract(exchangeCredit); }
+    public BigDecimal getExchangeCredit() { return exchangeCredit; }
+    public void setExchangeCredit(BigDecimal v) { this.exchangeCredit = v == null ? BigDecimal.ZERO : v; }
+    public Long getExchangeReturnId() { return exchangeReturnId; }
+    public void setExchangeReturnId(Long v) { this.exchangeReturnId = v; }
+    public String getExchangeReturnNo() { return exchangeReturnNo; }
+    public void setExchangeReturnNo(String v) { this.exchangeReturnNo = v; }
+    public String getExchangeStatus() { return exchangeStatus; }
+    public void setExchangeStatus(String v) { this.exchangeStatus = v; }
+    public Long getExchangeInvoiceId() { return exchangeInvoiceId; }
+    public void setExchangeInvoiceId(Long v) { this.exchangeInvoiceId = v; }
+    public String getExchangeInvoiceNo() { return exchangeInvoiceNo; }
+    public void setExchangeInvoiceNo(String v) { this.exchangeInvoiceNo = v; }
     @Override
     public String toString() {
         return "SalesInvoice{" + "salesInvoiceId=" + salesInvoiceId + ", invoiceNo=" + invoiceNo + ", createdBy=" + createdBy + ", createdAt=" + createdAt + ", orderStatus=" + orderStatus + ", paymentStatus=" + paymentStatus + ", cancelledBy=" + cancelledBy + ", cancelledAt=" + cancelledAt + ", cancelReason=" + cancelReason + ", isRestocked=" + isRestocked + "}";

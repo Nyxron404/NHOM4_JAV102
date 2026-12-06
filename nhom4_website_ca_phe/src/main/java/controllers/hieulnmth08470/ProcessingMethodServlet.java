@@ -19,6 +19,8 @@ public class ProcessingMethodServlet extends CrudServlet<ProcessingMethod> {
 
     // Tên dùng trong câu thông báo
     @Override protected String label() { return "phương pháp sơ chế"; }
+    // [Danh mục cố định] chỉ đọc: tab đã bỏ khỏi thanh Phân loại, dữ liệu cố định trong CSDL
+    @Override protected boolean readOnly() { return true; }
 
     // UC30 Xem danh sách phương pháp sơ chế, lọc theo ô tìm kiếm q
     @Override

@@ -59,7 +59,7 @@ public class KhachSanPhamDAO {
         Map<Integer, List<String>> images = loadImages(con, productId);
 
         String sql = """
-                SELECT v.variant_id, v.variant_code, v.variant_name,
+                SELECT v.variant_id, v.variant_code, v.variant_name, gs.grind_name, v.weight_g,
                        v.aroma_score, v.acidity_score, v.sweetness_score,
                        v.bitterness_score, v.body_score, v.aftertaste_score,
                        r.region_name, pr.province_name, r.altitude_min_m, r.altitude_max_m,
@@ -74,6 +74,7 @@ public class KhachSanPhamDAO {
                 LEFT JOIN coffee_species sp ON sp.species_id = cv.species_id
                 LEFT JOIN processing_methods pm ON pm.process_id = v.process_id
                 LEFT JOIN roast_levels rl ON rl.roast_level_id = v.roast_level_id
+                LEFT JOIN grind_sizes gs ON gs.grind_size_id = v.grind_size_id
                 WHERE v.product_id = ? AND v.status = 'ACTIVE'
                 ORDER BY v.display_order, v.variant_id""";
         List<BienThe> result = new ArrayList<>();
@@ -99,6 +100,7 @@ public class KhachSanPhamDAO {
                             nullableInt(rs, "bitterness_score"), nullableInt(rs, "body_score"),
                             nullableInt(rs, "aftertaste_score"));
                     result.add(new BienThe(id, rs.getString("variant_code"), rs.getString("variant_name"),
+                            rs.getString("grind_name"), nullableInt(rs, "weight_g"),
                             region, variety, process, roast, scores,
                             notes.getOrDefault(id, List.of()), brews.getOrDefault(id, List.of()),
                             images.getOrDefault(id, List.of())));

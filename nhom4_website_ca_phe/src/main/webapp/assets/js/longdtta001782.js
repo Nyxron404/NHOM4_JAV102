@@ -9,11 +9,14 @@
 const API_INVOICE = "../../api/hoa-don";
 const API_OVERVIEW = "../../api/ban-hang/don?action=overview";
 
+/* 3 trạng thái chính, dùng chung bảng ngoài + hộp chi tiết */
 const STATUS_TEXT = {
-    DRAFT: ["Chờ thanh toán", "status-pending"],
-    COMPLETED: ["Đã xác nhận", "status-paid"],
-    CANCELLED: ["Đã hủy", "status-cancel"]
+    DRAFT: ["Chờ thanh toán", "st-draft"],
+    COMPLETED: ["Hoàn thành", "st-done"],
+    CANCELLED: ["Đã hủy", "st-cancel"]
 };
+
+let quickStatus = "";     // tab lọc nhanh đang chọn ("" = tất cả)
 
 let page = 1;
 let totalPages = 1;
@@ -51,6 +54,38 @@ function dateTimeText(iso) {
 function dateText(iso) {               // "2026-12-08" -> 08/12/2026
     const [y, m, d] = iso.split("-");
     return d + "/" + m + "/" + y;
+}
+
+function shortDateTime(iso) {          // 05/12 23:09
+    const d = new Date(iso);
+    return String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0") + " "
+        + d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+}
+
+function shortDate(iso) {              // 12/12
+    const d = new Date(iso);
+    return String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0");
+}
+
+/* Trạng thái chính + tối đa 1 nhãn phụ (bảng ngoài và hộp chi tiết dùng chung) */
+function statusBadge(orderStatus) {
+    const [text, css] = STATUS_TEXT[orderStatus] || [orderStatus, ""];
+    return `<span class="st-badge ${css}">${text}</span>`;
+}
+
+function subLabel(r) {
+    if (r.orderStatus === "DRAFT") return r.paymentStatus === "PARTIALLY_PAID" ? "Thu thiếu" : "";
+    if (r.orderStatus !== "COMPLETED") return "";
+    if (r.hasExchange) return "Đổi hàng";
+    if (r.returnStatus === "FULL") return "Trả toàn bộ";
+    if (r.returnStatus === "PARTIAL") return "Trả một phần";
+    if (r.paymentStatus === "OVERPAID") return "Thu dư";
+    return "";
+}
+
+function subBadge(r) {
+    const text = subLabel(r);
+    return text ? `<span class="st-sub">${text}</span>` : "";
 }
 
 function todayIso() {
@@ -103,7 +138,7 @@ async function loadList() {
         from: from,
         to: to,
         methodId: document.getElementById("fMethod").value,
-        status: document.getElementById("fStatus").value,
+        status: document.getElementById("fStatus").value || quickStatus,
         page: page
     });
 
@@ -124,22 +159,30 @@ async function loadList() {
     document.getElementById("btnPrev").disabled = data.page <= 1;
     document.getElementById("btnNext").disabled = data.page >= totalPages;
 
+    // Số đơn trên các tab lọc nhanh (cùng bộ lọc mã / ngày / thanh toán)
+    const counts = data.counts || {};
+    document.querySelectorAll("#quickTabs .cnt").forEach(el => { el.textContent = counts[el.dataset.cnt] ?? 0; });
+
     rowIds = data.rows.map(r => r.salesInvoiceId);
+    rowById = {};
+    data.rows.forEach(r => { rowById[r.salesInvoiceId] = r; });
     updateNav();
     document.getElementById("invRows").innerHTML = data.rows.length === 0
         ? `<tr><td colspan="6" class="muted">Không có hóa đơn phù hợp.</td></tr>`
         : data.rows.map(rowHtml).join("");
 }
 
+let rowById = {};
+
+// Tab lọc nhanh đang sáng: theo tab đã bấm, hoặc theo ô Trạng thái nếu trùng giá trị
+function syncQuickTabs() {
+    const status = document.getElementById("fStatus").value || quickStatus;
+    document.querySelectorAll("#quickTabs button").forEach(b => b.classList.toggle("active", b.dataset.status === status));
+}
+
 function rowHtml(r) {
-        const [text, css] = STATUS_TEXT[r.orderStatus] || [r.orderStatus, ""];
-    let sub = "";
-    if (r.paymentStatus === "PARTIALLY_PAID") sub += '<span class="sub">Thu thiếu</span> ';
-    if (r.paymentStatus === "OVERPAID") sub += '<span class="sub">Thu dư</span> ';
-    if (r.returnStatus !== "NONE") sub += '<span class="sub">' + (r.returnStatus === "FULL" ? "Trả toàn bộ" : "Trả 1 phần") + '</span> ';
-    if (r.hasExchange) sub += '<span class="sub">Có đổi hàng</span> ';
-    if (r.refundStatus !== "NONE") sub += '<span class="sub">Đã hoàn tiền</span> ';
-    if (r.hasRejectedReturn) sub += '<span class="sub" style="color:#B91C1C">⚠ Từng bị từ chối đổi/trả</span>';
+    const warn = r.hasRejectedReturn
+        ? '<i class="bi bi-exclamation-octagon-fill st-warn" title="Từng bị từ chối đổi/trả"></i>' : "";
     return `
         <tr data-id="${r.salesInvoiceId}" class="${r.salesInvoiceId === selectedId ? "row-selected" : ""}">
           <td><span class="link">${esc(r.invoiceNo)}</span></td>
@@ -147,7 +190,7 @@ function rowHtml(r) {
           <td>${esc(r.cashierName)}</td>
           <td class="num">${money(r.totalAmount)}</td>
           <td>${r.paymentMethods ? esc(r.paymentMethods) : '<span class="muted">—</span>'}</td>
-          <td><span class="status ${css}">${text}</span> ${sub}</td>
+          <td class="col-status">${statusBadge(r.orderStatus)}${subBadge(r)}${warn}</td>
         </tr>`;
 }
 
@@ -181,8 +224,8 @@ async function loadDetail(id, refresh) {
     } catch (error) {
         if (requestNo !== detailRequest) return;
         document.getElementById("dNo").textContent = "Không xem được hóa đơn";
-        ["dStatus", "dMeta", "dBadges", "dReprintCount"].forEach(x => { document.getElementById(x).textContent = ""; });
-        document.getElementById("dStatus").className = "";
+        ["dStatus", "dSub", "dSteps", "dReprintCount"].forEach(x => { document.getElementById(x).innerHTML = ""; });
+        document.getElementById("dWarn").hidden = true;
         document.getElementById("btnReprint").style.display = "none";
         document.getElementById("btnReturn").style.display = "none";
         showDetailMessage(error.message);
@@ -233,10 +276,6 @@ const LABEL = {
 };
 const label = code => LABEL[code] || code || "";
 
-function badge(text, color) {
-    return `<span class="status" style="background:${color};color:#fff;margin:0 4px 4px 0;display:inline-block">${esc(text)}</span>`;
-}
-
 function kv(name, value) {
     return `<div class="kv"><span>${name}</span><span>${value}</span></div>`;
 }
@@ -249,34 +288,25 @@ function renderDetail() {
     showDetailMessage("");
 
     document.getElementById("dNo").textContent = g.invoiceNo;
-    document.getElementById("dMeta").textContent = "Tạo lúc " + dateTimeText(g.createdAt)
-        + (g.confirmedOperatorName ? " · Thu tiền: " + g.confirmedOperatorName : "");
-    const status = document.getElementById("dStatus");
-    status.textContent = label(g.orderStatus);
-    status.className = "status " + ({ DRAFT: "status-pending", COMPLETED: "status-paid", CANCELLED: "status-cancel" }[g.orderStatus] || "");
+    document.getElementById("dStatus").innerHTML = statusBadge(g.orderStatus);
+    document.getElementById("dSub").innerHTML = subBadge(g);
+    document.getElementById("dWarn").hidden = !g.hasRejectedReturn;
 
-    // Nhãn: trạng thái tiền + đổi/trả + cờ cảnh báo
-    let badges = badge(label(g.paymentStatus), g.paymentStatus === "PAID" ? "#16A34A" : "#8B5A2B");
-    if (g.returnStatus !== "NONE") badges += badge(g.returnStatus === "FULL" ? "Trả toàn bộ" : "Trả 1 phần", "#D97706");
-    if (g.hasExchange) badges += badge("Có đổi hàng", "#D97706");
-    if (g.hasReturn) badges += badge("Có hoàn hàng", "#D97706");
-    if (g.hasDefect) badges += badge("Có hàng lỗi", "#B45309");
-    if (g.refundStatus !== "NONE") badges += badge(g.refundStatus === "FULL" ? "Hoàn tiền toàn bộ" : "Hoàn tiền 1 phần", "#8B5A2B");
-    if (g.hasRejectedReturn) badges += badge("⚠ Từng bị từ chối đổi/trả", "#B91C1C");
-    document.getElementById("dBadges").innerHTML = badges;
+    const deadlinePassed = g.returnDeadline && new Date(g.returnDeadline) < new Date();
+    document.getElementById("dSteps").innerHTML = stepsHtml(g);
 
     // KHỐI 1
-    const deadlinePassed = g.returnDeadline && new Date(g.returnDeadline) < new Date();
     document.getElementById("dGeneral").innerHTML =
         (g.parentInvoiceNo ? kv("Đơn gốc", esc(g.parentInvoiceNo)) : "")
         + (g.childInvoiceNos ? kv("Đơn đổi mới", esc(g.childInvoiceNos)) : "")
         + kv("Tạo lúc", dateTimeText(g.createdAt))
         + (g.confirmedAt ? kv("Xác nhận lúc", dateTimeText(g.confirmedAt)) : "")
-        + (g.returnDeadline ? kv("Hạn đổi/trả", dateTimeText(g.returnDeadline) + (deadlinePassed ? " (đã hết hạn)" : "")) : "")
+        + (g.returnDeadline ? kv("Hạn đổi/trả", dateTimeText(g.returnDeadline) + (deadlinePassed ? " · đã hết hạn" : "")) : "")
         + kv("Số lần in", g.printCount)
         + kv("Tài khoản", esc(g.accountUsername))
         + kv("Người tạo đơn", esc(g.createdOperatorName || "—"))
         + kv("Người thu tiền", esc(g.confirmedOperatorName || "—"))
+        + refunderRow()
         + (g.orderStatus === "CANCELLED"
             ? kv("Hủy lúc", g.cancelledAt ? dateTimeText(g.cancelledAt) : "")
               + kv("Người hủy", esc(g.cancelledOperatorName || detail.extra.cancelledByName || ""))
@@ -290,62 +320,102 @@ function renderDetail() {
 
     // KHỐI 2a: hàng đã xuất theo lô
     document.getElementById("dLines").innerHTML = detail.lines.length === 0
-        ? '<tr><td colspan="5" class="muted">Chưa có hàng.</td></tr>'
+        ? '<tr><td colspan="6" class="muted">Chưa có hàng.</td></tr>'
         : detail.lines.map(l => `
         <tr>
           <td>${esc(l.variantName)}
-            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)}</div>
-            <div class="sub">Lô ${esc(l.lotCode)} · HSD ${dateText(l.expiryDate)}</div></td>
+            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)} · HSD ${dateText(l.expiryDate)}</div></td>
+          <td><span class="lot-code">${esc(l.lotCode)}</span></td>
           <td class="num">${l.quantity}</td>
           <td class="num">${l.returnedQty > 0 ? "<b>" + l.returnedQty + "</b>" : "0"}</td>
           <td class="num">${money(l.unitPrice)}</td>
           <td class="num">${money(l.amount)}</td>
         </tr>`).join("") + `
-        <tr class="row-total"><td colspan="4">Tổng tiền</td><td class="num">${money(g.totalAmount)}</td></tr>`;
+        <tr class="row-total"><td colspan="5">Tổng tiền</td><td class="num">${money(g.totalAmount)}</td></tr>`;
 
-    // KHỐI 2b: hàng nhận về (mỗi dòng = 1 dòng phiếu đổi/trả)
+    // KHỐI 2b: hàng nhận về, mỗi phiếu 1 khung thông tin (giống khung Thông tin chung) + bảng hàng của phiếu
     document.getElementById("dReturnsBox").style.display = detail.returns.length ? "block" : "none";
-    document.getElementById("dReturns").innerHTML = detail.returns.map(r => {
-        const target = r.status === "REJECTED" ? "Không nhận hàng"
-            : r.status === "PENDING" ? "Cửa hàng đang giữ, chờ chủ duyệt"
-            : label(r.itemCondition) + (r.defectStatus ? " (" + label(r.defectStatus) + ")" : "");
+    const slips = [];
+    detail.returns.forEach(r => {
+        let slip = slips.find(x => x.returnNo === r.returnNo);
+        if (!slip) { slip = Object.assign({ items: [] }, r); slips.push(slip); }
+        if (r.variantName) slip.items.push(r);
+    });
+    document.getElementById("dReturns").innerHTML = slips.map(slip => {
+        const images = detail.returnImages.filter(i => i.returnNo === slip.returnNo);
         return `
-        <tr>
-          <td>${esc(r.returnNo)}
-            <div class="sub">${label(r.requestType)} · ${label(r.channel)} · ${label(r.status)}</div>
-            ${r.newInvoiceNo ? `<div class="sub">Đơn mới: ${esc(r.newInvoiceNo)}</div>` : ""}
-            <div class="sub">${esc(r.createdOperatorName || "")}${r.reviewedOperatorName ? " / duyệt: " + esc(r.reviewedOperatorName) : ""}</div></td>
-          <td>${r.variantName ? esc(r.variantName) + " " + weightText(r.weightG) : ""}
-            <div class="sub">${r.lotCode ? "Lô " + esc(r.lotCode) : ""}</div>
-            <div class="sub">${esc(r.reason)}${r.reviewNote ? " · " + esc(r.reviewNote) : ""}</div></td>
-          <td class="num">${r.quantity == null ? "" : r.quantity}</td>
-          <td>${target}</td>
-        </tr>`;
+        <div class="ret-card">
+          <div class="ret-head">
+            <b>${esc(slip.returnNo)}</b>
+            <span class="st-sub">${label(slip.requestType)}</span>
+            <span class="ret-status is-${(slip.status || "").toLowerCase()}">${label(slip.status)}</span>
+          </div>
+          <div class="ret-grid">
+            ${kv("Thời điểm", returnTiming(slip))}
+            ${kv("Tạo lúc", slip.createdAt ? dateTimeText(slip.createdAt) : "—")}
+            ${kv("Người tạo", esc(slip.createdOperatorName || "—"))}
+            ${kv("Người duyệt", esc(slip.reviewedOperatorName || "—"))}
+            ${slip.reviewedAt ? kv("Duyệt lúc", dateTimeText(slip.reviewedAt)) : ""}
+            ${slip.newInvoiceNo ? kv("Đơn đổi mới", esc(slip.newInvoiceNo)) : ""}
+            ${kv("Lý do", esc(slip.reason || "—"))}
+            ${slip.reviewNote ? kv("Ghi chú duyệt", esc(slip.reviewNote)) : ""}
+          </div>
+          <table class="table table-sm ret-items">
+            <thead><tr><th>Hàng</th><th>Lô</th><th class="num">SL</th><th>Kho đích</th></tr></thead>
+            <tbody>${slip.items.map(r => {
+                const target = r.status === "REJECTED" ? "Không nhận hàng"
+                    : r.status === "PENDING" ? "Cửa hàng đang giữ, chờ chủ duyệt"
+                    : label(r.itemCondition) + (r.defectStatus ? " · " + label(r.defectStatus) : "");
+                return `<tr>
+                  <td>${esc(r.variantName)} ${weightText(r.weightG)}</td>
+                  <td><span class="lot-code">${esc(r.lotCode || "")}</span></td>
+                  <td class="num">${r.quantity == null ? "" : r.quantity}</td>
+                  <td>${target}</td>
+                </tr>`;
+            }).join("") || '<tr><td colspan="4" class="muted">Không có dòng hàng.</td></tr>'}</tbody>
+          </table>
+          ${images.length ? `<div class="ret-images">${images.map(i =>
+              `<a href="${esc(i.imageUrl)}" target="_blank"><img src="${esc(i.imageUrl)}" alt="Ảnh phiếu ${esc(i.returnNo)}"></a>`).join("")}</div>` : ""}
+        </div>`;
     }).join("");
-    document.getElementById("dReturnImages").innerHTML = detail.returnImages.map(i =>
-        `<a href="${esc(i.imageUrl)}" target="_blank" title="${esc(i.returnNo)}"><img src="${esc(i.imageUrl)}" height="70" style="margin:4px;border:1px solid #EAE2D6;border-radius:4px"></a>`).join("");
 
-    // KHỐI 3: dòng tiền (cả giao dịch chờ / thất bại để đối soát)
+    // KHỐI 3: dòng tiền (cả giao dịch chờ / thất bại để đối soát). Thu vào nền xanh nhạt, chi hoàn nền đỏ nhạt
     document.getElementById("dPayments").innerHTML = detail.payments.length === 0
         ? '<div class="muted">Chưa có giao dịch.</div>'
-        : detail.payments.map(p => `
-        <div style="border-bottom:1px solid #EAE2D6;padding:4px 0">
-          <div class="kv"><span><b>${label(p.paymentKind)}</b> · ${esc(p.methodName)} · ${label(p.status)}</span>
-            <b>${p.paymentKind === "REFUND" ? "−" : ""}${money(p.amount)}</b></div>
-          <div class="sub">${dateTimeText(p.paidAt || p.createdAt)}
-            ${p.operatorName ? " · " + esc(p.operatorName) : ""}
-            ${p.returnNo ? " · Phiếu " + esc(p.returnNo) : ""}</div>
-          ${p.cashReceived != null ? `<div class="sub">Khách đưa ${money(p.cashReceived)} · Thối lại ${money(p.changeAmount)}</div>` : ""}
-          ${p.referenceCode || p.gatewayTxnNo ? `<div class="sub">Mã GD: ${esc(p.referenceCode || p.gatewayTxnNo)}${p.bankCode ? " · " + esc(p.bankCode) : ""}</div>` : ""}
-        </div>`).join("");
+        : `<table class="table table-sm inv-money">
+            <thead><tr><th>Thời gian</th><th>Loại</th><th>Phương thức</th><th>Trạng thái</th><th>Ghi chú</th>
+                       <th class="num">Số tiền</th><th class="num">Khách đưa</th><th class="num">Thối</th></tr></thead>
+            <tbody>${detail.payments.map(p => {
+                const refund = p.paymentKind === "REFUND";
+                const notes = [];
+                if (p.referenceCode || p.gatewayTxnNo) notes.push("Mã GD " + esc(p.referenceCode || p.gatewayTxnNo) + (p.bankCode ? " · " + esc(p.bankCode) : ""));
+                if (p.returnNo) notes.push("Phiếu " + esc(p.returnNo));
+                return `<tr class="${refund ? "row-refund" : "row-charge"} ${p.status === "SUCCESS" ? "" : "row-dim"}">
+                  <td class="nowrap">${shortDateTime(p.paidAt || p.createdAt)}</td>
+                  <td>${refund ? "Chi hoàn" : "Thu vào"}</td>
+                  <td>${esc(p.methodName)}</td>
+                  <td>${label(p.status)}</td>
+                  <td class="sub-cell">${notes.join("<br>") || "—"}</td>
+                  <td class="num"><b>${refund ? "−" : ""}${money(p.amount)}</b></td>
+                  <td class="num">${p.cashReceived != null ? money(p.cashReceived) : "—"}</td>
+                  <td class="num">${p.changeAmount != null ? money(p.changeAmount) : "—"}</td>
+                </tr>`;
+            }).join("")}</tbody>
+          </table>`;
 
     // KHỐI 4: lịch sử thao tác
-    document.getElementById("dTimeline").innerHTML = detail.timeline.map(t => `
-        <div style="border-left:3px solid #D97706;padding:2px 0 6px 8px;margin-left:4px">
-          <div><b>${esc(label(t.action))}</b>${t.amount != null ? " · " + money(t.amount) : ""}${t.note ? " · " + esc(t.note) : ""}</div>
-          <div class="sub">${t.at ? dateTimeText(t.at) : ""}
-            ${t.operatorName ? " · " + esc(t.operatorName) : ""}${t.accountUsername ? " (TK " + esc(t.accountUsername) + ")" : ""}</div>
-        </div>`).join("");
+    document.getElementById("dTimeline").innerHTML = detail.timeline.length === 0
+        ? '<div class="muted">Chưa có thao tác.</div>'
+        : `<table class="table table-sm inv-log">
+            <thead><tr><th>Thời gian</th><th>Thao tác</th><th>Người thực hiện</th><th>Tài khoản</th></tr></thead>
+            <tbody>${detail.timeline.map(t => `
+                <tr>
+                  <td class="nowrap">${t.at ? shortDateTime(t.at) : NO_TIME}</td>
+                  <td><b>${esc(label(t.action))}</b></td>
+                  <td>${esc(t.operatorName || "—")}</td>
+                  <td>${esc(t.accountUsername || "—")}</td>
+                </tr>`).join("")}</tbody>
+          </table>`;
 
     // Số dòng trên từng tab
     document.getElementById("cntGoods").textContent = detail.lines.length + (detail.returns.length ? " · " + detail.returns.length + " nhận về" : "");
@@ -356,10 +426,81 @@ function renderDetail() {
     document.getElementById("btnReprint").style.display = g.orderStatus === "COMPLETED" ? "" : "none";
     document.getElementById("dReprintCount").textContent = g.orderStatus === "COMPLETED" ? "Đã in " + g.printCount + " lần" : "";
 
-    // Đổi / trả: đơn đã xác nhận, còn hạn
+    // Đổi / trả: hiện với đơn hoàn thành; đã trả toàn bộ hoặc hết hạn thì khóa kèm lý do
     const btnReturn = document.getElementById("btnReturn");
-    btnReturn.style.display = g.orderStatus === "COMPLETED" && !deadlinePassed ? "" : "none";
-    btnReturn.href = "longdtta001785.html?invoice=" + inv.salesInvoiceId;
+    const block = g.returnStatus === "FULL" ? "Đã trả toàn bộ" : deadlinePassed ? "Hết hạn đổi/trả" : "";
+    btnReturn.style.display = g.orderStatus === "COMPLETED" ? "" : "none";
+    btnReturn.classList.toggle("disabled", !!block);
+    if (block) {
+        btnReturn.removeAttribute("href");
+        btnReturn.setAttribute("aria-disabled", "true");
+    } else {
+        btnReturn.href = "longdtta001785.html?invoice=" + inv.salesInvoiceId;
+        btnReturn.removeAttribute("aria-disabled");
+    }
+    document.getElementById("btnReturnText").textContent = block || "Đổi / trả hàng";
+}
+
+/* Thời điểm đổi/trả so với lúc mua: COUNTER = khách chưa rời quầy (≤ 30 phút), AFTER_LEAVE = khách quay lại sau */
+function returnTiming(slip) {
+    const g = detail.general;
+    let gap = "";
+    if (g.confirmedAt && slip.createdAt) {
+        const minutes = Math.max(0, Math.round((new Date(slip.createdAt) - new Date(g.confirmedAt)) / 60000));
+        gap = minutes < 60 ? minutes + " phút"
+            : minutes < 24 * 60 ? Math.floor(minutes / 60) + " giờ"
+            : Math.floor(minutes / (24 * 60)) + " ngày";
+    }
+    if (slip.channel === "COUNTER") return "Ngay sau khi mua" + (gap ? " · " + gap : "");
+    if (slip.channel === "AFTER_LEAVE") return "Khách quay lại" + (gap ? " · " + gap + " sau" : "");
+    return label(slip.channel);
+}
+
+/* Người hoàn (khi đơn có hậu mãi): phiếu sau khi rời quầy -> người duyệt; tại quầy (trong 30 phút) -> người làm phiếu */
+function refunderRow() {
+    const names = [];
+    detail.returns.filter(r => r.status === "APPROVED").forEach(r => {
+        const name = r.channel === "AFTER_LEAVE" ? r.reviewedOperatorName : (r.createdOperatorName || r.reviewedOperatorName);
+        if (name && !names.includes(name)) names.push(name);
+    });
+    return names.length ? kv("Người hoàn", esc(names.join(", "))) : "";
+}
+
+/* Thanh tiến trình 4 chặng: dưới mỗi chặng chỉ có ngày giờ (chưa tới: --/-- --:--).
+   state: done | warn | current | cancel | after | idle */
+const NO_TIME = "--/-- --:--";
+
+function stepsHtml(g) {
+    const charges = detail.payments.filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE");
+    const lastPaid = charges.map(p => p.paidAt || p.createdAt).filter(Boolean).sort().pop();
+    const firstReturn = detail.returns.map(r => r.createdAt).filter(Boolean).sort()[0];
+    const hasAfterSale = g.orderStatus === "COMPLETED"
+        && (detail.returns.length > 0 || g.returnStatus !== "NONE" || g.hasExchange);
+    const paid = Number(g.paidAmount), total = Number(g.totalAmount);
+
+    const steps = [
+        { title: "Tạo đơn", state: "done", at: g.createdAt },
+        { title: "Thanh toán", at: lastPaid,
+          state: g.paymentStatus === "PARTIALLY_PAID" ? "warn"
+               : paid > 0 && paid >= total ? "done"
+               : g.orderStatus === "DRAFT" ? "current" : "idle" },
+        g.orderStatus === "CANCELLED"
+            ? { title: "Đã hủy", state: "cancel", at: g.cancelledAt }
+            : { title: "Hoàn thành", state: g.orderStatus === "COMPLETED" ? "done" : "idle", at: g.confirmedAt },
+        { title: "Hậu mãi", state: hasAfterSale ? "after" : "idle", at: hasAfterSale ? firstReturn : null }
+    ];
+
+    // Vạch nối sang chặng sau: xanh khi chặng sau đã xong, đỏ khi chặng sau là hủy, còn lại xám
+    const lineOf = next => !next ? "" : next.state === "cancel" ? "line-cancel"
+        : next.state === "done" || next.state === "after" || next.state === "warn" ? "line-done" : "line-plain";
+    return steps.map((s, i) => `
+        <li class="inv-step is-${s.state} ${lineOf(steps[i + 1])}">
+          <span class="inv-step-dot">${s.state === "cancel" ? '<i class="bi bi-x-lg"></i>'
+              : s.state === "done" || s.state === "after" ? '<i class="bi bi-check-lg"></i>'
+              : s.state === "warn" ? '<i class="bi bi-exclamation-lg"></i>' : i + 1}</span>
+          <div class="inv-step-title">${s.title}</div>
+          <div class="inv-step-text">${s.at ? shortDateTime(s.at) : NO_TIME}</div>
+        </li>`).join("");
 }
 
 
@@ -375,46 +516,61 @@ async function loadStoreInfo() {
 }
 
 
+function billRow(label, value, cls) {
+    return `<div class="bill-kv ${cls || ""}"><span>${label}</span><span>${value}</span></div>`;
+}
+
 function showReprint() {
     const { order, extra } = detail;
     const inv = order.invoice;
+    const g = detail.general;
 
     document.getElementById("billStore").textContent = (storeInfo.storeName || "").toUpperCase();
     document.getElementById("billAddress").textContent = storeInfo.address || "";
-        document.getElementById("billPhone").textContent = [
-        storeInfo.phone ? "ĐT: " + storeInfo.phone : ""
-    ].filter(Boolean).join(" · ");
-    document.getElementById("billReprint").textContent = "(BẢN IN LẠI lần " + (extra.reprintCount + 1) + ")"
-        + (inv.orderStatus === "CANCELLED" ? " - ĐÃ HỦY" : "");
-    document.getElementById("billNo").textContent = "Số: " + inv.invoiceNo;
-    document.getElementById("billMeta").textContent =
-        dateTimeText(inv.createdAt) + " · Thu ngân: " + (inv.cashierName || "");
+    document.getElementById("billPhone").textContent = storeInfo.phone ? "ĐT: " + storeInfo.phone : "";
+    document.getElementById("billReprint").textContent = reprintText(extra.reprintCount + 1, inv.orderStatus);
+    const at = new Date(g.confirmedAt || inv.createdAt);
+    document.getElementById("billMeta").innerHTML =
+        billRow("Số HĐ", esc(inv.invoiceNo))
+        + billRow("Ngày", at.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" })
+                  + " " + at.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }))
+        + billRow("Thu ngân", esc(g.confirmedOperatorName || inv.createdOperatorName || inv.cashierName || ""));
 
     document.getElementById("billItems").innerHTML = order.lines.map(l => `
-        <div class="bill-item">
-          <div>${esc(l.variantName)} ${weightText(l.weightG)} ${l.wholeBean ? "nguyên hạt" : "xay sẵn"}</div>
-          <div class="kv"><span>${l.quantity} x ${number(l.unitPrice)}</span><span>${number(l.lineAmount)}</span></div>
-        </div>`).join("");
-    document.getElementById("billTotal").textContent = money(inv.totalAmount);
+        <tr class="bill-item-name"><td colspan="3">${esc(l.variantName)} ${weightText(l.weightG)}</td></tr>
+        <tr class="bill-item-nums">
+          <td>${esc(l.grindName || (l.wholeBean ? "Nguyên hạt" : "Xay sẵn"))}</td>
+          <td class="r">${l.quantity}</td>
+          <td class="r">${number(l.lineAmount)}</td>
+        </tr>`).join("");
 
-    document.getElementById("billPayments").innerHTML = order.payments
-        .filter(p => p.status === "SUCCESS")
-        .map(p => `<div class="kv"><span>${p.paymentKind === "REFUND" ? "Hoàn tiền " : ""}${esc(p.methodName)}</span>
-                     <span>${p.paymentKind === "REFUND" ? "−" : ""}${money(p.amount)}</span></div>`)
-        .join("");
+    const bags = order.lines.reduce((n, l) => n + l.quantity, 0);
+    const cash = detail.payments.find(p => p.paymentKind === "CHARGE" && p.status === "SUCCESS" && p.cashReceived != null);
+    document.getElementById("billSums").innerHTML =
+        billRow("Tổng số lượng", bags)
+        + billRow("TỔNG CỘNG", number(inv.totalAmount), "bill-total")
+        + order.payments.filter(p => p.status === "SUCCESS")
+            .map(p => billRow((p.paymentKind === "REFUND" ? "Hoàn tiền " : "") + esc(p.methodName),
+                              (p.paymentKind === "REFUND" ? "−" : "") + number(p.amount))).join("")
+        + (cash ? billRow("Khách đưa", number(cash.cashReceived)) + billRow("Tiền thối", number(cash.changeAmount)) : "");
 
     document.getElementById("billFooter").innerHTML =
-        esc(storeInfo.footerNote || "Cảm ơn quý khách!") + "<br />Quét mã QR trên túi để xem thông tin cà phê.";
+        (storeInfo.footerNote ? `<div>${esc(storeInfo.footerNote)}</div>` : "")
+        + "<div>Quét mã QR trên túi để xem thông tin cà phê.</div>"
+        + '<div class="bill-thanks">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>';
 
     location.hash = "#modal-bill";
+}
+
+function reprintText(n, orderStatus) {
+    return "BẢN IN LẠI lần " + n + (orderStatus === "CANCELLED" ? " · ĐÃ HỦY" : "");
 }
 
 async function printReprint() {
     try {
         const result = await postInvoice({ action: "reprint", id: detail.order.invoice.salesInvoiceId });
         detail.extra.reprintCount = result.reprintCount;
-        document.getElementById("billReprint").textContent = "(BẢN IN LẠI lần " + result.reprintCount + ")"
-            + (detail.order.invoice.orderStatus === "CANCELLED" ? " - ĐÃ HỦY" : "");
+        document.getElementById("billReprint").textContent = reprintText(result.reprintCount, detail.order.invoice.orderStatus);
         loadDetail(detail.order.invoice.salesInvoiceId, true);  // cập nhật số lần in + lịch sử thao tác
     } catch (error) {
         alert(error.message);
@@ -425,7 +581,23 @@ async function printReprint() {
 
 /* ---------- Sự kiện ---------- */
 function bindEvents() {
-    document.getElementById("btnFilter").addEventListener("click", () => { page = 1; loadList(); });
+    document.getElementById("btnFilter").addEventListener("click", () => { page = 1; syncQuickTabs(); loadList(); });
+    // Tab lọc nhanh: bấm 1 chạm, bỏ chọn ô Trạng thái chuyên sâu
+    document.getElementById("quickTabs").addEventListener("click", e => {
+        const b = e.target.closest("button[data-status]");
+        if (!b) return;
+        quickStatus = b.dataset.status;
+        document.getElementById("fStatus").value = "";
+        page = 1;
+        syncQuickTabs();
+        loadList();
+    });
+    document.getElementById("fStatus").addEventListener("change", () => {
+        quickStatus = "";
+        page = 1;
+        syncQuickTabs();
+        loadList();
+    });
     document.getElementById("fKeyword").addEventListener("keydown", e => {
         if (e.key === "Enter") { page = 1; loadList(); }
     });
@@ -435,7 +607,9 @@ function bindEvents() {
         document.getElementById("fTo").value = "";
         document.getElementById("fMethod").value = "";
         document.getElementById("fStatus").value = "";
+        quickStatus = "";
         page = 1;
+        syncQuickTabs();
         loadList();
     });
     document.getElementById("btnPrev").addEventListener("click", () => { if (page > 1) { page--; loadList(); } });

@@ -45,6 +45,13 @@ public class SalesProductController extends HttpServlet {
                 return;
             }
 
+            // ---- 1b. Phiên bản tồn kho + đơn chờ (màn bán hàng hỏi mỗi 3 giây) ----
+            if ("version".equals(req.getParameter("action"))) {
+                resp.setHeader("Cache-Control", "no-store");
+                resp.getWriter().write(SalesJson.object(Map.of("version", dao.findStockVersion())));
+                return;
+            }
+
             // ---- 2. Danh sách thẻ cà phê ----
             // Đọc tham số trên URL
             String keyword = emptyToNull(req.getParameter("q"));

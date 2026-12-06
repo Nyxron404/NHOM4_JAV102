@@ -12,6 +12,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -22,6 +23,7 @@ public class KhachBaoLoiServlet extends HttpServlet {
     private static final Logger LOG = Logger.getLogger(KhachBaoLoiServlet.class.getName());
     private static final int MAX_PER_WINDOW = 5;
     private static final long WINDOW_MS = 10 * 60 * 1000L;
+    private static final Set<String> REASONS = Set.of("NOT_FOUND", "INACTIVE", "WRONG_INFO", "OTHER");
     private final Map<String, Deque<Long>> recent = new ConcurrentHashMap<>();
     private final KhachBaoLoiDAO dao = new KhachBaoLoiDAO();
 
@@ -33,16 +35,20 @@ public class KhachBaoLoiServlet extends HttpServlet {
             return;
         }
         String token = cut(req.getParameter("token"), 64);
+        String reason = cut(req.getParameter("reason"), 12);
         String note = cut(req.getParameter("note"), 500);
-        String agent = cut(req.getHeader("User-Agent"), 300);
+        if (reason == null || !REASONS.contains(reason)) {
+            KhachJson.error(resp, 400, "INVALID_REASON", "Lý do báo cáo không hợp lệ.");
+            return;
+        }
         try {
-            dao.insert(token, note, agent);
+            dao.insert(token, reason, note, req.getRemoteAddr());
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("ok", true);
             body.put("message", "Cảm ơn bạn, chúng tôi đã ghi nhận báo cáo.");
             KhachJson.send(resp, 200, body);
         } catch (SQLException e) {
-            LOG.log(Level.SEVERE, "Không lưu được báo cáo QR (đã chạy SQL tạo bảng qr_invalid_reports chưa?)", e);
+            LOG.log(Level.SEVERE, "Không lưu được báo cáo QR", e);
             KhachJson.error(resp, 503, "SERVER_ERROR", "Chưa gửi được báo cáo, vui lòng thử lại sau.");
         }
     }

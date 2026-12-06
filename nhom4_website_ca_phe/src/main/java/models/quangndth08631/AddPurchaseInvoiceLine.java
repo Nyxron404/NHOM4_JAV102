@@ -7,12 +7,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
-/** Thêm dòng hàng vào một phiếu nhập nháp. */
+/** Thêm dòng hàng (theo biến thể product_variants) vào một phiếu nhập nháp. */
 public class AddPurchaseInvoiceLine {
 
     private static final String SQL = """
             INSERT INTO purchase_invoice_lines
-                (purchase_invoice_id, line_no, package_id, supplier_item_code,
+                (purchase_invoice_id, line_no, variant_id, supplier_item_code,
                  supplier_item_name, quantity, unit_cost)
             SELECT ?, ?, ?, ?, ?, ?, ?
             WHERE EXISTS (
@@ -21,7 +21,7 @@ public class AddPurchaseInvoiceLine {
             )
             """;
 
-    public long add(Connection connection, long invoiceId, int lineNo, int packageId,
+    public long add(Connection connection, long invoiceId, int lineNo, int variantId,
                     String supplierItemCode, String supplierItemName, int quantity,
                     BigDecimal unitCost) throws SQLException {
         if (lineNo < 1 || quantity < 1 || unitCost == null || unitCost.signum() < 0) {
@@ -31,7 +31,7 @@ public class AddPurchaseInvoiceLine {
                 Statement.RETURN_GENERATED_KEYS)) {
             statement.setLong(1, invoiceId);
             statement.setInt(2, lineNo);
-            statement.setInt(3, packageId);
+            statement.setInt(3, variantId);
             statement.setString(4, supplierItemCode);
             statement.setString(5, supplierItemName);
             statement.setInt(6, quantity);

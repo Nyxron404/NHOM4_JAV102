@@ -52,17 +52,17 @@ public class ReportController extends HttpServlet {
                     break;
                 case "/best-selling":
                     out.print(queryThreeCols(
-                        "SELECT p.sku, pv.variant_name, COALESCE(SUM(sil.quantity),0) AS qty, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS rev " +
+                        "SELECT pv.variant_code, pv.variant_name, COALESCE(SUM(sil.quantity),0) AS qty, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS rev " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
-                        "JOIN packages p ON p.package_id = sil.package_id JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+                        "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
-                        " GROUP BY p.sku, pv.variant_name ORDER BY qty DESC LIMIT 20", from, to));
+                        " GROUP BY pv.variant_code, pv.variant_name ORDER BY qty DESC LIMIT 20", from, to));
                     break;
                 case "/by-region":
                     out.print(queryTwoCols(
                         "SELECT gr.region_name AS label, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS val " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
-                        "JOIN packages p ON p.package_id = sil.package_id JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+                        "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "JOIN growing_regions gr ON gr.region_id = pv.region_id WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
                         " GROUP BY 1 ORDER BY 2 DESC", from, to));
                     break;
@@ -70,7 +70,7 @@ public class ReportController extends HttpServlet {
                     out.print(queryTwoCols(
                         "SELECT cv.variety_name AS label, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS val " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
-                        "JOIN packages p ON p.package_id = sil.package_id JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+                        "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "JOIN coffee_varieties cv ON cv.variety_id = pv.variety_id WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
                         " GROUP BY 1 ORDER BY 2 DESC", from, to));
                     break;
@@ -78,7 +78,7 @@ public class ReportController extends HttpServlet {
                     out.print(queryTwoCols(
                         "SELECT pm.process_name AS label, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS val " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
-                        "JOIN packages p ON p.package_id = sil.package_id JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+                        "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "JOIN processing_methods pm ON pm.process_id = pv.process_id WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
                         " GROUP BY 1 ORDER BY 2 DESC", from, to));
                     break;
@@ -86,7 +86,7 @@ public class ReportController extends HttpServlet {
                     out.print(queryTwoCols(
                         "SELECT rl.roast_name AS label, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS val " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
-                        "JOIN packages p ON p.package_id = sil.package_id JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+                        "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "JOIN roast_levels rl ON rl.roast_level_id = pv.roast_level_id WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
                         " GROUP BY 1 ORDER BY 2 DESC", from, to));
                     break;
@@ -108,20 +108,17 @@ public class ReportController extends HttpServlet {
         long incomeToday = 0, revenuePeriod = 0, expensePeriod = 0, disposalLoss = 0;
         int nearExpiryCount = 0;
         try (Connection conn = DBConnect.getConnection()) {
-            // Thu trong ngày
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT COALESCE(SUM(total_amount),0) FROM v_sales_invoice_totals WHERE status = 'PAID' " +
                     "AND (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date");
                  ResultSet rs = ps.executeQuery()) { if (rs.next()) incomeToday = rs.getLong(1); }
 
-            // Tổng thu theo khoảng thời gian
             String sqlRev = "SELECT COALESCE(SUM(total_amount),0) FROM v_sales_invoice_totals WHERE status = 'PAID' " + dateFilter("created_at", from, to);
             try (PreparedStatement ps = conn.prepareStatement(sqlRev)) {
                 bindDates(ps, from, to);
                 try (ResultSet rs = ps.executeQuery()) { if (rs.next()) revenuePeriod = rs.getLong(1); }
             }
 
-            // Tổng chi nhập hàng theo khoảng thời gian
             String sqlExp = "SELECT COALESCE(SUM(v.total_amount),0) FROM purchase_invoices pi " +
                             "JOIN v_purchase_invoice_totals v ON v.purchase_invoice_id = pi.purchase_invoice_id " +
                             "WHERE pi.status = 'CONFIRMED' " + dateFilterDate("pi.invoice_date", from, to);
@@ -130,14 +127,12 @@ public class ReportController extends HttpServlet {
                 try (ResultSet rs = ps.executeQuery()) { if (rs.next()) expensePeriod = rs.getLong(1); }
             }
 
-            // Lỗ xuất hủy
             String sqlLoss = "SELECT COALESCE(SUM(loss_amount),0) FROM v_disposal_losses WHERE 1=1 " + dateFilter("disposed_at", from, to);
             try (PreparedStatement ps = conn.prepareStatement(sqlLoss)) {
                 bindDates(ps, from, to);
                 try (ResultSet rs = ps.executeQuery()) { if (rs.next()) disposalLoss = rs.getLong(1); }
             }
 
-            // Lô cận hạn
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT COUNT(*) FROM v_lot_stock WHERE quantity_on_hand > 0 AND expiry_date <= CURRENT_DATE + " +
                     "(SELECT setting_value::int FROM system_settings WHERE setting_key = 'inventory.near_expiry_days')");
@@ -152,17 +147,18 @@ public class ReportController extends HttpServlet {
     }
 
     private String getInventory() throws Exception {
-        String sql = "SELECT ps.sku, pv.variant_name, ps.quantity_on_hand, ps.min_stock_level, ps.is_low_stock " +
-                     "FROM v_package_stock ps JOIN packages p ON p.package_id = ps.package_id " +
-                     "JOIN product_variants pv ON pv.variant_id = p.variant_id ORDER BY ps.quantity_on_hand ASC";
+        String sql = "SELECT vs.variant_code, pv.variant_name, vs.quantity_on_hand, vs.min_stock_level, vs.is_low_stock " +
+                     "FROM v_variant_stock vs JOIN product_variants pv ON pv.variant_id = vs.variant_id " +
+                     "ORDER BY vs.quantity_on_hand ASC";
         StringBuilder json = new StringBuilder("[");
         try (Connection conn = DBConnect.getConnection(); PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             boolean first = true;
             while (rs.next()) {
                 if (!first) json.append(","); first = false;
                 json.append("{\"sku\":\"").append(esc(rs.getString(1)))
+                    .append("\",\"variantCode\":\"").append(esc(rs.getString(1)))
                     .append("\",\"variantName\":\"").append(esc(rs.getString(2)))
-                    .append("\",\"qty\":").append(rs.getInt(3))
+                    .append("\",\"qty\":").append(rs.getLong(3))
                     .append(",\"minStock\":").append(rs.getInt(4))
                     .append(",\"lowStock\":").append(rs.getBoolean(5)).append("}");
             }
@@ -171,9 +167,8 @@ public class ReportController extends HttpServlet {
     }
 
     private String getNearExpiry() throws Exception {
-        String sql = "SELECT s.lot_code, p.sku, pv.variant_name, s.expiry_date, s.quantity_on_hand " +
-                     "FROM v_lot_stock s JOIN packages p ON p.package_id = s.package_id " +
-                     "JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+        String sql = "SELECT s.lot_code, pv.variant_code, pv.variant_name, s.expiry_date, s.quantity_on_hand " +
+                     "FROM v_lot_stock s JOIN product_variants pv ON pv.variant_id = s.variant_id " +
                      "WHERE s.quantity_on_hand > 0 AND s.expiry_date <= CURRENT_DATE + " +
                      "(SELECT setting_value::int FROM system_settings WHERE setting_key = 'inventory.near_expiry_days') ORDER BY s.expiry_date ASC";
         StringBuilder json = new StringBuilder("[");
@@ -183,9 +178,10 @@ public class ReportController extends HttpServlet {
                 if (!first) json.append(","); first = false;
                 json.append("{\"lotCode\":\"").append(esc(rs.getString(1)))
                     .append("\",\"sku\":\"").append(esc(rs.getString(2)))
+                    .append("\",\"variantCode\":\"").append(esc(rs.getString(2)))
                     .append("\",\"variantName\":\"").append(esc(rs.getString(3)))
                     .append("\",\"expiryDate\":\"").append(rs.getDate(4))
-                    .append("\",\"qty\":").append(rs.getInt(5)).append("}");
+                    .append("\",\"qty\":").append(rs.getLong(5)).append("}");
             }
         }
         return json.append("]").toString();
@@ -215,8 +211,9 @@ public class ReportController extends HttpServlet {
                 while (rs.next()) {
                     if (!first) json.append(","); first = false;
                     json.append("{\"sku\":\"").append(esc(rs.getString(1)))
+                        .append("\",\"variantCode\":\"").append(esc(rs.getString(1)))
                         .append("\",\"name\":\"").append(esc(rs.getString(2)))
-                        .append("\",\"qty\":").append(rs.getInt(3))
+                        .append("\",\"qty\":").append(rs.getLong(3))
                         .append(",\"revenue\":").append(rs.getLong(4)).append("}");
                 }
             }

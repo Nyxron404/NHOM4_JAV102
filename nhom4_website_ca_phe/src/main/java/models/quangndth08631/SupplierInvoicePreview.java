@@ -20,17 +20,17 @@ public class SupplierInvoicePreview {
         List<LinePreview> previews = new ArrayList<>();
         if (lines != null) {
             for (InvoiceLineInput line : lines) {
-                Integer suggestedPackageId = null;
+                Integer suggestedVariantId = null;
                 if (line.supplierItemCode() != null && !line.supplierItemCode().isBlank()) {
                     List<Map<String, Object>> matches = autoMatch.find(
                             connection, supplierId, line.supplierItemCode());
                     if (!matches.isEmpty()) {
-                        suggestedPackageId = ((Number) matches.getFirst().get("package_id"))
+                        suggestedVariantId = ((Number) matches.getFirst().get("variant_id"))
                                 .intValue();
                     }
                 }
                 previews.add(new LinePreview(line.supplierItemCode(), line.supplierItemName(),
-                        line.quantity(), line.unitCost(), suggestedPackageId));
+                        line.quantity(), line.unitCost(), suggestedVariantId));
             }
         }
         return new Preview(supplierId, invoiceNo, duplicate, List.copyOf(previews));
@@ -41,7 +41,7 @@ public class SupplierInvoicePreview {
 
     public record LinePreview(String supplierItemCode, String supplierItemName,
                               Integer quantity, BigDecimal unitCost,
-                              Integer suggestedPackageId) {}
+                              Integer suggestedVariantId) {}
 
     public record Preview(int supplierId, String invoiceNo, boolean duplicate,
                           List<LinePreview> lines) {}
