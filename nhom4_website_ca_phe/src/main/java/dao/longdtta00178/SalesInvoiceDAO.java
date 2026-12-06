@@ -58,7 +58,9 @@ public class SalesInvoiceDAO {
                 SELECT si.sales_invoice_id, si.invoice_no, si.created_at, si.order_status, si.payment_status,
                        si.return_status, si.refund_status, si.has_exchange, si.has_defect,
                        si.has_rejected_return, si.is_restocked,
-                       u.full_name AS cashier_name,
+                       -- Thu ngân = người thu tiền (chưa thu thì người lập đơn): "mã NV · họ tên"
+                       COALESCE(ocf.operator_code || ' · ' || ocf.full_name,
+                                oc.operator_code || ' · ' || oc.full_name, u.full_name) AS cashier_name,
                        (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0)
                         FROM sales_invoice_lines l
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,
@@ -76,6 +78,8 @@ public class SalesInvoiceDAO {
                        COUNT(*) OVER () AS total_rows
                 FROM sales_invoices si
                 JOIN users u ON u.user_id = si.created_by
+                LEFT JOIN operators ocf ON ocf.operator_id = si.confirmed_operator_id
+                LEFT JOIN operators oc  ON oc.operator_id  = si.created_operator_id
                 WHERE """ + BASE_FILTER + """
                   AND (CAST(? AS TEXT) IS NULL OR """ + STATUS_FILTER + """
                   )

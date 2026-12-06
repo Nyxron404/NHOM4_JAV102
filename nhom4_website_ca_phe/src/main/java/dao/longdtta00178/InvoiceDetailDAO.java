@@ -30,8 +30,8 @@ public class InvoiceDetailDAO {
                    si.has_exchange, si.has_return, si.has_defect, si.has_rejected_return,
                    si.created_at, si.confirmed_at, si.cancelled_at, si.cancel_reason, si.is_restocked, si.print_count,
                    u.username AS account_username,
-                   oc.full_name AS created_operator_name, ocf.full_name AS confirmed_operator_name,
-                   ocn.full_name AS cancelled_operator_name,
+                   (oc.operator_code || ' · ' || oc.full_name) AS created_operator_name, (ocf.operator_code || ' · ' || ocf.full_name) AS confirmed_operator_name,
+                   (ocn.operator_code || ' · ' || ocn.full_name) AS cancelled_operator_name,
                    t.total_amount,
                    COALESCE(p.paid, 0) AS paid_amount, COALESCE(p.refunded, 0) AS refunded_amount,
                    COALESCE(p.paid, 0) - COALESCE(p.refunded, 0) AS net_revenue,
@@ -77,7 +77,7 @@ public class InvoiceDetailDAO {
     private static final String SQL_RETURNS = """
             SELECT sr.sales_return_id, sr.return_no, sr.request_type, sr.channel, sr.status, sr.reason, sr.review_note,
                    sr.created_at, sr.reviewed_at, ni.invoice_no AS new_invoice_no,
-                   oc.full_name AS created_operator_name, orv.full_name AS reviewed_operator_name,
+                   (oc.operator_code || ' · ' || oc.full_name) AS created_operator_name, (orv.operator_code || ' · ' || orv.full_name) AS reviewed_operator_name,
                    rl.return_line_id, pv.variant_code, pv.variant_name, pv.weight_g, lt.lot_code, rl.quantity,
                    rl.item_condition, rl.defect_status
             FROM sales_returns sr
@@ -104,7 +104,7 @@ public class InvoiceDetailDAO {
             SELECT p.payment_id, p.payment_kind, pm.method_code, pm.method_name, p.amount, p.status,
                    p.created_at, p.paid_at, p.cash_received, p.change_amount,
                    g.reference_code, g.gateway_txn_no, g.bank_code,
-                   o.full_name AS operator_name, sr.return_no
+                   (o.operator_code || ' · ' || o.full_name) AS operator_name, sr.return_no
             FROM payments p
             JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
             LEFT JOIN payment_gateway_transactions g ON g.payment_id = p.payment_id
@@ -119,20 +119,20 @@ public class InvoiceDetailDAO {
             SELECT t.at, t.action, t.note, t.amount, t.account_username, t.operator_name
             FROM (
               SELECT si.created_at AS at, 1 AS seq, 'CREATE_INVOICE'::text AS action, NULL::text AS note,
-                     NULL::numeric AS amount, u.username AS account_username, o.full_name AS operator_name
+                     NULL::numeric AS amount, u.username AS account_username, (o.operator_code || ' · ' || o.full_name) AS operator_name
               FROM sales_invoices si
               JOIN users u ON u.user_id = si.created_by
               LEFT JOIN operators o ON o.operator_id = si.created_operator_id
               WHERE si.sales_invoice_id = ?
               UNION ALL
-              SELECT p.paid_at, 2, 'PAYMENT_RECEIVED', pm.method_name, p.amount, u.username, o.full_name
+              SELECT p.paid_at, 2, 'PAYMENT_RECEIVED', pm.method_name, p.amount, u.username, (o.operator_code || ' · ' || o.full_name)
               FROM payments p
               JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
               LEFT JOIN users u ON u.user_id = p.confirmed_by
               LEFT JOIN operators o ON o.operator_id = p.operator_id
               WHERE p.sales_invoice_id = ? AND p.status = 'SUCCESS' AND p.payment_kind = 'CHARGE'
               UNION ALL
-              SELECT si.confirmed_at, 3, 'CONFIRM_INVOICE', NULL, NULL, NULL, o.full_name
+              SELECT si.confirmed_at, 3, 'CONFIRM_INVOICE', NULL, NULL, NULL, (o.operator_code || ' · ' || o.full_name)
               FROM sales_invoices si
               LEFT JOIN operators o ON o.operator_id = si.confirmed_operator_id
               WHERE si.sales_invoice_id = ? AND si.confirmed_at IS NOT NULL
@@ -141,7 +141,7 @@ public class InvoiceDetailDAO {
                      CASE WHEN a.entity_type = 'sales_returns'
                           THEN (SELECT r.return_no FROM sales_returns r WHERE r.sales_return_id = a.entity_id)
                           ELSE a.detail ->> 'reason' END,
-                     NULL, u.username, o.full_name
+                     NULL, u.username, (o.operator_code || ' · ' || o.full_name)
               FROM audit_logs a
               LEFT JOIN users u ON u.user_id = a.user_id
               LEFT JOIN operators o ON o.operator_id = a.operator_id

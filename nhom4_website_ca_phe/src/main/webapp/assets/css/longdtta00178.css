@@ -2775,7 +2775,9 @@ button.pay-method.active {
 .inv-step:not(:last-child)::after {
     content: ""; position: absolute; top: 13px; left: 34px; right: 8px; height: 2px; background: #E6DCCF;
 }
-.inv-step.is-done:not(:last-child)::after { background: #86C79A; }
+.inv-step.line-done:not(:last-child)::after   { background: #4CAF6E; }
+.inv-step.line-cancel:not(:last-child)::after { background: #B91C1C; }
+.inv-step.line-plain:not(:last-child)::after  { background: #D9CEC0; }
 .inv-step-dot {
     position: relative; z-index: 1; flex: 0 0 28px; height: 28px; border-radius: 50%;
     display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
@@ -2792,7 +2794,7 @@ button.pay-method.active {
 .inv-step.is-cancel .inv-step-title { color: #B91C1C; }
 .inv-step.is-after .inv-step-dot   { background: #D97706; color: #fff; box-shadow: 0 0 0 1px #D97706; }
 .inv-step.is-after .inv-step-text  { color: #8B5A2B; font-weight: 600; }
-.inv-step.is-idle { opacity: .55; }
+.inv-step.is-idle .inv-step-dot, .inv-step.is-idle .inv-step-body { opacity: .6; }   /* vạch nối vẫn rõ */
 
 /* Chân hộp chi tiết: nút Đổi / trả bị khóa kèm lý do */
 .inv-modal-foot .btn { border-radius: 3px; }
@@ -2803,3 +2805,11 @@ button.pay-method.active {
 
 .inv-cancel-box { border-radius: 4px; }
 .inv-cancel-box .btn { border-radius: 3px; }
+
+/* Chi tiết hóa đơn: chữ phụ (khối lượng, loại xay, HSD, dòng tiền, lịch sử) đủ đậm để đọc */
+.inv-modal .inv-modal-body { color: #2C1E16; }
+.inv-modal .sub { color: #5C4A3D; font-size: 12.5px; }
+.inv-modal .muted { color: #6B5A4C; }
+.inv-modal .table th { color: #5C4A3D; }
+.inv-modal .lot-code { font-family: Consolas, monospace; font-size: 13px; font-weight: 600; color: #2C1E16; white-space: nowrap; }
+.inv-modal .inv-step-text { color: #3E2F25; }

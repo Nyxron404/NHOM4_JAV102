@@ -9,8 +9,6 @@
 const API_INVOICE = "../../api/hoa-don";
 const API_OVERVIEW = "../../api/ban-hang/don?action=overview";
 
-const API_ORDER = "../../api/ban-hang/don";
-
 /* 3 trạng thái chính, dùng chung bảng ngoài + hộp chi tiết */
 const STATUS_TEXT = {
     DRAFT: ["Chờ thanh toán", "st-draft"],
@@ -170,7 +168,7 @@ async function loadList() {
     data.rows.forEach(r => { rowById[r.salesInvoiceId] = r; });
     updateNav();
     document.getElementById("invRows").innerHTML = data.rows.length === 0
-        ? `<tr><td colspan="7" class="muted">Không có hóa đơn phù hợp.</td></tr>`
+        ? `<tr><td colspan="6" class="muted">Không có hóa đơn phù hợp.</td></tr>`
         : data.rows.map(rowHtml).join("");
 }
 
@@ -193,32 +191,7 @@ function rowHtml(r) {
           <td class="num">${money(r.totalAmount)}</td>
           <td>${r.paymentMethods ? esc(r.paymentMethods) : '<span class="muted">—</span>'}</td>
           <td class="col-status">${statusBadge(r.orderStatus)}${subBadge(r)}${warn}</td>
-          <td class="col-act">${actionsHtml(r)}</td>
         </tr>`;
-}
-
-/* Cột Thao tác: chờ thanh toán -> Thu tiền + Hủy · hoàn thành -> In lại + Đổi / trả · đã hủy -> Xem */
-function returnBlock(r) {
-    if (r.returnStatus === "FULL") return "Đã trả toàn bộ";
-    if (!r.inReturnWindow) return "Hết hạn đổi/trả";
-    return "";
-}
-
-function actionsHtml(r) {
-    const id = r.salesInvoiceId;
-    if (r.orderStatus === "DRAFT") {
-        // Đơn đã thu 1 phần thì không hủy ở quầy (phải hoàn tiền, chủ xử lý) -> ẩn nút Hủy
-        return `<a class="btn btn-sm btn-act btn-act-pay" href="longdtta00178.html?open=${id}" data-act="pay"><i class="bi bi-cash-coin"></i> Thu tiền</a>`
-            + (r.paymentStatus === "UNPAID"
-                ? `<button type="button" class="btn btn-sm btn-act btn-act-icon btn-act-danger" data-act="cancel" title="Hủy đơn"><i class="bi bi-x-circle"></i></button>` : "");
-    }
-    if (r.orderStatus === "COMPLETED") {
-        const block = returnBlock(r);
-        return `<button type="button" class="btn btn-sm btn-act btn-act-icon" data-act="reprint" title="In lại"><i class="bi bi-printer"></i></button>
-                <a class="btn btn-sm btn-act ${block ? "disabled" : ""}" data-act="return" title="${block}"
-                   ${block ? 'aria-disabled="true" tabindex="-1"' : `href="longdtta001785.html?invoice=${id}"`}><i class="bi bi-arrow-left-right"></i> Đổi / trả</a>`;
-    }
-    return `<button type="button" class="btn btn-sm btn-act btn-act-icon" data-act="view" title="Xem chi tiết"><i class="bi bi-eye"></i></button>`;
 }
 
 /* =====================================================================
@@ -346,18 +319,19 @@ function renderDetail() {
 
     // KHỐI 2a: hàng đã xuất theo lô
     document.getElementById("dLines").innerHTML = detail.lines.length === 0
-        ? '<tr><td colspan="5" class="muted">Chưa có hàng.</td></tr>'
+        ? '<tr><td colspan="6" class="muted">Chưa có hàng.</td></tr>'
         : detail.lines.map(l => `
         <tr>
           <td>${esc(l.variantName)}
-            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)}</div>
-            <div class="sub">Lô ${esc(l.lotCode)} · HSD ${dateText(l.expiryDate)}</div></td>
+            <div class="sub">${weightText(l.weightG)} · ${esc(l.grindName)}</div></td>
+          <td><span class="lot-code">${esc(l.lotCode)}</span>
+            <div class="sub">HSD ${dateText(l.expiryDate)}</div></td>
           <td class="num">${l.quantity}</td>
           <td class="num">${l.returnedQty > 0 ? "<b>" + l.returnedQty + "</b>" : "0"}</td>
           <td class="num">${money(l.unitPrice)}</td>
           <td class="num">${money(l.amount)}</td>
         </tr>`).join("") + `
-        <tr class="row-total"><td colspan="4">Tổng tiền</td><td class="num">${money(g.totalAmount)}</td></tr>`;
+        <tr class="row-total"><td colspan="5">Tổng tiền</td><td class="num">${money(g.totalAmount)}</td></tr>`;
 
     // KHỐI 2b: hàng nhận về (mỗi dòng = 1 dòng phiếu đổi/trả)
     document.getElementById("dReturnsBox").style.display = detail.returns.length ? "block" : "none";
@@ -479,8 +453,11 @@ function stepsHtml(g, deadlinePassed) {
         steps.push({ title: "Hậu mãi", state: "idle", text: "Không phát sinh đổi / trả" });
     }
 
+    // Vạch nối sang chặng sau: xanh khi chặng sau đã xong, đỏ khi chặng sau là hủy, còn lại xám
+    const lineOf = next => !next ? "" : next.state === "cancel" ? "line-cancel"
+        : next.state === "done" || next.state === "after" || next.state === "warn" ? "line-done" : "line-plain";
     return steps.map((s, i) => `
-        <li class="inv-step is-${s.state}">
+        <li class="inv-step is-${s.state} ${lineOf(steps[i + 1])}">
           <span class="inv-step-dot">${s.state === "cancel" ? '<i class="bi bi-x-lg"></i>'
               : s.state === "done" || s.state === "after" ? '<i class="bi bi-check-lg"></i>'
               : s.state === "warn" ? '<i class="bi bi-exclamation-lg"></i>' : i + 1}</span>
@@ -567,46 +544,6 @@ async function printReprint() {
     window.print();
 }
 
-/* ---------- Thao tác nhanh ở danh sách ---------- */
-let cancelId = null;
-
-function openCancel(id) {
-    const r = rowById[id];
-    cancelId = id;
-    document.getElementById("cancelTitle").textContent = "Hủy đơn " + (r ? r.invoiceNo : "") + "?";
-    document.getElementById("cancelNote").value = "";
-    document.getElementById("cancelMsg").style.display = "none";
-    location.hash = "#modal-huy";
-}
-
-async function cancelDraft() {
-    if (!cancelId) return;
-    const reason = document.getElementById("cancelReason").value;
-    const note = document.getElementById("cancelNote").value.trim();
-    try {
-        const response = await fetch(API_ORDER, {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
-            body: new URLSearchParams({ action: "cancel", invoiceId: cancelId, reason: note ? reason + " - " + note : reason })
-        });
-        const json = await response.json();
-        if (!response.ok) throw new Error(json.error || ("Lỗi " + response.status));
-        cancelId = null;
-        location.hash = "#hoa-don";
-        loadList();
-    } catch (error) {
-        const box = document.getElementById("cancelMsg");
-        box.textContent = error.message;
-        box.style.display = "block";
-    }
-}
-
-// In lại ngay từ danh sách: tải chi tiết rồi mở bản xem trước
-async function reprintFromList(id) {
-    await loadDetail(id);
-    if (detail && detail.general && detail.general.salesInvoiceId === id) showReprint();
-}
-
 /* ---------- Sự kiện ---------- */
 function bindEvents() {
     document.getElementById("btnFilter").addEventListener("click", () => { page = 1; syncQuickTabs(); loadList(); });
@@ -643,21 +580,11 @@ function bindEvents() {
     document.getElementById("btnPrev").addEventListener("click", () => { if (page > 1) { page--; loadList(); } });
     document.getElementById("btnNext").addEventListener("click", () => { if (page < totalPages) { page++; loadList(); } });
 
-    // Bấm 1 dòng -> xem chi tiết; nút ở cột Thao tác làm việc riêng của nó
+    // Bấm 1 dòng -> xem chi tiết
     document.getElementById("invRows").addEventListener("click", e => {
         const row = e.target.closest("tr[data-id]");
-        if (!row) return;
-        const id = Number(row.dataset.id);
-        const act = e.target.closest("[data-act]");
-        if (act) {
-            if (act.classList.contains("disabled")) { e.preventDefault(); return; }
-            if (act.dataset.act === "cancel") { openCancel(id); return; }
-            if (act.dataset.act === "reprint") { reprintFromList(id); return; }
-            if (act.dataset.act === "pay" || act.dataset.act === "return") return;      // link sang trang khác
-        }
-        loadDetail(id);
+        if (row) loadDetail(Number(row.dataset.id));
     });
-    document.getElementById("btnDoCancel").addEventListener("click", cancelDraft);
 
     document.getElementById("btnReprint").addEventListener("click", showReprint);
     document.getElementById("btnPrevInv").addEventListener("click", () => moveDetail(-1));

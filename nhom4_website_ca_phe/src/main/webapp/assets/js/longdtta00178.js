@@ -972,7 +972,9 @@ function showBill() {
         billRow("Số HĐ", esc(inv.invoiceNo))
         + billRow("Ngày", now.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" })
                   + " " + now.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }))
-        + billRow("Thu ngân", esc(inv.createdOperatorName || inv.cashierName || ""));
+        + billRow("Thu ngân", esc(inv.createdOperatorName
+            ? (inv.createdOperatorCode ? inv.createdOperatorCode + " · " : "") + inv.createdOperatorName
+            : inv.cashierName || ""));
 
     // Mỗi hàng 2 dòng: tên đủ chiều ngang; dòng dưới: loại xay · SL · thành tiền
     document.getElementById("billItems").innerHTML = order.lines.map(l => `
