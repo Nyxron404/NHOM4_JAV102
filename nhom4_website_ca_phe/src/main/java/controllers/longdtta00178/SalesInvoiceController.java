@@ -115,8 +115,12 @@ public class SalesInvoiceController extends HttpServlet {
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) result.remove("rows");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> counts = (Map<String, Object>) result.remove("counts");
         String head = SalesJson.object(result);                     // {"total":..,"page":..,"pageSize":..}
-        resp.getWriter().write(head.substring(0, head.length() - 1) + ",\"rows\":" + array(rows) + "}");
+        resp.getWriter().write(head.substring(0, head.length() - 1)
+                + ",\"counts\":" + SalesJson.object(counts)       // số đơn từng tab lọc nhanh
+                + ",\"rows\":" + array(rows) + "}");
     }
 
     /* [153] */
@@ -167,7 +171,7 @@ public class SalesInvoiceController extends HttpServlet {
         private static String status(String s) {
         s = blankToNull(s);
         if (s == null) return null;
-        if (!List.of("DRAFT", "COMPLETED", "CANCELLED", "PARTIALLY_PAID", "OVERPAID",
+        if (!List.of("DRAFT", "COMPLETED", "CANCELLED", "AFTER_SALE", "PARTIALLY_PAID", "OVERPAID",
                 "RETURNED", "EXCHANGED", "REFUNDED", "DEFECT", "REJECTED").contains(s)) {
             throw new NumberFormatException();
         }

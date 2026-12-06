@@ -2700,3 +2700,106 @@ button.pay-method.active {
     @page { size: 80mm auto; margin: 0; }      /* lề 0: trình duyệt không in tiêu đề trang / ngày giờ / URL */
     .bill { width: 72mm; margin: 0 4mm; padding: 3mm 0; border: none; }
 }
+
+/* =====================================================================
+   HÓA ĐƠN 06/12: tab lọc nhanh, 3 trạng thái chính + 1 nhãn phụ,
+   cột Thao tác, thanh tiến trình 4 chặng trong chi tiết
+   ===================================================================== */
+.inv-page .filter-bar .btn { border-radius: 3px; }
+.inv-page .inv-list { padding: 0; overflow: hidden; }
+
+/* Tab lọc nhanh trên đầu bảng */
+.inv-quick {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 10px 14px 0; border-bottom: 1px solid #EAE2D6;
+}
+.inv-quick-tabs { display: flex; gap: 2px; flex-wrap: wrap; }
+.inv-quick-tabs button {
+    background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px 9px;
+    font-size: 14px; font-weight: 600; color: #8C7B6E; cursor: pointer; white-space: nowrap;
+}
+.inv-quick-tabs button:hover { color: #3E2723; }
+.inv-quick-tabs button.active { color: #3E2723; border-bottom-color: #D97706; }
+.inv-quick-tabs .cnt {
+    display: inline-block; min-width: 22px; margin-left: 4px; padding: 0 6px; border-radius: 3px;
+    background: #F3EEEA; color: #5C4A3D; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.inv-quick-tabs button.active .cnt { background: #3E2723; color: #fff; }
+.inv-list-info { font-size: 13px; color: #8C7B6E; padding-bottom: 8px; }
+
+.inv-page .inv-table { margin: 0; }
+.inv-page .inv-table th, .inv-page .inv-table td { padding-left: 14px; }
+.inv-page .inv-table td { vertical-align: middle; }
+.inv-page .pager { padding: 0 14px 12px; }
+.inv-page .pager .btn { border-radius: 3px; }
+
+/* 3 trạng thái chính + 1 nhãn phụ */
+.st-badge {
+    display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.st-draft  { background: #FEF3E2; color: #B45309; border: 1px solid #F5D9A8; }
+.st-done   { background: #E7F4EA; color: #15803D; border: 1px solid #BFE3C8; }
+.st-cancel { background: #F1EEEB; color: #6B6560; border: 1px solid #DDD6CF; }
+.st-sub {
+    display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 3px; font-size: 12px; font-weight: 600;
+    background: #fff; color: #8B5A2B; border: 1px solid #D9BFA0; white-space: nowrap;
+}
+.st-warn { margin-left: 6px; color: #B91C1C; font-size: 14px; vertical-align: -1px; }
+.col-status { white-space: nowrap; }
+
+/* Cột Thao tác */
+.inv-table th.col-act, .inv-table td.col-act { text-align: right; white-space: nowrap; width: 1%; padding-right: 14px; }
+.btn-act {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; font-size: 13px; font-weight: 600;
+    border-radius: 3px; border: 1px solid #D9C9B6; background: #fff; color: #3E2723; text-decoration: none;
+}
+.btn-act:hover { border-color: #3E2723; background: #FAF7F2; color: #3E2723; }
+.btn-act-icon { padding: 3px 8px; }
+.btn-act-pay { background: #D97706; border-color: #D97706; color: #fff; }
+.btn-act-pay:hover { background: #B45309; border-color: #B45309; color: #fff; }
+.btn-act-danger { color: #B91C1C; }
+.btn-act-danger:hover { border-color: #B91C1C; background: #FDECEC; color: #B91C1C; }
+.btn-act.disabled, .btn-act[aria-disabled="true"] { opacity: .45; pointer-events: auto; cursor: not-allowed; }
+
+/* Đầu hộp chi tiết: mã HĐ + trạng thái chính + nhãn phụ */
+.inv-modal-title .detail-no { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inv-modal-title .detail-no .st-badge, .inv-modal-title .detail-no .st-sub { font-size: 13px; margin-left: 0; }
+.inv-warn { margin-top: 6px; font-size: 13px; font-weight: 600; color: #B91C1C; }
+
+/* Thanh tiến trình 4 chặng */
+.inv-steps {
+    list-style: none; margin: 0; padding: 12px 20px 14px; display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 0; border-bottom: 1px solid #EAE2D6; background: #fff; counter-reset: none;
+}
+.inv-step { position: relative; display: flex; gap: 10px; padding-right: 14px; min-width: 0; }
+.inv-step:not(:last-child)::after {
+    content: ""; position: absolute; top: 13px; left: 34px; right: 8px; height: 2px; background: #E6DCCF;
+}
+.inv-step.is-done:not(:last-child)::after { background: #86C79A; }
+.inv-step-dot {
+    position: relative; z-index: 1; flex: 0 0 28px; height: 28px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
+    background: #F3EEEA; color: #8C7B6E; border: 2px solid #fff; box-shadow: 0 0 0 1px #E6DCCF;
+}
+.inv-step-body { padding-top: 30px; margin-left: -38px; min-width: 0; }
+.inv-step-title { font-size: 13px; font-weight: 700; color: #2C1E16; }
+.inv-step-text { font-size: 12px; color: #5C4A3D; line-height: 1.4; margin-top: 2px; overflow-wrap: anywhere; }
+.inv-step.is-done .inv-step-dot    { background: #15803D; color: #fff; box-shadow: 0 0 0 1px #15803D; }
+.inv-step.is-warn .inv-step-dot    { background: #D97706; color: #fff; box-shadow: 0 0 0 1px #D97706; }
+.inv-step.is-warn .inv-step-text   { color: #B45309; font-weight: 600; }
+.inv-step.is-current .inv-step-dot { background: #fff; color: #D97706; box-shadow: 0 0 0 2px #D97706; }
+.inv-step.is-cancel .inv-step-dot  { background: #B91C1C; color: #fff; box-shadow: 0 0 0 1px #B91C1C; }
+.inv-step.is-cancel .inv-step-title { color: #B91C1C; }
+.inv-step.is-after .inv-step-dot   { background: #D97706; color: #fff; box-shadow: 0 0 0 1px #D97706; }
+.inv-step.is-after .inv-step-text  { color: #8B5A2B; font-weight: 600; }
+.inv-step.is-idle { opacity: .55; }
+
+/* Chân hộp chi tiết: nút Đổi / trả bị khóa kèm lý do */
+.inv-modal-foot .btn { border-radius: 3px; }
+#btnReturn.disabled { opacity: .5; pointer-events: none; }
+
+/* In lại: dòng BẢN IN LẠI dưới tiêu đề */
+.bill .bill-reprint { margin: -4px 0 8px; font-size: 12px; font-weight: 700; }
+
+.inv-cancel-box { border-radius: 4px; }
+.inv-cancel-box .btn { border-radius: 3px; }
