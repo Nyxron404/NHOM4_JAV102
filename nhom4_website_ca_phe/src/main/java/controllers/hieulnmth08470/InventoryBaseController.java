@@ -65,6 +65,11 @@ abstract class InventoryBaseController extends BaseController {
         return values;
     }
 
+    /** [Quyền quầy] Người đăng nhập có quyền này không (VD INVENTORY_VIEW, INVENTORY_COUNT của nhân viên quầy). */
+    protected static boolean has(HttpServletRequest request, String permission) {
+        return AuthSession.can(request.getSession(false), permission);
+    }
+
     // Người đăng nhập có quyền INVENTORY_MANAGE (chủ cửa hàng) không
     protected static boolean canManage(HttpServletRequest request) {
         return AuthSession.can(request.getSession(false), InventoryDAO.MANAGE_PERMISSION);

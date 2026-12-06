@@ -60,6 +60,17 @@ public class InventoryController extends InventoryBaseController {
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
         String view = text(request, "view");
+        // [Quyền quầy] không phải quản lý: chỉ được xem tồn theo biến thể, lô, chi tiết lô, lịch sử biến động.
+        // packages: cần cho cả quầy kiểm kê (ô chọn gói khi tạo phiếu); lots/lot/movements: cần quyền xem tồn kho.
+        // Xuất hủy, trả NCC, báo cáo, tồn đầu kỳ, cài đặt... vẫn chỉ quản lý.
+        if (!canManage(request)) {
+            String v = view == null ? "packages" : view;
+            boolean allowed = v.equals("packages")
+                    || (List.of("lots", "lot", "movements").contains(v) && has(request, "INVENTORY_VIEW"));
+            if (!allowed) {
+                throw new controllers.minhpvth08530.ApiException(403, "Chức năng này chỉ dành cho chủ cửa hàng");
+            }
+        }
         return switch (view == null ? "packages" : view) {
             // UC105 Xem tồn theo gói, UC106 tìm theo SKU / tên, UC107 lọc theo trạng thái tồn
             case "packages" -> {

@@ -110,6 +110,7 @@ public class StockCountController extends InventoryBaseController {
             }
             // UC124 Điều chỉnh tồn 1 lô: tạo phiếu ADJUSTMENT chờ duyệt
             case "adjust" -> {
+                requireManager(request);   // [Quyền quầy] quầy chỉ kiểm kê, không điều chỉnh lô
                 long id = counts.requestAdjustment(requiredLong(request, "lotId", "lô"),
                         optionalInt(request, "newQty"), text(request, "reason"), userId,
                         canManage(request));   // [Kiểm kê] chỉ chủ cửa hàng được điều chỉnh tăng
