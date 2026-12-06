@@ -301,9 +301,9 @@ const CATALOGS = {
             { title: "Mã", html: r => `<span class="hl-code">${esc(r.grindCode)}</span>` },
             { title: "Tên độ xay", html: r => `<strong>${esc(r.grindName)}</strong>` + (r.isWholeBean ? ` <span class="hl-badge hl-badge-rec">Nguyên hạt</span>` : "") },
             { title: "Mô tả", cls: "hl-muted hl-clip", html: r => esc(r.description) },
-            { title: "Gói bán", cls: "hl-num", html: (r, c) => c.used },
+            { title: "Biến thể", cls: "hl-num", html: (r, c) => c.used },
         ],
-        blocked: "Đang được dùng bởi gói bán, không thể xóa",
+        blocked: "Đang được dùng bởi biến thể, không thể xóa",
     },
 
     // UC47-UC50 Nhà cung cấp
@@ -701,153 +701,12 @@ $("#grind-form").addEventListener("submit", async (e) => {
 
 // ===================================================== 5. ĐIỀU HƯỚNG THEO # TRÊN ĐỊA CHỈ
 
-// ===================================================== [Gán độ xay theo biến thể]
-// Gợi ý = PHÙ HỢP (cách pha của biến thể) ∩ LÀM ĐƯỢC (dạng hàng NCC giao) - server tính sẵn trong từng dòng độ xay.
-// Người dùng tick / bỏ tick tùy ý; dòng khác gợi ý hiện nhãn "chỉnh tay". Độ xay NCC không làm được thì khóa.
+// ===================================================== [Mặt hàng NCC]
+// [3 lớp] Tab "Gán độ xay theo biến thể" đã bỏ: bảng variant_grind_options bị nhóm xóa,
+// độ xay giờ là 1 thuộc tính của biến thể (khai báo ở trang Sản phẩm). Chỉ giữ phần mặt hàng NCC.
 
 // Tên hiển thị của dạng hàng NCC giao (supplier_offerings.supply_form)
 const SUPPLY_FORMS = { GREEN: "Nhân xanh", ROASTED_WHOLE: "Rang nguyên hạt", ROASTED_GROUND: "Rang xay sẵn" };
-
-// Danh sách biến thể, lọc theo loài + từ khóa (#gan-do-xay?q=..&speciesId=..)
-async function openVariantGrindList(params) {
-    $("#vg-q").value = params.q || "";
-    const { status, body } = await api("gan-do-xay", { q: params.q, speciesId: params.speciesId });
-    if (status !== 200) { showAlert("error", body.message); return; }
-    $("#vg-species").innerHTML = optionsHtml(speciesOptions(body), params.speciesId, "Tất cả loài");
-    const items = body.items || [];
-    $("#vg-body").innerHTML = items.length ? items.map(v => `<tr>
-            <td>${dash(v.speciesName)}</td>
-            <td><strong>${esc(v.variantName)}</strong> <span class="hl-code">${esc(v.variantCode)}</span>
-                <div class="hl-muted">${esc(v.productName)}</div></td>
-            <td>${dash(v.regionName)}</td><td>${dash(v.processName)}</td><td>${dash(v.roastName)}</td>
-            <td class="hl-num">${v.brewCount}</td><td class="hl-num">${v.offerCount}</td>
-            <td class="hl-num">${v.optionCount ? v.optionCount : muted("Chưa gán")}</td>
-            <td class="hl-act"><a class="hl-btn hl-btn-sm" href="#gan-do-xay/bien-the?id=${v.variantId}">Gán độ xay</a></td>
-        </tr>`).join("")
-        : `<tr><td colspan="9" class="hl-empty">Không có biến thể nào phù hợp.</td></tr>`;
-    $("#vg-count").textContent = items.length + " biến thể";
-}
-
-// Tìm kiếm: ghi bộ lọc lên địa chỉ để bấm Back vẫn giữ
-$("#vg-search").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const params = new URLSearchParams();
-    for (const [k, v] of new FormData(e.target)) if (v.trim()) params.append(k, v.trim());
-    const hash = "#gan-do-xay" + ([...params].length ? "?" + params : "");
-    if (location.hash === hash) route(); else location.hash = hash;
-});
-
-// Dữ liệu biến thể đang mở: {variant, grinds, brews, offers, packages}
-let vgData = null;
-
-async function openVariantGrind(id) {
-    const { status, body } = await api("gan-do-xay", { id });
-    if (status !== 200) {
-        flash = { type: "error", message: body.message };
-        location.hash = "#gan-do-xay";
-        return;
-    }
-    vgData = body;
-    const v = body.variant;
-    $("#vg-title").textContent = `Gán độ xay cho “${v.variantName}”`;
-    $("#vg-info").textContent = [v.productName, v.speciesName, v.varietyName, v.regionName, v.processName, v.roastName]
-        .filter(Boolean).join(" · ");
-    // Căn cứ PHÙ HỢP: cách pha đã gán ở trang Sản phẩm
-    $("#vg-brews").innerHTML = body.brews.length
-        ? body.brews.map(b => `<span class="hl-badge">${esc(b.methodName)}</span>`).join("")
-        : muted("Chưa gán cách pha cho biến thể (trang Sản phẩm) nên chỉ gợi ý được Nguyên hạt");
-    // Căn cứ LÀM ĐƯỢC: mặt hàng NCC
-    $("#vg-offers").innerHTML = body.offers.length
-        ? body.offers.map(o => `<span class="hl-badge">${esc(o.supplierName)}: ${esc(SUPPLY_FORMS[o.supplyForm])}${o.grindName ? " – " + esc(o.grindName) : ""}</span>`).join("")
-        : muted("Chưa khai báo mặt hàng NCC nên không giới hạn dạng hàng");
-    // Chưa lưu lần nào -> tick sẵn theo gợi ý; đã lưu -> hiện đúng phần đã lưu
-    renderVariantGrinds(!body.grinds.some(g => g.selected));
-}
-
-/** Độ xay mặc định khi theo gợi ý: ưu tiên xay sẵn khuyến nghị ★, rồi nguyên hạt, rồi cái đầu tiên. */
-function vgSuggestedDefault() {
-    const s = vgData.grinds.filter(g => g.suggested);
-    return (s.find(g => g.recommended && !g.isWholeBean) || s.find(g => g.isWholeBean) || s[0] || {}).grindSizeId;
-}
-
-/** Vẽ 2 bảng Nguyên hạt / Xay sẵn. useSuggestion = tick theo gợi ý thay vì theo phần đã lưu. */
-function renderVariantGrinds(useSuggestion) {
-    const def = useSuggestion ? vgSuggestedDefault() : (vgData.grinds.find(g => g.isDefault) || {}).grindSizeId;
-    const row = (g) => {
-        // Độ xay NCC không làm được thì luôn bỏ tick và khóa
-        const checked = g.feasible && (useSuggestion ? g.suggested : g.selected);
-        const lock = g.feasible ? "" : "disabled";
-        return `<tr data-id="${g.grindSizeId}">
-            <td class="hl-choice"><input type="checkbox" name="grind" value="${g.grindSizeId}" ${checked ? "checked" : ""} ${lock} aria-label="Bán" /></td>
-            <td class="hl-choice"><input type="radio" name="defaultGrind" value="${g.grindSizeId}" ${checked && g.grindSizeId === def ? "checked" : ""} aria-label="Mặc định" /></td>
-            <td><strong>${esc(g.grindName)}</strong> <span class="hl-code">${esc(g.grindCode)}</span></td>
-            <td>${g.isWholeBean ? muted("Khách tự xay tại nhà") : (g.brewNames.length ? esc(g.brewNames.join(", ")) : muted("—"))}</td>
-            <td class="vg-tags"></td>
-        </tr>`;
-    };
-    const empty = (text) => `<tr><td colspan="5" class="hl-empty">${text}</td></tr>`;
-    const whole = vgData.grinds.filter(g => g.isWholeBean);
-    const ground = vgData.grinds.filter(g => !g.isWholeBean);
-    $("#vg-whole").innerHTML = whole.length ? whole.map(row).join("") : empty("Chưa có độ xay loại “Nguyên hạt” trong danh mục Độ xay.");
-    $("#vg-ground").innerHTML = ground.length ? ground.map(row).join("") : empty("Chưa có độ xay nào.");
-    refreshVariantGrindTags();
-}
-
-/** Cập nhật nhãn từng dòng (Khuyến nghị / Gợi ý / chỉnh tay / NCC không làm được) + cảnh báo gói. */
-function refreshVariantGrindTags() {
-    const chosen = new Set();
-    document.querySelectorAll("#vg-form tr[data-id]").forEach(tr => {
-        const g = vgData.grinds.find(x => x.grindSizeId === Number(tr.dataset.id));
-        const box = tr.querySelector('input[name="grind"]');
-        const radio = tr.querySelector('input[name="defaultGrind"]');
-        if (box.checked) chosen.add(g.grindSizeId);
-        const tags = [];
-        if (g.suggested) tags.push(g.recommended ? `<span class="hl-badge hl-badge-rec">★ Khuyến nghị</span>` : `<span class="hl-badge">Gợi ý</span>`);
-        if (!g.feasible) tags.push(`<span class="hl-badge hl-badge-off">NCC chỉ giao hàng xay sẵn cỡ khác</span>`);
-        else if (box.checked !== g.suggested) tags.push(`<span class="hl-badge hl-badge-manual">chỉnh tay</span>`);
-        tr.querySelector(".vg-tags").innerHTML = tags.join(" ");
-        // Chỉ chọn làm mặc định được khi đang bán độ xay đó
-        radio.disabled = !box.checked;
-        if (!box.checked) radio.checked = false;
-    });
-    // Gói đang có: gói nào dùng độ xay không còn được chọn thì tô đỏ + cảnh báo
-    const pk = vgData.packages;
-    const bad = pk.filter(p => p.status === "ACTIVE" && !chosen.has(p.grindSizeId));
-    $("#vg-packages").innerHTML = (pk.length
-        ? pk.map(p => `<span class="hl-badge ${chosen.has(p.grindSizeId) ? "" : "hl-badge-off"}">${esc(p.sku)} · ${esc(p.weightG)} g · ${esc(p.grindName)}</span>`).join(" ")
-        : muted("Biến thể chưa có gói nào"))
-        + (bad.length ? `<div class="hl-alert hl-alert-err">${bad.length} gói đang bán dùng độ xay không được chọn. Hãy ngừng gói đó ở trang Sản phẩm hoặc chọn lại độ xay.</div>` : "");
-}
-
-$("#vg-form").addEventListener("change", refreshVariantGrindTags);
-// Nút "Áp dụng gợi ý": bỏ hết chỉnh tay, tick lại theo gợi ý (chưa lưu cho tới khi bấm Lưu)
-$("#vg-apply").addEventListener("click", () => renderVariantGrinds(true));
-
-// Lưu: gửi nhiều ô "grind" cùng tên nên tự dựng URLSearchParams (hàm api() chỉ nhận 1 giá trị / tên)
-$("#vg-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const params = new URLSearchParams(new FormData(e.target));
-    params.append("action", "save");
-    params.append("id", vgData.variant.variantId);
-    let status = 0, body;
-    try {
-        const res = await fetch(API + "gan-do-xay", {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
-            body: params,
-        });
-        status = res.status;
-        body = await res.json().catch(() => ({ message: "Máy chủ trả về dữ liệu không hợp lệ" }));
-    } catch (err) {
-        body = { message: "Không kết nối được máy chủ" };
-    }
-    if (status === 200) {
-        flash = { type: "success", message: body.message };
-        location.hash = "#gan-do-xay";
-    } else {
-        showAlert("error", body.message);
-    }
-});
 
 // ---------- Mặt hàng NCC chào bán (#nha-cung-cap/mat-hang?id=..)
 let offerSupplierId = null;
@@ -874,8 +733,7 @@ async function openOffers(id) {
             <td>${dash(o.regionName)}</td>
             <td><span class="hl-badge hl-form-${o.supplyForm.toLowerCase()}">${esc(SUPPLY_FORMS[o.supplyForm])}</span>${o.grindName ? " " + esc(o.grindName) : ""}</td>
             <td class="hl-muted">${esc(o.note)}</td>
-            <td class="hl-act"><a class="hl-btn hl-btn-sm" href="#gan-do-xay/bien-the?id=${o.variantId}">Gán độ xay</a>
-                <button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-offer="${o.offeringId}">Xóa</button></td>
+            <td class="hl-act"><button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-offer="${o.offeringId}">Xóa</button></td>
         </tr>`).join("")
         : `<tr><td colspan="5" class="hl-empty">Nhà cung cấp chưa có mặt hàng nào. Thêm ở khung phía trên.</td></tr>`;
     $("#of-count").textContent = body.offers.length + " mặt hàng";
@@ -925,14 +783,6 @@ function route() {
         tab = "phuong-phap-pha"; view = "view-grind";
         openGrind(params.id);
     // Tên danh mục hợp lệ -> màn hình danh sách
-    } else if (path === "gan-do-xay") {
-        // [Gán độ xay theo biến thể] danh sách biến thể
-        tab = "gan-do-xay"; view = "view-vg-list";
-        openVariantGrindList(params);
-    } else if (path === "gan-do-xay/bien-the") {
-        // [Gán độ xay theo biến thể] màn hình gán của 1 biến thể
-        tab = "gan-do-xay"; view = "view-vg";
-        openVariantGrind(params.id);
     } else if (path === "nha-cung-cap/mat-hang") {
         // [Gán độ xay theo biến thể] mặt hàng NCC chào bán
         tab = "nha-cung-cap"; view = "view-offers";
@@ -942,9 +792,9 @@ function route() {
         openList(path, params);
     }
     // Hiện đúng 1 màn hình, tô tab đang chọn, đổi tiêu đề trang
-    for (const id of ["view-home", "view-list", "view-grind", "view-vg-list", "view-vg", "view-offers"]) $("#" + id).hidden = id !== view;
+    for (const id of ["view-home", "view-list", "view-grind", "view-offers"]) $("#" + id).hidden = id !== view;
     document.querySelectorAll(".hl-tab").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
-    document.title = (tab === "tong-quan" ? "Tổng quan" : tab === "gan-do-xay" ? "Gán độ xay" : CATALOGS[tab].title) + " - Danh mục";
+    document.title = (tab === "tong-quan" ? "Tổng quan" : CATALOGS[tab].title) + " - Danh mục";
 }
 
 // Đổi # trên địa chỉ thì điều hướng lại; chạy 1 lần khi mở trang

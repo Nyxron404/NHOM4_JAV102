@@ -210,10 +210,12 @@ public final class LotQrService {
     // ================================================================== đọc lô
 
     private static final String LABEL_SQL = """
-            SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.qr_url, lo.qr_public_id, pk.sku
+            SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.qr_url, lo.qr_public_id,
+                   v.variant_name || COALESCE(' ' || v.weight_g || 'g', '') AS sku
             FROM lots lo
             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
-            JOIN packages pk ON pk.package_id = pil.package_id
+            -- [3 lớp] bảng packages đã bỏ: dòng chữ thứ 2 trên tem = tên biến thể + khối lượng (thay SKU)
+            JOIN product_variants v ON v.variant_id = pil.variant_id
             """;
 
     public static LotLabel findById(long lotId) throws SQLException {

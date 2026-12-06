@@ -36,24 +36,27 @@ public class InventoryDAO {
     // tồn lấy từ v_package_stock (tính từ sổ cái), gắn trạng thái OUT_OF_STOCK / LOW_STOCK / IN_STOCK,
     // đếm số lô còn hàng, giá trị tồn (v_stock_value) và số túi đang giữ cho đơn chờ (f_lot_reserved),
     // chỉ lấy gói đang bán (ACTIVE)
+    // [3 lớp] Bảng packages đã bỏ: 1 biến thể = 1 loại túi (có độ xay, khối lượng, tồn tối thiểu).
+    // Tồn lấy từ v_variant_stock. Giữ tên cột trả về package_id / sku (= variant_id / variant_code)
+    // để giao diện cũ không phải đổi.
     private static final String PACKAGE_STOCK = """
-            SELECT p.package_id, p.sku, pr.product_name, v.variant_name, p.weight_g, g.grind_name,
-                   s.quantity_on_hand, p.min_stock_level,
+            SELECT v.variant_id AS package_id, v.variant_code AS sku, pr.product_name, v.variant_name,
+                   v.weight_g, g.grind_name,
+                   s.quantity_on_hand, v.min_stock_level,
                    CASE WHEN s.quantity_on_hand <= 0 THEN 'OUT_OF_STOCK'
                         WHEN s.is_low_stock THEN 'LOW_STOCK'
                         ELSE 'IN_STOCK' END AS stock_status,
                    (SELECT COUNT(*) FROM v_lot_stock ls
-                     WHERE ls.package_id = p.package_id AND ls.quantity_on_hand <> 0) AS lot_count,
+                     WHERE ls.variant_id = v.variant_id AND ls.quantity_on_hand <> 0) AS lot_count,
                    COALESCE(sv.stock_value, 0) AS stock_value,
                    (SELECT COALESCE(SUM(f_lot_reserved(ls.lot_id)), 0) FROM v_lot_stock ls
-                     WHERE ls.package_id = p.package_id AND ls.quantity_on_hand > 0) AS reserved_qty
-            FROM v_package_stock s
-            JOIN packages p ON p.package_id = s.package_id
-            LEFT JOIN v_stock_value sv ON sv.package_id = p.package_id
-            JOIN product_variants v ON v.variant_id = p.variant_id
+                     WHERE ls.variant_id = v.variant_id AND ls.quantity_on_hand > 0) AS reserved_qty
+            FROM v_variant_stock s
+            JOIN product_variants v ON v.variant_id = s.variant_id
+            LEFT JOIN v_stock_value sv ON sv.variant_id = v.variant_id
             JOIN products pr ON pr.product_id = v.product_id
-            JOIN grind_sizes g ON g.grind_size_id = p.grind_size_id
-            WHERE p.status = 'ACTIVE'
+            LEFT JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
+            WHERE v.status = 'ACTIVE'
             """;
 
     /**
@@ -74,7 +77,7 @@ public class InventoryDAO {
             // tìm theo SKU hoặc tên nhóm / tên sản phẩm không dấu (f_search_key)
             return list(connection, "SELECT * FROM (" + PACKAGE_STOCK + """
                       AND (CAST(? AS TEXT) IS NULL
-                           OR p.sku ILIKE '%' || ? || '%'
+                           OR v.variant_code ILIKE '%' || ? || '%'
                            OR f_search_key(pr.product_name) LIKE '%' || f_search_key(?) || '%'
                            OR f_search_key(v.variant_name) LIKE '%' || f_search_key(?) || '%')
                     ) t
@@ -124,7 +127,7 @@ public class InventoryDAO {
             // sau đó lọc theo các điều kiện, sắp theo hạn dùng gần nhất trước
             return list(connection, """
                     SELECT * FROM (
-                      SELECT s.lot_id, s.lot_code, s.package_id, p.sku, s.roast_date, s.expiry_date,
+                      SELECT s.lot_id, s.lot_code, s.variant_id AS package_id, p.variant_code AS sku, s.roast_date, s.expiry_date,
                              s.quantity_on_hand, s.unit_cost, f_lot_reserved(s.lot_id) AS reserved_qty,
                              (SELECT x.qr_url FROM lots x WHERE x.lot_id = s.lot_id) AS qr_url,
                              s.expiry_date - CURRENT_DATE AS days_left,
@@ -132,7 +135,7 @@ public class InventoryDAO {
                                   WHEN s.expiry_date <= CURRENT_DATE + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
                                   ELSE 'VALID' END AS expiry_status
                       FROM v_lot_stock s
-                      JOIN packages p ON p.package_id = s.package_id
+                      JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                       CROSS JOIN (SELECT setting_value FROM system_settings
                                   WHERE setting_key = 'inventory.near_expiry_days') st
                       WHERE s.quantity_on_hand <> 0
@@ -154,7 +157,7 @@ public class InventoryDAO {
             // SQL: thông tin lô + sản phẩm + số lượng nhập ban đầu + tồn hiện tại
             // + hóa đơn nhập và nhà cung cấp của lô
             return one(connection, """
-                    SELECT s.lot_id, s.lot_code, l.qr_url, s.package_id, p.sku, pr.product_name, v.variant_name, p.weight_g,
+                    SELECT s.lot_id, s.lot_code, l.qr_url, s.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name, p.weight_g,
                            s.roast_date, s.expiry_date, s.unit_cost,
                            s.expiry_date - CURRENT_DATE AS days_left,
                            pil.quantity AS imported_qty, s.quantity_on_hand,
@@ -164,7 +167,7 @@ public class InventoryDAO {
                     JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                     JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
                     LEFT JOIN suppliers sp ON sp.supplier_id = pi.supplier_id
-                    JOIN packages p ON p.package_id = s.package_id
+                    JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     JOIN product_variants v ON v.variant_id = p.variant_id
                     JOIN products pr ON pr.product_id = v.product_id
                     WHERE s.lot_id = ?
@@ -190,7 +193,7 @@ public class InventoryDAO {
             // chứng từ liên quan: hóa đơn bán, phiếu hủy, phiếu kiểm, phiếu trả NCC, hóa đơn nhập / tồn đầu kỳ
             return list(connection, """
                     SELECT * FROM (
-                      SELECT m.movement_id, m.occurred_at, l.lot_code, pil.package_id, p.sku,
+                      SELECT m.movement_id, m.occurred_at, l.lot_code, pil.variant_id AS package_id, p.variant_code AS sku,
                              m.movement_type, m.quantity_change,
                              SUM(m.quantity_change) OVER (PARTITION BY m.lot_id
                                  ORDER BY m.occurred_at, m.movement_id) AS balance_after,
@@ -201,7 +204,7 @@ public class InventoryDAO {
                       FROM stock_movements m
                       JOIN lots l ON l.lot_id = m.lot_id
                       JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
-                      JOIN packages p ON p.package_id = pil.package_id
+                      JOIN product_variants p ON p.variant_id = pil.variant_id   -- [3 lớp] thay bảng packages
                       LEFT JOIN sales_invoices si ON si.sales_invoice_id = m.sales_invoice_id
                       LEFT JOIN supplier_returns sr ON sr.supplier_return_id = m.supplier_return_id
                       LEFT JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
@@ -224,11 +227,11 @@ public class InventoryDAO {
     public List<Map<String, Object>> expiredLots() throws SQLException {
         try (Connection connection = open()) {
             return list(connection, """
-                    SELECT s.lot_id, s.lot_code, p.sku, s.expiry_date, s.quantity_on_hand, s.unit_cost,
+                    SELECT s.lot_id, s.lot_code, p.variant_code AS sku, s.expiry_date, s.quantity_on_hand, s.unit_cost,
                            s.quantity_on_hand * s.unit_cost AS loss_amount,
                            CURRENT_DATE - s.expiry_date AS days_over
                     FROM v_lot_stock s
-                    JOIN packages p ON p.package_id = s.package_id
+                    JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     WHERE s.expiry_date < CURRENT_DATE AND s.quantity_on_hand > 0
                     ORDER BY s.expiry_date
                     """);
@@ -445,14 +448,14 @@ public class InventoryDAO {
                            CASE WHEN s.expiry_date < CURRENT_DATE THEN 'EXPIRED'
                                 WHEN s.expiry_date <= CURRENT_DATE + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
                                 ELSE 'OK' END AS expiry_status,
-                           s.quantity_on_hand, s.unit_cost, p.sku, s.package_id,
+                           s.quantity_on_hand, s.unit_cost, p.variant_code AS sku, s.variant_id AS package_id,
                            sp.supplier_name, pi.invoice_no AS purchase_invoice_no, pi.invoice_date AS purchase_invoice_date
                     FROM v_lot_stock s
                     JOIN lots l ON l.lot_id = s.lot_id
                     JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                     JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
                     LEFT JOIN suppliers sp ON sp.supplier_id = pi.supplier_id
-                    JOIN packages p ON p.package_id = s.package_id
+                    JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     JOIN grind_sizes g ON g.grind_size_id = p.grind_size_id
                     JOIN product_variants v ON v.variant_id = p.variant_id
                     JOIN products pr ON pr.product_id = v.product_id
@@ -506,12 +509,12 @@ public class InventoryDAO {
     public List<Map<String, Object>> disposalLines(long disposalId) throws SQLException {
         try (Connection connection = open()) {
             return list(connection, """
-                    SELECT dl.disposal_line_id, l.lot_code, p.sku, l.expiry_date, dl.quantity, pil.unit_cost,
+                    SELECT dl.disposal_line_id, l.lot_code, p.variant_code AS sku, l.expiry_date, dl.quantity, pil.unit_cost,
                            dl.quantity * pil.unit_cost AS loss_amount
                     FROM disposal_lines dl
                     JOIN lots l ON l.lot_id = dl.lot_id
                     JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
-                    JOIN packages p ON p.package_id = pil.package_id
+                    JOIN product_variants p ON p.variant_id = pil.variant_id   -- [3 lớp] thay bảng packages
                     WHERE dl.disposal_id = ?
                     ORDER BY l.lot_code
                     """, disposalId);
@@ -527,9 +530,9 @@ public class InventoryDAO {
         int level = InventorySupport.nonNegative(minStockLevel, "Ngưỡng tồn thấp");
         try (Connection connection = open()) {
             return exec(connection, """
-                    UPDATE packages
+                    UPDATE product_variants   -- [3 lớp] tồn tối thiểu nằm ở biến thể
                     SET min_stock_level = ?
-                    WHERE package_id = ?
+                    WHERE variant_id = ?
                     """, level, packageId) == 1;
         }
     }

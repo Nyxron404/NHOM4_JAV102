@@ -338,7 +338,7 @@
             // Giữ danh sách gói cho form khai báo tồn đầu kỳ
             state.packages = data.rows;
             // Vẽ các ô thống kê
-            const head = `<th></th><th>SKU</th><th>Nhóm sản phẩm</th><th>Sản phẩm</th><th class="num">Trọng lượng</th>
+            const head = `<th></th><th>Mã biến thể</th><th>Nhóm sản phẩm</th><th>Sản phẩm</th><th class="num">Trọng lượng</th>
                 <th>Dạng hạt</th><th class="num">Tồn</th><th class="num">Ngưỡng tồn thấp</th><th class="num">Giá trị tồn</th><th>Trạng thái</th>`;
             // Mỗi gói 1 dòng; dòng đang mở thì thêm khung chi tiết (giá trị tồn, số đang giữ...)
             const rows = data.rows.map((p) => {
@@ -353,7 +353,7 @@
                     <td>${badge(p.stockStatus, STOCK_TEXT)}</td>
                   </tr>
                   ${open ? `<tr class="row-detail"><td colspan="10">${detailBox("Chi tiết gói", pairs([
-                        ["SKU", esc(p.sku)], ["Trạng thái tồn", badge(p.stockStatus, STOCK_TEXT)],
+                        ["Mã biến thể", esc(p.sku)], ["Trạng thái tồn", badge(p.stockStatus, STOCK_TEXT)],
                         ["Nhóm sản phẩm", esc(p.productName)], ["Tồn hiện tại", `<b>${num(p.quantityOnHand)}</b> gói`],
                         ["Sản phẩm", `${esc(p.variantName)} · ${num(p.weightG)} g · ${esc(p.grindName)}`],
                         ["Ngưỡng tồn thấp", num(p.minStockLevel)],
@@ -468,7 +468,7 @@
             const visibleIds = new Set(data.rows.map((l) => l.lotId));
             state.picked.forEach((id) => { if (!visibleIds.has(id)) state.picked.delete(id); });
             const head = `<th class="pick"><input type="checkbox" id="lotPickAll" title="Chọn tất cả"></th>
-                <th></th><th>Mã lô</th><th>SKU</th><th>Ngày rang</th><th>Hạn sử dụng</th>
+                <th></th><th>Mã lô</th><th>Mã biến thể</th><th>Ngày rang</th><th>Hạn sử dụng</th>
                 <th class="num">Còn lại</th><th class="num">Tồn</th><th>Hạn (cận hạn: ${esc(nearDays)} ngày)</th><th>Thao tác</th>`;
             // UC110 Đang mở 1 lô thì tải thêm chi tiết lô đó
             let detail = null;
@@ -495,7 +495,7 @@
                   </tr>
                   ${open ? `<tr class="row-detail"><td colspan="10">${detailBox("Chi tiết lô", pairs([
                         ["Mã lô", esc(detail.lotCode)], ["Tình trạng hạn", badge(l.expiryStatus, EXPIRY_TEXT)],
-                        ["SKU", esc(detail.sku)], ["Sản phẩm", `${esc(detail.productName)} · ${esc(detail.variantName)} · ${num(detail.weightG)} g`],
+                        ["Mã biến thể", esc(detail.sku)], ["Sản phẩm", `${esc(detail.productName)} · ${esc(detail.variantName)} · ${num(detail.weightG)} g`],
                         ["Ngày rang", day(detail.roastDate)], ["Hạn sử dụng", `${day(detail.expiryDate)} (${daysLeft(detail.daysLeft)})`],
                         ["Số lượng nhập", num(detail.importedQty)], ["Tồn hiện tại", `<b>${num(detail.quantityOnHand)}</b>`],
                         ["Giá nhập / gói", money(detail.unitCost)], ["Giá trị tồn", money(detail.unitCost * detail.quantityOnHand)],
@@ -800,7 +800,7 @@
         async function loadMovements() {
             // GET view=movements theo khoảng ngày / lô / gói
             const rowsData = await api("kho", { params: { view: "movements", ...formData(filters.movements) } });
-            const head = `<th>Thời gian</th><th>Lô</th><th>SKU</th><th>Loại</th><th class="num">Thay đổi</th>
+            const head = `<th>Thời gian</th><th>Lô</th><th>Mã biến thể</th><th>Loại</th><th class="num">Thay đổi</th>
                 <th class="num">Tồn lô sau</th><th>Chứng từ</th><th>Người thực hiện</th>`;
             // Mỗi biến động 1 dòng
             const rows = rowsData.map((m) => {
@@ -854,7 +854,7 @@
                     <td class="num">${money(d.lossAmount)}</td><td>${esc(d.createdByName || "")}</td><td>${esc(d.note || "")}</td>
                   </tr>
                   ${open ? `<tr class="row-detail"><td colspan="9">${detailBox("Các lô trong phiếu", table(
-                        "<th>Mã lô</th><th>SKU</th><th>Hạn sử dụng</th><th class='num'>Số lượng</th><th class='num'>Giá nhập</th><th class='num'>Giá trị lỗ</th>",
+                        "<th>Mã lô</th><th>Mã biến thể</th><th>Hạn sử dụng</th><th class='num'>Số lượng</th><th class='num'>Giá nhập</th><th class='num'>Giá trị lỗ</th>",
                         lines.map((l) => `<tr><td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
                             <td class="num">${num(l.quantity)}</td><td class="num">${money(l.unitCost)}</td><td class="num">${money(l.lossAmount)}</td></tr>`).join(""),
                         "Phiếu không có dòng nào."))}</td></tr>` : ""}`;
@@ -892,7 +892,7 @@
                     <td>${badge(r.settlement, SETTLE_TEXT)}</td><td>${esc(r.createdByName || "")}</td><td>${esc(r.reason || "")}</td>
                   </tr>
                   ${open ? `<tr class="row-detail"><td colspan="9">${detailBox("Các lô trả trong phiếu", table(
-                        "<th>Mã lô</th><th>SKU</th><th>Hạn sử dụng</th><th>Nguồn</th><th class='num'>Số lượng</th><th class='num'>Giá nhập</th><th class='num'>Thành tiền</th>",
+                        "<th>Mã lô</th><th>Mã biến thể</th><th>Hạn sử dụng</th><th>Nguồn</th><th class='num'>Số lượng</th><th class='num'>Giá nhập</th><th class='num'>Thành tiền</th>",
                         lines.map((l) => `<tr><td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
                             <td>${l.fromCustomerReturn ? `Hàng lỗi khách trả (${esc(l.customerReturnNo || "")})` : "Trong kho"}</td>
                             <td class="num">${num(l.quantity)}</td><td class="num">${money(l.unitCost)}</td><td class="num">${money(l.amount)}</td></tr>`).join(""),
@@ -974,10 +974,10 @@
                                     <td>${esc(x.returnNo)}</td><td class="num">${num(x.quantity)}</td><td>${esc(x.defectNote || "")}</td></tr>`).join("");
                             // Vẽ 2 bảng: lô trong kho và hàng lỗi khách trả
                             holder.innerHTML = `<div class="section-label">Lô đang trong kho</div>`
-                                + table("<th>Mã lô</th><th>SKU</th><th>HSD</th><th>Hóa đơn nhập</th><th class='num'>Tồn</th><th class='num'>Giá nhập</th><th class='num'>SL trả</th>",
+                                + table("<th>Mã lô</th><th>Mã biến thể</th><th>HSD</th><th>Hóa đơn nhập</th><th class='num'>Tồn</th><th class='num'>Giá nhập</th><th class='num'>SL trả</th>",
                                     lotRows, "NCC này không còn lô nào tồn.")
                                 + `<div class="section-label">Hàng lỗi khách trả đang giữ riêng</div>`
-                                + table("<th></th><th>Mã lô</th><th>SKU</th><th>Phiếu đổi/trả</th><th class='num'>SL</th><th>Mô tả lỗi</th>",
+                                + table("<th></th><th>Mã lô</th><th>Mã biến thể</th><th>Phiếu đổi/trả</th><th class='num'>SL</th><th>Mô tả lỗi</th>",
                                     defectRows, "Không có hàng lỗi khách trả nào của NCC này.");
                             // Gắn sự kiện tính lại tổng
                             $$("input.ret-qty, input.ret-defect", holder).forEach((i) => { i.oninput = updateSum; i.onchange = updateSum; });
@@ -1025,7 +1025,7 @@
             const t = data.total;
             // Ô số: 0 hiện xám cho dễ nhìn
             const cell = (n, cls = "") => `<td class="num ${cls}">${Number(n) ? num(n) : '<span class="muted">0</span>'}</td>`;
-            const head = `<th>SKU</th><th>Sản phẩm</th><th class="num">Tồn đầu</th><th class="num">Nhập mua</th>
+            const head = `<th>Mã biến thể</th><th>Sản phẩm</th><th class="num">Tồn đầu</th><th class="num">Nhập mua</th>
                 <th class="num" title="Khai báo tồn đầu kỳ">Khai báo đầu kỳ</th><th class="num">Bán</th><th class="num">Khách trả</th>
                 <th class="num" title="Giữ hàng lỗi (-) và bỏ giữ (+)">Hàng lỗi</th><th class="num">Xuất hủy</th>
                 <th class="num">Điều chỉnh</th><th class="num">Trả NCC</th><th class="num">Tồn cuối</th><th class="num">Giá trị tồn cuối</th>`;
@@ -1056,7 +1056,7 @@
                        <div class="acc-field"><label>Số lượng (gói) <span class="req">*</span></label><input name="quantity" type="number" min="1" step="1"></div>
                        <div class="acc-field"><label>Giá vốn mỗi gói (giá nhập) <span class="req">*</span></label><input name="unitCost" type="number" min="0" step="1000"></div>
                        <div class="acc-field"><label>Giá bán mỗi gói</label><input name="salePrice" type="number" min="0" step="1000">
-                         <span class="acc-hint">Bỏ trống = lấy giá gói hiện hành</span></div>
+                         <span class="acc-hint">Bỏ trống = lấy giá lô gần nhất của biến thể</span></div>
                        <div class="acc-field"><label>Ngày rang</label><input name="roastDate" type="date"></div>
                        <div class="acc-field"><label>Hạn sử dụng <span class="req">*</span></label><input name="expiryDate" type="date"></div>
                        <div class="acc-field"><label>Mã lô</label><input name="lotCode" maxlength="40" placeholder="Bỏ trống = tự tạo TDK-…"></div>`,
@@ -1091,7 +1091,7 @@
                   ${manage ? `<button type="button" class="btn-big danger" id="btnDispose" disabled>${ICON.trash} Xuất hủy các lô đã chọn</button>`
                            : '<span class="acc-hint">Chỉ chủ cửa hàng được xuất hủy</span>'}</div>
                 ${table(`${manage ? '<th class="pick"><input type="checkbox" id="pickAll" title="Chọn tất cả"></th>' : ""}
-                    <th>Mã lô</th><th>SKU</th><th>Hạn sử dụng</th><th class="num">Quá hạn</th><th class="num">Tồn</th>
+                    <th>Mã lô</th><th>Mã biến thể</th><th>Hạn sử dụng</th><th class="num">Quá hạn</th><th class="num">Tồn</th>
                     <th class="num">Giá nhập</th><th class="num">Giá trị lỗ</th>`,
                     expired.map((l) => `<tr>${manage ? `<td class="pick"><input type="checkbox" value="${l.lotId}"></td>` : ""}
                         <td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
@@ -1277,7 +1277,7 @@
             if (c.rejectReason) items.push(["Lý do từ chối", `<span class="qty-minus">${esc(c.rejectReason)}</span>`]);
             $("#countHead").innerHTML = pairs(items);
 
-            const head = `<th>Mã lô</th><th>SKU</th><th>Hạn sử dụng</th><th class="num">SL hệ thống</th>
+            const head = `<th>Mã lô</th><th>Mã biến thể</th><th>Hạn sử dụng</th><th class="num">SL hệ thống</th>
                 <th class="num">SL thực tế</th><th class="num">Chênh lệch</th><th class="num">Giá trị lệch</th><th>Ghi chú</th>
                 ${pending ? '<th class="num">Tồn hiện tại</th>' : ""}`;
             // Mỗi lô 1 dòng: SL hệ thống, ô nhập SL thực tế (khi nháp), chênh lệch, giá trị lệch

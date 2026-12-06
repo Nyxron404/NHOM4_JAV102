@@ -7,9 +7,14 @@ import java.util.Map;
 
 /**
  * Mặt hàng NCC chào bán (bảng supplier_offerings): NCC nào cung cấp biến thể nào, ở dạng hàng nào.
- * Dạng hàng là căn cứ cho quy tắc LÀM ĐƯỢC khi gán độ xay theo biến thể (xem VariantGrindDAO).
+ * [3 lớp] Tab gán độ xay theo biến thể đã bỏ; 3 hằng dạng hàng chuyển từ VariantGrindDAO (đã xóa) sang đây.
  */
 public class SupplierOfferingDAO {
+
+    /** Dạng hàng NCC giao (cột supplier_offerings.supply_form). */
+    public static final String GREEN = "GREEN";                    // nhân xanh
+    public static final String ROASTED_WHOLE = "ROASTED_WHOLE";    // rang nguyên hạt
+    public static final String ROASTED_GROUND = "ROASTED_GROUND";  // rang xay sẵn
 
     /** Các mặt hàng của 1 NCC. */
     public List<Map<String, Object>> bySupplier(int supplierId) throws SQLException {

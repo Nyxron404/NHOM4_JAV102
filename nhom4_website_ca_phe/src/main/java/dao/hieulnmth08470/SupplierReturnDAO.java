@@ -70,7 +70,7 @@ public class SupplierReturnDAO {
             // lots: lô còn tồn thuộc hóa đơn nhập đã xác nhận của NCC,
             // kèm số túi đơn chờ đang giữ (f_lot_reserved) để biết trả tối đa được bao nhiêu
             result.put("lots", list(connection, """
-                    SELECT s.lot_id, s.lot_code, p.sku, s.roast_date, s.expiry_date, s.unit_cost,
+                    SELECT s.lot_id, s.lot_code, p.variant_code AS sku, s.roast_date, s.expiry_date, s.unit_cost,
                            CAST(s.quantity_on_hand AS INT) AS quantity_on_hand,
                            f_lot_reserved(s.lot_id) AS reserved_qty,
                            pi.invoice_no, pi.invoice_date
@@ -78,7 +78,7 @@ public class SupplierReturnDAO {
                     JOIN lots l ON l.lot_id = s.lot_id
                     JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                     JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
-                    JOIN packages p ON p.package_id = s.package_id
+                    JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     WHERE pi.supplier_id = ? AND pi.status = 'CONFIRMED' AND s.quantity_on_hand > 0
                     ORDER BY pi.invoice_date DESC, s.lot_code
                     """, supplierId));
@@ -86,14 +86,14 @@ public class SupplierReturnDAO {
             // mà lô thuộc NCC này
             result.put("defects", list(connection, """
                     SELECT rl.return_line_id, rl.quantity, rl.defect_note, r.return_no,
-                           l.lot_id, l.lot_code, p.sku, pil.unit_cost
+                           l.lot_id, l.lot_code, p.variant_code AS sku, pil.unit_cost
                     FROM sales_return_lines rl
                     JOIN sales_returns r ON r.sales_return_id = rl.sales_return_id AND r.status = 'APPROVED'
                     JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
                     JOIN lots l ON l.lot_id = a.lot_id
                     JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                     JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
-                    JOIN packages p ON p.package_id = pil.package_id
+                    JOIN product_variants p ON p.variant_id = pil.variant_id   -- [3 lớp] thay bảng packages
                     WHERE rl.defect_status = 'HOLD' AND pi.supplier_id = ?
                     ORDER BY r.return_no, l.lot_code
                     """, supplierId));
@@ -137,13 +137,13 @@ public class SupplierReturnDAO {
     public List<Map<String, Object>> lines(long supplierReturnId) throws SQLException {
         try (Connection connection = open()) {
             return list(connection, """
-                    SELECT x.supplier_return_line_id, l.lot_code, p.sku, l.expiry_date, x.quantity, x.unit_cost,
+                    SELECT x.supplier_return_line_id, l.lot_code, p.variant_code AS sku, l.expiry_date, x.quantity, x.unit_cost,
                            x.quantity * x.unit_cost AS amount,
                            (x.return_line_id IS NOT NULL) AS from_customer_return, r.return_no AS customer_return_no
                     FROM supplier_return_lines x
                     JOIN lots l ON l.lot_id = x.lot_id
                     JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
-                    JOIN packages p ON p.package_id = pil.package_id
+                    JOIN product_variants p ON p.variant_id = pil.variant_id   -- [3 lớp] thay bảng packages
                     LEFT JOIN sales_return_lines rl ON rl.return_line_id = x.return_line_id
                     LEFT JOIN sales_returns r ON r.sales_return_id = rl.sales_return_id
                     WHERE x.supplier_return_id = ?

@@ -6,7 +6,6 @@ import java.util.Map;
 
 import dao.hieulnmth08470.SupplierDAO;
 import dao.hieulnmth08470.SupplierOfferingDAO;
-import dao.hieulnmth08470.VariantGrindDAO;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -156,8 +155,8 @@ public class SupplierServlet extends CrudServlet<Supplier> {
         Integer variantId = Form.parseId(req.getParameter("variantId"));
         String form = req.getParameter("supplyForm");
         // Dạng hàng chỉ nhận 3 giá trị
-        boolean ground = VariantGrindDAO.ROASTED_GROUND.equals(form);
-        if (!ground && !VariantGrindDAO.GREEN.equals(form) && !VariantGrindDAO.ROASTED_WHOLE.equals(form)) {
+        boolean ground = SupplierOfferingDAO.ROASTED_GROUND.equals(form);
+        if (!ground && !SupplierOfferingDAO.GREEN.equals(form) && !SupplierOfferingDAO.ROASTED_WHOLE.equals(form)) {
             fail(resp, 400, "Hãy chọn dạng hàng NCC giao");
             return;
         }

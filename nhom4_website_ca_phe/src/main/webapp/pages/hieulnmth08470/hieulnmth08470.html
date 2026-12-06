@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261206a" />
-    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261206a" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261206b" />
+    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261206b" />
     <title>Danh mục &amp; Nhà cung cấp</title>
-    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261206a">
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261206b">
 </head>
 <body>
 <!-- Header chung của nhóm (shared.js vẽ vào đây) -->
@@ -35,8 +35,6 @@
         <a href="#muc-rang" class="hl-tab" data-tab="muc-rang">Mức rang</a>
         <a href="#phuong-phap-pha" class="hl-tab" data-tab="phuong-phap-pha">Phương pháp pha</a>
         <a href="#do-xay" class="hl-tab" data-tab="do-xay">Độ xay</a>
-        <!-- [Gán độ xay theo biến thể] -->
-        <a href="#gan-do-xay" class="hl-tab" data-tab="gan-do-xay">Gán độ xay</a>
         <span class="hl-tab-group">Đối tác</span>
         <a href="#nha-cung-cap" class="hl-tab" data-tab="nha-cung-cap">Nhà cung cấp</a>
     </nav>
@@ -61,7 +59,6 @@
                 <a class="hl-card" href="#muc-rang"><span class="hl-card-icon">🔥</span><strong>Mức rang</strong><small>Từ rang nhạt đến rang đậm</small></a>
                 <a class="hl-card" href="#phuong-phap-pha"><span class="hl-card-icon">☕</span><strong>Phương pháp pha</strong><small>Thông số pha &amp; độ xay phù hợp</small></a>
                 <a class="hl-card" href="#do-xay"><span class="hl-card-icon">⚙️</span><strong>Độ xay</strong><small>Nguyên hạt, xay thô → xay mịn</small></a>
-                <a class="hl-card" href="#gan-do-xay"><span class="hl-card-icon">🎯</span><strong>Gán độ xay</strong><small>Nguyên hạt / xay sẵn theo từng loại cà phê</small></a>
                 <a class="hl-card" href="#nha-cung-cap"><span class="hl-card-icon">🚚</span><strong>Nhà cung cấp</strong><small>Thông tin NCC, liên hệ, mặt hàng</small></a>
             </div>
         </section>
@@ -141,71 +138,6 @@
             </section>
         </section>
 
-        <!-- ===================== [Gán độ xay theo biến thể] DANH SÁCH BIẾN THỂ ===================== -->
-        <section id="view-vg-list" hidden>
-            <div class="hl-head">
-                <div>
-                    <h1>Gán độ xay theo loại cà phê</h1>
-                    <p class="hl-sub">Mỗi biến thể cà phê được bán ở dạng nào: nguyên hạt và / hoặc xay sẵn ở những cỡ nào.
-                        Hệ thống gợi ý theo cách pha của biến thể và dạng hàng nhà cung cấp giao; bạn vẫn chỉnh tay được.</p>
-                </div>
-            </div>
-            <!-- Lọc theo loài + tìm theo tên -->
-            <form class="hl-search" id="vg-search">
-                <input type="search" name="q" id="vg-q" placeholder="Tìm tên / mã biến thể, tên sản phẩm" />
-                <select name="speciesId" id="vg-species"></select>
-                <button type="submit" class="hl-btn">Tìm</button>
-            </form>
-            <div class="hl-table-wrap">
-                <table class="hl-table">
-                    <thead>
-                    <tr>
-                        <th>Loài</th><th>Biến thể</th><th>Vùng trồng</th><th>Sơ chế</th><th>Mức rang</th>
-                        <th class="hl-num">Cách pha</th><th class="hl-num">Mặt hàng NCC</th><th class="hl-num">Độ xay đã gán</th><th>Thao tác</th>
-                    </tr>
-                    </thead>
-                    <tbody id="vg-body"></tbody>
-                </table>
-            </div>
-            <p class="hl-count" id="vg-count"></p>
-        </section>
-
-        <!-- ===================== [Gán độ xay theo biến thể] MÀN HÌNH GÁN CỦA 1 BIẾN THỂ ===================== -->
-        <section id="view-vg" hidden>
-            <div class="hl-head">
-                <div>
-                    <p class="hl-crumb"><a class="hl-link" href="#gan-do-xay">← Gán độ xay</a></p>
-                    <h1 id="vg-title"></h1>
-                    <p class="hl-sub" id="vg-info"></p>
-                </div>
-                <button type="button" class="hl-btn" id="vg-apply" title="Bỏ các chỉnh tay, tick lại theo gợi ý">Áp dụng gợi ý</button>
-            </div>
-            <!-- Căn cứ để gợi ý -->
-            <section class="hl-panel">
-                <p><strong>Cách pha của biến thể</strong> (quyết định độ xay PHÙ HỢP): <span id="vg-brews"></span></p>
-                <p><strong>Nhà cung cấp giao</strong> (quyết định độ xay LÀM ĐƯỢC): <span id="vg-offers"></span></p>
-            </section>
-            <section class="hl-panel">
-                <form id="vg-form">
-                    <h2>Nguyên hạt</h2>
-                    <table class="hl-table hl-table-compact">
-                        <thead><tr><th class="hl-choice">Bán</th><th class="hl-choice">Mặc định</th><th>Độ xay</th><th>Dùng cho</th><th>Ghi chú</th></tr></thead>
-                        <tbody id="vg-whole"></tbody>
-                    </table>
-                    <h2>Xay sẵn</h2>
-                    <table class="hl-table hl-table-compact">
-                        <thead><tr><th class="hl-choice">Bán</th><th class="hl-choice">Mặc định</th><th>Độ xay</th><th>Cách pha dùng độ xay này</th><th>Ghi chú</th></tr></thead>
-                        <tbody id="vg-ground"></tbody>
-                    </table>
-                    <p class="hl-hint"><strong>Gói đang có:</strong> <span id="vg-packages"></span></p>
-                    <div class="hl-actions">
-                        <button type="submit" class="hl-btn hl-btn-primary">Lưu</button>
-                        <a href="#gan-do-xay" class="hl-btn">Hủy</a>
-                    </div>
-                </form>
-            </section>
-        </section>
-
         <!-- ===================== [Gán độ xay theo biến thể] MẶT HÀNG NCC CHÀO BÁN ===================== -->
         <section id="view-offers" hidden>
             <div class="hl-head">
@@ -257,7 +189,7 @@
     </main>
 </div>
 
-<script src="../../assets/js/shared.js?v=20261206a"></script>
-<script src="../../assets/js/hieulnmth08470.js?v=20261206a"></script>
+<script src="../../assets/js/shared.js?v=20261206b"></script>
+<script src="../../assets/js/hieulnmth08470.js?v=20261206b"></script>
 </body>
 </html>

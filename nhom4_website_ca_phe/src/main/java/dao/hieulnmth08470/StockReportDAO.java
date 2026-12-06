@@ -62,7 +62,7 @@ public class StockReportDAO {
                       SELECT (CAST(? AS DATE)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')       AS t_from,
                              ((CAST(? AS DATE) + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') AS t_to
                     ), m AS (
-                      SELECT pil.package_id, m.movement_type, m.quantity_change, pil.unit_cost, m.occurred_at,
+                      SELECT pil.variant_id AS package_id, m.movement_type, m.quantity_change, pil.unit_cost, m.occurred_at,
                              (pi.input_method = 'OPENING') AS is_opening
                       FROM stock_movements m
                       JOIN lots l ON l.lot_id = m.lot_id
@@ -94,15 +94,15 @@ public class StockReportDAO {
                       FROM m CROSS JOIN b
                       GROUP BY m.package_id
                     )
-                    SELECT p.package_id, p.sku, pr.product_name, v.variant_name, p.weight_g, g.grind_name, agg.*
+                    SELECT p.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name, p.weight_g, g.grind_name, agg.*
                     FROM agg
-                    JOIN packages p ON p.package_id = agg.package_id
+                    JOIN product_variants p ON p.variant_id = agg.package_id   -- [3 lớp] thay bảng packages (package_id = variant_id)
                     JOIN product_variants v ON v.variant_id = p.variant_id
                     JOIN products pr ON pr.product_id = v.product_id
                     JOIN grind_sizes g ON g.grind_size_id = p.grind_size_id
                     WHERE (agg.opening_qty <> 0 OR agg.closing_qty <> 0 OR agg.movement_count > 0)
                       AND (CAST(? AS TEXT) IS NULL
-                           OR p.sku ILIKE '%' || ? || '%'
+                           OR p.variant_code ILIKE '%' || ? || '%'
                            OR f_search_key(pr.product_name) LIKE '%' || f_search_key(?) || '%'
                            OR f_search_key(v.variant_name) LIKE '%' || f_search_key(?) || '%')
                     ORDER BY pr.product_name, v.variant_name, p.weight_g
@@ -159,12 +159,12 @@ public class StockReportDAO {
         try (Connection connection = open()) {
             return list(connection, """
                     SELECT pi.purchase_invoice_id, pi.invoice_no, pi.confirmed_at, l.lot_id, l.lot_code,
-                           p.sku, pil.quantity, pil.unit_cost, l.roast_date, l.expiry_date, l.sale_price,
+                           p.variant_code AS sku, pil.quantity, pil.unit_cost, l.roast_date, l.expiry_date, l.sale_price,
                            u.full_name AS created_by_name
                     FROM purchase_invoices pi
                     JOIN purchase_invoice_lines pil ON pil.purchase_invoice_id = pi.purchase_invoice_id
                     JOIN lots l ON l.purchase_line_id = pil.purchase_line_id
-                    JOIN packages p ON p.package_id = pil.package_id
+                    JOIN product_variants p ON p.variant_id = pil.variant_id   -- [3 lớp] thay bảng packages
                     LEFT JOIN users u ON u.user_id = pi.created_by
                     WHERE pi.input_method = 'OPENING'
                     ORDER BY pi.confirmed_at DESC
@@ -207,10 +207,11 @@ public class StockReportDAO {
         try (Connection connection = open()) {
             // Toàn bộ chạy trong 1 giao dịch
             return inTransaction(connection, c -> {
-                // Gói phải tồn tại
-                Map<String, Object> pkg = one(c, "SELECT package_id, sku FROM packages WHERE package_id = ?", packageId);
+                // [3 lớp] Biến thể phải tồn tại (packageId giờ là variant_id, bảng packages đã bỏ)
+                Map<String, Object> pkg = one(c,
+                        "SELECT variant_id, variant_code AS sku FROM product_variants WHERE variant_id = ?", packageId);
                 if (pkg == null) {
-                    throw new IllegalArgumentException("Không tìm thấy gói");
+                    throw new IllegalArgumentException("Không tìm thấy biến thể");
                 }
                 // Lấy NCC hệ thống TON-DAU-KY (tạo bởi file migration)
                 Map<String, Object> supplier = one(c,
@@ -236,7 +237,7 @@ public class StockReportDAO {
                         """, supplier.get("supplierId"), invoiceNo, userId).get("purchaseInvoiceId");
                 // Tạo 1 dòng hóa đơn: gói, số lượng, giá vốn
                 Object lineId = one(c, """
-                        INSERT INTO purchase_invoice_lines (purchase_invoice_id, line_no, package_id, quantity, unit_cost)
+                        INSERT INTO purchase_invoice_lines (purchase_invoice_id, line_no, variant_id, quantity, unit_cost)
                         VALUES (?, 1, ?, ?, ?)
                         RETURNING purchase_line_id
                         """, invoiceId, packageId, quantity, unitCost).get("purchaseLineId");
@@ -246,13 +247,16 @@ public class StockReportDAO {
                 if (one(c, "SELECT 1 AS found FROM lots WHERE upper(lot_code) = ?", code) != null) {
                     throw new IllegalArgumentException("Mã lô " + code + " đã tồn tại");
                 }
-                // giá bán: nhập tay, nếu bỏ trống lấy giá gói hiện hành (giống nhập kho thường)
-                // Tạo lô: giá bán nhập tay, bỏ trống thì lấy giá gói hiện hành
+                // [3 lớp] Giá bán chỉ nằm ở lô: nhập tay, bỏ trống thì lấy giá của lô mới nhất cùng biến thể
+                // (view v_package_current_price đã bỏ). Lô không có giá thì POS không bán được.
                 Map<String, Object> lot = one(c, """
                         INSERT INTO lots (purchase_line_id, lot_code, roast_date, expiry_date, sale_price)
                         VALUES (?, ?, CAST(? AS DATE), ?,
                                 COALESCE(CAST(? AS NUMERIC),
-                                         (SELECT cp.sale_price FROM v_package_current_price cp WHERE cp.package_id = ?)))
+                                         (SELECT x.sale_price FROM lots x
+                                            JOIN purchase_invoice_lines xl ON xl.purchase_line_id = x.purchase_line_id
+                                           WHERE xl.variant_id = ? AND x.sale_price IS NOT NULL
+                                           ORDER BY x.lot_id DESC LIMIT 1)))
                         RETURNING lot_id, sale_price
                         """, lineId, code, roastDate, expiryDate, salePrice, packageId);
                 Object lotId = lot.get("lotId");

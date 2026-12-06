@@ -78,11 +78,11 @@ public class NotificationDAO {
             // SQL: v_package_stock.is_low_stock = tồn <= min_stock_level,
             // ON CONFLICT DO NOTHING + unique index ux_notif_once_per_day: mỗi gói tối đa 1 lần/ngày
             return exec(connection, """
-                    INSERT INTO notifications (notification_type, package_id, message)
-                    SELECT 'LOW_STOCK', p.package_id,
-                           'Gói ' || p.sku || ' còn ' || s.quantity_on_hand || ' (ngưỡng ' || p.min_stock_level || ')'
-                    FROM v_package_stock s
-                    JOIN packages p ON p.package_id = s.package_id
+                    INSERT INTO notifications (notification_type, variant_id, message)
+                    SELECT 'LOW_STOCK', p.variant_id,
+                           'Biến thể ' || p.variant_code || ' còn ' || s.quantity_on_hand || ' (ngưỡng ' || p.min_stock_level || ')'
+                    FROM v_variant_stock s                                   -- [3 lớp] thay v_package_stock
+                    JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     WHERE p.status = 'ACTIVE' AND s.is_low_stock
                     ON CONFLICT DO NOTHING
                     """);
@@ -180,14 +180,15 @@ public class NotificationDAO {
                     SELECT n.notification_id, n.notification_type, n.message, n.created_at,
                            n.lot_id, s.lot_code, s.expiry_date, s.quantity_on_hand AS lot_qty,
                            s.expiry_date - CURRENT_DATE AS days_left,
-                           p.package_id, p.sku, p.min_stock_level, ps.quantity_on_hand AS package_qty,
+                           p.variant_id AS package_id, p.variant_code AS sku, p.min_stock_level, ps.quantity_on_hand AS package_qty,
                            n.sales_return_id, sr.return_no, sr.status AS return_status,
                            r.read_at
                     FROM notifications n
                     LEFT JOIN sales_returns sr ON sr.sales_return_id = n.sales_return_id
                     LEFT JOIN v_lot_stock s ON s.lot_id = n.lot_id
-                    LEFT JOIN packages p ON p.package_id = COALESCE(n.package_id, s.package_id)
-                    LEFT JOIN v_package_stock ps ON ps.package_id = p.package_id
+                    -- [3 lớp] packages -> product_variants, v_package_stock -> v_variant_stock
+                    LEFT JOIN product_variants p ON p.variant_id = COALESCE(n.variant_id, s.variant_id)
+                    LEFT JOIN v_variant_stock ps ON ps.variant_id = p.variant_id
                     LEFT JOIN notification_reads r ON r.notification_id = n.notification_id AND r.user_id = ?
                     WHERE n.notification_id = ?
                     """, userId, notificationId);

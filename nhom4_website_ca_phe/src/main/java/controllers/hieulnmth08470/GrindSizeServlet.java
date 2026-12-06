@@ -25,7 +25,7 @@ public class GrindSizeServlet extends CrudServlet<GrindSize> {
     protected void loadList(HttpServletRequest req, Map<String, Object> data) throws SQLException {
         // items = danh sách độ xay khớp từ khóa
         data.put("items", dao.search(Form.clean(req.getParameter("q"))));
-        // usage = {mã độ xay: số gói bán (SKU) đang dùng}
+        // usage = {mã độ xay: số biến thể đang dùng} ([3 lớp] độ xay nằm ở biến thể)
         data.put("usage", dao.usageMap());
     }
 
@@ -73,6 +73,6 @@ public class GrindSizeServlet extends CrudServlet<GrindSize> {
     protected String usageMessage(int id) throws SQLException {
         int n = dao.countUsage(id);
         // Trả lý do không xóa được, hoặc null
-        return n > 0 ? "đang được dùng bởi " + n + " gói bán (SKU)" : null;
+        return n > 0 ? "đang được dùng bởi " + n + " biến thể" : null;
     }
 }

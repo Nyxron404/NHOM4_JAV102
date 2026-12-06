@@ -29,12 +29,12 @@ public class StockCountDAO {
             // SQL: lấy các lô có tồn khác 0 từ v_lot_stock,
             // nếu có chọn gói thì chỉ lấy lô của gói đó; sắp theo SKU rồi hạn dùng
             return list(connection, """
-                    SELECT s.lot_id, s.lot_code, p.sku, s.expiry_date, s.quantity_on_hand
+                    SELECT s.lot_id, s.lot_code, p.variant_code AS sku, s.expiry_date, s.quantity_on_hand
                     FROM v_lot_stock s
-                    JOIN packages p ON p.package_id = s.package_id
+                    JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     WHERE s.quantity_on_hand <> 0
-                      AND (CAST(? AS INT) IS NULL OR s.package_id = CAST(? AS INT))
-                    ORDER BY p.sku, s.expiry_date
+                      AND (CAST(? AS INT) IS NULL OR s.variant_id = CAST(? AS INT))   -- [3 lớp] lọc theo biến thể
+                    ORDER BY p.variant_code, s.expiry_date
                     """, packageId, packageId);
         }
     }
@@ -55,7 +55,7 @@ public class StockCountDAO {
                 Map<String, Object> any = one(c, """
                         SELECT 1 AS found FROM v_lot_stock s
                         WHERE s.quantity_on_hand <> 0
-                          AND (CAST(? AS INT) IS NULL OR s.package_id = CAST(? AS INT))
+                          AND (CAST(? AS INT) IS NULL OR s.variant_id = CAST(? AS INT))   -- [3 lớp] lọc theo biến thể
                         LIMIT 1
                         """, packageId, packageId);
                 // Không có lô nào để kiểm -> báo lỗi, không tạo phiếu rỗng
@@ -74,9 +74,9 @@ public class StockCountDAO {
                         INSERT INTO stock_count_lines (stock_count_id, lot_id, system_qty, counted_qty)
                         SELECT c.stock_count_id, s.lot_id, s.quantity_on_hand, GREATEST(s.quantity_on_hand, 0)
                         FROM c, v_lot_stock s
-                        JOIN packages p ON p.package_id = s.package_id
+                        JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                         WHERE s.quantity_on_hand <> 0
-                          AND (CAST(? AS INT) IS NULL OR s.package_id = CAST(? AS INT))
+                          AND (CAST(? AS INT) IS NULL OR s.variant_id = CAST(? AS INT))   -- [3 lớp] lọc theo biến thể
                         RETURNING stock_count_id, count_line_id
                         """, userId, note, packageId, packageId);
                 // Trả mã phiếu vừa tạo
@@ -223,7 +223,7 @@ public class StockCountDAO {
             // Các dòng của phiếu: SL hệ thống, SL đếm, chênh lệch,
             // giá trị chênh lệch = lệch x giá nhập của lô, và tồn hiện tại để so sánh
             head.put("lines", InventorySupport.list(connection, """
-                    SELECT cl.count_line_id, cl.lot_id, s.lot_code, p.sku, s.expiry_date,
+                    SELECT cl.count_line_id, cl.lot_id, s.lot_code, p.variant_code AS sku, s.expiry_date,
                            cl.system_qty, cl.counted_qty,
                            cl.counted_qty - cl.system_qty AS diff_qty,
                            (cl.counted_qty - cl.system_qty) * s.unit_cost AS diff_value,
@@ -231,9 +231,9 @@ public class StockCountDAO {
                            cl.note
                     FROM stock_count_lines cl
                     JOIN v_lot_stock s ON s.lot_id = cl.lot_id
-                    JOIN packages p ON p.package_id = s.package_id
+                    JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     WHERE cl.stock_count_id = ?
-                    ORDER BY p.sku, s.expiry_date
+                    ORDER BY p.variant_code, s.expiry_date
                     """, stockCountId));
             return head;
         }

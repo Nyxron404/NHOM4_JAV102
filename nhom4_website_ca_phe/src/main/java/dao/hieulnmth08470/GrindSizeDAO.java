@@ -112,15 +112,15 @@ public class GrindSizeDAO extends BaseDAO {
         });
     }
 
-    /** Số gói bán (SKU) đang dùng độ xay này. */
+    /** Số biến thể đang dùng độ xay này ([3 lớp] độ xay nằm ở biến thể, bảng packages đã bỏ). */
     // UC45 Kiểm tra trước khi xóa: số gói bán (SKU) đang dùng độ xay này
     public int countUsage(int id) throws SQLException {
-        return count("SELECT count(*) FROM packages WHERE grind_size_id = ?", id);
+        return count("SELECT count(*) FROM product_variants WHERE grind_size_id = ?", id);
     }
 
     // Số gói bán theo từng độ xay
     public Map<Integer, Integer> usageMap() throws SQLException {
-        return countMap("SELECT grind_size_id, count(*) FROM packages GROUP BY grind_size_id");
+        return countMap("SELECT grind_size_id, count(*) FROM product_variants WHERE grind_size_id IS NOT NULL GROUP BY grind_size_id");
     }
 
     // Gán 5 tham số chung cho INSERT và UPDATE

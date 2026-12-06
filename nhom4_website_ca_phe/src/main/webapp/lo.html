@@ -189,7 +189,7 @@
             $("btnLogin").hidden = true;
             $("stockQty").textContent = num(d.quantityOnHand) + " gói";
             $("internalInfo").innerHTML = rows([
-                ["SKU", esc(d.sku)],
+                ["Mã biến thể", esc(d.sku)],   // [3 lớp] không còn SKU, sku = mã biến thể
                 ["Giá nhập / gói", esc(money(d.unitCost))],
                 ["Nhà cung cấp", esc(d.supplierName)],
                 ["Phiếu nhập", esc((d.purchaseInvoiceNo || "") + (d.purchaseInvoiceDate ? " · " + day(d.purchaseInvoiceDate) : ""))],
