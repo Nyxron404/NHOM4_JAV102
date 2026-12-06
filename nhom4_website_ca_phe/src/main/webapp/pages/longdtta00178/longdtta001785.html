@@ -3,31 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261202a" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261203b" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261206h3" />
     <link rel="stylesheet" href="../../assets/css/longdtta-theme.css?v=20261205a" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261202a" />
     <title>Đổi / trả hàng</title>
-    <style>
-      /* Giao diện tạm, sẽ thiết kế lại sau */
-      .rt-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
-      .rt-tabs .btn.active { border-color: #D97706; color: #D97706; }
-      .rt-warn { background: #FEF2F2; border: 1px solid #FCA5A5; color: #991B1B; padding: 8px 12px; border-radius: 8px; margin: 8px 0; }
-      .rt-row { display: flex; gap: 12px; flex-wrap: wrap; }
-      .rt-row .field { flex: 1; min-width: 200px; }
-      .rt-qty { width: 70px; }
-      .rt-thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-      .rt-thumbs div { position: relative; }
-      .rt-thumbs img { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; border: 1px solid #EAE2D6; }
-      .rt-thumbs button { position: absolute; top: 2px; right: 2px; }
-      .rt-video { width: 320px; max-width: 100%; border-radius: 8px; background: #2C1E16; }
-      .rt-total { font-size: 18px; font-weight: bold; color: #8B5A2B; margin: 8px 0; }
-      .rt-status-PENDING { color: #D97706; font-weight: bold; }
-      .rt-status-APPROVED { color: #166534; font-weight: bold; }
-      .rt-status-REJECTED { color: #991B1B; font-weight: bold; }
-      .rt-clickable { cursor: pointer; }
-      .rt-clickable:hover { background: #FAF7F2; }
-    </style>
   </head>
   <body>
     <div id="header"></div>
@@ -38,41 +20,36 @@
       184 lịch sử + cảnh báo · 185 danh sách · 186 duyệt/từ chối · 187 hoàn tiền · 188 hàng lỗi
       Dữ liệu: ../../api/doi-tra (assets/js/longdtta001785.js)
     -->
-    <div class="page">
-      <div class="page-hero">
-        <div class="hero-icon">↩️</div>
-        <div class="hero-text">
-          <div class="hero-title">Đổi / trả hàng</div>
-          <div class="hero-sub">Hoàn tại quầy, yêu cầu đổi trả sau khi rời cửa hàng, duyệt và xử lý hàng lỗi</div>
+    <div class="page rt-page">
+      <div class="rt-head">
+        <h1 class="rt-title"><i class="bi bi-arrow-left-right"></i> Đổi / trả hàng</h1>
+        <div class="rt-tabs">
+          <button class="btn active" data-tab="tabCreate"><i class="bi bi-plus-square"></i> Tạo đổi / trả</button>
+          <button class="btn" data-tab="tabList"><i class="bi bi-card-list"></i> Danh sách phiếu <span class="count-badge" id="pendingBadge">0</span></button>
+          <button class="btn" data-tab="tabDefect" id="tabDefectBtn" style="display: none"><i class="bi bi-box-seam"></i> Hàng lỗi <span class="count-badge" id="defectBadge">0</span></button>
         </div>
-      </div>
-
-      <div class="rt-tabs">
-        <button class="btn active" data-tab="tabCreate">Tạo đổi / trả</button>
-        <button class="btn" data-tab="tabList">Danh sách phiếu <span class="count-badge" id="pendingBadge">0</span></button>
-        <button class="btn" data-tab="tabDefect" id="tabDefectBtn" style="display: none">Hàng lỗi đang giữ <span class="count-badge" id="defectBadge">0</span></button>
       </div>
       <div class="order-msg" id="pageMsg"></div>
 
       <!-- ================= TẠO ĐỔI / TRẢ ================= -->
       <div id="tabCreate">
-        <!-- Thanh 4 bước: tự sáng theo dữ liệu đã nhập, bấm để cuộn tới phần tương ứng (renderSteps) -->
+        <!-- Thanh 4 bước: dính trên đầu khi cuộn (viền đáy + bóng), bấm để cuộn tới phần tương ứng -->
+        <div id="rtStepsSentinel"></div>
         <ol class="pos-steps rt-steps" id="rtSteps">
           <li data-step="1"><span class="no">1</span><span><b>Tra đơn</b><small id="st1">Nhập / quét mã hóa đơn</small></span></li>
-          <li data-step="2"><span class="no">2</span><span><b>Chọn hàng trả</b><small id="st2">Chưa chọn</small></span></li>
-          <li data-step="3"><span class="no">3</span><span><b>Kiểm bao bì + ảnh</b><small id="st3">Chỉ khi khách đã rời quầy</small></span></li>
-          <li data-step="4"><span class="no">4</span><span><b>Xác nhận</b><small id="st4">Lý do, gửi / hoàn tiền</small></span></li>
+          <li data-step="2"><span class="no">2</span><span><b>Chọn túi trả</b><small id="st2">Chưa chọn</small></span></li>
+          <li data-step="3"><span class="no">3</span><span><b>Kiểm bao bì</b><small id="st3">10 tiêu chí mỗi túi</small></span></li>
+          <li data-step="4"><span class="no">4</span><span><b>Xác nhận</b><small id="st4">Lý do, hoàn tiền</small></span></li>
         </ol>
 
         <div class="panel" id="rtStep1">
           <div class="rt-row">
             <div class="field">
-              <label>Mã hóa đơn gốc</label>
-              <input type="text" id="invNo" placeholder="VD: HD261202-0001" />
+              <label for="invNo">Mã hóa đơn gốc</label>
+              <input type="text" id="invNo" placeholder="VD: HD261202-0001" autocomplete="off" />
             </div>
-            <div class="field" style="flex: 0">
-              <label>&nbsp;</label>
-              <button class="btn btn-primary" id="btnFind">Tìm đơn</button>
+            <div class="field rt-field-btn">
+              <button class="btn btn-primary" id="btnFind"><i class="bi bi-search"></i> Tìm đơn</button>
             </div>
           </div>
           <div class="order-msg" id="findMsg"></div>
@@ -92,134 +69,136 @@
             <div class="section-title">Hình thức</div>
             <div class="rt-row">
               <div class="field">
-                <label>Khách đang ở đâu</label>
+                <label for="fChannel">Khách đang ở đâu</label>
                 <select id="fChannel">
-                  <option value="COUNTER">Còn tại quầy (đơn vừa xác nhận)</option>
+                  <option value="COUNTER">Còn tại quầy, đơn vừa xác nhận</option>
                   <option value="AFTER_LEAVE">Đã rời cửa hàng, mang hàng quay lại</option>
                 </select>
                 <div class="hint" id="channelHint"></div>
               </div>
               <div class="field">
-                <label>Khách muốn</label>
+                <label for="fType">Khách muốn</label>
                 <select id="fType">
                   <option value="RETURN">Trả hàng, nhận lại tiền</option>
                   <option value="EXCHANGE">Đổi sang hàng khác</option>
                 </select>
-              </div>
-              <div class="field" id="newInvoiceBox" style="display: none">
-                <label>Mã đơn mua mới</label>
-                <input type="text" id="fNewInvoice" placeholder="Lập và thanh toán ở màn bán hàng trước" />
+                <div class="hint" id="typeHint"></div>
               </div>
             </div>
           </div>
 
-          <!-- Dòng hàng -->
+          <!-- Bước 2: số túi trả theo từng lô đã bán -->
           <div class="panel" id="rtStep2">
-            <div class="section-title">2. Hàng khách trả</div>
-            <table class="table">
+            <div class="section-title">2. Chọn túi khách trả</div>
+            <table class="table rt-items">
               <thead>
                 <tr>
                   <th>Hàng</th>
                   <th>Lô</th>
                   <th class="num">Đơn giá</th>
                   <th class="num">Đã bán</th>
-                  <th class="num">Đã trả / chờ</th>
-                  <th class="num">Trả</th>
-                  <th>Tình trạng</th>
-                  <th>Ghi chú lỗi</th>
+                  <th class="num">Đã trả</th>
+                  <th class="num">Chờ duyệt</th>
+                  <th class="num">Số túi trả</th>
                 </tr>
               </thead>
               <tbody id="itemRows"></tbody>
             </table>
-            <div class="rt-total" id="refundTotal">Tiền hoàn: 0đ</div>
           </div>
 
-          <!-- [182] Kiểm tra bao bì + ảnh (chỉ sau khi rời cửa hàng) -->
-          <div class="panel" id="checkBox" style="display: none">
-            <div class="section-title">3. Kiểm tra bao bì (bắt buộc tick đủ 4 mục mới gửi được yêu cầu)</div>
-            <label class="check"><input type="checkbox" data-chk="tearNotch" /> Mép xé và khóa zip còn nguyên vẹn, chưa mở</label>
-            <label class="check"><input type="checkbox" data-chk="body" /> Thân túi không thủng, không vết kim, không trầy rách</label>
-            <label class="check"><input type="checkbox" data-chk="seal" /> Đường ép nhiệt các cạnh nguyên vẹn</label>
-            <label class="check"><input type="checkbox" data-chk="valve" /> Van một chiều nguyên trạng, không bị cạy / chọc</label>
-
-            <div class="section-title" style="margin-top: 12px">Ảnh bằng chứng (webcam, tối đa 4 ảnh)</div>
-            <div>
-              <video id="camVideo" class="rt-video" playsinline muted style="display: none"></video>
-              <canvas id="camCanvas" style="display: none"></canvas>
-            </div>
-            <div class="modal-actions" style="justify-content: flex-start">
-              <button class="btn" id="btnCamOn">📷 Bật webcam</button>
-              <button class="btn btn-primary" id="btnShot" disabled>Chụp</button>
-              <button class="btn" id="btnCamOff" disabled>Tắt webcam</button>
-            </div>
-            <div class="rt-thumbs" id="thumbs"></div>
-
-            <div class="section-title" style="margin-top: 12px">Thông tin khách (chủ cửa hàng liên hệ hoàn tiền)</div>
-            <div class="rt-row">
-              <div class="field">
-                <label>Họ tên</label>
-                <input type="text" id="fCustomerName" maxlength="200" />
-              </div>
-              <div class="field">
-                <label>Số điện thoại</label>
-                <input type="text" id="fCustomerPhone" maxlength="15" placeholder="VD: 0912345678" />
-              </div>
-            </div>
+          <!-- Bước 3 [182]: kiểm bao bì từng túi, mỗi tiêu chí chụp được = 1 ảnh -->
+          <div class="panel" id="rtStep3">
+            <div class="section-title">3. Kiểm bao bì từng túi</div>
+            <div class="hint">Mỗi túi kiểm 10 tiêu chí. Tiêu chí có ô ảnh phải chụp 1 ảnh riêng; tiêu chí không chụp được mà không đạt thì ghi điểm khác lạ. Túi có tiêu chí không đạt sẽ thành hàng lỗi, giữ riêng chờ chủ xử lý.</div>
+            <div id="bagList"></div>
           </div>
 
           <div class="panel" id="rtStep4">
-            <div class="section-title">4. Lý do và xác nhận</div>
-            <div class="field">
-              <label>Lý do</label>
-              <input type="text" id="fReason" maxlength="500" placeholder="VD: Mua nhầm loại xay, túi còn nguyên seal" />
+            <div class="section-title">4. Xác nhận</div>
+            <div class="rt-row" id="customerBox" style="display: none">
+              <div class="field">
+                <label for="fCustomerName">Họ tên khách</label>
+                <input type="text" id="fCustomerName" maxlength="200" />
+              </div>
+              <div class="field">
+                <label for="fCustomerPhone">Số điện thoại</label>
+                <input type="text" id="fCustomerPhone" maxlength="15" inputmode="tel" placeholder="VD: 0912345678" />
+              </div>
             </div>
+            <div class="field">
+              <label for="fReason">Lý do khách đổi / trả</label>
+              <input type="text" id="fReason" maxlength="500" placeholder="VD: Mua nhầm loại xay" />
+            </div>
+            <div class="rt-summary" id="rtSummary"></div>
             <div class="order-msg" id="submitMsg"></div>
             <div class="modal-actions">
-              <button class="btn btn-danger" id="btnReject" style="display: none">Ghi nhận từ chối</button>
+              <button class="btn btn-outline-danger" id="btnReject" style="display: none"><i class="bi bi-x-octagon"></i> Ghi nhận từ chối</button>
               <button class="btn btn-primary" id="btnSubmit">Xác nhận</button>
+            </div>
+
+            <!-- [183] Ô lý do từ chối riêng: nhân viên và chủ đều dùng -->
+            <div class="rt-reject" id="rejectBox" style="display: none">
+              <div class="field">
+                <label for="fRejectReason">Lý do từ chối</label>
+                <textarea id="fRejectReason" rows="2" maxlength="500" placeholder="VD: Túi đã xé khía, van bị chọc, đã quá hạn đổi"></textarea>
+                <div class="hint">Lưu kèm ảnh đã chụp ở bước 3, đơn gốc sẽ bị gắn cờ đã từng bị từ chối.</div>
+              </div>
+              <div class="modal-actions">
+                <button class="btn" id="btnRejectCancel">Hủy</button>
+                <button class="btn btn-danger" id="btnRejectOk">Xác nhận từ chối</button>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- ================= DANH SÁCH PHIẾU ================= -->
+      <!-- ================= DANH SÁCH PHIẾU [185] =================
+           Tab nhanh theo trạng thái (đếm trên danh sách đã tải), bấm dòng để mở chi tiết, không có cột thao tác -->
       <div id="tabList" style="display: none">
-        <div class="panel filter-bar">
-          <div class="field field-grow">
-            <label>Mã phiếu / mã đơn / SĐT</label>
-            <input type="text" id="lKeyword" />
+        <div class="panel rt-filter">
+          <div class="rt-quick" id="lQuick">
+            <button class="active" data-status="">Tất cả <span data-count="ALL">0</span></button>
+            <button data-status="PENDING">Chờ duyệt <span data-count="PENDING">0</span></button>
+            <button data-status="APPROVED">Đã duyệt <span data-count="APPROVED">0</span></button>
+            <button data-status="REJECTED">Từ chối <span data-count="REJECTED">0</span></button>
           </div>
-          <div class="field">
-            <label>Trạng thái</label>
-            <select id="lStatus">
-              <option value="">Tất cả</option>
-              <option value="PENDING">Chờ duyệt</option>
-              <option value="APPROVED">Đã duyệt</option>
-              <option value="REJECTED">Từ chối</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>Kênh</label>
-            <select id="lChannel">
-              <option value="">Tất cả</option>
-              <option value="COUNTER">Tại quầy</option>
-              <option value="AFTER_LEAVE">Sau khi rời cửa hàng</option>
-            </select>
-          </div>
-          <div class="filter-actions">
-            <button class="btn btn-primary" id="btnList">Lọc</button>
+          <div class="rt-row">
+            <div class="field field-grow">
+              <label for="lKeyword">Mã phiếu, mã đơn, SĐT khách</label>
+              <input type="text" id="lKeyword" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="lType">Loại</label>
+              <select id="lType">
+                <option value="">Tất cả</option>
+                <option value="RETURN">Trả hàng</option>
+                <option value="EXCHANGE">Đổi hàng</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="lChannel">Kênh</label>
+              <select id="lChannel">
+                <option value="">Tất cả</option>
+                <option value="COUNTER">Tại quầy</option>
+                <option value="AFTER_LEAVE">Sau khi rời cửa hàng</option>
+              </select>
+            </div>
+            <div class="field rt-field-btn">
+              <button class="btn btn-primary" id="btnList"><i class="bi bi-search"></i> Lọc</button>
+            </div>
           </div>
         </div>
         <div class="panel">
-          <table class="table">
+          <table class="table rt-list">
             <thead>
               <tr>
                 <th>Phiếu</th>
                 <th>Đơn gốc</th>
-                <th>Kênh / loại</th>
+                <th>Loại</th>
                 <th>Khách</th>
+                <th class="num">Túi</th>
                 <th class="num">Giá trị</th>
-                <th class="num">Đã hoàn</th>
+                <th class="num">Hoàn / cấn trừ</th>
                 <th>Trạng thái</th>
               </tr>
             </thead>
@@ -228,41 +207,94 @@
         </div>
       </div>
 
-      <!-- ================= HÀNG LỖI ================= -->
+      <!-- ================= HÀNG LỖI [188] =================
+           Đang giữ: hàng lỗi khách trả đã về đúng lô nhưng giữ riêng, không bán được; giữ lâu nhất lên đầu.
+           Xử lý: xuất hủy (tính lỗ theo giá nhập) hoặc trả về bán, ghi chú bắt buộc. Lịch sử: các dòng đã xử lý. -->
       <div id="tabDefect" style="display: none">
         <div class="panel">
-          <div class="hint">Hàng lỗi khách trả đã về đúng lô nhưng đang giữ riêng, không bán được. Xuất hủy (tính lỗ theo giá nhập) hoặc trả lại tồn bán nếu kiểm tra thấy dùng được.</div>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Phiếu / đơn</th>
-                <th>Hàng</th>
-                <th>Lô</th>
-                <th class="num">Số túi</th>
-                <th>Lỗi</th>
-                <th>Xử lý</th>
-              </tr>
-            </thead>
+          <div class="rt-quick" id="dfQuick">
+            <button class="active" data-view="hold">Đang giữ <span id="dfHoldCount">0</span></button>
+            <button data-view="history">Lịch sử xử lý</button>
+          </div>
+          <div class="rt-summary" id="dfSummary"></div>
+          <table class="table rt-list">
+            <thead id="defectHead"></thead>
             <tbody id="defectRows"></tbody>
           </table>
         </div>
       </div>
     </div>
 
-    <!-- ================= CHI TIẾT PHIẾU ================= -->
+    <!-- ================= CHI TIẾT PHIẾU [184][186][187] ================= -->
     <div id="modal-phieu" class="modal">
-      <div class="modal-box" style="max-width: 820px">
+      <div class="modal-box rt-detail">
         <div class="modal-head">
-          <span>Phiếu <span id="dNo"></span></span>
-          <a href="#" class="icon-btn">✕</a>
+          <span class="rt-detail-title"><span id="dNo"></span><span id="dBadges"></span></span>
+          <a href="#" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
         </div>
-        <div id="dBody"></div>
-        <div id="dActions"></div>
-        <div class="order-msg" id="dMsg"></div>
+        <div class="rt-detail-body" id="dBody"></div>
+        <div class="rt-detail-foot">
+          <div class="order-msg" id="dMsg"></div>
+          <div id="dActions"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= XỬ LÝ HÀNG LỖI ================= -->
+    <div class="cam-box" id="resolveBox" style="display: none" role="dialog" aria-modal="true">
+      <div class="cam-card rs-card">
+        <div class="cam-head">
+          <b id="rsTitle"></b>
+          <button class="icon-btn" id="rsClose" title="Đóng"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div class="rs-body">
+          <div id="rsInfo"></div>
+          <div class="field">
+            <label for="rsNote" id="rsNoteLabel">Ghi chú</label>
+            <textarea id="rsNote" rows="3" maxlength="500"></textarea>
+          </div>
+          <div class="order-msg" id="rsMsg"></div>
+        </div>
+        <div class="cam-foot">
+          <button class="btn" id="rsCancel">Hủy</button>
+          <button class="btn btn-primary" id="rsOk"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Xem ảnh lớn: mũi tên trái / phải chuyển ảnh, Esc đóng -->
+    <div class="lightbox" id="lightbox" style="display: none" role="dialog" aria-modal="true">
+      <button class="lb-btn lb-close" id="lbClose" title="Đóng"><i class="bi bi-x-lg"></i></button>
+      <button class="lb-btn lb-prev" id="lbPrev" title="Ảnh trước"><i class="bi bi-chevron-left"></i></button>
+      <figure class="lb-figure">
+        <img id="lbImg" alt="Ảnh bằng chứng" />
+        <figcaption id="lbCap"></figcaption>
+      </figure>
+      <button class="lb-btn lb-next" id="lbNext" title="Ảnh sau"><i class="bi bi-chevron-right"></i></button>
+    </div>
+
+    <!-- ================= CHỤP ẢNH TIÊU CHÍ ================= -->
+    <div class="cam-box" id="camBox" style="display: none" role="dialog" aria-modal="true">
+      <div class="cam-card">
+        <div class="cam-head">
+          <div><b id="camTitle"></b><div class="sub" id="camHint"></div></div>
+          <button class="icon-btn" id="camClose" title="Đóng"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div class="cam-view">
+          <video id="camVideo" playsinline muted></video>
+          <div class="cam-off" id="camOff"><i class="bi bi-camera-video-off"></i><span>Không mở được webcam, chọn ảnh từ máy</span></div>
+        </div>
+        <canvas id="camCanvas" style="display: none"></canvas>
+        <div class="cam-foot">
+          <span class="sub" id="camLeft"></span>
+          <label class="btn" for="camFile"><i class="bi bi-image"></i> Chọn ảnh</label>
+          <input type="file" id="camFile" accept="image/*" capture="environment" hidden />
+          <button class="btn btn-primary" id="camShot"><i class="bi bi-camera"></i> Chụp</button>
+        </div>
       </div>
     </div>
 
     <script src="../../assets/js/shared.js?v=20261205c"></script>
-    <script src="../../assets/js/longdtta001785.js?v=20261203b"></script>
+    <script src="../../assets/js/longdtta001785.js?v=20261206h3"></script>
   </body>
 </html>

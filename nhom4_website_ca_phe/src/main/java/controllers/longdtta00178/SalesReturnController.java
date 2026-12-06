@@ -3,10 +3,13 @@ package controllers.longdtta00178;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import controllers.minhpvth08530.AuthSession;
 import dao.longdtta00178.SalesReturnDAO;
@@ -25,26 +28,36 @@ import jakarta.servlet.http.Part;
  *   GET  ?action=invoice&id=5 | &no=HD261202-0001          -> [184] đơn + lô đã bán + lịch sử đổi/trả
  *   GET  ?action=list&status=&channel=&keyword=            -> [185] danh sách phiếu
  *   GET  ?action=detail&id=3                               -> [184][186] chi tiết phiếu
- *   GET  ?action=defects                                   -> [188] hàng lỗi đang giữ
+ *   GET  ?action=defects[&view=history]                    -> [188] hàng lỗi đang giữ | đã xử lý
+ *   POST action=uploadImage    image (1 file, chụp xong là gửi ngay)      -> {token, url}  [182]
+ *   POST action=deleteImage    token                                      -> xóa ảnh chưa dùng
  *   POST action=create   invoiceId, channel=COUNTER|AFTER_LEAVE, requestType=RETURN|EXCHANGE, reason,
- *                        chk_tearNotch, chk_body, chk_seal, chk_valve (true/false), customerName, customerPhone,
- *                        newInvoiceNo, itemAllocationId[], itemQty[], itemCondition[] (RESALABLE|DEFECTIVE),
- *                        itemNote[], images[] (file ảnh webcam)                   -> [169][181][182]
+ *                        customerName, customerPhone,
+ *                        EXCHANGE: lập luôn đơn đổi DRAFT gắn phiếu, trả newInvoiceId để mở ở màn bán hàng
+ *                        bags = mỗi túi 1 dòng dạng query string:
+ *                          a=<allocationId>&<tiêu chí>=1|0&<tiêu chí>_note=...&<tiêu chí>_img=<token>
+ *                                                                          -> [169][181][182]
  *                        Chủ cửa hàng (SALES_RETURN_APPROVE) tạo AFTER_LEAVE -> duyệt luôn, trả "autoApproved":true
- *   POST action=reject   giống create (không cần item), bắt buộc ảnh               -> [183]
+ *   POST action=reject   giống create, bắt buộc ít nhất 1 ảnh, không lưu dòng hàng -> [183]
+ *
+ * Ảnh upload từng tấm ngay khi chụp (tránh 1 request quá nhiều part), giữ tạm trong session theo token;
+ * tạo phiếu xong thì token được dùng hết, ảnh bỏ dở xóa bằng deleteImage.
  *   POST action=approve        id, note                                            -> [186]
  *   POST action=rejectRequest  id, note                                            -> [186]
  *   POST action=refund         id, methodCode=CASH|BANK_TRANSFER_MANUAL            -> [187]
- *   POST action=resolveDefect  lineId, decision=DISPOSE|RELEASE, note              -> [188]
+ *   POST action=resolveDefect  lineId, decision=DISPOSE|RELEASE, note (bắt buộc)  -> [188]
  */
 @WebServlet("/api/doi-tra")
-@MultipartConfig(maxFileSize = 5 * 1024 * 1024, maxRequestSize = 25 * 1024 * 1024)
+@MultipartConfig(maxFileSize = 5 * 1024 * 1024, maxRequestSize = 6 * 1024 * 1024)
 public class SalesReturnController extends HttpServlet {
 
     private static final String PERM_COUNTER = "SALES_RETURN_COUNTER";
     private static final String PERM_REQUEST = "SALES_RETURN_REQUEST";
     private static final String PERM_APPROVE = "SALES_RETURN_APPROVE";
     private static final String PERM_DEFECT = "SALES_DEFECT_RESOLVE";
+
+    private static final String UPLOADS = "returnUploads";       // session: token -> ảnh đã upload chưa gắn phiếu
+    private static final int MAX_PENDING_UPLOADS = 600;
 
     private final SalesReturnDAO dao = new SalesReturnDAO();
     private final dao.longdtta00178.SalesInvoiceDAO invoiceDao = new dao.longdtta00178.SalesInvoiceDAO();
@@ -85,7 +98,7 @@ public class SalesReturnController extends HttpServlet {
                 }
                 case "defects" -> {
                     if (!AuthSession.can(session, PERM_DEFECT)) { fail(resp, 403, "Chỉ chủ cửa hàng xử lý hàng lỗi"); return; }
-                    write(resp, dao.findDefects());
+                    write(resp, "history".equals(req.getParameter("view")) ? dao.findDefectHistory() : dao.findDefects());
                 }
                 default -> fail(resp, 400, "Thao tác không hợp lệ: " + action);
             }
@@ -109,43 +122,62 @@ public class SalesReturnController extends HttpServlet {
             fail(resp, 401, "Phiên đăng nhập đã hết, đăng nhập lại");
             return;
         }
-        List<ReturnImageStorage.Stored> uploaded = new ArrayList<>();
         ReturnImageStorage storage = null;
         try {
             storage = new ReturnImageStorage(getServletContext());
             String action = req.getParameter("action");
             Map<String, Object> result = new LinkedHashMap<>();
             switch (action == null ? "" : action) {
+                case "uploadImage" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    Part part = req.getPart("image");
+                    if (part == null || part.getSize() == 0) throw new IllegalArgumentException("Chưa có ảnh");
+                    String ext = ReturnImageStorage.extension(part.getContentType());
+                    if (ext == null) throw new IllegalArgumentException("Chỉ nhận ảnh JPG, PNG, WEBP");
+                    if (part.getSize() > ReturnImageStorage.MAX_BYTES) throw new IllegalArgumentException("Ảnh tối đa 5MB");
+                    Map<String, ReturnImageStorage.Stored> pending = pendingUploads(session);
+                    if (pending.size() >= MAX_PENDING_UPLOADS) {
+                        throw new IllegalArgumentException("Quá nhiều ảnh chưa lưu, tải lại trang rồi chụp lại");
+                    }
+                    byte[] data;
+                    try (InputStream in = part.getInputStream()) {
+                        data = in.readAllBytes();
+                    }
+                    ReturnImageStorage.Stored s = storage.save(data, ext, req.getContextPath());
+                    String token = UUID.randomUUID().toString();
+                    synchronized (pending) { pending.put(token, s); }
+                    result.put("token", token);
+                    result.put("url", s.url());
+                }
+                case "deleteImage" -> {
+                    Map<String, ReturnImageStorage.Stored> pending = pendingUploads(session);
+                    ReturnImageStorage.Stored s;
+                    synchronized (pending) { s = pending.remove(String.valueOf(req.getParameter("token"))); }
+                    if (s != null) storage.delete(s.publicId());
+                    result.put("message", "Đã xóa ảnh");
+                }
                 case "create", "reject" -> {
-                    SalesReturnDAO.CreateRequest r = readRequest(req, "reject".equals(action));
+                    Map<String, ReturnImageStorage.Stored> pending = pendingUploads(session);
+                    SalesReturnDAO.CreateRequest r;
+                    List<String> tokens = new ArrayList<>();
+                    synchronized (pending) { r = readRequest(req, "reject".equals(action), pending, tokens); }
                     String need = "COUNTER".equals(r.channel) && !r.reject ? PERM_COUNTER : PERM_REQUEST;
                     if (!AuthSession.can(session, need)) { fail(resp, 403, "Không có quyền thực hiện thao tác này"); return; }
-
-                    // Ảnh: upload trước, lưu phiếu lỗi thì xóa lại (finally bên dưới)
-                    for (Part part : req.getParts()) {
-                        if (!"images".equals(part.getName()) || part.getSize() == 0) continue;
-                        if (uploaded.size() >= ReturnImageStorage.MAX_IMAGES) {
-                            throw new IllegalArgumentException("Tối đa " + ReturnImageStorage.MAX_IMAGES + " ảnh");
-                        }
-                        String ext = ReturnImageStorage.extension(part.getContentType());
-                        if (ext == null) throw new IllegalArgumentException("Chỉ nhận ảnh JPG, PNG, WEBP");
-                        if (part.getSize() > ReturnImageStorage.MAX_BYTES) throw new IllegalArgumentException("Ảnh tối đa 5MB");
-                        byte[] data;
-                        try (InputStream in = part.getInputStream()) {
-                            data = in.readAllBytes();
-                        }
-                        ReturnImageStorage.Stored s = storage.save(data, ext, req.getContextPath());
-                        uploaded.add(s);
-                        r.images.add(new SalesReturnDAO.Image(s.url(), s.publicId()));
-                    }
                     // Chủ tự tạo phiếu sau khi khách rời quầy -> duyệt luôn, không gửi yêu cầu (mục 6.1b)
                     boolean ownerApprove = "AFTER_LEAVE".equals(r.channel) && !r.reject
                             && AuthSession.can(session, PERM_APPROVE);
-                    long id = dao.create(r, userId, ownerApprove);
-                    uploaded.clear();                     // đã lưu vào DB, không xóa nữa
-                    result.put("id", id);
-                    result.put("autoApproved", ownerApprove);   // true -> giao diện mở ngay hộp thoại hoàn tiền
+                    SalesReturnDAO.Created created = dao.create(r, userId, ownerApprove);
+                    synchronized (pending) { tokens.forEach(pending::remove); }     // ảnh đã gắn phiếu
+                    boolean exchange = created.newInvoiceId() != null;
+                    result.put("id", created.returnId());
+                    result.put("newInvoiceId", created.newInvoiceId());   // đổi hàng: mở đơn này ở màn bán hàng
+                    result.put("newInvoiceNo", created.newInvoiceNo());
+                    result.put("autoApproved", ownerApprove && !exchange);   // true -> mở hộp thoại hoàn tiền
                     result.put("message", r.reject ? "Đã ghi nhận từ chối đổi / trả"
+                            : exchange ? ("Đã lập đơn đổi " + created.newInvoiceNo()
+                                    + ("COUNTER".equals(r.channel) || ownerApprove
+                                        ? ". Tiền hàng trả được cấn trừ khi xác nhận đơn."
+                                        : ". Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, hoàn tiền sau khi duyệt."))
                             : "COUNTER".equals(r.channel) ? "Đã hoàn hàng, trả tiền mặt cho khách"
                             : ownerApprove ? "Đã duyệt, hàng đã hoàn về kho. Chọn cách hoàn tiền cho khách."
                             : "Đã gửi yêu cầu cho chủ cửa hàng duyệt");
@@ -155,7 +187,8 @@ public class SalesReturnController extends HttpServlet {
                     long id = Long.parseLong(req.getParameter("id"));
                     dao.approve(id, userId, req.getParameter("note"));
                     result.put("id", id);
-                    result.put("message", "Đã duyệt, hàng đã hoàn về kho. Liên hệ khách để hoàn tiền.");
+                    result.put("message", "Đã duyệt, hàng đã hoàn về kho. Đổi hàng: đơn đổi chưa xác nhận thì tự cấn trừ, "
+                            + "đã xác nhận thì hoàn tiền cho khách ở phiếu.");
                 }
                 case "rejectRequest" -> {
                     if (!AuthSession.can(session, PERM_APPROVE)) { fail(resp, 403, "Chỉ chủ cửa hàng từ chối yêu cầu"); return; }
@@ -165,9 +198,11 @@ public class SalesReturnController extends HttpServlet {
                     result.put("message", "Đã từ chối yêu cầu. Liên hệ khách đến lấy lại hàng.");
                 }
                 case "refund" -> {
-                    if (!AuthSession.can(session, PERM_APPROVE)) { fail(resp, 403, "Chỉ chủ cửa hàng ghi nhận hoàn tiền"); return; }
+                    boolean owner = AuthSession.can(session, PERM_APPROVE);
+                    // Nhân viên quầy: chỉ hoàn tiền mặt phần chưa đổi của phiếu tại quầy (DAO kiểm tra)
+                    if (!owner && !AuthSession.can(session, PERM_COUNTER)) { fail(resp, 403, "Không có quyền hoàn tiền"); return; }
                     long id = Long.parseLong(req.getParameter("id"));
-                    BigDecimal amount = dao.refund(id, req.getParameter("methodCode"), userId);
+                    BigDecimal amount = dao.refund(id, req.getParameter("methodCode"), userId, owner);
                     result.put("id", id);
                     result.put("amount", amount);
                     result.put("message", "Đã ghi nhận hoàn " + amount.toPlainString() + "đ");
@@ -189,17 +224,29 @@ public class SalesReturnController extends HttpServlet {
         } catch (IllegalArgumentException e) {
             fail(resp, 400, e.getMessage());
         } catch (IllegalStateException e) {               // vượt maxFileSize / maxRequestSize
-            fail(resp, 400, "Ảnh quá lớn (tối đa 5MB mỗi ảnh)");
+            fail(resp, 400, "Ảnh quá lớn (tối đa 5MB)");
         } catch (Exception e) {
             e.printStackTrace();
             fail(resp, 500, "Lỗi xử lý đổi / trả: " + e.getMessage());
-        } finally {
-            if (storage != null) for (ReturnImageStorage.Stored s : uploaded) storage.delete(s.publicId());
         }
     }
 
-    /** Đọc form tạo phiếu */
-    private static SalesReturnDAO.CreateRequest readRequest(HttpServletRequest req, boolean reject) {
+    /** Ảnh đã upload, chưa gắn phiếu, của phiên đăng nhập này */
+    @SuppressWarnings("unchecked")
+    private static Map<String, ReturnImageStorage.Stored> pendingUploads(HttpSession session) {
+        synchronized (session) {
+            Object m = session.getAttribute(UPLOADS);
+            if (m == null) {
+                m = new LinkedHashMap<String, ReturnImageStorage.Stored>();
+                session.setAttribute(UPLOADS, m);
+            }
+            return (Map<String, ReturnImageStorage.Stored>) m;
+        }
+    }
+
+    /** Đọc form tạo phiếu; ảnh lấy theo token trong session (token lạ = lỗi) */
+    private static SalesReturnDAO.CreateRequest readRequest(HttpServletRequest req, boolean reject,
+            Map<String, ReturnImageStorage.Stored> pending, List<String> usedTokens) {
         SalesReturnDAO.CreateRequest r = new SalesReturnDAO.CreateRequest();
         r.invoiceId = Long.parseLong(req.getParameter("invoiceId"));
         r.channel = req.getParameter("channel");
@@ -208,25 +255,35 @@ public class SalesReturnController extends HttpServlet {
         r.reason = req.getParameter("reason");
         r.customerName = req.getParameter("customerName");
         r.customerPhone = req.getParameter("customerPhone");
-        r.newInvoiceNo = req.getParameter("newInvoiceNo");
-        for (String key : SalesReturnDAO.CHECKLIST_KEYS) {
-            String v = req.getParameter("chk_" + key);
-            if (v != null) r.checklist.put(key, "true".equals(v));
-        }
-        String[] ids = req.getParameterValues("itemAllocationId");
-        String[] qtys = req.getParameterValues("itemQty");
-        String[] conds = req.getParameterValues("itemCondition");
-        String[] notes = req.getParameterValues("itemNote");
-        if (ids != null) {
-            if (qtys == null || conds == null || qtys.length != ids.length || conds.length != ids.length) {
-                throw new IllegalArgumentException("Dữ liệu dòng hàng không hợp lệ");
+        String bags = req.getParameter("bags");
+        if (bags == null) return r;
+        for (String line : bags.split("\n")) {
+            if (line.isBlank()) continue;
+            Map<String, String> f = new LinkedHashMap<>();
+            for (String pair : line.trim().split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                f.put(URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8),
+                        URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));
             }
-            for (int i = 0; i < ids.length; i++) {
-                int qty = Integer.parseInt(qtys[i].trim());
-                if (qty == 0) continue;                       // dòng không trả
-                r.items.add(new SalesReturnDAO.ReturnItem(Long.parseLong(ids[i].trim()), qty,
-                        "DEFECTIVE".equals(conds[i]), notes != null && i < notes.length ? notes[i] : null));
+            SalesReturnDAO.Bag bag = new SalesReturnDAO.Bag();
+            bag.allocationId = Long.parseLong(f.get("a"));
+            for (SalesReturnDAO.Criterion c : SalesReturnDAO.CRITERIA) {
+                String v = f.get(c.key());
+                if (v != null) bag.ok.put(c.key(), "1".equals(v));
+                String note = f.get(c.key() + "_note");
+                if (note != null && !note.isBlank()) bag.note.put(c.key(), note.length() > 200 ? note.substring(0, 200) : note);
+                String token = f.get(c.key() + "_img");
+                if (token != null && !token.isBlank()) {
+                    ReturnImageStorage.Stored s = pending.get(token);
+                    if (s == null || usedTokens.contains(token)) {
+                        throw new IllegalArgumentException("Ảnh " + c.label() + " không còn hợp lệ, chụp lại");
+                    }
+                    usedTokens.add(token);
+                    bag.image.put(c.key(), new SalesReturnDAO.Image(s.url(), s.publicId()));
+                }
             }
+            r.bags.add(bag);
         }
         return r;
     }

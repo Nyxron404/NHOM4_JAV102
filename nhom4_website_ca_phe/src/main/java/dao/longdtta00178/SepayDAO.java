@@ -301,10 +301,13 @@ public class SepayDAO {
                         FROM sales_invoice_lines WHERE sales_invoice_id = ?)
                      - (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
                         FROM payments WHERE sales_invoice_id = ? AND status = 'SUCCESS')
+                     - fn_exchange_credit(?)
                 """;
+        // fn_exchange_credit: đơn đổi hàng có phiếu đã duyệt -> QR chỉ thu phần sau cấn trừ
         try (PreparedStatement ps = con.prepareStatement(sql)) {
             ps.setLong(1, invoiceId);
             ps.setLong(2, invoiceId);
+            ps.setLong(3, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return rs.getBigDecimal(1);

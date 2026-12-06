@@ -306,6 +306,7 @@ function renderDetail() {
         + kv("Tài khoản", esc(g.accountUsername))
         + kv("Người tạo đơn", esc(g.createdOperatorName || "—"))
         + kv("Người thu tiền", esc(g.confirmedOperatorName || "—"))
+        + refunderRow()
         + (g.orderStatus === "CANCELLED"
             ? kv("Hủy lúc", g.cancelledAt ? dateTimeText(g.cancelledAt) : "")
               + kv("Người hủy", esc(g.cancelledOperatorName || detail.extra.cancelledByName || ""))
@@ -332,27 +333,51 @@ function renderDetail() {
         </tr>`).join("") + `
         <tr class="row-total"><td colspan="5">Tổng tiền</td><td class="num">${money(g.totalAmount)}</td></tr>`;
 
-    // KHỐI 2b: hàng nhận về (mỗi dòng = 1 dòng phiếu đổi/trả)
+    // KHỐI 2b: hàng nhận về, mỗi phiếu 1 khung thông tin (giống khung Thông tin chung) + bảng hàng của phiếu
     document.getElementById("dReturnsBox").style.display = detail.returns.length ? "block" : "none";
-    document.getElementById("dReturns").innerHTML = detail.returns.map(r => {
-        const target = r.status === "REJECTED" ? "Không nhận hàng"
-            : r.status === "PENDING" ? "Cửa hàng đang giữ, chờ chủ duyệt"
-            : label(r.itemCondition) + (r.defectStatus ? " (" + label(r.defectStatus) + ")" : "");
+    const slips = [];
+    detail.returns.forEach(r => {
+        let slip = slips.find(x => x.returnNo === r.returnNo);
+        if (!slip) { slip = Object.assign({ items: [] }, r); slips.push(slip); }
+        if (r.variantName) slip.items.push(r);
+    });
+    document.getElementById("dReturns").innerHTML = slips.map(slip => {
+        const images = detail.returnImages.filter(i => i.returnNo === slip.returnNo);
         return `
-        <tr>
-          <td>${esc(r.returnNo)}
-            <div class="sub">${label(r.requestType)} · ${label(r.channel)} · ${label(r.status)}</div>
-            ${r.newInvoiceNo ? `<div class="sub">Đơn mới: ${esc(r.newInvoiceNo)}</div>` : ""}
-            <div class="sub">${esc(r.createdOperatorName || "")}${r.reviewedOperatorName ? " / duyệt: " + esc(r.reviewedOperatorName) : ""}</div></td>
-          <td>${r.variantName ? esc(r.variantName) + " " + weightText(r.weightG) : ""}
-            <div class="sub">${r.lotCode ? "Lô " + esc(r.lotCode) : ""}</div>
-            <div class="sub">${esc(r.reason)}${r.reviewNote ? " · " + esc(r.reviewNote) : ""}</div></td>
-          <td class="num">${r.quantity == null ? "" : r.quantity}</td>
-          <td>${target}</td>
-        </tr>`;
+        <div class="ret-card">
+          <div class="ret-head">
+            <b>${esc(slip.returnNo)}</b>
+            <span class="st-sub">${label(slip.requestType)}</span>
+            <span class="ret-status is-${(slip.status || "").toLowerCase()}">${label(slip.status)}</span>
+          </div>
+          <div class="ret-grid">
+            ${kv("Thời điểm", returnTiming(slip))}
+            ${kv("Tạo lúc", slip.createdAt ? dateTimeText(slip.createdAt) : "—")}
+            ${kv("Người tạo", esc(slip.createdOperatorName || "—"))}
+            ${kv("Người duyệt", esc(slip.reviewedOperatorName || "—"))}
+            ${slip.reviewedAt ? kv("Duyệt lúc", dateTimeText(slip.reviewedAt)) : ""}
+            ${slip.newInvoiceNo ? kv("Đơn đổi mới", esc(slip.newInvoiceNo)) : ""}
+            ${kv("Lý do", esc(slip.reason || "—"))}
+            ${slip.reviewNote ? kv("Ghi chú duyệt", esc(slip.reviewNote)) : ""}
+          </div>
+          <table class="table table-sm ret-items">
+            <thead><tr><th>Hàng</th><th>Lô</th><th class="num">SL</th><th>Kho đích</th></tr></thead>
+            <tbody>${slip.items.map(r => {
+                const target = r.status === "REJECTED" ? "Không nhận hàng"
+                    : r.status === "PENDING" ? "Cửa hàng đang giữ, chờ chủ duyệt"
+                    : label(r.itemCondition) + (r.defectStatus ? " · " + label(r.defectStatus) : "");
+                return `<tr>
+                  <td>${esc(r.variantName)} ${weightText(r.weightG)}</td>
+                  <td><span class="lot-code">${esc(r.lotCode || "")}</span></td>
+                  <td class="num">${r.quantity == null ? "" : r.quantity}</td>
+                  <td>${target}</td>
+                </tr>`;
+            }).join("") || '<tr><td colspan="4" class="muted">Không có dòng hàng.</td></tr>'}</tbody>
+          </table>
+          ${images.length ? `<div class="ret-images">${images.map(i =>
+              `<a href="${esc(i.imageUrl)}" target="_blank"><img src="${esc(i.imageUrl)}" alt="Ảnh phiếu ${esc(i.returnNo)}"></a>`).join("")}</div>` : ""}
+        </div>`;
     }).join("");
-    document.getElementById("dReturnImages").innerHTML = detail.returnImages.map(i =>
-        `<a href="${esc(i.imageUrl)}" target="_blank" title="${esc(i.returnNo)}"><img src="${esc(i.imageUrl)}" height="70" style="margin:4px;border:1px solid #EAE2D6;border-radius:4px"></a>`).join("");
 
     // KHỐI 3: dòng tiền (cả giao dịch chờ / thất bại để đối soát). Thu vào nền xanh nhạt, chi hoàn nền đỏ nhạt
     document.getElementById("dPayments").innerHTML = detail.payments.length === 0
@@ -414,6 +439,31 @@ function renderDetail() {
         btnReturn.removeAttribute("aria-disabled");
     }
     document.getElementById("btnReturnText").textContent = block || "Đổi / trả hàng";
+}
+
+/* Thời điểm đổi/trả so với lúc mua: COUNTER = khách chưa rời quầy (≤ 30 phút), AFTER_LEAVE = khách quay lại sau */
+function returnTiming(slip) {
+    const g = detail.general;
+    let gap = "";
+    if (g.confirmedAt && slip.createdAt) {
+        const minutes = Math.max(0, Math.round((new Date(slip.createdAt) - new Date(g.confirmedAt)) / 60000));
+        gap = minutes < 60 ? minutes + " phút"
+            : minutes < 24 * 60 ? Math.floor(minutes / 60) + " giờ"
+            : Math.floor(minutes / (24 * 60)) + " ngày";
+    }
+    if (slip.channel === "COUNTER") return "Ngay sau khi mua" + (gap ? " · " + gap : "");
+    if (slip.channel === "AFTER_LEAVE") return "Khách quay lại" + (gap ? " · " + gap + " sau" : "");
+    return label(slip.channel);
+}
+
+/* Người hoàn (khi đơn có hậu mãi): phiếu sau khi rời quầy -> người duyệt; tại quầy (trong 30 phút) -> người làm phiếu */
+function refunderRow() {
+    const names = [];
+    detail.returns.filter(r => r.status === "APPROVED").forEach(r => {
+        const name = r.channel === "AFTER_LEAVE" ? r.reviewedOperatorName : (r.createdOperatorName || r.reviewedOperatorName);
+        if (name && !names.includes(name)) names.push(name);
+    });
+    return names.length ? kv("Người hoàn", esc(names.join(", "))) : "";
 }
 
 /* Thanh tiến trình 4 chặng: dưới mỗi chặng chỉ có ngày giờ (chưa tới: --/-- --:--).
