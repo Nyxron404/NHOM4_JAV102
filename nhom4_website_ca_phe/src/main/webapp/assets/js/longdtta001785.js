@@ -4,8 +4,8 @@
    184 lịch sử + cảnh báo · 185 danh sách · 186 duyệt · 187 hoàn tiền · 188 hàng lỗi
    API: ../../api/doi-tra (SalesReturnController)
 
-   Kiểm bao bì (06/12): mỗi túi 10 tiêu chí (danh sách lấy từ server, SalesReturnDAO.CRITERIA)
-     PHOTO: 1 ảnh riêng cho tiêu chí · TEXT: không đạt thì ghi điểm khác lạ · AUTO: còn hạn bán, hệ thống tính
+   Kiểm bao bì (06/12): mỗi túi kiểm theo danh sách tiêu chí lấy từ server, SalesReturnDAO.CRITERIA)
+     PHOTO: 1 ảnh riêng cho tiêu chí · TEXT: không đạt thì ghi điểm khác lạ · AUTO: hệ thống tự tính (hiện không còn tiêu chí nào)
      Ảnh upload ngay khi chụp (action=uploadImage) -> token; tạo phiếu chỉ gửi token.
    ===================================================================== */
 
@@ -187,7 +187,7 @@ function rebuildBags() {
     if (before !== bags.map(x => x.allocationId + "-" + x.n).join(",") || !document.querySelector(".bag-card")) renderBags();
 }
 
-function autoOk(bag) { return Number(bag.item.daysLeft) >= Number(current.invoice.minShelfDays); }
+function autoOk(bag) { return true; }
 
 function evalOf(bag, c) { return c.mode === "AUTO" ? autoOk(bag) : bag.ok[c.key]; }
 
@@ -240,7 +240,7 @@ function bagHtml(bag, b) {
         let ev, proof;
         if (c.mode === "AUTO") {
             ev = `<span class="auto-chip ${v ? "ok" : "fail"}"><i class="bi ${v ? "bi-check-circle" : "bi-x-circle"}"></i>${v ? "Đạt" : "Không đạt"}</span>`;
-            proof = `<span class="sub">Còn ${it.daysLeft} ngày đến HSD, cần tối thiểu ${current.invoice.minShelfDays} ngày</span>`;
+            proof = `<span class="sub">Hệ thống tự kiểm</span>`;
         } else {
             ev = `<div class="seg">
                     <button type="button" class="${v === true ? "on-ok" : ""}" data-ev="${b}|${c.key}|1"><i class="bi bi-check-lg"></i>Đạt</button>
@@ -514,7 +514,7 @@ function renderSteps() {
     document.getElementById("st1").textContent = current ? current.invoice.invoiceNo : "Nhập / quét mã hóa đơn";
     document.getElementById("st2").textContent = s.bags ? s.bags + " túi · " + money(s.total) : "Chưa chọn";
     document.getElementById("st3").textContent = s.counter ? "Không cần, khách còn tại quầy"
-        : s.bags ? s.checked + "/" + s.bags + " túi · " + s.photos + " ảnh" : "10 tiêu chí mỗi túi";
+        : s.bags ? s.checked + "/" + s.bags + " túi · " + s.photos + " ảnh" : criteria().length + " tiêu chí mỗi túi";
     document.getElementById("st4").textContent = afterLeave && me.canApprove ? "Chủ duyệt luôn, rồi hoàn tiền"
         : afterLeave ? "Gửi chủ duyệt" : "Hoàn / đổi ngay tại quầy";
     document.querySelectorAll("#rtSteps li").forEach(li => {
@@ -707,7 +707,7 @@ function renderList() {
 
 /* =====================================================================
    [184] [186] [187] CHI TIẾT PHIẾU
-   Thông tin chung · Tiền · Hàng trả · Kiểm bao bì từng túi (10 tiêu chí + ảnh, bấm ảnh để xem lớn) · Dòng tiền
+   Thông tin chung · Tiền · Hàng trả · Kiểm bao bì từng túi (tiêu chí + ảnh, bấm ảnh để xem lớn) · Dòng tiền
    ===================================================================== */
 let detailImages = [];      // ảnh theo thứ tự hiện trong hộp chi tiết, dùng cho lightbox
 
@@ -741,7 +741,7 @@ function bagsHtml(line, crits, imgs, lineNo) {
         }).join("");
         return `<div class="rt-bag ${failed.length ? "defect" : "ok"}">
                   <div class="rt-bag-head"><b>Dòng ${lineNo} · Túi ${b.bag}</b> · ${esc(line.variantName)} · Lô ${esc(line.lotCode)}
-                    <span class="bag-badge">${failed.length ? "Hàng lỗi · " + failed.length + " mục không đạt" : "Đạt 10/10"}</span></div>
+                    <span class="bag-badge">${failed.length ? "Hàng lỗi · " + failed.length + " mục không đạt" : "Đạt " + crits.length + "/" + crits.length}</span></div>
                   <ul class="rt-crit">${chips}</ul>
                 </div>`;
     }).join("");

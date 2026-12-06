@@ -44,7 +44,7 @@ public class SalesOrderDAO {
             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
             JOIN stock_movements m          ON m.lot_id = lo.lot_id
             WHERE pil.variant_id = ?
-              AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+              AND lo.expiry_date > fn_sell_cutoff()             -- 3 ngày cuối: chờ xuất hủy, không bán
             """;
 
     /* =========================================================
@@ -114,7 +114,7 @@ public class SalesOrderDAO {
 
     /* =========================================================
        TỰ HỦY ĐƠN CHỜ QUÁ HẠN (job mỗi phút + trước khi tạo đơn)
-       - Không thao tác quá pos.draft_expire_minutes (30) phút, hoặc đơn của ngày trước.
+       - Không thao tác quá pos.draft_expire_minutes (10) phút, hoặc đơn của ngày trước.
        - Chỉ đơn chưa thu đồng nào (payment_status UNPAID); đã thu 1 phần thì để chủ xử lý.
        - Nhả lô đang giữ, hủy QR SePay còn chờ (tiền về sau -> ACCEPT_LATE_PAYMENT).
        ========================================================= */
@@ -122,7 +122,7 @@ public class SalesOrderDAO {
         String sql = """
                 WITH params AS (
                     SELECT COALESCE((SELECT setting_value::int FROM system_settings
-                                     WHERE setting_key = 'pos.draft_expire_minutes'), 30) AS minutes,
+                                     WHERE setting_key = 'pos.draft_expire_minutes'), 10) AS minutes,
                            ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)::timestamp
                                AT TIME ZONE 'Asia/Ho_Chi_Minh' AS today_start
                 )
@@ -185,11 +185,11 @@ public class SalesOrderDAO {
              PreparedStatement ps = con.prepareStatement(
                      "SELECT setting_value::int FROM system_settings WHERE setting_key = 'pos.draft_expire_minutes'");
              ResultSet rs = ps.executeQuery()) {
-            return rs.next() ? rs.getInt(1) : 30;
+            return rs.next() ? rs.getInt(1) : 10;
         }
     }
 
-    /** Ghi nhận có thao tác trên đơn (thêm / sửa / xóa hàng, tạo QR) -> tính lại hạn 30 phút */
+    /** Ghi nhận có thao tác trên đơn (thêm / sửa / xóa hàng, tạo QR) -> tính lại hạn tự hủy */
     public static void touch(Connection con, long invoiceId) throws SQLException {
         try (PreparedStatement ps = con.prepareStatement(
                 "UPDATE sales_invoices SET last_activity_at = now() WHERE sales_invoice_id = ?")) {
@@ -238,7 +238,7 @@ public class SalesOrderDAO {
                                      + make_interval(mins => st.minutes) - now())))::int END AS expire_in
                 FROM sales_invoices si
                 CROSS JOIN (SELECT COALESCE((SELECT setting_value::int FROM system_settings
-                                             WHERE setting_key = 'pos.draft_expire_minutes'), 30) AS minutes) st
+                                             WHERE setting_key = 'pos.draft_expire_minutes'), 10) AS minutes) st
                 JOIN users u ON u.user_id = si.created_by
                 LEFT JOIN operators op ON op.operator_id = si.created_operator_id
                 LEFT JOIN sales_returns ex ON ex.new_invoice_id = si.sales_invoice_id
@@ -286,7 +286,7 @@ public class SalesOrderDAO {
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         JOIN stock_movements m          ON m.lot_id = lo.lot_id
                         WHERE pil.variant_id = l.variant_id
-                          AND lo.expiry_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) AS max_qty
+                          AND lo.expiry_date > fn_sell_cutoff()) AS max_qty
                 FROM sales_invoice_lines l
                 JOIN product_variants v ON v.variant_id = l.variant_id
                 JOIN grind_sizes g      ON g.grind_size_id = v.grind_size_id

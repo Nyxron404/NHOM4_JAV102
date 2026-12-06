@@ -332,6 +332,10 @@
             // GET /api/kho?view=packages + từ khóa + trạng thái
             const data = await api("kho", { params: { view: "packages", ...formData(filters.packages) } });
             state.canManage = data.canManage;
+            // [Quyền quầy] quầy chỉ xem tồn: ẩn các tab chỉ quản lý dùng
+            $$('button[data-tab="disposals"], button[data-tab="supplierReturns"], button[data-tab="ledger"]')
+                .forEach((b) => { b.hidden = !data.canManage; });
+            $("#tabGroupOps").hidden = !data.canManage;   // [Nhóm tab] quầy không thấy cụm Nghiệp vụ
             // [Mốc cố định] bỏ nút đổi ngưỡng: cận hạn 7 ngày, xuất hủy 3 ngày set sẵn trong CSDL
             // Nút Tồn đầu kỳ chỉ hiện với chủ cửa hàng (UC-K08)
             $("#btnOpening").hidden = !data.canManage;

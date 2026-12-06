@@ -144,7 +144,7 @@ const CATALOGS = {
             { title: "Tỉnh/thành", html: (r, c) => esc((c.data.provinces || []).find(p => p.provinceId === r.provinceId)?.provinceName) },
             // Cột độ cao: hiện khoảng thấp - cao, hoặc chỉ 1 đầu
             {
-                title: "Độ cao (m)", html: r => {
+                title: "Độ cao (m)", cls: "hl-tnum", html: r => {   // [Quy chuẩn giao diện] số thẳng cột
                     const lo = r.altitudeMinM, hi = r.altitudeMaxM;
                     if (lo != null && hi != null) return `${lo} – ${hi}`;
                     if (lo != null) return `từ ${lo}`;
