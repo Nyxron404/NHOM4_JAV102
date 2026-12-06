@@ -20,6 +20,9 @@ public class LookupDAO {
     private static final Map<String, String> QUERIES = new LinkedHashMap<>();
 
     static {
+        QUERIES.put("species", """
+                SELECT species_id AS id, species_name AS name, NULL AS detail
+                FROM coffee_species ORDER BY species_name""");
         QUERIES.put("regions", """
                 SELECT r.region_id AS id, r.region_name AS name, pr.province_name AS detail
                 FROM growing_regions r JOIN provinces pr ON pr.province_id = r.province_id
@@ -39,6 +42,10 @@ public class LookupDAO {
         QUERIES.put("brewGrinds", """
                 SELECT brew_method_id AS id, grind_size_id::text AS name, is_recommended::text AS detail
                 FROM brew_method_grind_sizes ORDER BY brew_method_id, grind_size_id""");
+        // Loài của từng giống (lọc ô Giống theo loài của sản phẩm): id = variety_id, name = species_id
+        QUERIES.put("varietySpecies", """
+                SELECT variety_id AS id, species_id::text AS name, NULL AS detail
+                FROM coffee_varieties ORDER BY variety_id""");
         QUERIES.put("brewMethods", """
                 SELECT brew_method_id AS id, method_name AS name,
                        concat_ws(' · ', coffee_water_ratio, water_temp_c, brew_time) AS detail

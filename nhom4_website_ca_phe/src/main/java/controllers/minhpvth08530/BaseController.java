@@ -218,9 +218,11 @@ public abstract class BaseController extends HttpServlet {
     private static final String[][] CONSTRAINT_MESSAGES = {
         {"products_product_code_key", "Mã sản phẩm đã tồn tại"},
         {"product_variants_variant_code_key", "Mã biến thể đã tồn tại"},
+        {"ux_products_species_region", "Sản phẩm này đã có (trùng loài cà phê và vùng trồng)"},
+        {"variant_weight_min_stock_min_stock_level_check", "Tồn tối thiểu không được âm"},
         {"ux_variant_attributes",
-            "Biến thể này đã có (trùng sản phẩm, vùng, giống, sơ chế, mức rang, độ xay và khối lượng)"},
-        {"ck_variant_pack_info", "Biến thể đang bán phải có độ xay và khối lượng"},
+            "Biến thể này đã có (trùng sản phẩm, giống, sơ chế, mức rang và độ xay)"},
+        {"ck_variant_grind", "Biến thể đang bán phải có độ xay"},
         {"product_variants_weight_g_check", "Khối lượng phải lớn hơn 0 gram"},
         {"product_variants_min_stock_level_check", "Tồn tối thiểu không được âm"},
         {"lots_sale_price_check", "Giá bán không được âm"},

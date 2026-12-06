@@ -51,6 +51,8 @@ public class ProductVariant {
     /** Tồn hiện tại (túi), từ v_variant_stock. */
     private Integer quantityOnHand;
     private Boolean lowStock;
+    /** Có khối lượng (loại túi) đã hết hàng. */
+    private Boolean outOfStock;
     /** Số lô đã nhập (không tính phiếu nhập đã hủy). */
     private Integer lotCount;
     /** Số lô còn hàng nhưng chưa có giá bán (không bán được ở POS). */
@@ -68,12 +70,12 @@ public class ProductVariant {
         return regionId != null && varietyId != null && processId != null && roastLevelId != null;
     }
 
-    /** Có độ xay + khối lượng (CHECK ck_variant_pack_info). */
+    /** Có độ xay (CHECK ck_variant_grind). Khối lượng nay nằm ở lô. */
     public boolean hasPackInfo() {
-        return grindSizeId != null && weightG != null;
+        return grindSizeId != null;
     }
 
-    /** Đủ 4 thuộc tính chuyên môn + độ xay + khối lượng thì mới được rời trạng thái DRAFT. */
+    /** Đủ vùng (từ sản phẩm), giống, sơ chế, rang + độ xay thì mới được rời trạng thái DRAFT. */
     public boolean isComplete() {
         return hasCoffeeInfo() && hasPackInfo();
     }
@@ -138,6 +140,8 @@ public class ProductVariant {
     public void setWholeBean(Boolean wholeBean) { this.wholeBean = wholeBean; }
     public Integer getQuantityOnHand() { return quantityOnHand; }
     public void setQuantityOnHand(Integer quantityOnHand) { this.quantityOnHand = quantityOnHand; }
+    public Boolean getOutOfStock() { return outOfStock; }
+    public void setOutOfStock(Boolean outOfStock) { this.outOfStock = outOfStock; }
     public Boolean getLowStock() { return lowStock; }
     public void setLowStock(Boolean lowStock) { this.lowStock = lowStock; }
     public Integer getLotCount() { return lotCount; }
