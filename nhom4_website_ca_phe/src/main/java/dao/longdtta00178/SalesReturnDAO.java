@@ -43,19 +43,18 @@ public class SalesReturnDAO {
     private static final Pattern PHONE = Pattern.compile("^(\\+84|0)[0-9]{9,10}$");
 
     /**
-     * 10 tiêu chí kiểm bao bì cho MỖI túi khách mang trả (chuẩn kiểm hàng trả của kho / bán lẻ:
+     * 9 tiêu chí kiểm bao bì cho MỖI túi khách mang trả (chuẩn kiểm hàng trả của kho / bán lẻ:
      * truy xuất lô, niêm phong, nguyên vẹn bao bì, dấu hiệu sử dụng - bảo quản).
      *   PHOTO : bắt buộc 1 ảnh riêng cho tiêu chí (đạt hay không đạt đều chụp)
      *   TEXT  : không chụp được, không đạt thì bắt buộc ghi điểm khác lạ
-     *   AUTO  : hệ thống tự tính (còn hạn bán theo HSD của lô)
-     * Túi đạt đủ 10/10 = bán lại được; có tiêu chí không đạt = hàng lỗi (giữ riêng chờ chủ xử lý).
+     *   (06/12: bỏ "Còn hạn bán": hàng đã hết hạn mà túi còn nguyên vẫn được đổi / trả trong return.max_days)
+     * Túi đạt đủ = bán lại được; có tiêu chí không đạt = hàng lỗi (giữ riêng chờ chủ xử lý).
      */
     public record Criterion(String key, String group, String label, String hint, String mode) {}
 
     public static final List<Criterion> CRITERIA = List.of(
             new Criterion("lotMatch", "Truy xuất", "Đúng mã lô", "Chụp vùng in số lô và HSD trên túi", "PHOTO"),
             new Criterion("labelLegible", "Truy xuất", "Nhãn còn đọc rõ", "Chụp mặt nhãn chính, nhãn phụ", "PHOTO"),
-            new Criterion("shelfLife", "Truy xuất", "Còn hạn bán", "Hệ thống tự tính theo HSD của lô", "AUTO"),
             new Criterion("tamperSeal", "Niêm phong", "Tem niêm phong nguyên vẹn", "Chụp cận tem niêm phong", "PHOTO"),
             new Criterion("heatSeal", "Niêm phong", "Đường hàn miệng túi nguyên vẹn", "Chụp mép hàn và khía xé", "PHOTO"),
             new Criterion("zipClosed", "Niêm phong", "Khóa zip chưa mở", "Chụp khóa zip dưới đường hàn", "PHOTO"),
@@ -110,7 +109,7 @@ public class SalesReturnDAO {
             if (invoice == null) throw new IllegalArgumentException("Không tìm thấy hóa đơn");
             long id = ((Number) invoice.get("salesInvoiceId")).longValue();
 
-            int counterMinutes = setting(con, "return.counter_minutes", 30);
+            int counterMinutes = setting(con, "return.counter_minutes", 10);
             int maxDays = setting(con, "return.max_days", 7);
             int minutes = ((Number) invoice.get("minutesSince")).intValue();
             boolean paid = "COMPLETED".equals(invoice.get("orderStatus"));
@@ -119,7 +118,6 @@ public class SalesReturnDAO {
             invoice.put("counterAllowed", paid && minutes <= counterMinutes);
             invoice.put("afterLeaveAllowed", paid && minutes <= maxDays * 24 * 60);
             invoice.put("paidAmount", paidAmount(con, id));
-            invoice.put("minShelfDays", setting(con, "return.min_shelf_days", 30));
 
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("invoice", invoice);
@@ -196,7 +194,7 @@ public class SalesReturnDAO {
                 // 2. Thời hạn
                 int minutes = ((Number) inv.get("minutesSince")).intValue();
                 if ("COUNTER".equals(r.channel)) {
-                    int limit = setting(con, "return.counter_minutes", 30);
+                    int limit = setting(con, "return.counter_minutes", 10);
                     if (minutes > limit) {
                         throw new IllegalArgumentException("Đơn đã xác nhận quá " + limit
                                 + " phút: chuyển sang tạo yêu cầu đổi / trả sau khi rời cửa hàng");
@@ -212,7 +210,6 @@ public class SalesReturnDAO {
                 Long newInvoiceId = exchange ? SalesOrderDAO.insertDraft(con, userId) : null;
 
                 // 4. Kiểm từng túi: thuộc đơn gốc, không vượt số còn trả được, đủ ảnh / ghi chú theo tiêu chí
-                int minShelf = setting(con, "return.min_shelf_days", 30);
                 // Tại quầy (còn trong return.counter_minutes, khách chưa rời quầy): hàng chưa rời tay cửa hàng,
                 // không kiểm bao bì, không ảnh, mọi túi nhập lại là bán lại được
                 boolean inspect = !"COUNTER".equals(r.channel);
@@ -239,9 +236,6 @@ public class SalesReturnDAO {
                         groups.computeIfAbsent(bag.allocationId + "|RESALABLE", k -> new ArrayList<>()).add(bag);
                         continue;
                     }
-                    int daysLeft = ((Number) it.get("daysLeft")).intValue();
-                    bag.ok.put("shelfLife", daysLeft >= minShelf);          // AUTO: không tin dữ liệu gửi lên
-                    bag.note.put("shelfLife", daysLeft >= minShelf ? null : "Còn " + daysLeft + " ngày đến HSD");
                     for (Criterion c : CRITERIA) {
                         if (r.reject) break;
                         if ("PHOTO".equals(c.mode()) && bag.image.get(c.key()) == null) {
