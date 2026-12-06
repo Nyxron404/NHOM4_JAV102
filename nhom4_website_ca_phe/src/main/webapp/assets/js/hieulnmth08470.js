@@ -719,9 +719,9 @@ $("#grind-form").addEventListener("submit", async (e) => {
 // NCC cung cấp những gì: chọn từ danh mục có sẵn (chip bấm chọn nhiều), bấm là lưu ngay.
 // Độ xay chỉ hiện khi NCC có giao "Rang xay sẵn". Giống chỉ hiện của các loài đã chọn.
 
-// Tên và thứ tự các phần trên màn hình
-const CAP_PARTS = [["REGION", "Vùng trồng"], ["SPECIES", "Loài cà phê"], ["VARIETY", "Giống cà phê"],
-    ["PROCESS", "Phương pháp sơ chế"], ["ROAST", "Mức rang"], ["GRIND", "Độ xay (hàng rang xay sẵn)"]];
+// Tên, biểu tượng và thứ tự các phần trên màn hình
+const CAP_PARTS = [["REGION", "Vùng trồng", "⛰️"], ["SPECIES", "Loài cà phê", "🌱"], ["VARIETY", "Giống cà phê", "🌿"],
+    ["PROCESS", "Phương pháp sơ chế", "💧"], ["ROAST", "Mức rang", "🔥"], ["GRIND", "Độ xay", "⚙️"]];
 
 /** Ô tóm tắt ở danh sách NCC: dạng hàng + số mục từng phần; còn trống thì nhắc "Chưa khai báo". */
 function capSummary(s) {
@@ -755,33 +755,51 @@ const chip = (part, id, name, on) =>
 
 function renderCaps() {
     const f = capData.forms, sel = capData.selected, opt = capData.options;
-    // Dạng hàng giao: 2 chip, chọn được cả hai
-    let html = `<section class="hl-panel"><h2>Dạng hàng giao <span class="hl-muted">(chọn 1 hoặc cả 2)</span></h2>
-        <div class="hl-chips">${chip("FORM", "WHOLE", "Rang nguyên hạt", f.WHOLE)}${chip("FORM", "GROUND", "Rang xay sẵn", f.GROUND)}</div></section>`;
-    for (const [part, label] of CAP_PARTS) {
-        if (part === "GRIND" && !f.GROUND) continue;   // chỉ hiện độ xay khi giao hàng xay sẵn
+    // Các phần đang hiện (độ xay chỉ hiện khi NCC giao hàng xay sẵn) + số phần đã khai báo
+    const parts = CAP_PARTS.filter(([p]) => p !== "GRIND" || f.GROUND);
+    const done = parts.filter(([p]) => sel[p].size).length + (f.WHOLE || f.GROUND ? 1 : 0);
+    const total = parts.length + 1;
+
+    // Thanh tiến độ: đã khai báo bao nhiêu phần
+    let html = `<div class="cap-progress"><div><b>${done}/${total}</b> phần đã khai báo</div>
+        <div class="cap-bar"><span style="width:${Math.round(done * 100 / total)}%"></span></div></div>`;
+
+    // Dạng hàng giao: 2 thẻ lựa chọn lớn, chọn được cả hai
+    const formCard = (key, icon, title, hint, on) => `<button type="button" class="cap-form ${on ? "on" : ""}"
+            data-part="FORM" data-id="${key}" aria-pressed="${on}">
+            <span class="cap-form-icon">${icon}</span><span><b>${title}</b><small>${hint}</small></span>
+            <span class="cap-check">${on ? "✓" : ""}</span></button>`;
+    html += `<section class="cap-card cap-wide"><header><h3>📦 Dạng hàng giao</h3><span class="cap-hint">Chọn 1 hoặc cả 2</span></header>
+        <div class="cap-forms">${formCard("WHOLE", "🫘", "Rang nguyên hạt", "Cửa hàng bán nguyên hạt hoặc tự xay", f.WHOLE)}
+        ${formCard("GROUND", "☕", "Rang xay sẵn", "NCC xay sẵn - khai báo thêm độ xay", f.GROUND)}</div></section>`;
+
+    // Mỗi phần 1 thẻ trong lưới 2 cột: tiêu đề + số đã chọn + các chip
+    html += `<div class="cap-grid">`;
+    for (const [part, label, icon] of parts) {
         let items = opt[part] || [];
-        let note = "";
+        let empty = "Danh mục chưa có dữ liệu.";
         if (part === "VARIETY") {
             // Giống: chỉ hiện giống của loài đã chọn, nhóm theo loài
             items = items.filter(o => sel.SPECIES.has(Number(o.groupId)));
-            if (!sel.SPECIES.size) note = "Chọn loài trước để hiện giống.";
+            if (!sel.SPECIES.size) empty = "Chọn loài cà phê trước để hiện danh sách giống.";
         }
         const count = sel[part].size;
-        const body = items.length
-            ? (part === "VARIETY"
-                ? [...new Set(items.map(o => o.groupName))].map(g => `<div class="hl-chip-group"><small>${esc(g)}</small>
-                    <div class="hl-chips">${items.filter(o => o.groupName === g).map(o => chip(part, o.id, o.name, sel[part].has(Number(o.id)))).join("")}</div></div>`).join("")
-                : `<div class="hl-chips">${items.map(o => chip(part, o.id, o.name, sel[part].has(Number(o.id)))).join("")}</div>`)
-            : `<p class="hl-hint">${note || "Danh mục chưa có dữ liệu."}</p>`;
-        html += `<section class="hl-panel"><h2>${label} <span class="hl-muted">${count ? `· đã chọn ${count}` : "· chưa khai báo"}</span></h2>${body}</section>`;
+        const chips = (list) => `<div class="hl-chips">${list.map(o => chip(part, o.id, o.name, sel[part].has(Number(o.id)))).join("")}</div>`;
+        const body = !items.length ? `<p class="cap-empty">${empty}</p>`
+            : part === "VARIETY"
+                ? [...new Set(items.map(o => o.groupName))].map(g =>
+                    `<div class="hl-chip-group"><small>${esc(g)}</small>${chips(items.filter(o => o.groupName === g))}</div>`).join("")
+                : chips(items);
+        html += `<section class="cap-card ${count ? "" : "is-empty"}"><header><h3>${icon} ${label}</h3>
+            <span class="cap-count ${count ? "on" : ""}">${count ? `Đã chọn ${count}` : "Chưa khai báo"}</span></header>${body}</section>`;
     }
+    html += `</div>`;
     $("#cap-body").innerHTML = html;
 }
 
 // Bấm chip: đổi trạng thái ngay trên màn hình rồi lưu; lỗi thì trả lại như cũ
 $("#cap-body").addEventListener("click", async (e) => {
-    const b = e.target.closest("button.hl-chip");
+    const b = e.target.closest("button.hl-chip, button.cap-form");
     if (!b) return;
     const part = b.dataset.part, on = !b.classList.contains("on");
     b.disabled = true;
