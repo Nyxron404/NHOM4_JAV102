@@ -3034,3 +3034,13 @@ button.pay-method.active {
 @media (max-width: 900px) {
     .rt-grid, .rt-review { grid-template-columns: 1fr; }
 }
+
+/* ĐỔI / TRẢ giai đoạn 3 (06/12): hàng lỗi */
+.rs-card { width: 560px; }
+.rs-body { padding: 12px 14px; }
+.rs-body textarea { width: 100%; }
+.rs-body .field { margin-top: 12px; }
+.rt-fail-text { color: #991B1B; font-size: 13px; max-width: 280px; }
+.rt-df-act { white-space: nowrap; }
+.rt-df-act .btn { display: inline-flex; align-items: center; gap: 4px; }
+#tabDefect .rt-summary { margin-top: 0; }

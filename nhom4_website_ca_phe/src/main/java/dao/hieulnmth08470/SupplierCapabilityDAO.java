@@ -87,6 +87,19 @@ public class SupplierCapabilityDAO {
      */
     public void saveAll(int supplierId, boolean wholeBean, boolean ground, Map<String, List<Integer>> chosen)
             throws SQLException {
+        // [Bắt buộc đủ 7/7] phải chọn dạng hàng + ít nhất 1 lựa chọn ở mọi phần
+        // (độ xay chỉ bắt buộc khi giao xay sẵn); thiếu thì báo rõ phần nào, không lưu
+        List<String> missing = new java.util.ArrayList<>();
+        if (!wholeBean && !ground) missing.add("Dạng hàng giao");
+        Map<String, String> labels = Map.of("REGION", "Vùng trồng", "SPECIES", "Loài cà phê", "VARIETY", "Giống cà phê",
+                "PROCESS", "Phương pháp sơ chế", "ROAST", "Mức rang", "GRIND", "Độ xay");
+        for (String part : PARTS.keySet()) {
+            if ("GRIND".equals(part) && !ground) continue;
+            if (chosen.getOrDefault(part, List.of()).isEmpty()) missing.add(labels.get(part));
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalArgumentException("Chưa đủ thông tin, còn thiếu: " + String.join(", ", missing));
+        }
         try (Connection con = InventorySupport.open()) {
             InventorySupport.inTransaction(con, c -> {
                 InventorySupport.exec(c, "UPDATE suppliers SET supplies_whole_bean = ?, supplies_ground = ? WHERE supplier_id = ?",

@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261206i" />
-    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261206i" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261206l" />
+    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261206l" />
     <title>Danh mục &amp; Nhà cung cấp</title>
-    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261206i">
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261206l">
 </head>
 <body>
 <!-- Header chung của nhóm (shared.js vẽ vào đây) -->
@@ -23,9 +23,10 @@
 <div class="hl-page">
     <!-- Khung tiêu đề chung (giống trang Bán hàng) -->
     <div class="ui-hero">
-        <h1><span class="title-icon">🗂️</span><span>Danh mục &amp; nhà cung cấp<span class="ui-sub" style="display:block">Vùng trồng, loài, giống, sơ chế, mức rang, phương pháp pha, độ xay và nhà cung cấp</span></span></h1>
+        <h1><span class="title-icon">🗂️</span><span>Danh mục &amp; nhà cung cấp<span class="ui-sub" style="display:block">Vùng trồng, loài, giống, phương pháp pha và nhà cung cấp</span></span></h1>
     </div>
-    <nav class="hl-tabs" aria-label="Danh mục">
+    <!-- [Menu con] 5 mục đã chuyển sang menu trượt xuống ở thanh bên trái; ẩn hàng tab + bỏ Tổng quan cho khỏi trùng -->
+    <nav class="hl-tabs" aria-label="Danh mục" hidden>
         <a href="#tong-quan" class="hl-tab" data-tab="tong-quan">Tổng quan</a>
         <span class="hl-tab-group">Phân loại</span>
         <a href="#vung-trong" class="hl-tab" data-tab="vung-trong">Vùng trồng</a>
@@ -140,7 +141,7 @@
                     <p class="hl-crumb"><a class="hl-link" href="#nha-cung-cap">← Nhà cung cấp</a></p>
                     <h1 id="cap-title"></h1>
                     <p class="hl-sub">Bấm để chọn / bỏ chọn. Mỗi phần chọn được nhiều.
-                        Chọn xong bấm <b>Lưu</b>. Thông tin này dùng để gợi ý khi tạo sản phẩm.</p>
+                        Phải chọn đủ mọi phần rồi mới bấm được <b>Lưu</b>. Thông tin này dùng để gợi ý khi tạo sản phẩm.</p>
                 </div>
             </div>
             <div id="cap-body"></div>
@@ -154,7 +155,7 @@
     </main>
 </div>
 
-<script src="../../assets/js/shared.js?v=20261206i"></script>
-<script src="../../assets/js/hieulnmth08470.js?v=20261206i"></script>
+<script src="../../assets/js/shared.js?v=20261206l"></script>
+<script src="../../assets/js/hieulnmth08470.js?v=20261206l"></script>
 </body>
 </html>

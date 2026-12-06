@@ -941,49 +941,139 @@ function closeLightbox() { document.getElementById("lightbox").style.display = "
 /* =====================================================================
    [188] HÀNG LỖI ĐANG GIỮ
    ===================================================================== */
+let defectView = "hold";      // hold | history
+let defectRows = [];
+let resolving = null;          // {row, decision}
+
+/** Tiêu chí không đạt của các túi trên dòng (từ checklist) -> "Van một chiều..., Không ẩm...: ẩm" */
+function failedText(row) {
+    try {
+        const bags = row.checklist ? JSON.parse(row.checklist) : [];
+        const out = [];
+        bags.forEach(b => Object.keys(b.criteria).forEach(k => {
+            const r = b.criteria[k];
+            if (r.ok === false) out.push((bags.length > 1 ? "Túi " + b.bag + ": " : "") + (CRITERIA_LABEL[k] || k) + (r.note ? " (" + r.note + ")" : ""));
+        }));
+        if (out.length) return out.join("; ");
+    } catch (e) { /* phiếu cũ: dùng ghi chú lỗi */ }
+    return row.defectNote || "";
+}
+
 async function loadDefects() {
     if (!me.canResolveDefect) return;
-    let rows;
     try {
-        rows = await getJson({ action: "defects" });
+        defectRows = await getJson(defectView === "history" ? { action: "defects", view: "history" } : { action: "defects" });
     } catch (e) {
         msg("pageMsg", e.message);
         return;
     }
-    document.getElementById("defectBadge").textContent = rows.length;
-    document.getElementById("defectRows").innerHTML = rows.length === 0
-        ? '<tr><td colspan="6" class="muted">Không có hàng lỗi đang giữ.</td></tr>'
-        : rows.map(r => `
-        <tr>
-          <td><span class="rt-clickable" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
-          <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
-          <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div></td>
-          <td class="num">${r.quantity}</td>
-          <td>${esc(r.defectNote || "")}</td>
-          <td>
-            <button class="btn btn-sm btn-danger" data-defect="${r.returnLineId}" data-decision="DISPOSE">Xuất hủy</button>
-            <button class="btn btn-sm" data-defect="${r.returnLineId}" data-decision="RELEASE">Trả về bán</button>
-          </td>
-        </tr>`).join("");
+    document.querySelectorAll("#dfQuick button").forEach(b => b.classList.toggle("active", b.dataset.view === defectView));
+    if (defectView === "hold") {
+        document.getElementById("defectBadge").textContent = defectRows.length;
+        document.getElementById("dfHoldCount").textContent = defectRows.length;
+    }
+    const head = document.getElementById("defectHead");
+    const body = document.getElementById("defectRows");
+    const bags = defectRows.reduce((n, r) => n + r.quantity, 0);
+    const loss = defectRows.reduce((n, r) => n + Number(r.lossAmount || 0), 0);
+
+    if (defectView === "hold") {
+        const oldest = defectRows.reduce((m, r) => Math.max(m, r.holdDays), 0);
+        document.getElementById("dfSummary").innerHTML = `
+            <div><small>Đang giữ</small><b>${bags} túi</b></div>
+            <div><small>Giá nhập nếu xuất hủy hết</small><b class="money-big">${money(loss)}</b></div>
+            <div><small>Giữ lâu nhất</small><b>${oldest} ngày</b></div>`;
+        head.innerHTML = `<tr><th>Phiếu</th><th>Hàng</th><th>Lô</th><th class="num">Túi</th><th>Lỗi</th><th class="num">Giá nhập</th><th class="num">Đã giữ</th><th>Xử lý</th></tr>`;
+        body.innerHTML = defectRows.length === 0
+            ? '<tr><td colspan="8" class="muted rt-empty">Không có hàng lỗi đang giữ.</td></tr>'
+            : defectRows.map((r, i) => `
+            <tr>
+              <td><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
+              <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
+              <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div></td>
+              <td class="num">${r.quantity}</td>
+              <td class="rt-fail-text">${esc(failedText(r))}</td>
+              <td class="num">${r.lossAmount != null ? money(r.lossAmount) : "--"}</td>
+              <td class="num ${r.holdDays >= 7 ? "text-danger" : ""}">${r.holdDays} ngày<div class="sub">${dateOnly(r.reviewedAt)}</div></td>
+              <td class="rt-df-act">
+                <button class="btn btn-sm btn-outline-danger" data-resolve="${i}" data-decision="DISPOSE"><i class="bi bi-trash3"></i> Xuất hủy</button>
+                <button class="btn btn-sm" data-resolve="${i}" data-decision="RELEASE"><i class="bi bi-arrow-counterclockwise"></i> Trả về bán</button>
+              </td>
+            </tr>`).join("");
+    } else {
+        const disposed = defectRows.filter(r => r.defectStatus === "DISPOSED");
+        document.getElementById("dfSummary").innerHTML = `
+            <div><small>Đã xuất hủy</small><b>${disposed.reduce((n, r) => n + r.quantity, 0)} túi</b></div>
+            <div><small>Lỗ theo giá nhập</small><b class="money-big">${money(disposed.reduce((n, r) => n + Number(r.lossAmount || 0), 0))}</b></div>
+            <div><small>Trả về bán</small><b>${defectRows.filter(r => r.defectStatus === "RELEASED").reduce((n, r) => n + r.quantity, 0)} túi</b></div>`;
+        head.innerHTML = `<tr><th>Phiếu</th><th>Hàng</th><th>Lô</th><th class="num">Túi</th><th>Cách xử lý</th><th>Ghi chú</th><th>Người xử lý</th></tr>`;
+        body.innerHTML = defectRows.length === 0
+            ? '<tr><td colspan="7" class="muted rt-empty">Chưa xử lý hàng lỗi nào.</td></tr>'
+            : defectRows.map(r => `
+            <tr>
+              <td><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
+              <td>${esc(r.variantName)}<div class="sub">${r.weightG}g · ${esc(r.grindName)}</div></td>
+              <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div></td>
+              <td class="num">${r.quantity}</td>
+              <td>${r.defectStatus === "DISPOSED"
+                  ? `<span class="rt-cond defect">Xuất hủy</span><div class="sub">Lỗ ${money(r.lossAmount)}</div>`
+                  : `<span class="rt-cond ok">Trả về bán</span>`}</td>
+              <td>${esc(r.resolveNote || "")}<div class="sub">Lỗi: ${esc(failedText(r))}</div></td>
+              <td>${esc(r.resolvedByName || "")}<div class="sub">${dt(r.resolvedAt)}</div></td>
+            </tr>`).join("");
+    }
 }
 
-async function resolveDefect(button) {
-    const dispose = button.dataset.decision === "DISPOSE";
-    const note = prompt(dispose ? "Ghi chú xuất hủy (có thể để trống):" : "Lý do trả về bán (VD kiểm tra lại thấy dùng được):", "");
-    if (note === null) return;
+/* ---------- Hộp xác nhận xử lý: ghi chú bắt buộc ---------- */
+function openResolve(i, decision) {
+    const r = defectRows[i];
+    const dispose = decision === "DISPOSE";
+    resolving = { row: r, decision: decision };
+    document.getElementById("rsTitle").textContent = (dispose ? "Xuất hủy " : "Trả về bán ") + r.quantity + " túi lô " + r.lotCode;
+    document.getElementById("rsInfo").innerHTML = `
+        <div class="rt-kv"><span>Hàng</span><span>${esc(r.variantName)} · ${r.weightG}g · ${esc(r.grindName)}</span></div>
+        <div class="rt-kv"><span>Phiếu</span><span>${esc(r.returnNo)} · đơn ${esc(r.invoiceNo)}</span></div>
+        <div class="rt-kv"><span>Lỗi khi nhận</span><span class="text-danger">${esc(failedText(r))}</span></div>
+        ${dispose ? `<div class="rt-kv"><span>Lỗ theo giá nhập</span><b class="text-danger">${r.lossAmount != null ? money(r.lossAmount) : "--"}</b></div>`
+                  : `<div class="rt-kv"><span>Sau khi trả về</span><span>Cộng lại ${r.quantity} túi vào tồn bán của lô</span></div>`}`;
+    document.getElementById("rsNoteLabel").textContent = dispose ? "Ghi chú xuất hủy" : "Lý do trả về bán";
+    document.getElementById("rsNote").placeholder = dispose
+        ? "VD: Van hở, cà phê đã oxy hóa, không bán lại được"
+        : "VD: Kiểm tra lại van và mép hàn kín, chỉ trầy nhãn ngoài";
+    document.getElementById("rsNote").value = "";
+    const ok = document.getElementById("rsOk");
+    ok.className = "btn " + (dispose ? "btn-danger" : "btn-primary");
+    ok.innerHTML = dispose ? '<i class="bi bi-trash3"></i> Xuất hủy' : '<i class="bi bi-arrow-counterclockwise"></i> Trả về bán';
+    ok.disabled = false;
+    msg("rsMsg", "");
+    document.getElementById("resolveBox").style.display = "";
+    document.getElementById("rsNote").focus();
+}
+
+function closeResolve() {
+    document.getElementById("resolveBox").style.display = "none";
+    resolving = null;
+}
+
+async function resolveDefect() {
+    if (!resolving) return;
+    const note = document.getElementById("rsNote").value.trim();
+    if (!note) { msg("rsMsg", document.getElementById("rsNoteLabel").textContent + " là bắt buộc"); document.getElementById("rsNote").focus(); return; }
     const form = new FormData();
     form.append("action", "resolveDefect");
-    form.append("lineId", button.dataset.defect);
-    form.append("decision", button.dataset.decision);
+    form.append("lineId", resolving.row.returnLineId);
+    form.append("decision", resolving.decision);
     form.append("note", note);
-    button.disabled = true;
+    const ok = document.getElementById("rsOk");
+    ok.disabled = true;
     try {
         const res = await postForm(form);
-        alert(res.message);
+        cmsToast(res.message, "ok");
+        closeResolve();
         loadDefects();
     } catch (e) {
-        alert(e.message);
-        button.disabled = false;
+        msg("rsMsg", e.message);
+        ok.disabled = false;
     }
 }
 
@@ -997,6 +1087,7 @@ async function loadCounts() {
         try {
             const defects = await getJson({ action: "defects" });
             document.getElementById("defectBadge").textContent = defects.length;
+            document.getElementById("dfHoldCount").textContent = defects.length;
         } catch (e) { /* bỏ qua */ }
     }
 }
@@ -1092,6 +1183,21 @@ function bindEvents() {
         if (im) openLightbox(Number(im.dataset.lb));
     });
     document.getElementById("lbClose").addEventListener("click", closeLightbox);
+    document.getElementById("dfQuick").addEventListener("click", e => {
+        const b = e.target.closest("button[data-view]");
+        if (!b) return;
+        defectView = b.dataset.view;
+        loadDefects();
+    });
+    document.getElementById("rsOk").addEventListener("click", resolveDefect);
+    document.getElementById("rsCancel").addEventListener("click", closeResolve);
+    document.getElementById("rsClose").addEventListener("click", closeResolve);
+    document.getElementById("rsNote").addEventListener("keydown", e => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) resolveDefect();
+    });
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && document.getElementById("resolveBox").style.display !== "none") closeResolve();
+    });
     document.getElementById("lbPrev").addEventListener("click", () => openLightbox(lbIndex - 1));
     document.getElementById("lbNext").addEventListener("click", () => openLightbox(lbIndex + 1));
     document.getElementById("lightbox").addEventListener("click", e => { if (e.target.id === "lightbox") closeLightbox(); });
@@ -1107,8 +1213,8 @@ function bindEvents() {
         if (open) openDetail(open.dataset.open);
         const act = e.target.closest("button[data-act]");
         if (act) detailAction(act);
-        const defect = e.target.closest("button[data-defect]");
-        if (defect) resolveDefect(defect);
+        const rs = e.target.closest("button[data-resolve]");
+        if (rs) openResolve(Number(rs.dataset.resolve), rs.dataset.decision);
     });
     // Nút đóng là link href="#": bỏ :target nên hộp thoại tự đóng (CSS .modal:target)
     window.addEventListener("beforeunload", closeCamera);
