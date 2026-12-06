@@ -19,7 +19,9 @@ import java.util.Set;
 
 /**
  * Truy cập bảng product_variants và các bảng N-N của biến thể — UC59..UC71.
- * Mô hình 3 lớp: Sản phẩm → Biến thể (= 1 loại túi: thuộc tính + độ xay + khối lượng) → Lô (giá bán ở lô).
+ * Mô hình 3 lớp: Sản phẩm (loài + vùng) → Biến thể (giống + sơ chế + rang + độ xay; vùng lấy từ sản phẩm)
+ * → Lô (khối lượng túi + giá bán theo lô). Tồn và tồn tối thiểu tính theo biến thể + khối lượng
+ * (view v_variant_weight_stock, bảng variant_weight_min_stock).
  */
 public class ProductVariantDAO {
 
@@ -27,14 +29,18 @@ public class ProductVariantDAO {
             SELECT v.*, p.product_name,
                    r.region_name, cv.variety_name, pm.process_name, rl.roast_name,
                    g.grind_name, g.is_whole_bean,
-                   vs.quantity_on_hand, vs.is_low_stock,
+                   COALESCE(vs.quantity_on_hand, 0) AS quantity_on_hand,
+                   COALESCE(vs.is_low_stock, false) AS is_low_stock,
+                   COALESCE(vs.is_out_of_stock, false) AS is_out_of_stock,
                    lt.lot_count, lt.unpriced_lot_count, lt.current_price,
                    (EXISTS (SELECT 1 FROM purchase_invoice_lines x WHERE x.variant_id = v.variant_id)
                     OR EXISTS (SELECT 1 FROM sales_invoice_lines y WHERE y.variant_id = v.variant_id)) AS traded
             FROM product_variants v
             JOIN products p ON p.product_id = v.product_id
             LEFT JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
-            LEFT JOIN v_variant_stock vs ON vs.variant_id = v.variant_id
+            LEFT JOIN (SELECT variant_id, SUM(quantity_on_hand) AS quantity_on_hand,
+                              BOOL_OR(is_low_stock) AS is_low_stock, BOOL_OR(is_out_of_stock) AS is_out_of_stock
+                       FROM v_variant_weight_stock GROUP BY variant_id) vs ON vs.variant_id = v.variant_id
             LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS lot_count,
                        COUNT(*) FILTER (WHERE s.quantity_on_hand > 0 AND l.sale_price IS NULL) AS unpriced_lot_count,
@@ -107,8 +113,10 @@ public class ProductVariantDAO {
      */
     public int insert(ProductVariant variant) throws SQLException {
         String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
-        validatePackInfo(variant);
         try (Connection connection = DaoSupport.openConnection()) {
+            // Vùng trồng lấy theo sản phẩm; giống phải thuộc loài của sản phẩm
+            variant.setRegionId(productOrigin(connection, variant.getProductId())[1]);
+            checkVarietySpecies(connection, variant.getProductId(), variant.getVarietyId());
             boolean productActive = DaoSupport.exists(connection, """
                     SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND status = 'ACTIVE')
                     """, variant.getProductId());
@@ -119,8 +127,8 @@ public class ProductVariantDAO {
             String sql = """
                     INSERT INTO product_variants
                         (product_id, variant_code, variant_name, region_id, variety_id, process_id,
-                         roast_level_id, grind_size_id, weight_g, min_stock_level, display_order, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                         roast_level_id, grind_size_id, display_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?,
                             -- thứ tự hiển thị tự gán: cuối danh sách biến thể của sản phẩm
                             (SELECT COALESCE(MAX(display_order), 0) + 1 FROM product_variants WHERE product_id = ?),
                             ?)
@@ -135,10 +143,8 @@ public class ProductVariantDAO {
                 DaoSupport.setNullableInt(statement, 6, variant.getProcessId());
                 DaoSupport.setNullableInt(statement, 7, variant.getRoastLevelId());
                 DaoSupport.setNullableInt(statement, 8, variant.getGrindSizeId());
-                DaoSupport.setNullableInt(statement, 9, variant.getWeightG());
-                statement.setInt(10, variant.getMinStockLevel());
-                statement.setInt(11, variant.getProductId());
-                statement.setString(12, status);
+                statement.setInt(9, variant.getProductId());
+                statement.setString(10, status);
                 statement.executeUpdate();
                 try (ResultSet keys = statement.getGeneratedKeys()) {
                     keys.next();
@@ -149,55 +155,96 @@ public class ProductVariantDAO {
     }
 
     /**
-     * UC61 - Sửa biến thể: mã, tên, chuyển sản phẩm, độ xay, khối lượng, tồn tối thiểu.
-     * Biến thể đã có phiếu nhập / hóa đơn thì không đổi được độ xay và khối lượng
-     * (các lô đã nhập là túi của quy cách cũ) — hãy tạo biến thể mới.
+     * UC61 - Sửa biến thể: mã, tên, chuyển sản phẩm, độ xay. Vùng đi theo sản phẩm.
+     * Biến thể đã có phiếu nhập / hóa đơn thì không đổi được độ xay, cũng không chuyển sang sản phẩm khác vùng
+     * — hãy tạo biến thể mới. Khối lượng nằm ở lô, tồn tối thiểu sửa theo khối lượng (setWeightMinStock).
      */
     public boolean update(ProductVariant variant) throws SQLException {
         String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
-        validatePackInfo(variant);
         try (Connection connection = DaoSupport.openConnection()) {
             String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), codeSource(variant, name),
                     "Mã biến thể", "SP", "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ? AND variant_id <> "
                             + variant.getVariantId() + ")");
             checkTargetProduct(connection, variant.getProductId());
-            checkLocked(connection, variant.getVariantId(), false,
-                    "grind_size_id", variant.getGrindSizeId(), "weight_g", variant.getWeightG());
+            Integer targetProduct = variant.getProductId() != null ? variant.getProductId()
+                    : currentProductId(connection, variant.getVariantId());
+            Integer targetRegion = productOrigin(connection, targetProduct)[1];
+            checkLocked(connection, variant.getVariantId(), false, "grind_size_id", variant.getGrindSizeId());
+            if (targetRegion != null) {
+                checkLocked(connection, variant.getVariantId(), false, "region_id", targetRegion);
+            }
+            checkVarietySpecies(connection, targetProduct, currentVarietyId(connection, variant.getVariantId()));
             if (!variant.hasPackInfo() && DaoSupport.exists(connection,
                     "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_id = ? AND status <> 'DRAFT')",
                     variant.getVariantId())) {
-                throw new IllegalArgumentException("Biến thể đang bán phải có độ xay và khối lượng");
+                throw new IllegalArgumentException("Biến thể đang bán phải có độ xay");
             }
             try (PreparedStatement statement = connection.prepareStatement("""
                      UPDATE product_variants
                      SET variant_code = ?, variant_name = ?,
                          product_id = COALESCE(?, product_id),
-                         grind_size_id = ?, weight_g = ?, min_stock_level = ?
+                         grind_size_id = ?, region_id = COALESCE(?, region_id)
                      WHERE variant_id = ?
                      """)) {
                 statement.setString(1, code);
                 statement.setString(2, name);
                 DaoSupport.setNullableInt(statement, 3, variant.getProductId());
                 DaoSupport.setNullableInt(statement, 4, variant.getGrindSizeId());
-                DaoSupport.setNullableInt(statement, 5, variant.getWeightG());
-                statement.setInt(6, variant.getMinStockLevel());
-                statement.setInt(7, variant.getVariantId());
+                DaoSupport.setNullableInt(statement, 5, targetRegion);
+                statement.setInt(6, variant.getVariantId());
                 return statement.executeUpdate() == 1;
             }
         }
     }
 
-    /** Kiểm tra khối lượng, tồn tối thiểu; tồn tối thiểu để trống = 0. */
-    private static void validatePackInfo(ProductVariant variant) {
-        Integer weight = variant.getWeightG();
-        if (weight != null && (weight <= 0 || weight > 100_000)) {
-            throw new IllegalArgumentException("Khối lượng phải lớn hơn 0 gram");
+    /** [species_id, region_id] của sản phẩm; {null, null} nếu sản phẩm chưa có (VD "Hàng chờ phân loại"). */
+    private static Integer[] productOrigin(Connection connection, Integer productId) throws SQLException {
+        if (productId == null) {
+            return new Integer[] {null, null};
         }
-        if (variant.getMinStockLevel() == null) {
-            variant.setMinStockLevel(0);
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT species_id, region_id FROM products WHERE product_id = ?")) {
+            ps.setInt(1, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalArgumentException("Không tìm thấy sản phẩm đã chọn");
+                }
+                return new Integer[] {DaoSupport.getNullableInt(rs, "species_id"), DaoSupport.getNullableInt(rs, "region_id")};
+            }
         }
-        if (variant.getMinStockLevel() < 0) {
-            throw new IllegalArgumentException("Tồn tối thiểu không được âm");
+    }
+
+    private static Integer currentProductId(Connection connection, int variantId) throws SQLException {
+        return singleInt(connection, "SELECT product_id FROM product_variants WHERE variant_id = ?", variantId);
+    }
+
+    private static Integer currentVarietyId(Connection connection, int variantId) throws SQLException {
+        return singleInt(connection, "SELECT variety_id FROM product_variants WHERE variant_id = ?", variantId);
+    }
+
+    private static Integer singleInt(Connection connection, String sql, int id) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setInt(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                int value = rs.getInt(1);
+                return rs.wasNull() ? null : value;
+            }
+        }
+    }
+
+    /** Giống phải thuộc loài của sản phẩm (sản phẩm chưa có loài thì bỏ qua). */
+    private static void checkVarietySpecies(Connection connection, Integer productId, Integer varietyId)
+            throws SQLException {
+        if (productId == null || varietyId == null) {
+            return;
+        }
+        if (DaoSupport.exists(connection, """
+                SELECT EXISTS (SELECT 1 FROM products p, coffee_varieties cv
+                               WHERE p.product_id = ? AND cv.variety_id = ?
+                                 AND p.species_id IS NOT NULL AND cv.species_id <> p.species_id)
+                """, productId, varietyId)) {
+            throw new IllegalArgumentException("Giống cà phê không thuộc loài của sản phẩm");
         }
     }
 
@@ -294,19 +341,24 @@ public class ProductVariantDAO {
      */
     public boolean completeDraft(ProductVariant variant) throws SQLException {
         String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
-        if (!variant.isComplete()) {
-            throw new IllegalArgumentException(
-                    "Cần chọn đủ vùng trồng, giống, phương pháp sơ chế, mức rang, độ xay và khối lượng");
-        }
-        validatePackInfo(variant);
         try (Connection connection = DaoSupport.openConnection()) {
+            Integer targetProduct = variant.getProductId() != null ? variant.getProductId()
+                    : currentProductId(connection, variant.getVariantId());
+            variant.setRegionId(productOrigin(connection, targetProduct)[1]);
+            if (variant.getRegionId() == null) {
+                throw new IllegalArgumentException("Chuyển biến thể sang sản phẩm có loài và vùng trồng trước khi hoàn thiện");
+            }
+            if (!variant.isComplete()) {
+                throw new IllegalArgumentException("Cần chọn đủ giống, phương pháp sơ chế, mức rang và độ xay");
+            }
+            checkVarietySpecies(connection, targetProduct, variant.getVarietyId());
             // Mã nháp (DRAFT..., VAR_DRAFT_...) hoặc để trống -> đổi sang mã theo tên
             String input = variant.getVariantCode();
             if (input != null && isDraftCode(input)) input = null;
             checkLocked(connection, variant.getVariantId(), true,
                     "region_id", variant.getRegionId(), "variety_id", variant.getVarietyId(),
                     "process_id", variant.getProcessId(), "roast_level_id", variant.getRoastLevelId(),
-                    "grind_size_id", variant.getGrindSizeId(), "weight_g", variant.getWeightG());
+                    "grind_size_id", variant.getGrindSizeId());
             String code = DaoSupport.codeOrAuto(connection, input, codeSource(variant, name), "Mã biến thể", "SP",
                     "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ? AND variant_id <> "
                             + variant.getVariantId() + ")");
@@ -316,7 +368,7 @@ public class ProductVariantDAO {
                      SET variant_name = ?, region_id = ?, variety_id = ?, process_id = ?,
                          roast_level_id = ?,
                          variant_code = ?, product_id = COALESCE(?, product_id),
-                         grind_size_id = ?, weight_g = ?, min_stock_level = ?
+                         grind_size_id = ?
                      WHERE variant_id = ? AND status = 'DRAFT'
                      """)) {
                 statement.setString(1, name);
@@ -327,9 +379,7 @@ public class ProductVariantDAO {
                 statement.setString(6, code);
                 DaoSupport.setNullableInt(statement, 7, variant.getProductId());
                 statement.setInt(8, variant.getGrindSizeId());
-                statement.setInt(9, variant.getWeightG());
-                statement.setInt(10, variant.getMinStockLevel());
-                statement.setInt(11, variant.getVariantId());
+                statement.setInt(9, variant.getVariantId());
                 if (statement.executeUpdate() == 1) {
                     return true;
                 }
@@ -338,7 +388,7 @@ public class ProductVariantDAO {
         throw new IllegalStateException("Chỉ hoàn thiện được biến thể đang ở trạng thái nháp");
     }
 
-    /** UC64 - Kích hoạt biến thể: cần đủ 4 thuộc tính + độ xay + khối lượng và sản phẩm cha đang kinh doanh. */
+    /** UC64 - Kích hoạt biến thể: cần đủ vùng (từ sản phẩm), giống, sơ chế, rang, độ xay và sản phẩm cha đang kinh doanh. */
     public boolean activate(int variantId) throws SQLException {
         ProductVariant variant = findById(variantId);
         if (variant == null) {
@@ -346,7 +396,7 @@ public class ProductVariantDAO {
         }
         if (!variant.isComplete()) {
             throw new IllegalStateException(
-                    "Biến thể chưa đủ vùng trồng, giống, phương pháp sơ chế, mức rang, độ xay và khối lượng");
+                    "Biến thể chưa đủ giống, phương pháp sơ chế, mức rang, độ xay (hoặc sản phẩm chưa có vùng trồng)");
         }
         if (isDraftCode(variant.getVariantCode())) {
             throw new IllegalStateException("Biến thể còn mã nháp (" + variant.getVariantCode()
@@ -379,6 +429,70 @@ public class ProductVariantDAO {
     }
 
     /**
+     * Tồn theo khối lượng của biến thể (mỗi khối lượng = 1 loại túi), kèm tồn tối thiểu
+     * (tự động theo khối lượng hoặc chủ đã sửa) và cờ tồn thấp / hết hàng.
+     */
+    public List<Map<String, Object>> findWeightStock(int variantId) throws SQLException {
+        try (Connection connection = DaoSupport.openConnection();
+             PreparedStatement statement = connection.prepareStatement("""
+                     SELECT s.weight_g, s.quantity_on_hand, s.min_stock_level, s.is_auto_min,
+                            s.is_low_stock, s.is_out_of_stock, fn_default_min_stock(s.weight_g) AS auto_min,
+                            (SELECT string_agg(l.lot_code || ': ' || ls.quantity_on_hand, ' + ' ORDER BY l.expiry_date)
+                             FROM lots l
+                             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
+                             JOIN v_lot_stock ls ON ls.lot_id = l.lot_id
+                             WHERE pil.variant_id = s.variant_id AND l.weight_g = s.weight_g
+                               AND ls.quantity_on_hand > 0 AND l.expiry_date >= CURRENT_DATE) AS lot_breakdown
+                     FROM v_variant_weight_stock s
+                     WHERE s.variant_id = ?
+                     ORDER BY s.weight_g
+                     """)) {
+            statement.setInt(1, variantId);
+            try (ResultSet rs = statement.executeQuery()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                while (rs.next()) {
+                    Map<String, Object> row = new java.util.LinkedHashMap<>();
+                    row.put("weightG", rs.getInt("weight_g"));
+                    row.put("quantityOnHand", rs.getInt("quantity_on_hand"));
+                    row.put("minStockLevel", rs.getInt("min_stock_level"));
+                    row.put("autoMin", rs.getInt("auto_min"));
+                    row.put("isAutoMin", rs.getBoolean("is_auto_min"));
+                    row.put("lowStock", rs.getBoolean("is_low_stock"));
+                    row.put("outOfStock", rs.getBoolean("is_out_of_stock"));
+                    row.put("lotBreakdown", rs.getString("lot_breakdown"));
+                    rows.add(row);
+                }
+                return rows;
+            }
+        }
+    }
+
+    /**
+     * Sửa tồn tối thiểu của 1 khối lượng; minStockLevel = null hoặc bằng mức tự động -> về tự động (xóa dòng).
+     */
+    public void setWeightMinStock(int variantId, int weightG, Integer minStockLevel) throws SQLException {
+        if (weightG <= 0) {
+            throw new IllegalArgumentException("Khối lượng không hợp lệ");
+        }
+        if (minStockLevel != null && minStockLevel < 0) {
+            throw new IllegalArgumentException("Tồn tối thiểu không được âm");
+        }
+        try (Connection connection = DaoSupport.openConnection()) {
+            DaoSupport.inTransaction(connection, c -> {
+                DaoSupport.update(c, "DELETE FROM variant_weight_min_stock WHERE variant_id = ? AND weight_g = ?",
+                        variantId, weightG);
+                if (minStockLevel != null) {
+                    DaoSupport.update(c, """
+                            INSERT INTO variant_weight_min_stock (variant_id, weight_g, min_stock_level)
+                            SELECT ?, ?, ? WHERE ? <> fn_default_min_stock(?)
+                            """, variantId, weightG, minStockLevel, minStockLevel, weightG);
+                }
+                return null;
+            });
+        }
+    }
+
+    /**
      * Gợi ý theo nhà cung cấp (chỉ để lọc ô chọn ở form thêm biến thể, NCC không lưu vào biến thể):
      * vùng, giống, sơ chế, mức rang của các biến thể NCC đó đã cung cấp (supplier_item_mappings:
      * mã hàng NCC -> biến thể). Không dùng supplier_offerings vì bảng này không có trên DB thật.
@@ -391,7 +505,8 @@ public class ProductVariantDAO {
                             ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.region_id), NULL) AS regions,
                             ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.variety_id), NULL) AS varieties,
                             ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.process_id), NULL) AS processes,
-                            ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.roast_level_id), NULL) AS roasts
+                            ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.roast_level_id), NULL) AS roasts,
+                            ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.grind_size_id), NULL) AS grinds
                      FROM supplier_item_mappings m
                      JOIN product_variants v ON v.variant_id = m.variant_id
                      WHERE m.supplier_id = ?
@@ -405,6 +520,7 @@ public class ProductVariantDAO {
                 result.put("varietyIds", ids(rs, "varieties"));
                 result.put("processIds", ids(rs, "processes"));
                 result.put("roastLevelIds", ids(rs, "roasts"));
+                result.put("grindSizeIds", ids(rs, "grinds"));
                 return result;
             }
         }
@@ -441,11 +557,14 @@ public class ProductVariantDAO {
 
     /** UC66 - Gán vùng trồng cho biến thể. */
     public boolean assignRegion(int variantId, int regionId) throws SQLException {
-        return assign("region_id", variantId, regionId);
+        throw new IllegalStateException("Vùng trồng lấy theo sản phẩm. Sửa vùng ở sản phẩm.");
     }
 
     /** UC67 - Gán giống cà phê cho biến thể. */
     public boolean assignVariety(int variantId, int varietyId) throws SQLException {
+        try (Connection connection = DaoSupport.openConnection()) {
+            checkVarietySpecies(connection, currentProductId(connection, variantId), varietyId);
+        }
         return assign("variety_id", variantId, varietyId);
     }
 
@@ -700,6 +819,7 @@ public class ProductVariantDAO {
         variant.setWholeBean((Boolean) resultSet.getObject("is_whole_bean"));
         variant.setQuantityOnHand(resultSet.getInt("quantity_on_hand"));
         variant.setLowStock(resultSet.getBoolean("is_low_stock"));
+        variant.setOutOfStock(resultSet.getBoolean("is_out_of_stock"));
         variant.setLotCount(resultSet.getInt("lot_count"));
         variant.setUnpricedLotCount(resultSet.getInt("unpriced_lot_count"));
         variant.setCurrentPrice(resultSet.getBigDecimal("current_price"));

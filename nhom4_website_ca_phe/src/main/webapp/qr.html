@@ -17,6 +17,7 @@
   tbody tr:last-child td{border-bottom:0}
   .product-id{width:64px;color:var(--ui-muted)}
   .product-link{display:inline-block;max-width:420px;color:var(--ui-muted);font:12px Consolas,monospace;overflow-wrap:anywhere}
+  .product-link[hidden]{display:none}
   .actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;width:max-content;white-space:nowrap}
   .actions>*{flex-shrink:0}
   th:last-child,td:last-child{min-width:360px}
@@ -75,14 +76,14 @@
 <main>
   <div class="ui-hero">
     <h1><span class="title-icon">🔳</span><span>QR sản phẩm<span class="ui-sub" style="display:block">Tạo QR, xem QR và mở trang thông tin sản phẩm cho khách</span></span></h1>
-    <div class="title-actions"><button type="button" hidden data-perm="PRODUCT_MANAGE" onclick="openReports()">Báo cáo QR lỗi</button></div>
+    <div class="title-actions"><button type="button" hidden data-perm="PRODUCT_MANAGE" onclick="openReports()">Ghi nhận QR lỗi</button></div>
   </div>
 
   <div class="card">
     <h2>Danh sách sản phẩm</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>ID</th><th>Tên sản phẩm</th><th>Link khách</th><th>Thao tác</th></tr></thead>
+        <thead><tr><th>STT</th><th>Tên sản phẩm</th><th>Link khách</th><th>Thao tác</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
@@ -177,7 +178,7 @@ function loadProducts(){
     .then(function(list){
       PRODUCTS = list.map(function(p){
         return { product_id: p.productId, product_name: p.productName, qr_token: p.qrToken };
-      });
+      }).sort(function(a, b){ return a.product_id - b.product_id; });
       render();
     })
     .catch(function(e){
@@ -191,9 +192,13 @@ function link(t){
 }
 
 function render(){
-  document.getElementById('rows').innerHTML = PRODUCTS.length ? PRODUCTS.map(function(p){
+  document.getElementById('rows').innerHTML = PRODUCTS.length ? PRODUCTS.map(function(p, index){
     var t = p.qr_token;
     var buttons = '';
+    var linkCell = t
+      ? '<button class="alt" type="button" data-link-toggle="' + p.product_id + '">Hiển thị link</button>' +
+        '<code class="product-link" data-product-link="' + p.product_id + '" hidden>' + escapeHtml(link(t)) + '</code>'
+      : '<i>Chưa có QR</i>';
     if (t) {
       buttons =
         '<a class="btn" target="_blank" rel="noopener" href="' + APP + '/p/' + t + '">Trang khách</a>' +
@@ -204,12 +209,21 @@ function render(){
     }
     buttons += '<button class="alt" type="button" onclick="openEmployeeReport(' + p.product_id + ')">Báo QR lỗi</button>';
     return '<tr>' +
-      '<td class="product-id">' + p.product_id + '</td>' +
+      '<td class="product-id">' + (index + 1) + '</td>' +
       '<td>' + escapeHtml(p.product_name) + '</td>' +
-      '<td>' + (t ? '<code class="product-link">' + escapeHtml(link(t)) + '</code>' : '<i>Chưa có QR</i>') + '</td>' +
+      '<td><div class="actions">' + linkCell + '</div></td>' +
       '<td><div class="actions">' + buttons + '</div></td></tr>';
   }).join('') : '<tr><td class="empty-state" colspan="4">Chưa có sản phẩm để tạo mã QR.</td></tr>';
 }
+
+document.getElementById('rows').addEventListener('click', function(event){
+  var button = event.target.closest('[data-link-toggle]');
+  if (!button) return;
+  var linkElement = document.querySelector('[data-product-link="' + button.dataset.linkToggle + '"]');
+  if (!linkElement) return;
+  linkElement.hidden = !linkElement.hidden;
+  button.textContent = linkElement.hidden ? 'Hiển thị link' : 'Ẩn link';
+});
 
 document.addEventListener('cms:user', function(event){
   var permissions = event.detail && event.detail.permissions || [];

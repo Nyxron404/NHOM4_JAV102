@@ -66,7 +66,7 @@ public class LotPriceDAO {
         applyDuePrices();
         try (Connection connection = DaoSupport.openConnection();
              PreparedStatement statement = connection.prepareStatement("""
-                     SELECT l.lot_id, l.lot_code, pi.invoice_date, l.roast_date, l.expiry_date,
+                     SELECT l.lot_id, l.lot_code, l.weight_g, pi.invoice_date, l.roast_date, l.expiry_date,
                             s.quantity_on_hand, l.sale_price,
                             l.expiry_date < CURRENT_DATE AS is_expired,
                             nx.sale_price AS pending_price, nx.changed_at AS pending_at
@@ -89,6 +89,7 @@ public class LotPriceDAO {
                     Map<String, Object> lot = new LinkedHashMap<>();
                     lot.put("lotId", rs.getLong("lot_id"));
                     lot.put("lotCode", rs.getString("lot_code"));
+                    lot.put("weightG", rs.getObject("weight_g"));
                     lot.put("importDate", rs.getObject("invoice_date", LocalDate.class));
                     lot.put("roastDate", rs.getObject("roast_date", LocalDate.class));
                     lot.put("expiryDate", rs.getObject("expiry_date", LocalDate.class));

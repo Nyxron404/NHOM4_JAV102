@@ -16,6 +16,11 @@ public class Product {
     private String productCode;
     private String productName;
     private String description;
+    /** Loài + vùng trồng của sản phẩm (tên mặc định = "Cà phê " + loài + vùng). Biến thể lấy vùng từ đây. */
+    private Integer speciesId;
+    private Integer regionId;
+    private String speciesName;
+    private String regionName;
     private String qrToken;
     private ActiveStatus status = ActiveStatus.ACTIVE;
     private OffsetDateTime createdAt;
@@ -44,6 +49,15 @@ public class Product {
     public void setVariantCount(Integer variantCount) { this.variantCount = variantCount; }
     public Integer getActiveVariantCount() { return activeVariantCount; }
     public void setActiveVariantCount(Integer activeVariantCount) { this.activeVariantCount = activeVariantCount; }
+
+    public Integer getSpeciesId() { return speciesId; }
+    public void setSpeciesId(Integer speciesId) { this.speciesId = speciesId; }
+    public Integer getRegionId() { return regionId; }
+    public void setRegionId(Integer regionId) { this.regionId = regionId; }
+    public String getSpeciesName() { return speciesName; }
+    public void setSpeciesName(String speciesName) { this.speciesName = speciesName; }
+    public String getRegionName() { return regionName; }
+    public void setRegionName(String regionName) { this.regionName = regionName; }
 
     @Override
     public String toString() {

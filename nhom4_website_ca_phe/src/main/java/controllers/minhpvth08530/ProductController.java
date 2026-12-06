@@ -92,6 +92,8 @@ public class ProductController extends BaseController {
         product.setProductCode(text(request, "productCode"));
         product.setProductName(text(request, "productName"));
         product.setDescription(text(request, "description"));
+        product.setSpeciesId(optionalInt(request, "speciesId"));
+        product.setRegionId(optionalInt(request, "regionId"));
         return product;
     }
 }

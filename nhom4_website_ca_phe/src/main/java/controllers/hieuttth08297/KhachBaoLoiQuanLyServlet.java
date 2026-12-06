@@ -65,7 +65,10 @@ public class KhachBaoLoiQuanLyServlet extends HttpServlet {
                 KhachJson.error(resp, 404, "PRODUCT_NOT_FOUND", e.getMessage());
             } catch (SQLException e) {
                 LOG.log(Level.SEVERE, "Không gửi được báo cáo QR từ nhân viên", e);
-                KhachJson.error(resp, 503, "SERVER_ERROR", "Chưa gửi được báo cáo, vui lòng thử lại.");
+                String message = requiresQrReportMigration(e)
+                        ? "Cơ sở dữ liệu chưa cập nhật cho tính năng QR. Hãy áp dụng migration_2026-12-07_qr_report_notifications.sql."
+                        : "Chưa gửi được báo cáo, vui lòng thử lại.";
+                KhachJson.error(resp, 503, "SERVER_ERROR", message);
             }
             return;
         }
@@ -98,6 +101,15 @@ public class KhachBaoLoiQuanLyServlet extends HttpServlet {
         String trimmed = value.strip();
         if (trimmed.isEmpty()) return null;
         return trimmed.length() > maxLength ? trimmed.substring(0, maxLength) : trimmed;
+    }
+
+    private static boolean requiresQrReportMigration(SQLException exception) {
+        for (SQLException current = exception; current != null; current = current.getNextException()) {
+            if ("42703".equals(current.getSQLState()) || "42P01".equals(current.getSQLState())) return true;
+            if ("23514".equals(current.getSQLState())
+                    && String.valueOf(current.getMessage()).contains("ck_notif_")) return true;
+        }
+        return false;
     }
 
     private boolean authorize(HttpServletRequest req, HttpServletResponse resp) throws IOException {
