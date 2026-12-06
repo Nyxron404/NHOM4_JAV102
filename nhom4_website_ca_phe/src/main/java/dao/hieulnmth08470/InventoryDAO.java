@@ -20,6 +20,8 @@ import static dao.hieulnmth08470.InventorySupport.open;
  * <p>Tồn kho không lưu thành cột: luôn tính từ sổ cái stock_movements qua view
  * v_lot_stock / v_package_stock. Câu SQL bám theo cột "Truy vấn SQL" trong file phân công.</p>
  */
+// [Giờ VN] mọi "hôm nay" trong SQL lớp này dùng (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date thay CURRENT_DATE
+// (Supabase chạy giờ UTC: 0h-7h sáng VN, CURRENT_DATE còn là hôm qua -> lệch 1 ngày so với POS).
 public class InventoryDAO {
     // DAO kho hàng: tồn theo gói, lô, lịch sử, xuất hủy, ngưỡng cảnh báo (UC105-UC116)
 
@@ -130,9 +132,9 @@ public class InventoryDAO {
                       SELECT s.lot_id, s.lot_code, s.variant_id AS package_id, p.variant_code AS sku, s.roast_date, s.expiry_date,
                              s.quantity_on_hand, s.unit_cost, f_lot_reserved(s.lot_id) AS reserved_qty,
                              (SELECT x.qr_url FROM lots x WHERE x.lot_id = s.lot_id) AS qr_url,
-                             s.expiry_date - CURRENT_DATE AS days_left,
-                             CASE WHEN s.expiry_date < CURRENT_DATE THEN 'EXPIRED'
-                                  WHEN s.expiry_date <= CURRENT_DATE + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
+                             s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
+                             CASE WHEN s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date THEN 'EXPIRED'
+                                  WHEN s.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
                                   ELSE 'VALID' END AS expiry_status
                       FROM v_lot_stock s
                       JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
@@ -161,7 +163,7 @@ public class InventoryDAO {
             return one(connection, """
                     SELECT s.lot_id, s.lot_code, l.qr_url, s.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name, p.weight_g,
                            s.roast_date, s.expiry_date, s.unit_cost,
-                           s.expiry_date - CURRENT_DATE AS days_left,
+                           s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            pil.quantity AS imported_qty, s.quantity_on_hand,
                            pi.invoice_no, pi.invoice_date, pi.supplier_id, sp.supplier_name
                     FROM v_lot_stock s
@@ -231,8 +233,8 @@ public class InventoryDAO {
             return list(connection, """
                     SELECT s.lot_id, s.lot_code, p.variant_code AS sku, s.expiry_date, s.quantity_on_hand, s.unit_cost,
                            s.quantity_on_hand * s.unit_cost AS loss_amount,
-                           CURRENT_DATE - s.expiry_date AS days_over,
-                           s.expiry_date - CURRENT_DATE AS days_left   -- [Chờ xuất hủy] >= 0: còn hạn mấy ngày
+                           (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - s.expiry_date AS days_over,
+                           s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left   -- [Chờ xuất hủy] >= 0: còn hạn mấy ngày
                     FROM v_lot_stock s
                     JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     -- [Chờ xuất hủy] trước: chỉ lô đã hết hạn; nay: cả lô còn <= N ngày (mặc định 3)
@@ -368,7 +370,7 @@ public class InventoryDAO {
                 Map<String, Object> lot = one(c, """
                         SELECT s.lot_id, s.lot_code, s.expiry_date, s.unit_cost,
                                CAST(s.quantity_on_hand AS INT) AS qty,
-                               s.expiry_date < CURRENT_DATE AS expired
+                               s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS expired
                         FROM v_lot_stock s
                         WHERE s.lot_id = ?
                         """, lotId);
@@ -447,10 +449,10 @@ public class InventoryDAO {
                            gr.region_name, pv.province_name, cv.variety_name, pm.process_name, rl.roast_name,
                            p.weight_g, g.grind_name,
                            s.roast_date, s.expiry_date,
-                           s.expiry_date - CURRENT_DATE AS days_left,
+                           s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            CAST(st.setting_value AS INT) AS near_expiry_days,
-                           CASE WHEN s.expiry_date < CURRENT_DATE THEN 'EXPIRED'
-                                WHEN s.expiry_date <= CURRENT_DATE + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
+                           CASE WHEN s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date THEN 'EXPIRED'
+                                WHEN s.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
                                 ELSE 'OK' END AS expiry_status,
                            s.quantity_on_hand, s.unit_cost, p.variant_code AS sku, s.variant_id AS package_id,
                            sp.supplier_name, pi.invoice_no AS purchase_invoice_no, pi.invoice_date AS purchase_invoice_date

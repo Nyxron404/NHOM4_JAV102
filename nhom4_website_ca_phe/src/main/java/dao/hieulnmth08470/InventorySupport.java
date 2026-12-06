@@ -36,8 +36,10 @@ final class InventorySupport {
      * thì không còn nằm trong danh sách lô hàng. N = system_settings 'inventory.dispose_before_days'
      * (chưa chạy SQL thêm cấu hình thì mặc định 3). Dùng chung cho InventoryDAO và NotificationDAO.
      */
-    static final String DISPOSE_CUTOFF = "(CURRENT_DATE + COALESCE((SELECT CAST(setting_value AS INT) FROM system_settings"
-            + " WHERE setting_key = 'inventory.dispose_before_days'), 3))";
+    // [Giờ VN] dùng chung hàm fn_sell_cutoff() của phần Bán hàng (Long) trên DB:
+    //   (hôm nay theo giờ Việt Nam) + inventory.dispose_before_days -> kho và POS khớp nhau tuyệt đối.
+    //   Trước đây dùng CURRENT_DATE (giờ UTC của Supabase) nên 0h-7h sáng bị lệch 1 ngày so với POS.
+    static final String DISPOSE_CUTOFF = "fn_sell_cutoff()";
 
     static Connection open() throws SQLException {
         Connection connection = DBConnect.getConnection();

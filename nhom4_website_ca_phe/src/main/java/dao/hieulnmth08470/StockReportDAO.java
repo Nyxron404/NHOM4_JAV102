@@ -22,6 +22,8 @@ import static dao.hieulnmth08470.InventorySupport.open;
  * nên báo cáo luôn khớp với tồn hiện tại. Giá trị = số lượng x giá nhập của đúng lô (giá vốn đích danh).</p>
  */
 // DAO báo cáo kho: UC-K09 xuất - nhập - tồn, UC-K06 giá trị tồn, UC-K08 tồn đầu kỳ
+// [Giờ VN] mọi "hôm nay" trong SQL lớp này dùng (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date thay CURRENT_DATE
+// (Supabase chạy giờ UTC: 0h-7h sáng VN, CURRENT_DATE còn là hôm qua -> lệch 1 ngày so với POS).
 public class StockReportDAO {
 
     // Múi giờ Việt Nam để tính ngày cho đúng
@@ -236,7 +238,7 @@ public class StockReportDAO {
                 Object invoiceId = one(c, """
                         INSERT INTO purchase_invoices (supplier_id, invoice_no, invoice_date, input_method,
                                                        status, created_by, confirmed_at)
-                        VALUES (?, ?, CURRENT_DATE, 'OPENING', 'CONFIRMED', ?, now())
+                        VALUES (?, ?, (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'OPENING', 'CONFIRMED', ?, now())
                         RETURNING purchase_invoice_id
                         """, supplier.get("supplierId"), invoiceNo, userId).get("purchaseInvoiceId");
                 // Tạo 1 dòng hóa đơn: gói, số lượng, giá vốn

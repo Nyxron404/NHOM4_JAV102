@@ -18,6 +18,8 @@ import static dao.hieulnmth08470.InventorySupport.open;
  * (unique index ux_notif_once_per_day).</p>
  */
 // DAO thông báo cho chủ cửa hàng: bảng notifications + notification_reads
+// [Giờ VN] mọi "hôm nay" trong SQL lớp này dùng (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date thay CURRENT_DATE
+// (Supabase chạy giờ UTC: 0h-7h sáng VN, CURRENT_DATE còn là hôm qua -> lệch 1 ngày so với POS).
 public class NotificationDAO {
 
     // Các loại thông báo hợp lệ cho bộ lọc UC127 (RETURN_REQ, DEFECT_ITEM do phần đổi/trả tạo ra)
@@ -36,7 +38,7 @@ public class NotificationDAO {
                     INSERT INTO notifications (notification_type, lot_id, message)
                     SELECT 'EXPIRED', s.lot_id,
                            'Lô ' || s.lot_code
-                           || CASE WHEN s.expiry_date < CURRENT_DATE THEN ' đã hết hạn ngày ' ELSE ' sắp hết hạn ngày ' END
+                           || CASE WHEN s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date THEN ' đã hết hạn ngày ' ELSE ' sắp hết hạn ngày ' END
                            || to_char(s.expiry_date, 'DD/MM/YYYY')
                            || ', còn ' || s.quantity_on_hand || ' - cần xuất hủy'
                     FROM v_lot_stock s
@@ -66,7 +68,7 @@ public class NotificationDAO {
                                 WHERE setting_key = 'inventory.near_expiry_days') st
                     WHERE s.quantity_on_hand > 0
                       AND s.expiry_date > {CUT}   -- [Chờ xuất hủy] lô tới mốc xuất hủy thì báo kiểu EXPIRED
-                      AND s.expiry_date <= CURRENT_DATE + st.days
+                      AND s.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + st.days
                       AND NOT EXISTS (SELECT 1 FROM notifications n
                                       WHERE n.lot_id = s.lot_id AND n.notification_type = 'NEAR_EXPIRY')
                     ON CONFLICT DO NOTHING
@@ -182,7 +184,7 @@ public class NotificationDAO {
             return one(connection, """
                     SELECT n.notification_id, n.notification_type, n.message, n.created_at,
                            n.lot_id, s.lot_code, s.expiry_date, s.quantity_on_hand AS lot_qty,
-                           s.expiry_date - CURRENT_DATE AS days_left,
+                           s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            p.variant_id AS package_id, p.variant_code AS sku, p.min_stock_level, ps.quantity_on_hand AS package_qty,
                            n.sales_return_id, sr.return_no, sr.status AS return_status,
                            r.read_at
