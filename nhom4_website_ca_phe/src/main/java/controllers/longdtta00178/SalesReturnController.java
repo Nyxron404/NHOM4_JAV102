@@ -46,6 +46,7 @@ import jakarta.servlet.http.Part;
  *   POST action=rejectRequest  id, note                                            -> [186]
  *   POST action=refund         id, methodCode=CASH|BANK_TRANSFER_MANUAL            -> [187]
  *   POST action=resolveDefect  lineId, decision=DISPOSE|RELEASE, note (bắt buộc)  -> [188]
+ *   POST action=returnSupplier lineId, note (bắt buộc) -> trả NCC qua SupplierReturnDAO (phần Kho)
  */
 @WebServlet("/api/doi-tra")
 @MultipartConfig(maxFileSize = 5 * 1024 * 1024, maxRequestSize = 6 * 1024 * 1024)
@@ -207,6 +208,13 @@ public class SalesReturnController extends HttpServlet {
                     result.put("amount", amount);
                     result.put("message", "Đã ghi nhận hoàn " + amount.toPlainString() + "đ");
                 }
+                case "returnSupplier" -> {
+                    if (!AuthSession.can(session, PERM_DEFECT)) { fail(resp, 403, "Chỉ chủ cửa hàng xử lý hàng lỗi"); return; }
+                    Map<String, Object> res = dao.returnToSupplier(Long.parseLong(req.getParameter("lineId")),
+                            req.getParameter("note"), userId);
+                    result.put("message", "Đã lập phiếu trả " + res.get("supplierName") + " " + res.get("returnNo")
+                            + ", chờ nhà cung cấp hoàn tiền / cấn trừ ở phần Kho");
+                }
                 case "resolveDefect" -> {
                     if (!AuthSession.can(session, PERM_DEFECT)) { fail(resp, 403, "Chỉ chủ cửa hàng xử lý hàng lỗi"); return; }
                     String decision = req.getParameter("decision");
@@ -253,6 +261,7 @@ public class SalesReturnController extends HttpServlet {
         r.requestType = req.getParameter("requestType") == null ? "RETURN" : req.getParameter("requestType");
         r.reject = reject;
         r.reason = req.getParameter("reason");
+        r.reasonCode = req.getParameter("reasonCode");
         r.customerName = req.getParameter("customerName");
         r.customerPhone = req.getParameter("customerPhone");
         String bags = req.getParameter("bags");

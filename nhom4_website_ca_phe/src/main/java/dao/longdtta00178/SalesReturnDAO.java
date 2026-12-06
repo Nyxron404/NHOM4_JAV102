@@ -43,25 +43,28 @@ public class SalesReturnDAO {
     private static final Pattern PHONE = Pattern.compile("^(\\+84|0)[0-9]{9,10}$");
 
     /**
-     * 9 tiêu chí kiểm bao bì cho MỖI túi khách mang trả (chuẩn kiểm hàng trả của kho / bán lẻ:
-     * truy xuất lô, niêm phong, nguyên vẹn bao bì, dấu hiệu sử dụng - bảo quản).
-     *   PHOTO : bắt buộc 1 ảnh riêng cho tiêu chí (đạt hay không đạt đều chụp)
-     *   TEXT  : không chụp được, không đạt thì bắt buộc ghi điểm khác lạ
-     *   (06/12: bỏ "Còn hạn bán": hàng đã hết hạn mà túi còn nguyên vẫn được đổi / trả trong return.max_days)
-     * Túi đạt đủ = bán lại được; có tiêu chí không đạt = hàng lỗi (giữ riêng chờ chủ xử lý).
+     * 9 tiêu chí kiểm bao bì cho MỖI túi khách mang trả sau khi rời quầy, chia 2 nhóm theo cách các bên lớn
+     * tách "khách làm hỏng" (customer damaged) với "lỗi sản phẩm" (defective):
+     *   CUSTOMER - dấu hiệu đã mở / do người mua: 1 mục không đạt là KHÔNG nhận, chỉ ghi nhận từ chối
+     *   PRODUCT  - lỗi sản phẩm (túi còn nguyên niêm phong): không đạt -> vẫn lập phiếu, túi thành hàng lỗi
+     *              (chủ xử lý: xuất hủy / trả về bán / trả nhà cung cấp)
+     * mode PHOTO: bắt buộc 1 ảnh riêng · TEXT: không chụp được, không đạt thì ghi điểm khác lạ
+     * (06/12: bỏ "Còn hạn bán": hàng đã hết hạn mà túi còn nguyên vẫn được đổi / trả trong return.max_days)
      */
-    public record Criterion(String key, String group, String label, String hint, String mode) {}
+    public record Criterion(String key, String group, String label, String hint, String mode, String fault) {}
 
     public static final List<Criterion> CRITERIA = List.of(
-            new Criterion("lotMatch", "Truy xuất", "Đúng mã lô", "Chụp vùng in số lô và HSD trên túi", "PHOTO"),
-            new Criterion("labelLegible", "Truy xuất", "Nhãn còn đọc rõ", "Chụp mặt nhãn chính, nhãn phụ", "PHOTO"),
-            new Criterion("tamperSeal", "Niêm phong", "Tem niêm phong nguyên vẹn", "Chụp cận tem niêm phong", "PHOTO"),
-            new Criterion("heatSeal", "Niêm phong", "Đường hàn miệng túi nguyên vẹn", "Chụp mép hàn và khía xé", "PHOTO"),
-            new Criterion("zipClosed", "Niêm phong", "Khóa zip chưa mở", "Chụp khóa zip dưới đường hàn", "PHOTO"),
-            new Criterion("bodyIntact", "Bao bì", "Thân túi không rách, thủng, móp", "Chụp toàn thân túi", "PHOTO"),
-            new Criterion("valveIntact", "Bao bì", "Van một chiều nguyên vẹn, túi kín khí", "Chụp cận van một chiều", "PHOTO"),
-            new Criterion("noOdor", "Bảo quản", "Không ẩm, bẩn, ám mùi lạ", "Không chụp được: không đạt thì ghi điểm khác lạ", "TEXT"),
-            new Criterion("weightOk", "Bảo quản", "Đúng khối lượng", "Đặt túi lên cân, chụp màn hình cân", "PHOTO"));
+            new Criterion("lotMatch", "Dấu hiệu đã mở", "Đúng mã lô", "Chụp vùng in số lô và HSD trên túi", "PHOTO", "CUSTOMER"),
+            new Criterion("labelLegible", "Dấu hiệu đã mở", "Nhãn còn nguyên, đọc rõ", "Chụp mặt nhãn chính, nhãn phụ", "PHOTO", "CUSTOMER"),
+            new Criterion("tamperSeal", "Dấu hiệu đã mở", "Tem niêm phong nguyên vẹn", "Chụp cận tem niêm phong", "PHOTO", "CUSTOMER"),
+            new Criterion("heatSeal", "Dấu hiệu đã mở", "Đường hàn miệng túi nguyên vẹn", "Chụp mép hàn và khía xé", "PHOTO", "CUSTOMER"),
+            new Criterion("zipClosed", "Dấu hiệu đã mở", "Khóa zip chưa mở", "Chụp khóa zip dưới đường hàn", "PHOTO", "CUSTOMER"),
+            new Criterion("bodyIntact", "Dấu hiệu đã mở", "Thân túi không rách, thủng, móp", "Chụp toàn thân túi", "PHOTO", "CUSTOMER"),
+            new Criterion("valveIntact", "Lỗi sản phẩm", "Van một chiều nguyên vẹn, túi kín khí", "Chụp cận van, ép nhẹ chỉ xì ở van", "PHOTO", "PRODUCT"),
+            new Criterion("noOdor", "Lỗi sản phẩm", "Không ẩm, mốc, mùi lạ", "Không chụp được: không đạt thì ghi điểm khác lạ", "TEXT", "PRODUCT"),
+            new Criterion("weightOk", "Lỗi sản phẩm", "Đúng khối lượng", "Đặt túi lên cân, chụp màn hình cân", "PHOTO", "PRODUCT"));
+
+    public static final List<String> REASON_CODES = List.of("CHANGE_MIND", "EXPIRED", "DEFECT", "OTHER");
 
     /** Kết quả tạo phiếu: id phiếu + đơn đổi vừa lập (đổi hàng) */
     public record Created(long returnId, Long newInvoiceId, String newInvoiceNo) {}
@@ -84,6 +87,7 @@ public class SalesReturnDAO {
         public String requestType;        // RETURN | EXCHANGE
         public boolean reject;            // true = ghi nhận từ chối (183)
         public String reason;
+        public String reasonCode;         // CHANGE_MIND | EXPIRED | DEFECT | OTHER (thống kê)
         public String customerName;
         public String customerPhone;
         public List<Bag> bags = new ArrayList<>();      // mỗi phần tử = 1 túi khách mang trả
@@ -146,6 +150,7 @@ public class SalesReturnDAO {
             SELECT a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, v.weight_g,
                    g.grind_name, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
                    (lo.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) AS days_left,
+                   lo.expiry_date <= fn_sell_cutoff() AS to_dispose,
                    a.quantity AS sold_qty,
                    COALESCE(SUM(rl.quantity) FILTER (WHERE r.status = 'APPROVED'), 0)::int AS returned_qty,
                    COALESCE(SUM(rl.quantity) FILTER (WHERE r.status = 'PENDING'), 0)::int  AS pending_qty,
@@ -247,6 +252,10 @@ public class SalesReturnDAO {
                         if ("TEXT".equals(c.mode()) && !bag.ok.get(c.key()) && trimToNull(bag.note.get(c.key())) == null) {
                             throw new IllegalArgumentException(who + "ghi điểm khác lạ của " + c.label());
                         }
+                        if ("CUSTOMER".equals(c.fault()) && !bag.ok.get(c.key())) {
+                            throw new IllegalArgumentException(who + c.label() + " không đạt: túi có dấu hiệu đã mở,"
+                                    + " không nhận đổi / trả. Dùng Ghi nhận từ chối");
+                        }
                     }
                     if (r.reject) {
                         for (Map.Entry<String, Image> e : bag.image.entrySet()) {
@@ -285,8 +294,8 @@ public class SalesReturnDAO {
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO sales_returns (return_no, sales_invoice_id, channel, request_type, status, reason,
                                                    checklist, customer_name, customer_phone, new_invoice_id,
-                                                   created_by, reviewed_by, reviewed_at)
-                        VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSONB), ?, ?, ?, ?, ?, CASE WHEN ? THEN now() END)
+                                                   created_by, reviewed_by, reviewed_at, reason_code)
+                        VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSONB), ?, ?, ?, ?, ?, CASE WHEN ? THEN now() END, ?)
                         RETURNING sales_return_id
                         """)) {
                     ps.setString(1, returnNo);
@@ -302,6 +311,7 @@ public class SalesReturnDAO {
                     ps.setInt(11, userId);
                     ps.setObject(12, reviewedNow ? userId : null, Types.INTEGER);
                     ps.setBoolean(13, reviewedNow);
+                    ps.setString(14, r.reasonCode);
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         returnId = rs.getLong(1);
@@ -397,6 +407,11 @@ public class SalesReturnDAO {
         if (r.reason == null) throw new IllegalArgumentException("Nhập lý do");
         if (r.reason.length() > 500) throw new IllegalArgumentException("Lý do tối đa 500 ký tự");
         if (r.bags.size() > 50) throw new IllegalArgumentException("Tối đa 50 túi mỗi phiếu");
+        r.reasonCode = trimToNull(r.reasonCode);
+        if (r.reasonCode != null && !REASON_CODES.contains(r.reasonCode)) {
+            throw new IllegalArgumentException("Lý do khách không hợp lệ");
+        }
+        if (!r.reject && r.reasonCode == null) throw new IllegalArgumentException("Chọn lý do khách đổi / trả");
 
         if (r.reject) {
             if (!"AFTER_LEAVE".equals(r.channel)) throw new IllegalArgumentException("Chỉ ghi nhận từ chối với hàng khách mang lại");
@@ -503,6 +518,7 @@ public class SalesReturnDAO {
                     SELECT rl.return_line_id, rl.quantity, rl.item_condition, rl.defect_note, rl.defect_status,
                            rl.disposal_id, rl.resolved_at, rl.checklist::text AS checklist, v.variant_code, v.variant_name, v.weight_g, g.grind_name,
                            lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
+                           lo.expiry_date <= fn_sell_cutoff() AS to_dispose,
                            rl.quantity * l.unit_price AS line_value,
                            (SELECT COUNT(DISTINCT r2.sales_return_id)
                             FROM sales_return_lines rl2
@@ -658,11 +674,53 @@ public class SalesReturnDAO {
     public List<Map<String, Object>> findDefectHistory() throws SQLException {
         try (Connection con = connect()) {
             return list(con, SQL_DEFECT + """
-                    WHERE rl.defect_status IN ('DISPOSED', 'RELEASED') AND r.status = 'APPROVED'
+                    WHERE rl.defect_status IN ('DISPOSED', 'RELEASED', 'RETURNED') AND r.status = 'APPROVED'
                     ORDER BY rl.resolved_at DESC, rl.return_line_id DESC
                     LIMIT 200
                     """);
         }
+    }
+
+    /**
+     * Trả nhà cung cấp 1 dòng hàng lỗi đang giữ: dùng nghiệp vụ trả NCC của phần kho
+     * (SupplierReturnDAO.create: lập phiếu TN..., dòng gắn return_line_id, HOLD -> RETURNED, chờ NCC quyết toán).
+     * Hàng lỗi đã trừ tồn lúc giữ (DEFECT_HOLD) nên không ghi sổ kho lần nữa.
+     */
+    public Map<String, Object> returnToSupplier(long returnLineId, String note, int userId) throws SQLException {
+        note = trimToNull(note);
+        if (note == null) throw new IllegalArgumentException("Nhập lý do trả nhà cung cấp");
+        Map<String, Object> line;
+        try (Connection con = connect()) {
+            line = one(con, """
+                    SELECT su.supplier_id, su.supplier_name, r.return_no, rl.defect_status
+                    FROM sales_return_lines rl
+                    JOIN sales_returns r                 ON r.sales_return_id = rl.sales_return_id
+                    JOIN sales_line_allocations a        ON a.allocation_id = rl.allocation_id
+                    JOIN lots lo                         ON lo.lot_id = a.lot_id
+                    JOIN purchase_invoice_lines pil      ON pil.purchase_line_id = lo.purchase_line_id
+                    JOIN purchase_invoices pi            ON pi.purchase_invoice_id = pil.purchase_invoice_id
+                    JOIN suppliers su                    ON su.supplier_id = pi.supplier_id
+                    WHERE rl.return_line_id = ? AND su.supplier_code <> 'TON-DAU-KY'
+                    """, returnLineId);
+        }
+        if (line == null) throw new IllegalArgumentException("Lô này là tồn đầu kỳ, không có nhà cung cấp để trả");
+        if (!"HOLD".equals(line.get("defectStatus"))) throw new IllegalArgumentException("Hàng lỗi này đã được xử lý");
+        Map<String, Object> res;
+        try {
+            res = new dao.hieulnmth08470.SupplierReturnDAO().create(
+                    ((Number) line.get("supplierId")).intValue(), List.of(), List.of(returnLineId),
+                    "Hàng lỗi khách trả, phiếu " + line.get("returnNo") + ": " + note, userId);
+        } catch (IllegalStateException e) {        // phần Kho báo dòng đã xử lý -> lỗi nghiệp vụ, không phải lỗi ảnh
+            throw new IllegalArgumentException(e.getMessage());
+        }
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement(
+                     "UPDATE sales_return_lines SET resolve_note = ? WHERE return_line_id = ?")) {
+            ps.setString(1, note);
+            ps.setLong(2, returnLineId);
+            ps.executeUpdate();
+        }
+        return res;
     }
 
     private static final String SQL_DEFECT = """
@@ -673,7 +731,14 @@ public class SalesReturnDAO {
                    lo.lot_id, lo.lot_code, lo.expiry_date,
                    v.variant_code, v.variant_name, v.weight_g, g.grind_name,
                    pil.unit_cost, rl.quantity * pil.unit_cost AS loss_amount,
-                   COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS resolved_by_name
+                   COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS resolved_by_name,
+                   su.supplier_id, su.supplier_name,
+                   (SELECT sr.return_no FROM supplier_return_lines x
+                    JOIN supplier_returns sr ON sr.supplier_return_id = x.supplier_return_id
+                    WHERE x.return_line_id = rl.return_line_id LIMIT 1) AS supplier_return_no,
+                   (SELECT sr.settlement FROM supplier_return_lines x
+                    JOIN supplier_returns sr ON sr.supplier_return_id = x.supplier_return_id
+                    WHERE x.return_line_id = rl.return_line_id LIMIT 1) AS supplier_settlement
             FROM sales_return_lines rl
             JOIN sales_returns r          ON r.sales_return_id = rl.sales_return_id
             JOIN sales_invoices si        ON si.sales_invoice_id = r.sales_invoice_id
@@ -683,6 +748,8 @@ public class SalesReturnDAO {
             JOIN grind_sizes g            ON g.grind_size_id = v.grind_size_id
             JOIN lots lo                  ON lo.lot_id = a.lot_id
             LEFT JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
+            LEFT JOIN purchase_invoices pi       ON pi.purchase_invoice_id = pil.purchase_invoice_id
+            LEFT JOIN suppliers su               ON su.supplier_id = pi.supplier_id AND su.supplier_code <> 'TON-DAU-KY'
             LEFT JOIN users u             ON u.user_id = rl.resolved_by
             LEFT JOIN operators op        ON op.operator_id = rl.resolved_operator_id
             """;
@@ -995,6 +1062,7 @@ public class SalesReturnDAO {
             m.put("label", c.label());
             m.put("hint", c.hint());
             m.put("mode", c.mode());
+            m.put("fault", c.fault());
             criteria.add(m);
         }
         return criteria;
