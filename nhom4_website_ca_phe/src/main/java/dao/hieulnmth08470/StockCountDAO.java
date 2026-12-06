@@ -89,7 +89,14 @@ public class StockCountDAO {
 
     /** Một dòng SL thực tế người dùng nhập. */
     // 1 dòng số lượng thực tế gửi lên từ form: mã dòng, số đếm, ghi chú
-    public record CountedLine(long countLineId, Integer countedQty, String note) {}
+    public record CountedLine(long countLineId, Integer countedQty, String note, String reason) {}
+
+    /**
+     * [Kiểm kê] Lý do thiếu cố định: mã gửi từ ô chọn -> nhãn lưu ở đầu ghi chú dòng ("Hỏng – rách bao").
+     * Hàng đã được NCC kiểm đếm nên kiểm kê thường chỉ THIẾU; mọi dòng thiếu bắt buộc có 1 lý do.
+     */
+    public static final Map<String, String> SHORTAGE_REASONS = Map.of(
+            "HAO_HUT", "Hao hụt", "HONG", "Hỏng", "MAT", "Mất", "DEM_NHAM", "Đếm nhầm trước đó");
 
     /**
      * UC118-B2: lưu SL thực tế cho các dòng của phiếu (chỉ khi phiếu còn nháp), một giao dịch.
@@ -109,7 +116,32 @@ public class StockCountDAO {
                 for (CountedLine line : lines) {
                     // Số đếm bắt buộc, không âm
                     int counted = InventorySupport.nonNegative(line.countedQty(), "Số lượng thực tế");
-                    String note = InventorySupport.note(line.note(), "Ghi chú dòng", 500);
+                    String note = InventorySupport.note(line.note(), "Ghi chú dòng", 400);
+                    // [Kiểm kê] Đọc SL hệ thống (chốt lúc tạo phiếu) của dòng để so số đếm
+                    Map<String, Object> sys = one(c, """
+                            SELECT cl.system_qty, l.lot_code
+                            FROM stock_count_lines cl JOIN lots l ON l.lot_id = cl.lot_id
+                            WHERE cl.count_line_id = ? AND cl.stock_count_id = ?
+                            """, line.countLineId(), stockCountId);
+                    if (sys == null) {
+                        throw new IllegalArgumentException("Dòng kiểm kê không thuộc phiếu này");
+                    }
+                    int systemQty = ((Number) sys.get("systemQty")).intValue();
+                    // [Kiểm kê] Không được đếm vượt tồn sổ sách (hàng NCC đã kiểm đếm trước khi giao)
+                    if (counted > systemQty) {
+                        throw new IllegalArgumentException("Lô " + sys.get("lotCode") + ": số đếm " + counted
+                                + " vượt tồn sổ sách " + systemQty
+                                + ". Thừa hàng thì chủ cửa hàng dùng Điều chỉnh lô (tăng) kèm lý do.");
+                    }
+                    // [Kiểm kê] Thiếu hàng -> bắt buộc chọn lý do; lưu nhãn lý do ở đầu ghi chú
+                    if (counted < systemQty) {
+                        String label = line.reason() == null ? null : SHORTAGE_REASONS.get(line.reason().strip());
+                        if (label == null) {
+                            throw new IllegalArgumentException("Lô " + sys.get("lotCode")
+                                    + ": thiếu " + (systemQty - counted) + " gói, hãy chọn lý do thiếu");
+                        }
+                        note = note == null ? label : label + " – " + note;
+                    }
                     // SQL: cập nhật số đếm + ghi chú của 1 dòng,
                     // chỉ khi dòng thuộc đúng phiếu và phiếu vẫn đang DRAFT
                     saved += exec(c, """
@@ -139,6 +171,20 @@ public class StockCountDAO {
     public Map<String, Object> submit(long stockCountId, int userId) throws SQLException {
         try (Connection connection = open()) {
             return inTransaction(connection, c -> {
+                // [Kiểm kê] Chặn gửi nếu còn dòng vượt sổ sách hoặc dòng thiếu chưa có lý do
+                // (phòng phiếu lưu trước khi có quy tắc mới, hoặc gọi thẳng API)
+                Map<String, Object> bad = one(c, """
+                        SELECT COUNT(*) FILTER (WHERE counted_qty > system_qty) AS over_lines,
+                               COUNT(*) FILTER (WHERE counted_qty < system_qty
+                                   AND NOT (COALESCE(note, '') ~ '^(Hao hụt|Hỏng|Mất|Đếm nhầm trước đó)')) AS no_reason_lines
+                        FROM stock_count_lines WHERE stock_count_id = ?
+                        """, stockCountId);
+                if (((Number) bad.get("overLines")).intValue() > 0) {
+                    throw new IllegalArgumentException("Có dòng số đếm vượt tồn sổ sách, hãy sửa lại trước khi gửi");
+                }
+                if (((Number) bad.get("noReasonLines")).intValue() > 0) {
+                    throw new IllegalArgumentException("Có dòng thiếu hàng chưa chọn lý do, hãy chọn lý do rồi Lưu nháp");
+                }
                 // Tính số dòng lệch và tổng số lượng lệch của phiếu
                 Map<String, Object> diff = one(c, """
                         SELECT COUNT(*) FILTER (WHERE counted_qty <> system_qty) AS diff_lines,
@@ -311,8 +357,8 @@ public class StockCountDAO {
      * @return mã phiếu
      */
     // UC124 Điều chỉnh tồn 1 lô: tạo phiếu ADJUSTMENT 1 dòng, chờ duyệt
-    public long requestAdjustment(long lotId, Integer newQtyInput, String reasonInput, int userId)
-            throws SQLException {
+    public long requestAdjustment(long lotId, Integer newQtyInput, String reasonInput, int userId,
+            boolean manager) throws SQLException {
         // Số lượng mới bắt buộc, không âm
         int newQty = InventorySupport.nonNegative(newQtyInput, "Số lượng mới");
         // Lý do bắt buộc
@@ -331,6 +377,11 @@ public class StockCountDAO {
                 // SL mới bằng tồn hiện tại -> không cần điều chỉnh
                 if (((Number) lot.get("quantityOnHand")).longValue() == newQty) {
                     throw new IllegalArgumentException("Số lượng mới bằng tồn hiện tại, không cần điều chỉnh");
+                }
+                // [Kiểm kê] Điều chỉnh TĂNG (thừa hàng) chỉ chủ cửa hàng được tạo; vẫn phải qua duyệt
+                if (newQty > ((Number) lot.get("quantityOnHand")).longValue() && !manager) {
+                    throw new IllegalArgumentException(
+                            "Số lượng lớn hơn tồn hệ thống: chỉ chủ cửa hàng được tạo phiếu điều chỉnh tăng");
                 }
                 // SQL 1 câu: tạo đầu phiếu ADJUSTMENT ở trạng thái PENDING,
                 // EXISTS kiểm lại tồn vẫn khác SL mới ngay lúc ghi (tránh 2 người làm cùng lúc),

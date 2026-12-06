@@ -784,7 +784,8 @@
                          Tồn chỉ thay đổi sau khi chủ cửa hàng xác nhận ở trang Kiểm kê.</div>
                        <div class="acc-field"><label>Tồn hệ thống hiện tại</label><input value="${num(lot.quantityOnHand)}" readonly></div>
                        <div class="acc-field"><label>Số lượng đúng thực tế <span class="req">*</span></label>
-                         <input name="newQty" type="number" min="0" step="1" value="${lot.quantityOnHand}"></div>
+                         <input name="newQty" type="number" min="0" step="1" value="${lot.quantityOnHand}">
+                         <span class="acc-hint">Lớn hơn tồn hệ thống (thừa hàng) thì chỉ chủ cửa hàng được tạo, kèm lý do.</span></div>
                        <div class="acc-field"><label>Lý do <span class="req">*</span></label>
                          <textarea name="reason" maxlength="500" placeholder="VD: rách bao bì 2 gói, đếm thiếu..."></textarea></div>`,
                 onSubmit: async (data) => {
@@ -1025,19 +1026,48 @@
             const t = data.total;
             // Ô số: 0 hiện xám cho dễ nhìn
             const cell = (n, cls = "") => `<td class="num ${cls}">${Number(n) ? num(n) : '<span class="muted">0</span>'}</td>`;
-            const head = `<th>Mã biến thể</th><th>Sản phẩm</th><th class="num">Tồn đầu</th><th class="num">Nhập mua</th>
-                <th class="num" title="Khai báo tồn đầu kỳ">Khai báo đầu kỳ</th><th class="num">Bán</th><th class="num">Khách trả</th>
-                <th class="num" title="Giữ hàng lỗi (-) và bỏ giữ (+)">Hàng lỗi</th><th class="num">Xuất hủy</th>
-                <th class="num">Điều chỉnh</th><th class="num">Trả NCC</th><th class="num">Tồn cuối</th><th class="num">Giá trị tồn cuối</th>`;
-            // Các cột của 1 dòng: tồn đầu, nhập mua, khai báo, bán, khách trả, hàng lỗi, hủy, điều chỉnh, trả NCC, tồn cuối, giá trị
-            const row = (r) => `${cell(r.openingQty)}${cell(r.purchased, "qty-plus")}${cell(r.declared, "qty-plus")}${cell(r.sold, "qty-minus")}
-                ${cell(r.customerReturned, "qty-plus")}${cell(r.defectNet)}${cell(r.disposed, "qty-minus")}${cell(r.adjusted)}
-                ${cell(r.supplierReturned, "qty-minus")}<td class="num"><b>${num(r.closingQty)}</b></td><td class="num">${money(r.closingValue)}</td>`;
-            // Mỗi gói 1 dòng, cuối bảng là dòng Tổng cộng
-            const rows = data.rows.map((r) => `<tr><td>${esc(r.sku)}</td>
-                <td>${esc(r.variantName)} · ${num(r.weightG)} g · ${esc(r.grindName)}</td>${row(r)}</tr>`).join("");
-            const foot = data.rows.length ? `<tr class="row-total"><td colspan="2"><b>Tổng cộng</b></td>${row(t)}</tr>` : "";
-            box.innerHTML = table(head, rows + foot, "Không có gói nào phát sinh trong kỳ.");
+            // [XNT thu gọn] Ô có dấu: +N / -N cho các cột tăng giảm hai chiều (Khác, Điều chỉnh, Hàng lỗi)
+            const sCell = (n) => `<td class="num">${Number(n) ? signed(n) : '<span class="muted">0</span>'}</td>`;
+            // Nhập = nhập mua + khai báo tồn đầu kỳ (gộp theo yêu cầu, chi tiết vẫn tách)
+            const imported = (r) => Number(r.purchased) + Number(r.declared);
+            // Khác (±) = khách trả ± hàng lỗi − xuất hủy ± điều chỉnh − trả NCC
+            // -> Tồn đầu + Nhập − Bán + Khác = Tồn cuối, nhìn bảng thu gọn vẫn cộng trừ khớp
+            const other = (r) => Number(r.customerReturned) + Number(r.defectNet) - Number(r.disposed)
+                + Number(r.adjusted) - Number(r.supplierReturned);
+            // Tiêu đề có tooltip giải thích từng cột (rê chuột vào để xem)
+            const th = (text, tip) => `<th class="num" title="${tip}">${text}</th>`;
+            const head = `<th></th><th>Mã biến thể</th><th>Sản phẩm</th>`
+                + th("Tồn đầu kỳ", "Số túi còn trong kho tại đầu ngày bắt đầu kỳ (tính từ sổ kho trước kỳ)")
+                + th("Nhập", "Số túi nhập thêm trong kỳ = nhập mua từ NCC + khai báo tồn đầu kỳ")
+                + th("Bán", "Số túi đã bán trong kỳ")
+                + th("Khác (±)", "Khách trả ± hàng lỗi − xuất hủy ± điều chỉnh kiểm kê − trả NCC. Bấm Chi tiết để xem từng loại")
+                + th("Tồn cuối kỳ", "Tồn đầu kỳ + Nhập − Bán + Khác")
+                + th("Giá trị tồn cuối", "Tồn cuối của từng lô × giá nhập của lô đó");
+            // Bảng thu gọn: 7 cột số
+            const row = (r) => `${cell(r.openingQty)}${cell(imported(r), "qty-plus")}${cell(r.sold, "qty-minus")}${sCell(other(r))}
+                <td class="num"><b>${num(r.closingQty)}</b></td><td class="num">${money(r.closingValue)}</td>`;
+            // Dòng chi tiết (ẩn, mở bằng nút Chi tiết): đủ các loại biến động, số lượng (túi)
+            const detail = (r) => `<div class="xnt-detail">${[
+                ["Nhập mua từ NCC", num(r.purchased)], ["Khai báo tồn đầu kỳ", num(r.declared)],
+                ["Khách trả (còn bán được)", num(r.customerReturned)], ["Hàng lỗi (giữ − / bỏ giữ +)", signed(r.defectNet)],
+                ["Xuất hủy", num(r.disposed)], ["Điều chỉnh kiểm kê (số lượng)", signed(r.adjusted)],
+                ["Trả NCC", num(r.supplierReturned)],
+            ].map(([k, v]) => `<span><small>${k}</small><b>${v}</b></span>`).join("")}</div>`;
+            const rows = data.rows.map((r, i) => `<tr><td><button type="button" class="link-btn" data-xnt="${i}">Chi tiết</button></td>
+                <td>${esc(r.sku)}</td><td>${esc(r.variantName)} · ${num(r.weightG)} g · ${esc(r.grindName)}</td>${row(r)}</tr>
+                <tr class="xnt-more" data-xnt-row="${i}" hidden><td></td><td colspan="8">${detail(r)}</td></tr>`).join("");
+            // Dòng TỔNG: tổng số lượng tồn cuối + tổng giá trị tồn cuối (và các cột khác)
+            const foot = data.rows.length ? `<tr class="row-total"><td></td><td colspan="2"><b>TỔNG</b></td>${row(t)}</tr>
+                <tr class="row-total"><td></td><td colspan="8">${detail(t)}</td></tr>` : "";
+            box.innerHTML = table(head, rows + foot, "Không có biến thể nào phát sinh trong kỳ.");
+            // Nút Chi tiết: mở / đóng dòng chi tiết ngay dưới
+            $$("button[data-xnt]", box).forEach((b) => {
+                b.onclick = () => {
+                    const more = $(`tr[data-xnt-row="${b.dataset.xnt}"]`, box);
+                    more.hidden = !more.hidden;
+                    b.textContent = more.hidden ? "Chi tiết" : "Thu gọn";
+                };
+            });
         }
 
         // ---------- Khai báo tồn đầu kỳ
@@ -1284,10 +1314,10 @@
             const rows = c.lines.map((l) => `<tr data-line="${l.countLineId}" class="${l.diffQty ? "diff" : ""}">
                 <td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
                 <td class="num">${num(l.systemQty)}</td>
-                <td class="num">${draft ? `<input class="qty-input" type="number" min="0" step="1" value="${l.countedQty}">` : num(l.countedQty)}</td>
+                <td class="num">${draft ? `<input class="qty-input" type="number" min="0" max="${l.systemQty}" step="1" value="${l.countedQty}">` : num(l.countedQty)}</td>
                 <td class="num" data-diff>${signed(l.diffQty)}</td>
                 <td class="num" data-value>${money(l.diffValue)}</td>
-                <td>${draft ? `<input class="note-input" maxlength="500" value="${esc(l.note || "")}" placeholder="Lý do lệch">` : esc(l.note || "")}</td>
+                <td>${draft ? reasonCell(l) : esc(l.note || "")}</td>
                 ${pending ? `<td class="num">${Number(l.currentQty) !== Number(l.systemQty)
                     ? `<span class="qty-minus" title="Tồn đã thay đổi từ lúc kiểm">${num(l.currentQty)}</span>` : num(l.currentQty)}</td>` : ""}
               </tr>`).join("");
@@ -1310,7 +1340,14 @@
                     input.addEventListener("input", () => {
                         const line = c.lines.find((l) => String(l.countLineId) === tr.dataset.line);
                         // Ô trống coi như bằng SL hệ thống (không lệch)
-                        const counted = input.value === "" ? line.systemQty : Number(input.value);
+                        let counted = input.value === "" ? line.systemQty : Number(input.value);
+                        // [Kiểm kê] Không cho đếm vượt tồn sổ sách: báo ngay và đưa về số sổ sách
+                        if (counted > line.systemQty) {
+                            toast(`Lô ${line.lotCode}: số đếm không được vượt tồn sổ sách (${line.systemQty}). `
+                                + "Thừa hàng thì chủ cửa hàng dùng Điều chỉnh lô (tăng) ở tab Lô hàng.", "error");
+                            counted = line.systemQty;
+                            input.value = counted;
+                        }
                         const diff = counted - line.systemQty;
                         line.countedQty = counted;
                         line.diffQty = diff;
@@ -1319,6 +1356,8 @@
                         $("[data-diff]", tr).innerHTML = signed(diff);
                         $("[data-value]", tr).innerHTML = money(line.diffValue);
                         tr.classList.toggle("diff", diff !== 0);
+                        // Thiếu hàng -> hiện ô chọn lý do (bắt buộc); không lệch -> ẩn
+                        $(".reason-select", tr).hidden = diff >= 0;
                         updateSum();
                     });
                 });
@@ -1327,6 +1366,23 @@
             $$("[data-act]", bar).forEach((btn) => {
                 btn.onclick = () => ({ save: saveDraft, submit: submitCount, approve: approveCount, reject: rejectCount })[btn.dataset.act](btn);
             });
+        }
+
+        // [Kiểm kê] Lý do thiếu cố định (khớp StockCountDAO.SHORTAGE_REASONS)
+        const SHORTAGE_REASONS = { HAO_HUT: "Hao hụt", HONG: "Hỏng", MAT: "Mất", DEM_NHAM: "Đếm nhầm trước đó" };
+
+        /** Ô lý do của 1 dòng phiếu nháp: ô chọn lý do (chỉ hiện khi thiếu) + ghi chú tự do. */
+        function reasonCell(l) {
+            // Ghi chú đã lưu dạng "Hỏng – rách bao": tách lại thành mã lý do + phần ghi chú
+            const saved = l.note || "";
+            const code = Object.keys(SHORTAGE_REASONS).find((k) => saved.startsWith(SHORTAGE_REASONS[k])) || "";
+            const text = code ? saved.slice(SHORTAGE_REASONS[code].length).replace(/^\s*–\s*/, "") : saved;
+            const short = Number(l.countedQty) < Number(l.systemQty);
+            return `<select class="reason-select" ${short ? "" : "hidden"}>
+                      <option value="">— Lý do thiếu * —</option>
+                      ${Object.entries(SHORTAGE_REASONS).map(([k, v]) => `<option value="${k}" ${k === code ? "selected" : ""}>${v}</option>`).join("")}
+                    </select>
+                    <input class="note-input" maxlength="400" value="${esc(text)}" placeholder="Ghi chú thêm">`;
         }
 
         // Dòng tổng: số lô, số lô lệch, tổng SL lệch, tổng giá trị lệch
@@ -1346,6 +1402,9 @@
                 body.append("lineId", tr.dataset.line);
                 body.append("countedQty", $(".qty-input", tr).value.trim());
                 body.append("lineNote", $(".note-input", tr).value.trim());
+                // [Kiểm kê] mã lý do thiếu (rỗng nếu không thiếu)
+                const reason = $(".reason-select", tr);
+                body.append("lineReason", reason.hidden ? "" : reason.value);
             });
             return api("kiem-ke", { form: body });
         }

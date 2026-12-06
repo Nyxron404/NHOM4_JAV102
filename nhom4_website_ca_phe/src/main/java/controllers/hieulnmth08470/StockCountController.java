@@ -103,7 +103,8 @@ public class StockCountController extends InventoryBaseController {
             // UC124 Điều chỉnh tồn 1 lô: tạo phiếu ADJUSTMENT chờ duyệt
             case "adjust" -> {
                 long id = counts.requestAdjustment(requiredLong(request, "lotId", "lô"),
-                        optionalInt(request, "newQty"), text(request, "reason"), userId);
+                        optionalInt(request, "newQty"), text(request, "reason"), userId,
+                        canManage(request));   // [Kiểm kê] chỉ chủ cửa hàng được điều chỉnh tăng
                 yield ok("Đã tạo phiếu điều chỉnh #" + id + ", chờ chủ cửa hàng duyệt", "stockCountId", id);
             }
             default -> throw new IllegalArgumentException("action không hợp lệ");
@@ -116,6 +117,8 @@ public class StockCountController extends InventoryBaseController {
         String[] ids = request.getParameterValues("lineId");
         String[] qtys = request.getParameterValues("countedQty");
         String[] notes = request.getParameterValues("lineNote");
+        // [Kiểm kê] mã lý do thiếu của từng dòng (HAO_HUT / HONG / MAT / DEM_NHAM, rỗng nếu không thiếu)
+        String[] reasons = request.getParameterValues("lineReason");
         List<CountedLine> lines = new ArrayList<>();
         // Không gửi dòng nào -> danh sách rỗng
         if (ids == null) {
@@ -130,7 +133,8 @@ public class StockCountController extends InventoryBaseController {
             String qty = qtys[i] == null ? "" : qtys[i].strip();
             lines.add(new CountedLine(Long.parseLong(ids[i].strip()),
                     qty.isEmpty() ? null : Integer.valueOf(qty),
-                    notes != null && i < notes.length ? notes[i] : null));
+                    notes != null && i < notes.length ? notes[i] : null,
+                    reasons != null && i < reasons.length ? reasons[i] : null));
         }
         return lines;
     }

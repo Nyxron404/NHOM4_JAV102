@@ -121,3 +121,11 @@ table.staff td.row-actions { white-space: nowrap; }
 .qr-popup .acc-hint { display: block; margin-top: 6px; }
 .qr-popup-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
 .qr-popup-buttons a.btn-big { text-decoration: none; }
+
+/* [XNT thu gọn] nút Chi tiết dạng link + dòng chi tiết các loại biến động */
+.link-btn { background: none; border: 0; padding: 0; color: #8b5a2b; text-decoration: underline; cursor: pointer; font-size: 13px; }
+.xnt-detail { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 4px 0; }
+.xnt-detail span { display: flex; flex-direction: column; }
+.xnt-detail small { color: #8a7560; font-size: 12px; }
+/* [Kiểm kê] ô chọn lý do thiếu + ghi chú trên cùng 1 ô */
+.reason-select { margin-bottom: 4px; width: 100%; }
