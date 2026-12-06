@@ -511,25 +511,19 @@ function renderOrder() {
    Đơn đang mở luôn có tab (kể cả đơn ngày trước mở từ danh sách đầy đủ).
    Chưa có đơn (đơn trống chưa thêm hàng) -> tab "Mới" đang chọn.
    ===================================================================== */
-const MAX_DRAFT_TABS = 5;
-let draftTabs = [];              // [{id, no}] từ API, mới nhất trước
-let draftTabsKey = "";           // chỉ tải lại khi đổi đơn / đơn đổi trạng thái
-
-function todayIso() {
-    const d = new Date();
-    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-}
+const MAX_DRAFTS = 5;
+let draftTabs = [];              // [{id, no}] mọi đơn DRAFT, cũ trước
+let draftTabsKey = "";
+let draftTabsReq = 0;            // chỉ nhận kết quả của lần gọi mới nhất
 
 async function loadDraftTabs() {
-    const params = new URLSearchParams({ action: "list", status: "DRAFT", from: todayIso(), to: todayIso(), page: 1 });
+    const req = ++draftTabsReq;
     try {
-        const data = await getJson("../../api/hoa-don?" + params);
+        const data = await getJson("../../api/hoa-don?" + new URLSearchParams({ action: "list", status: "DRAFT", page: 1 }));
+        if (req !== draftTabsReq) return;
         draftTabs = data.rows.map(r => ({ id: r.salesInvoiceId, no: r.invoiceNo }));
-        // Số đơn chờ trên nút danh sách: lấy lại tổng (mọi ngày) cho khớp sau khi tạo / xác nhận / hủy đơn
-        getJson("../../api/hoa-don?" + new URLSearchParams({ action: "list", status: "DRAFT", page: 1 }))
-            .then(all => { document.getElementById("pendingBadge").textContent = all.total; })
-            .catch(() => {});
     } catch (error) {
+        if (req !== draftTabsReq) return;
         draftTabs = [];
     }
     renderDraftTabs();
@@ -538,19 +532,23 @@ async function loadDraftTabs() {
 function renderDraftTabs() {
     const box = document.getElementById("draftTabs");
     const currentId = currentOrder && currentOrder.invoice.orderStatus === "DRAFT" ? currentOrder.invoice.salesInvoiceId : null;
-    let tabs = draftTabs.slice(0, MAX_DRAFT_TABS);
-    if (currentId && !tabs.some(t => t.id === currentId)) {
-        tabs = [{ id: currentId, no: currentOrder.invoice.invoiceNo }].concat(tabs.slice(0, MAX_DRAFT_TABS - 1));
-    }
-    tabs = tabs.slice().sort((a, b) => a.id - b.id);
+    let tabs = draftTabs.slice();
+    // Đơn vừa tạo, danh sách chưa tải lại kịp
+    if (currentId && !tabs.some(t => t.id === currentId)) tabs.push({ id: currentId, no: currentOrder.invoice.invoiceNo });
+    tabs.sort((a, b) => a.id - b.id);
+
+    const full = tabs.length >= MAX_DRAFTS;
     const short = no => no.slice(no.lastIndexOf("-") + 1);       // HD261205-0003 -> 0003
     let html = tabs.map(t => `<button type="button" class="order-tab ${t.id === currentId ? "active" : ""}"
         data-id="${t.id}" title="${esc(t.no)}">${esc(short(t.no))}</button>`).join("");
-    if (!currentId) html += '<button type="button" class="order-tab active" data-id="new">Mới</button>';
+    if (!currentId && !full) html += '<button type="button" class="order-tab active" data-id="new">Mới</button>';
     box.innerHTML = html;
+
+    const btnNew = document.getElementById("btnNewOrder");
+    btnNew.disabled = full;
+    btnNew.title = full ? "Đã đủ " + MAX_DRAFTS + " đơn chờ" : "";
 }
 
-// Gọi sau mỗi lần đổi đơn: chỉ hỏi lại server khi đổi đơn hoặc đơn đổi trạng thái
 function refreshDraftTabs() {
     const key = currentOrder ? currentOrder.invoice.salesInvoiceId + ":" + currentOrder.invoice.orderStatus : "none";
     if (key === draftTabsKey) return;
@@ -744,7 +742,6 @@ function cashSuggestions(due) {
 async function loadOverview() {
     try {
         const data = await getJson(API_ORDER + "?action=overview");
-        document.getElementById("pendingBadge").textContent = data.pendingCount;
         loadDraftTabs();                 // đơn chờ có thể đổi ở máy khác
         storeInfo = data;
         updatePayUI();
@@ -1203,57 +1200,6 @@ function bindSepayEvents() {
 const API_PENDING = "../../api/hoa-don";
 let pendingPage = 1;
 
-async function openPendingList() {
-    pendingPage = 1;
-    document.getElementById("pendingSearch").value = "";
-    location.hash = "#modal-don-cho";
-    await loadPendingList(false);
-    document.getElementById("pendingSearch").focus();
-}
-
-// append = true: bấm "Xem thêm" (nối thêm trang sau)
-async function loadPendingList(append) {
-    const params = new URLSearchParams({
-        action: "list",
-        status: "DRAFT",
-        keyword: document.getElementById("pendingSearch").value.trim(),
-        page: pendingPage
-    });
-    const list = document.getElementById("pendingList");
-    let data;
-    try {
-        data = await getJson(API_PENDING + "?" + params);
-    } catch (error) {
-        document.getElementById("pendingInfo").textContent = "Lỗi: " + error.message;
-        return;
-    }
-
-    const currentId = currentOrder ? currentOrder.invoice.salesInvoiceId : null;
-    const html = data.rows.map(r => `
-        <div class="pending-item ${r.salesInvoiceId === currentId ? "pending-current" : ""}" data-id="${r.salesInvoiceId}">
-          <div>
-            <b>${esc(r.invoiceNo)}</b>
-            <div class="sub">${dateTimeText(r.createdAt)} · ${esc(r.cashierName)}</div>
-          </div>
-          <div class="pending-right">
-            <b>${money(r.totalAmount)}</b>
-            ${r.salesInvoiceId === currentId
-                ? '<span class="sub">Đang mở</span>'
-                : '<button class="btn btn-sm btn-primary">Mở đơn</button>'}
-          </div>
-        </div>`).join("");
-    list.innerHTML = append ? list.innerHTML + html : html;
-
-    if (!append && data.rows.length === 0) {
-        list.innerHTML = '<div class="order-empty">Không có đơn chờ thanh toán.</div>';
-    }
-    document.getElementById("pendingInfo").textContent = data.total + " đơn đang chờ · mới nhất trước";
-    if (!document.getElementById("pendingSearch").value.trim()) {
-        document.getElementById("pendingBadge").textContent = data.total;
-    }
-    document.getElementById("btnPendingMore").style.display =
-        pendingPage * data.pageSize < data.total ? "" : "none";
-}
 
 // Mở 1 đơn chờ thành đơn đang lập
 async function openPendingOrder(id) {
@@ -1261,7 +1207,7 @@ async function openPendingOrder(id) {
         const order = await getJson(API_ORDER + "?id=" + id);
         if (order.invoice.orderStatus !== "DRAFT") {
             alert("Đơn " + order.invoice.invoiceNo + " đã được xác nhận hoặc hủy ở máy khác.");
-            loadPendingList(false);
+            loadDraftTabs();
             return;
         }                           // QR của đơn cũ (nếu đang mở) ngừng theo dõi
         document.getElementById("cashGiven").value = "";
@@ -1274,24 +1220,14 @@ async function openPendingOrder(id) {
 }
 
 function bindPendingEvents() {
-    document.getElementById("btnPendingList").addEventListener("click", openPendingList);
 
     document.getElementById("pendingList").addEventListener("click", e => {
         const item = e.target.closest(".pending-item");
         if (item && !item.classList.contains("pending-current")) openPendingOrder(Number(item.dataset.id));
     });
 
-    // Gõ tìm: đợi 300ms sau phím cuối mới gọi API
-    let timer = null;
-    document.getElementById("pendingSearch").addEventListener("input", () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => { pendingPage = 1; loadPendingList(false); }, 300);
-    });
 
-    document.getElementById("btnPendingMore").addEventListener("click", () => {
-        pendingPage++;
-        loadPendingList(true);
-    });
+
 }
 
 /* =====================================================================

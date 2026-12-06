@@ -5,6 +5,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -24,6 +25,8 @@ import uri.DBConnect;
 import java.sql.Types;
 import models.enums.InvoicePaymentStatus;
 import models.enums.InvoiceReturnStatus;
+import java.sql.Savepoint;
+import java.sql.Statement;
 /**
  * Đơn đang lập ở màn bán hàng.
  * UC 130 tạo đơn, 132 thêm theo lô / đổi số lượng, 134 xóa dòng, 136 giới hạn theo tồn còn hạn.
@@ -49,29 +52,57 @@ public class SalesOrderDAO {
        [130] TẠO ĐƠN
        ========================================================= */
 
-    /** Tạo đơn DRAFT, mã dạng HDyyMMdd-0001. Trùng mã (2 quầy tạo cùng lúc) thì thử số tiếp theo. */
-    public long createInvoice(int userId) throws SQLException {
-        String prefix = "HD" + LocalDate.now(VIETNAM).format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
+    public static final int MAX_DRAFTS = 5;
 
-        try (Connection con = connect()) {
+/** Tạo đơn DRAFT, mã HDyyMMdd-0001. Tối đa 5 đơn chờ cùng lúc (cả cửa hàng). */
+public long createInvoice(int userId) throws SQLException {
+    String prefix = "HD" + LocalDate.now(VIETNAM).format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
+
+    try (Connection con = connect()) {
+        con.setAutoCommit(false);
+        try {
+            // Khóa chung việc tạo đơn: 2 quầy bấm cùng lúc không vượt quá 5 đơn chờ
+            try (Statement st = con.createStatement()) {
+                st.execute("SELECT pg_advisory_xact_lock(20261206)");
+            }
+            if (countDrafts(con) >= MAX_DRAFTS) {
+                throw new IllegalArgumentException("Đã có " + MAX_DRAFTS
+                        + " đơn chờ. Thanh toán hoặc hủy bớt đơn trước khi tạo đơn mới");
+            }
             int seq = countTodayInvoices(con) + 1;
             for (int attempt = 0; attempt < 5; attempt++, seq++) {
-                String invoiceNo = prefix + String.format("%04d", seq);
+                Savepoint sp = con.setSavepoint();
                 try (PreparedStatement ps = con.prepareStatement(
                         "INSERT INTO sales_invoices (invoice_no, created_by) VALUES (?, ?) RETURNING sales_invoice_id")) {
-                    ps.setString(1, invoiceNo);
+                    ps.setString(1, prefix + String.format("%04d", seq));
                     ps.setInt(2, userId);
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
-                        return rs.getLong(1);
+                        long id = rs.getLong(1);
+                        con.commit();
+                        return id;
                     }
                 } catch (SQLException e) {
-                    if (!"23505".equals(e.getSQLState())) throw e;   // 23505 = trùng UNIQUE invoice_no
+                    if (!"23505".equals(e.getSQLState())) throw e;   // trùng mã -> thử số tiếp theo
+                    con.rollback(sp);
                 }
             }
+            throw new SQLException("Không sinh được mã hóa đơn, hãy thử lại");
+        } catch (SQLException | RuntimeException e) {
+            con.rollback();
+            throw e;
         }
-        throw new SQLException("Không sinh được mã hóa đơn, hãy thử lại");
     }
+}
+
+private int countDrafts(Connection con) throws SQLException {
+    try (PreparedStatement ps = con.prepareStatement(
+            "SELECT COUNT(*) FROM sales_invoices WHERE order_status = 'DRAFT'");
+         ResultSet rs = ps.executeQuery()) {
+        rs.next();
+        return rs.getInt(1);
+    }
+}
 
     private int countTodayInvoices(Connection con) throws SQLException {
         String sql = """
