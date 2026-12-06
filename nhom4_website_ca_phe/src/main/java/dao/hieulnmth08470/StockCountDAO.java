@@ -95,8 +95,27 @@ public class StockCountDAO {
      * [Kiểm kê] Lý do thiếu cố định: mã gửi từ ô chọn -> nhãn lưu ở đầu ghi chú dòng ("Hỏng – rách bao").
      * Hàng đã được NCC kiểm đếm nên kiểm kê thường chỉ THIẾU; mọi dòng thiếu bắt buộc có 1 lý do.
      */
-    public static final Map<String, String> SHORTAGE_REASONS = Map.of(
-            "HAO_HUT", "Hao hụt", "HONG", "Hỏng", "MAT", "Mất", "DEM_NHAM", "Đếm nhầm trước đó");
+    // [Lý do thiếu - mở rộng] thêm các lý do sát thực tế quán; giữ nguyên 4 nhãn cũ để phiếu cũ vẫn hợp lệ.
+    // Thứ tự = thứ tự hiện trong ô chọn. Không nhãn nào là phần đầu của nhãn khác (JS tách nhãn theo startsWith).
+    public static final Map<String, String> SHORTAGE_REASONS;
+    static {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("RACH_BAO", "Rách / xì bao bì");
+        m.put("AM_MOC", "Ẩm mốc / biến chất");
+        m.put("HONG", "Hỏng");
+        m.put("HAO_HUT", "Hao hụt");
+        m.put("PHA_MAU", "Pha mẫu / thử nếm");
+        m.put("NOI_BO", "Dùng nội bộ");
+        m.put("TANG", "Tặng / khuyến mãi chưa ghi");
+        m.put("BAN_SOT", "Bán chưa ghi hóa đơn");
+        m.put("MAT", "Mất");
+        m.put("DEM_NHAM", "Đếm nhầm trước đó");
+        m.put("KHAC", "Khác");   // bắt buộc ghi chú thêm
+        SHORTAGE_REASONS = java.util.Collections.unmodifiableMap(m);
+    }
+
+    /** Biểu thức kiểm tra ghi chú dòng thiếu bắt đầu bằng 1 nhãn lý do (dùng trong submit + trigger DB). */
+    static final String SHORTAGE_REGEX = "^(" + String.join("|", SHORTAGE_REASONS.values()) + ")";
 
     /**
      * UC118-B2: lưu SL thực tế cho các dòng của phiếu (chỉ khi phiếu còn nháp), một giao dịch.
@@ -140,6 +159,11 @@ public class StockCountDAO {
                             throw new IllegalArgumentException("Lô " + sys.get("lotCode")
                                     + ": thiếu " + (systemQty - counted) + " gói, hãy chọn lý do thiếu");
                         }
+                        // [Lý do thiếu - mở rộng] chọn "Khác" thì bắt buộc ghi rõ lý do
+                        if ("KHAC".equals(line.reason().strip()) && note == null) {
+                            throw new IllegalArgumentException("Lô " + sys.get("lotCode")
+                                    + ": chọn lý do \"Khác\" thì phải ghi chú rõ lý do");
+                        }
                         note = note == null ? label : label + " – " + note;
                     }
                     // SQL: cập nhật số đếm + ghi chú của 1 dòng,
@@ -176,9 +200,9 @@ public class StockCountDAO {
                 Map<String, Object> bad = one(c, """
                         SELECT COUNT(*) FILTER (WHERE counted_qty > system_qty) AS over_lines,
                                COUNT(*) FILTER (WHERE counted_qty < system_qty
-                                   AND NOT (COALESCE(note, '') ~ '^(Hao hụt|Hỏng|Mất|Đếm nhầm trước đó)')) AS no_reason_lines
+                                   AND NOT (COALESCE(note, '') ~ ?)) AS no_reason_lines   -- [Lý do thiếu - mở rộng]
                         FROM stock_count_lines WHERE stock_count_id = ?
-                        """, stockCountId);
+                        """, SHORTAGE_REGEX, stockCountId);
                 if (((Number) bad.get("overLines")).intValue() > 0) {
                     throw new IllegalArgumentException("Có dòng số đếm vượt tồn sổ sách, hãy sửa lại trước khi gửi");
                 }

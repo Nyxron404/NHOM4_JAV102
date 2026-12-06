@@ -29,8 +29,9 @@ const CMS_MENU = [
     ] },
     { group: "Kho hàng", items: [
         { icon: "📥", text: "Nhập kho & lô hàng", href: "pages/quangndth08631/nhap-kho.html", perm: "INVENTORY_MANAGE" },
-        { icon: "📦", text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE" },
-        { icon: "📝", text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE" },
+        // [Quyền quầy - hieulnmth08470] perm "A|B" = có 1 trong các quyền là hiện
+        { icon: "📦", text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE|INVENTORY_VIEW" },
+        { icon: "📝", text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE|INVENTORY_COUNT" },
         { icon: "🔔", text: "Thông báo kho", href: "pages/hieulnmth08470/thong-bao.html", perm: "INVENTORY_MANAGE" },
     ] },
     { group: "Sản phẩm", items: [
@@ -267,7 +268,8 @@ function applyPermissions(permissions) {
     const set = new Set(permissions || []);
     // mục menu + thẻ ở trang Tổng quan (và bất kỳ phần tử nào có data-perm) thiếu quyền thì ẩn
     document.querySelectorAll("[data-perm]").forEach(function (a) {
-        a.hidden = !set.has(a.dataset.perm);
+        // [Quyền quầy - hieulnmth08470] data-perm="A|B": có 1 trong các quyền là hiện (1 quyền vẫn như cũ)
+        a.hidden = !a.dataset.perm.split("|").some(function (p) { return set.has(p.trim()); });
     });
     document.querySelectorAll(".cms-nav-group").forEach(function (g) {
         const visible = g.querySelectorAll(".cms-nav-item:not([hidden])").length;

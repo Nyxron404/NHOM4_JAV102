@@ -332,7 +332,10 @@
             // GET /api/kho?view=packages + từ khóa + trạng thái
             const data = await api("kho", { params: { view: "packages", ...formData(filters.packages) } });
             state.canManage = data.canManage;
-            $("#btnSettings").hidden = !data.canManage;
+            // [Quyền quầy] quầy chỉ xem tồn: ẩn các tab chỉ quản lý dùng
+            $$('button[data-tab="disposals"], button[data-tab="supplierReturns"], button[data-tab="ledger"]')
+                .forEach((b) => { b.hidden = !data.canManage; });
+            // [Mốc cố định] bỏ nút đổi ngưỡng: cận hạn 7 ngày, xuất hủy 3 ngày set sẵn trong CSDL
             // Nút Tồn đầu kỳ chỉ hiện với chủ cửa hàng (UC-K08)
             $("#btnOpening").hidden = !data.canManage;
             // Giữ danh sách gói cho form khai báo tồn đầu kỳ
@@ -414,24 +417,7 @@
 
         // ---------- UC116: ngưỡng cận hạn
         // UC116 Nút Ngưỡng cận hạn: đọc giá trị hiện tại rồi mở hộp thoại sửa
-        $("#btnSettings").onclick = async () => {
-            let setting;
-            try { setting = await api("kho", { params: { view: "settings" } }); } catch (err) { toast(err.message, "error"); return; }
-            openModal({
-                title: "Thiết lập ngưỡng cận hạn",
-                body: `<div class="callout">Lô còn hạn nhưng sẽ hết hạn trong số ngày này được xem là <b>cận hạn</b>
-                         và được báo 1 lần. Lần sửa gần nhất: ${dateTime(setting.updatedAt)}${setting.updatedByName ? " — " + esc(setting.updatedByName) : ""}.</div>
-                       <div class="acc-field"><label>Số ngày cận hạn (1 – 365)</label>
-                         <input name="days" type="number" min="1" max="365" step="1" value="${setting.nearExpiryDays}"></div>`,
-                onSubmit: async (data) => {
-                    // POST action=nearExpiry
-                    const result = await api("kho", { form: { action: "nearExpiry", ...data } });
-                    toast(result.message);
-                    load();
-                    window.refreshNotifyCount && window.refreshNotifyCount();
-                },
-            });
-        };
+        // [Mốc cố định] đã bỏ hộp thoại đổi ngưỡng cận hạn / xuất hủy (cận hạn 7 ngày, xuất hủy 3 ngày)
 
         // UC108, UC109, UC110: lô hàng
         // ---------- UC108, UC109, UC110: lô hàng
@@ -462,7 +448,7 @@
         async function loadLots() {
             const data = await api("kho", { params: { view: "lots", ...formData(filters.lots) } });
             state.canManage = data.canManage;
-            $("#btnSettings").hidden = !data.canManage;
+            // [Mốc cố định] bỏ nút đổi ngưỡng: cận hạn 7 ngày, xuất hủy 3 ngày set sẵn trong CSDL
             const nearDays = data.setting ? data.setting.nearExpiryDays : "";
             // Bỏ khỏi danh sách tick các lô không còn hiện
             const visibleIds = new Set(data.rows.map((l) => l.lotId));
@@ -1110,22 +1096,23 @@
             const holder = $("#expiredBox");
             // Không có lô hết hạn -> báo trống
             if (!expired.length) {
-                holder.innerHTML = '<div class="expired-box"><div class="expired-head"><h2>Không có lô hết hạn nào còn tồn</h2></div></div>';
+                holder.innerHTML = '<div class="expired-box"><div class="expired-head"><h2>Không có lô nào chờ xuất hủy</h2></div></div>';
                 return;
             }
             const manage = state.canManage;
             // Tổng giá trị lỗ nếu hủy hết
             const totalLoss = expired.reduce((sum, l) => sum + Number(l.lossAmount || 0), 0);
             holder.innerHTML = `<div class="expired-box">
-                <div class="expired-head"><h2>Lô hết hạn chờ xuất hủy: ${expired.length} lô · ${money(totalLoss)}</h2>
+                <div class="expired-head"><h2>Lô chờ xuất hủy (hết hạn / sát hạn): ${expired.length} lô · ${money(totalLoss)}</h2>
                   ${manage ? `<button type="button" class="btn-big danger" id="btnDispose" disabled>${ICON.trash} Xuất hủy các lô đã chọn</button>`
                            : '<span class="acc-hint">Chỉ chủ cửa hàng được xuất hủy</span>'}</div>
                 ${table(`${manage ? '<th class="pick"><input type="checkbox" id="pickAll" title="Chọn tất cả"></th>' : ""}
-                    <th>Mã lô</th><th>Mã biến thể</th><th>Hạn sử dụng</th><th class="num">Quá hạn</th><th class="num">Tồn</th>
+                    <th>Mã lô</th><th>Mã biến thể</th><th>Hạn sử dụng</th><th class="num">Tình trạng hạn</th><th class="num">Tồn</th>
                     <th class="num">Giá nhập</th><th class="num">Giá trị lỗ</th>`,
                     expired.map((l) => `<tr>${manage ? `<td class="pick"><input type="checkbox" value="${l.lotId}"></td>` : ""}
                         <td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
-                        <td class="num qty-minus">${num(l.daysOver)} ngày</td><td class="num"><b>${num(l.quantityOnHand)}</b></td>
+                        <td class="num qty-minus">${Number(l.daysLeft) < 0 ? "Quá hạn " + num(l.daysOver) + " ngày"
+                            : Number(l.daysLeft) === 0 ? "Hết hạn hôm nay" : "Còn " + num(l.daysLeft) + " ngày"}</td><td class="num"><b>${num(l.quantityOnHand)}</b></td>
                         <td class="num">${money(l.unitCost)}</td><td class="num">${money(l.lossAmount)}</td></tr>`).join(""), "")}
               </div>`;
             // Nhân viên không có quyền: chỉ xem, không gắn sự kiện
@@ -1147,7 +1134,7 @@
                 const qty = chosen.reduce((s, l) => s + Number(l.quantityOnHand), 0);
                 const loss = chosen.reduce((s, l) => s + Number(l.lossAmount || 0), 0);
                 openModal({
-                    title: "Xuất hủy lô hết hạn",
+                    title: "Xuất hủy lô hết hạn / sát hạn",
                     submitText: "Xuất hủy",
                     danger: true,
                     body: `<div class="callout">Tạo 1 phiếu xuất hủy (lý do: Hết hạn sử dụng) cho <b>${chosen.length}</b> lô,
@@ -1239,7 +1226,9 @@
                            ${packages.filter((p) => Number(p.lotCount) > 0).map((p) => `<option value="${p.packageId}" ${String(p.packageId) === String(packageId) ? "selected" : ""}>
                              ${esc(p.sku)} — ${esc(p.productName)} · ${esc(p.variantName)} (${num(p.lotCount)} lô)</option>`).join("")}</select>
                          <span class="acc-hint" id="previewHint"></span></div>
-                       <div class="acc-field"><label>Ghi chú</label><textarea name="note" maxlength="500" placeholder="VD: kiểm kê cuối tháng 11"></textarea></div>`,
+                       <!-- [Thời gian tạo] bỏ ô ghi chú nhập tay: thời gian tạo do server tự ghi (created_at = lúc bấm Tạo phiếu) -->
+                       <div class="acc-field"><label>Thời gian tạo</label>
+                         <input value="${dateTime(new Date().toISOString())} (tự ghi khi bấm Tạo phiếu)" readonly></div>`,
                 onOpen: (form) => {
                     // UC117-B1 Xem trước số lô, số gói sẽ kiểm mỗi khi đổi gói
                     const preview = async () => {
@@ -1326,7 +1315,9 @@
             // Thanh nút: Lưu nháp / Gửi (phiếu nháp), Duyệt / Từ chối (chủ cửa hàng, phiếu chờ duyệt)
             const bar = $("#countBar");
             const buttons = draft
-                ? button("save", "light", ICON.save, "Lưu nháp") + button("submit", "primary", ICON.send, "Gửi báo cáo chênh lệch")
+                // [Quản lý duyệt luôn] quản lý: 1 nút chốt & điều chỉnh luôn; nhân viên: gửi chờ duyệt
+                ? button("save", "light", ICON.save, "Lưu nháp")
+                  + button("submit", "primary", c.canManage ? ICON.check : ICON.send, c.canManage ? "Chốt & điều chỉnh tồn" : "Gửi báo cáo chênh lệch")
                 : pending && c.canManage
                     ? button("reject", "warn", ICON.close, "Từ chối") + button("approve", "success", ICON.check, "Xác nhận điều chỉnh")
                     : pending ? '<span class="acc-hint">Đang chờ chủ cửa hàng duyệt</span>' : "";
@@ -1339,7 +1330,12 @@
                     const input = $(".qty-input", tr);
                     // Chọn lý do -> bỏ viền đỏ nhắc
                     const reasonBox = $(".reason-select", tr);
-                    reasonBox.addEventListener("change", () => reasonBox.classList.toggle("missing", !reasonBox.value));
+                    reasonBox.addEventListener("change", () => {
+                        reasonBox.classList.toggle("missing", !reasonBox.value);
+                        // [Lý do thiếu - mở rộng] chọn "Khác" thì nhắc ghi rõ lý do
+                        $(".note-input", tr).placeholder = reasonBox.value === "KHAC"
+                            ? "Ghi rõ lý do (bắt buộc khi chọn Khác)" : "Ghi chú thêm (không bắt buộc)";
+                    });
                     input.addEventListener("input", () => {
                         const line = c.lines.find((l) => String(l.countLineId) === tr.dataset.line);
                         // Ô trống coi như bằng SL hệ thống (không lệch)
@@ -1373,7 +1369,12 @@
         }
 
         // [Kiểm kê] Lý do thiếu cố định (khớp StockCountDAO.SHORTAGE_REASONS)
-        const SHORTAGE_REASONS = { HAO_HUT: "Hao hụt", HONG: "Hỏng", MAT: "Mất", DEM_NHAM: "Đếm nhầm trước đó" };
+        // [Lý do thiếu - mở rộng] thêm lý do sát thực tế; giữ 4 nhãn cũ để đọc được phiếu cũ
+        const SHORTAGE_REASONS = {
+            RACH_BAO: "Rách / xì bao bì", AM_MOC: "Ẩm mốc / biến chất", HONG: "Hỏng", HAO_HUT: "Hao hụt",
+            PHA_MAU: "Pha mẫu / thử nếm", NOI_BO: "Dùng nội bộ", TANG: "Tặng / khuyến mãi chưa ghi",
+            BAN_SOT: "Bán chưa ghi hóa đơn", MAT: "Mất", DEM_NHAM: "Đếm nhầm trước đó", KHAC: "Khác",
+        };
 
         /** Ô lý do của 1 dòng phiếu nháp: ô chọn lý do (chỉ hiện khi thiếu) + ghi chú tự do. */
         function reasonCell(l) {
@@ -1388,7 +1389,8 @@
                       <option value="">Chọn lý do thiếu *</option>
                       ${Object.entries(SHORTAGE_REASONS).map(([k, v]) => `<option value="${k}" ${k === code ? "selected" : ""}>${v}</option>`).join("")}
                     </select>
-                    <input class="note-input" maxlength="400" value="${esc(text)}" placeholder="Ghi chú thêm (không bắt buộc)"></div>`;
+                    <input class="note-input" maxlength="400" value="${esc(text)}"
+                      placeholder="${code === "KHAC" ? "Ghi rõ lý do (bắt buộc khi chọn Khác)" : "Ghi chú thêm (không bắt buộc)"}"></div>`;
         }
 
         // Dòng tổng: số lô, số lô lệch, tổng SL lệch, tổng giá trị lệch
@@ -1429,10 +1431,14 @@
         // UC119 Gửi báo cáo chênh lệch: lưu số đếm trước rồi chuyển phiếu sang chờ duyệt
         function submitCount() {
             const diffLines = current.lines.filter((l) => Number(l.diffQty) !== 0).length;
+            const manager = current.canManage;   // [Quản lý duyệt luôn]
             openModal({
-                title: "Gửi báo cáo chênh lệch",
-                submitText: "Gửi báo cáo",
-                body: `<div class="callout">Phiếu #${current.stockCountId} có <b>${diffLines}</b> dòng lệch.
+                title: manager ? "Chốt phiếu kiểm kê" : "Gửi báo cáo chênh lệch",
+                submitText: manager ? "Chốt & điều chỉnh" : "Gửi báo cáo",
+                body: manager
+                    ? `<div class="callout">Phiếu #${current.stockCountId} có <b>${diffLines}</b> dòng lệch.
+                         Bạn là quản lý nên phiếu được <b>duyệt ngay</b>: tồn kho các lô lệch được điều chỉnh luôn, không sửa lại được.</div>`
+                    : `<div class="callout">Phiếu #${current.stockCountId} có <b>${diffLines}</b> dòng lệch.
                          Sau khi gửi, phiếu chuyển sang <b>Chờ duyệt</b> và không sửa được nữa.</div>`,
                 onSubmit: async () => {
                     // Lưu số đếm, sau đó POST action=submit
