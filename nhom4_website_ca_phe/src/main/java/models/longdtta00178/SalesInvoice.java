@@ -51,6 +51,10 @@ public class SalesInvoice {
     private BigDecimal totalAmount = BigDecimal.ZERO;
     /** Đã thu = SUM(payments.amount) các giao dịch SUCCESS */
     private BigDecimal paidAmount = BigDecimal.ZERO;
+    /** Đơn chờ: còn bao nhiêu giây thì tự hủy (last_activity_at + pos.draft_expire_minutes - now); null nếu đã đóng */
+    private Integer expireInSeconds;
+    /** pos.draft_expire_minutes (30) */
+    private Integer expireMinutes;
 
     public SalesInvoice() {}
 
@@ -89,6 +93,10 @@ public class SalesInvoice {
     public BigDecimal getPaidAmount() { return paidAmount; }
     public void setPaidAmount(BigDecimal paidAmount) { this.paidAmount = paidAmount; }
     /** Còn phải thu = tổng tiền - đã thu */
+    public Integer getExpireInSeconds() { return expireInSeconds; }
+    public void setExpireInSeconds(Integer expireInSeconds) { this.expireInSeconds = expireInSeconds; }
+    public Integer getExpireMinutes() { return expireMinutes; }
+    public void setExpireMinutes(Integer expireMinutes) { this.expireMinutes = expireMinutes; }
     public BigDecimal getDueAmount() { return totalAmount.subtract(paidAmount); }
     @Override
     public String toString() {

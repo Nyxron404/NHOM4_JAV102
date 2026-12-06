@@ -47,6 +47,10 @@ public class SalesInvoiceLine {
     public void setVariantName(String variantName) { this.variantName = variantName; }
     public Integer getWeightG() { return weightG; }
     public void setWeightG(Integer weightG) { this.weightG = weightG; }
+    /** grind_sizes.grind_name: Nguyên hạt, Xay vừa, Xay mịn... */
+    private String grindName;
+    public String getGrindName() { return grindName; }
+    public void setGrindName(String grindName) { this.grindName = grindName; }
     public Boolean getWholeBean() { return wholeBean; }
     public void setWholeBean(Boolean wholeBean) { this.wholeBean = wholeBean; }
     public Integer getMaxQty() { return maxQty; }

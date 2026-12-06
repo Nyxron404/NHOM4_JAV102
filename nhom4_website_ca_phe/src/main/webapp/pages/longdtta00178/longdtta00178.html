@@ -6,7 +6,7 @@
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261129f" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261205p5" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178.css?v=20261206b" />
     <link rel="stylesheet" href="../../assets/css/longdtta-theme.css?v=20261205a" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261129f" />
     <title>Bán hàng tại quầy</title>
@@ -78,13 +78,15 @@
                   <th class="col-prod">Sản phẩm</th>
                   <th class="col-lot">Lô</th>
                   <th class="col-exp">HSD</th>
+                  <th class="col-onhand text-center">Tồn</th>
                   <th class="col-stock text-center">Còn bán</th>
+                  <th class="col-held text-center" title="Đơn chờ đang giữ">Giữ</th>
                   <th class="col-price text-end">Đơn giá</th>
                   <th class="col-act"></th>
                 </tr>
               </thead>
               <tbody id="productRows">
-                <tr><td colspan="6" class="empty">Đang tải sản phẩm…</td></tr>
+                <tr><td colspan="8" class="empty">Đang tải sản phẩm…</td></tr>
               </tbody>
             </table>
           </div>
@@ -98,9 +100,12 @@
             <div class="order-tab-list" id="draftTabs"></div>
             <button type="button" class="btn btn-sm btn-primary" id="btnNewOrder"><i class="bi bi-plus-lg"></i> Đơn mới</button>
           </div>
-          <!-- Đầu đơn dải 2: mã đơn · giờ tạo · người lập + hủy đơn chờ -->
+          <!-- Đầu đơn dải 2: mã đơn · giờ tạo · người lập · bộ đếm tự hủy (sau 5 phút không thao tác) + hủy đơn chờ -->
           <div class="order-info-bar">
-            <span class="text-truncate" id="orderInfo">Đơn mới</span>
+            <span class="order-info-text text-truncate" id="orderInfo">Đơn mới</span>
+            <span class="order-timer" id="orderTimer" title="Đơn chờ tự hủy khi không thao tác" hidden>
+              <i class="bi bi-hourglass-split"></i> <span id="orderTimerText"></span>
+            </span>
             <button type="button" class="btn btn-sm order-trash" id="btnCancelOrder" title="Hủy đơn chờ" disabled>
               <i class="bi bi-trash3"></i>
             </button>
@@ -149,14 +154,14 @@
 
             <!-- Tiền mặt / xác nhận (138 + 140) · QR SePay (133) -->
             <div class="row g-2 pay-actions">
-              <div class="col-7">
+              <div class="col-6">
                 <button type="button" class="btn btn-pay-cash w-100" id="btnConfirm" disabled>
                   <i class="bi bi-cash-stack"></i> <span id="btnConfirmText">Tiền mặt</span>
                 </button>
               </div>
-              <div class="col-5">
+              <div class="col-6">
                 <button type="button" class="btn btn-pay-sepay w-100" id="btnSepay" disabled>
-                  <i class="bi bi-qr-code"></i> <span id="btnSepayText">QR SePay</span>
+                  <i class="bi bi-qr-code"></i> <span id="btnSepayText">Chuyển khoản</span>
                 </button>
               </div>
             </div>
@@ -170,23 +175,26 @@
            =================================================================== -->
 
       <!-- QR SePay (133, 160): QR cho số còn phải thu; nhận đủ tiền thì tự xác nhận đơn (139) -->
-            <div id="modal-sepay" class="modal">
-        <div class="modal-box">
+      <div id="modal-sepay" class="modal">
+        <div class="modal-box sepay-box">
           <div class="modal-head">
-            <span id="sepTitle">Thanh toán SePay</span>
-            <a href="#ban-hang" class="icon-btn">✕</a>
+            <span><i class="bi bi-qr-code sepay-icon"></i> Chuyển khoản <span class="sepay-no" id="sepNo"></span></span>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
           </div>
-          <div class="qr-wrap">
-            <img class="qr" id="sepQr" alt="QR thanh toán" />
-            <div class="qr-amount" id="sepAmount">0đ</div>
-            <div class="muted" id="sepTxn"></div>
-            <div class="wait" id="sepStatus">⏳ Đang chờ khách thanh toán…</div>
+          <div class="sepay-body">
+            <img class="sepay-qr" id="sepQr" alt="QR chuyển khoản" />
+            <div class="sepay-info">
+              <div class="sepay-label">Số tiền</div>
+              <div class="sepay-amount money" id="sepAmount">0đ</div>
+              <div class="sepay-label">Nội dung chuyển khoản</div>
+              <div class="sepay-txn" id="sepTxn"></div>
+              <div class="sepay-note">Khách giữ nguyên nội dung khi chuyển. Nhận đủ tiền đơn tự xác nhận.</div>
+            </div>
           </div>
-          <div class="hint" id="sepHint">Khách trả đủ tiền: đơn tự xác nhận và trừ kho.</div>
+          <div class="sepay-status" id="sepStatus"></div>
           <div class="modal-actions">
-            <a href="#ban-hang" class="btn">Đóng</a>
-            <button class="btn" id="btnsepRenew">Tạo lại QR</button>
-            <a class="btn btn-primary" id="sepOpen" href="#" target="_blank">Mở trang thanh toán</a>
+            <button type="button" class="btn btn-sepay-outline" id="btnsepRenew"><i class="bi bi-arrow-clockwise"></i> Tạo lại QR</button>
+            <a class="btn btn-sepay" id="sepOpen" href="#" target="_blank"><i class="bi bi-box-arrow-up-right"></i> Mở ảnh QR</a>
           </div>
         </div>
       </div>
@@ -196,7 +204,7 @@
         <div class="modal-box modal-sm">
           <div class="modal-head">
             <span>Quét mã lô bằng camera</span>
-            <a href="#ban-hang" class="icon-btn">✕</a>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
           </div>
           <video id="camVideo" class="cam-video" playsinline muted></video>
           <canvas id="camCanvas" style="display: none"></canvas>
@@ -227,7 +235,7 @@
         <div class="modal-box modal-sm">
           <div class="modal-head">
             <span id="cancelTitle">Hủy đơn?</span>
-            <a href="#ban-hang" class="icon-btn">✕</a>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
           </div>
           <div class="field">
             <label>Lý do hủy</label>
@@ -252,22 +260,22 @@
 
             <!-- Xác nhận thành công + thông báo lô đã trừ (140, 142, 143): JS điền -->
       <div id="modal-xac-nhan" class="modal">
-        <div class="modal-box">
+        <div class="modal-box confirm-box">
           <div class="modal-head">
-            <span id="confirmTitle">✅ Đã xác nhận đơn</span>
-            <a href="#ban-hang" class="icon-btn">✕</a>
+            <span id="confirmTitle">Đã xác nhận đơn</span>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
           </div>
           <div class="kv"><span>Tổng tiền</span><b id="confirmTotal">0đ</b></div>
                     <div class="kv"><span>Thanh toán</span><span id="confirmMethod"></span></div>
-          <div class="kv" id="confirmCashRow"><span>Khách đưa (tiền mặt)</span><span id="confirmCash">0đ</span></div>
+          <div class="kv" id="confirmCashRow"><span>Khách đưa</span><span id="confirmCash">0đ</span></div>
           <div class="kv kv-change" id="confirmChangeRow"><span>Tiền thối lại</span><span id="confirmChange">0đ</span></div>
 
           <div class="section-title">Hệ thống đã trừ kho</div>
           <div id="confirmLots"></div>
           <div class="hint" id="confirmHint">Lấy đúng túi thuộc các lô trên giao cho khách.</div>
           <div class="modal-actions">
-            <button class="btn" id="btnShowBill">🖨 In hóa đơn</button>
-            <a href="#ban-hang" class="btn btn-primary">+ Đơn mới</a>
+            <button class="btn" id="btnShowBill"><i class="bi bi-printer"></i> In hóa đơn</button>
+            <a href="#ban-hang" class="btn btn-primary"><i class="bi bi-plus-lg"></i> Đơn mới</a>
           </div>
         </div>
       </div>
@@ -277,34 +285,32 @@
         <div class="modal-box modal-bill">
           <div class="modal-head">
             <span>Xem trước hóa đơn</span>
-            <a href="#ban-hang" class="icon-btn">✕</a>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
           </div>
           <div class="bill" id="bill">
             <div class="bill-center">
               <div class="bill-store" id="billStore"></div>
-              <div id="billAddress"></div>
-              <div id="billPhone"></div>
+              <div class="bill-sub" id="billAddress"></div>
+              <div class="bill-sub" id="billPhone"></div>
               <div class="bill-title">HÓA ĐƠN BÁN HÀNG</div>
-              <div id="billNo"></div>
-              <div id="billMeta"></div>
             </div>
-            <div class="bill-line"></div>
-            <div id="billItems"></div>
-            <div class="bill-line"></div>
-            <div class="kv kv-total"><span>TỔNG CỘNG</span><span id="billTotal"></span></div>
-            <div id="billPayments"></div>
-            <div class="bill-line"></div>
-            <div class="bill-center" id="billFooter"></div>
+            <div class="bill-meta" id="billMeta"></div>
+            <table class="bill-items">
+              <thead><tr><th>Tên hàng</th><th class="r">SL</th><th class="r">Thành tiền</th></tr></thead>
+              <tbody id="billItems"></tbody>
+            </table>
+            <div class="bill-sums" id="billSums"></div>
+            <div class="bill-foot" id="billFooter"></div>
           </div>
           <div class="modal-actions">
             <a href="#ban-hang" class="btn">Đóng</a>
-            <button class="btn btn-primary" id="btnDoPrint">🖨 In</button>
+            <button class="btn btn-primary" id="btnDoPrint"><i class="bi bi-printer"></i> In</button>
           </div>
         </div>
       </div>
 
         <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="../../assets/js/shared.js?v=20261205c"></script>
-    <script src="../../assets/js/longdtta00178.js?v=20261205p5"></script>
+    <script src="../../assets/js/longdtta00178.js?v=20261206b"></script>
   </body>
 </html>

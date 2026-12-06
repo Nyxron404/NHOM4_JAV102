@@ -219,8 +219,14 @@ public class SalesOrderDAO {
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,
                                               (SELECT COALESCE(SUM(CASE WHEN p.payment_kind = 'CHARGE' THEN p.amount ELSE -p.amount END), 0)
                         FROM payments p
-                        WHERE p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS') AS paid_amount
+                        WHERE p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS') AS paid_amount,
+                       st.minutes AS expire_minutes,
+                       CASE WHEN si.order_status = 'DRAFT'
+                            THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM si.last_activity_at
+                                     + make_interval(mins => st.minutes) - now())))::int END AS expire_in
                 FROM sales_invoices si
+                CROSS JOIN (SELECT COALESCE((SELECT setting_value::int FROM system_settings
+                                             WHERE setting_key = 'pos.draft_expire_minutes'), 30) AS minutes) st
                 JOIN users u ON u.user_id = si.created_by
                 LEFT JOIN operators op ON op.operator_id = si.created_operator_id
                 WHERE si.sales_invoice_id = ?
@@ -244,6 +250,8 @@ public class SalesOrderDAO {
                 inv.setCreatedOperatorName(rs.getString("created_operator_name"));
                 inv.setTotalAmount(rs.getBigDecimal("total_amount"));
                 inv.setPaidAmount(rs.getBigDecimal("paid_amount"));
+                inv.setExpireMinutes(rs.getInt("expire_minutes"));
+                inv.setExpireInSeconds((Integer) rs.getObject("expire_in"));
                 return inv;
             }
         }
@@ -252,7 +260,7 @@ public class SalesOrderDAO {
     public List<SalesInvoiceLine> findLines(long invoiceId) throws SQLException {
         String sql = """
                 SELECT l.sales_line_id, l.sales_invoice_id, l.variant_id, l.quantity, l.unit_price,
-                       v.variant_code, v.weight_g, v.variant_name, g.is_whole_bean,
+                       v.variant_code, v.weight_g, v.variant_name, g.is_whole_bean, g.grind_name,
                        (SELECT COALESCE(SUM(m.quantity_change), 0)
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
@@ -281,6 +289,7 @@ public class SalesOrderDAO {
                     line.setWeightG(rs.getInt("weight_g"));
                     line.setVariantName(rs.getString("variant_name"));
                     line.setWholeBean(rs.getBoolean("is_whole_bean"));
+                    line.setGrindName(rs.getString("grind_name"));
                     line.setMaxQty(rs.getInt("max_qty"));
                     lines.add(line);
                 }
@@ -387,7 +396,7 @@ public class SalesOrderDAO {
                                 SELECT a.allocation_id, a.sales_line_id, a.lot_id, a.quantity, a.scanned_qty,
                        (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                         WHERE m.lot_id = a.lot_id) AS lot_stock,
-                       v.variant_name, v.weight_g, g.is_whole_bean,
+                       v.variant_name, v.weight_g, g.is_whole_bean, g.grind_name,
                        lo.lot_code, lo.expiry_date,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
@@ -414,6 +423,7 @@ public class SalesOrderDAO {
                     a.setVariantName(rs.getString("variant_name"));
                     a.setWeightG(rs.getInt("weight_g"));
                     a.setWholeBean(rs.getBoolean("is_whole_bean"));
+                    a.setGrindName(rs.getString("grind_name"));
                     a.setLotCode(rs.getString("lot_code"));
                     a.setExpiryDate(rs.getObject("expiry_date", LocalDate.class));
                     a.setNearExpiry(rs.getBoolean("near_expiry"));
