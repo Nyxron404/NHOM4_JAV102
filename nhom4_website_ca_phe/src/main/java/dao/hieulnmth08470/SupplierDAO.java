@@ -24,19 +24,18 @@ public class SupplierDAO extends BaseDAO {
     private static final String NOT_SYSTEM = " AND supplier_code <> '" + StockReportDAO.OPENING_SUPPLIER + "'";
 
     // UC47 Xem / tìm nhà cung cấp
-    // 1. Xem danh sách: tìm theo tên (không dấu), mã, MST, SĐT; lọc theo trạng thái
+    // 1. Xem danh sách: tìm theo tên (không dấu), mã, SĐT; lọc theo trạng thái
     public List<Supplier> search(String keyword, ActiveStatus status) throws SQLException {
         StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM suppliers WHERE 1 = 1" + NOT_SYSTEM);   // [Sửa 1] bỏ NCC hệ thống khỏi danh sách
         List<Object> params = new ArrayList<>();
-        // Có từ khóa: khớp tên (không dấu) hoặc mã, mã số thuế, số điện thoại
+        // Có từ khóa: khớp tên (không dấu) hoặc mã, số điện thoại
+        // [Bỏ MST] không còn tìm theo mã số thuế (cửa hàng không quản lý thuế)
         if (keyword != null) {
             String like = escapeLike(keyword);
             sql.append(" AND (").append(searchCondition("supplier_name"))
                .append(" OR supplier_code ILIKE '%' || ? || '%'")
-               .append(" OR tax_code LIKE '%' || ? || '%'")
                .append(" OR phone LIKE '%' || ? || '%')");
-            // Cùng 1 từ khóa cho cả 4 dấu ?
-            params.add(like);
+            // Cùng 1 từ khóa cho cả 3 dấu ?
             params.add(like);
             params.add(like);
             params.add(like);
@@ -78,8 +77,9 @@ public class SupplierDAO extends BaseDAO {
     // UC48 Thêm NCC
     // 3. Thêm mới
     public int insert(Supplier s) throws SQLException {
-        String sql = "INSERT INTO suppliers (supplier_code, supplier_name, tax_code, address, phone, email, status) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING supplier_id";
+        // [Bỏ MST] không ghi cột tax_code nữa (cột vẫn còn trong CSDL, để trống)
+        String sql = "INSERT INTO suppliers (supplier_code, supplier_name, address, phone, email, status) "
+                + "VALUES (?, ?, ?, ?, ?, ?) RETURNING supplier_id";
         try (Connection con = open();
                 PreparedStatement ps = con.prepareStatement(sql)) {
             setValues(ps, s);
@@ -87,15 +87,16 @@ public class SupplierDAO extends BaseDAO {
         }
     }
 
-    // UC49 Lưu thay đổi; tham số thứ 8 là mã NCC
+    // UC49 Lưu thay đổi; tham số thứ 7 là mã NCC
     // 4. Cập nhật
     public boolean update(Supplier s) throws SQLException {
-        String sql = "UPDATE suppliers SET supplier_code = ?, supplier_name = ?, tax_code = ?, address = ?, "
+        // [Bỏ MST] không cập nhật tax_code -> giá trị cũ (nếu có) giữ nguyên trong CSDL
+        String sql = "UPDATE suppliers SET supplier_code = ?, supplier_name = ?, address = ?, "
                 + "phone = ?, email = ?, status = ? WHERE supplier_id = ?" + NOT_SYSTEM;   // [Sửa 1] sửa NCC hệ thống -> 0 dòng -> 404
         try (Connection con = open();
                 PreparedStatement ps = con.prepareStatement(sql)) {
             setValues(ps, s);
-            ps.setInt(8, s.getSupplierId());
+            ps.setInt(7, s.getSupplierId());
             return ps.executeUpdate() > 0;
         }
     }
@@ -151,16 +152,15 @@ public class SupplierDAO extends BaseDAO {
         }
     }
 
-    // Gán 7 tham số chung cho INSERT và UPDATE
+    // Gán 6 tham số chung cho INSERT và UPDATE ([Bỏ MST] bỏ tham số mã số thuế)
     private void setValues(PreparedStatement ps, Supplier s) throws SQLException {
         ps.setString(1, s.getSupplierCode());
         ps.setString(2, s.getSupplierName());
-        setString(ps, 3, s.getTaxCode());
-        setString(ps, 4, s.getAddress());
-        setString(ps, 5, s.getPhone());
-        setString(ps, 6, s.getEmail());
+        setString(ps, 3, s.getAddress());
+        setString(ps, 4, s.getPhone());
+        setString(ps, 5, s.getEmail());
         // Trạng thái trống thì mặc định ACTIVE
-        ps.setString(7, (s.getStatus() == null ? ActiveStatus.ACTIVE : s.getStatus()).name());
+        ps.setString(6, (s.getStatus() == null ? ActiveStatus.ACTIVE : s.getStatus()).name());
     }
 
     // Đọc 1 dòng thành đối tượng Supplier

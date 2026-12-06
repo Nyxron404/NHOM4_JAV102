@@ -59,7 +59,7 @@ public class SupplierServlet extends CrudServlet<Supplier> {
         // Tên NCC: bắt buộc
         s.setSupplierName(f.name("supplierName", "Tên nhà cung cấp"));
         // Mã số thuế: không bắt buộc, 10 hoặc 13 số
-        s.setTaxCode(f.taxCode("taxCode", "Mã số thuế"));
+        // [Bỏ MST] form không còn ô mã số thuế
         // Địa chỉ: không bắt buộc, tối đa 255 ký tự
         s.setAddress(f.optionalText("address", "Địa chỉ", 255));
         // Số điện thoại, email: không bắt buộc, kiểm định dạng

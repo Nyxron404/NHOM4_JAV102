@@ -311,13 +311,13 @@ const CATALOGS = {
         title: "Nhà cung cấp",
         sub: "NCC đã có hóa đơn nhập không xóa được (giữ lịch sử) - dùng “Ngừng hợp tác”.",
         label: "nhà cung cấp", idKey: "supplierId", nameKey: "supplierName",
-        search: "Tìm tên, mã, MST, số điện thoại",
+        search: "Tìm tên, mã, số điện thoại",
         // Bộ lọc theo trạng thái hợp tác
         filters: [{ name: "status", all: "Tất cả trạng thái", options: () => STATUS_OPTIONS }],
         fields: [
             { name: "supplierCode", label: "Mã NCC", required: true, max: 40, upper: true, placeholder: "VD: NCC_CAUDAT", hint: "Chữ IN HOA không dấu, số, _ - ." },
             { name: "supplierName", label: "Tên nhà cung cấp", required: true, max: 200, placeholder: "VD: Công ty TNHH Cà phê Cầu Đất" },
-            { name: "taxCode", label: "Mã số thuế", max: 14, placeholder: "0312345678 hoặc 0312345678-001" },
+            // [Bỏ MST] bỏ ô mã số thuế (cửa hàng không quản lý thuế)
             { name: "phone", label: "Số điện thoại", max: 20, placeholder: "VD: 0912345678" },
             { name: "email", label: "Email", type: "email", max: 255, placeholder: "VD: lienhe@ncc.vn" },
             { name: "status", label: "Trạng thái", type: "select", options: () => STATUS_OPTIONS, default: "ACTIVE" },
@@ -326,7 +326,6 @@ const CATALOGS = {
         columns: [
             { title: "Mã", html: r => `<span class="hl-code">${esc(r.supplierCode)}</span>` },
             { title: "Nhà cung cấp", html: r => nameWithNote(r.supplierName, r.address) },
-            { title: "MST", html: r => dash(r.taxCode) },
             {
                 title: "Liên hệ", html: r => (r.phone || r.email)
                     ? (r.phone ? `<div>${esc(r.phone)}</div>` : "") + (r.email ? `<div class="hl-muted">${esc(r.email)}</div>` : "")
