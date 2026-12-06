@@ -86,7 +86,8 @@ public class InventoryController extends InventoryBaseController {
             case "lots" -> {
                 Map<String, Object> body = new LinkedHashMap<>();
                 body.put("rows", inventory.lots(text(request, "expiryStatus"), date(request, "from"),
-                        date(request, "to"), optionalInt(request, "packageId"), text(request, "keyword")));
+                        date(request, "to"), optionalInt(request, "packageId"),
+                        optionalInt(request, "weightG"), text(request, "keyword")));   // [Tồn theo khối lượng]
                 // setting = số ngày cận hạn hiện tại (hiện trên tiêu đề cột)
                 body.put("setting", inventory.nearExpirySetting());
                 body.put("canManage", canManage(request));
@@ -191,7 +192,7 @@ public class InventoryController extends InventoryBaseController {
             // UC115-B2 Đặt ngưỡng tồn thấp cho 1 gói
             case "minStock" -> {
                 found(inventory.updateMinStock(requiredInt(request, "packageId", "gói"),
-                        optionalInt(request, "minStockLevel")), "gói");
+                        optionalInt(request, "weightG"), optionalInt(request, "minStockLevel")), "gói");   // [Tồn theo khối lượng]
                 notifications.detectLowStock();
                 yield ok("Đã cập nhật ngưỡng tồn thấp");
             }
@@ -216,7 +217,8 @@ public class InventoryController extends InventoryBaseController {
                 Map<String, Object> result = reports.declareOpening(requiredInt(request, "packageId", "gói"),
                         optionalInt(request, "quantity"), optionalMoney(request, "unitCost", "Giá vốn"),
                         date(request, "roastDate"), date(request, "expiryDate"),
-                        optionalMoney(request, "salePrice", "Giá bán"), text(request, "lotCode"), userId);
+                        optionalMoney(request, "salePrice", "Giá bán"), text(request, "lotCode"),
+                        optionalInt(request, "weightG"), userId);   // [Tồn theo khối lượng] khối lượng túi của lô
                 notifications.detectLowStock();
                 yield ok("Đã khai báo tồn đầu kỳ " + result.get("quantity") + " gói " + result.get("sku")
                         + " (lô " + result.get("lotCode") + ")", "opening", result);
