@@ -11,7 +11,7 @@ public class CheckDuplicatePurchaseInvoice {
                 SELECT 1
                 FROM purchase_invoices
                 WHERE supplier_id = ? AND invoice_no = ?
-                                    AND (CAST(? AS bigint) IS NULL OR purchase_invoice_id <> ?)
+                  AND (CAST(? AS bigint) IS NULL OR purchase_invoice_id <> ?)
             )
             """;
 

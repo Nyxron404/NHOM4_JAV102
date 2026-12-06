@@ -10,10 +10,11 @@ public class ListSupplierItemMappings {
 
     private static final String SQL = """
             SELECT m.mapping_id, m.supplier_id, s.supplier_name,
-                   m.supplier_item_code, m.package_id, p.sku, p.status AS package_status
+                   m.supplier_item_code, m.variant_id, pv.variant_code,
+                   pv.variant_name, pv.status AS variant_status
             FROM supplier_item_mappings m
             JOIN suppliers s ON s.supplier_id = m.supplier_id
-            JOIN packages p ON p.package_id = m.package_id
+            JOIN product_variants pv ON pv.variant_id = m.variant_id
             WHERE m.supplier_id = ?
             ORDER BY m.supplier_item_code
             """;

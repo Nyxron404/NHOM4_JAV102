@@ -17,6 +17,8 @@ import uri.DBConnect;
 @WebServlet(name = "PurchaseInvoiceController", urlPatterns = {"/api/purchase-invoices/*"})
 public class PurchaseInvoiceController extends HttpServlet {
 
+    private static final String HOLDING_PRODUCT_CODE = "HOLDING_DRAFT";
+
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         req.setCharacterEncoding("UTF-8");
@@ -25,7 +27,6 @@ public class PurchaseInvoiceController extends HttpServlet {
 
         try (PrintWriter out = resp.getWriter()) {
             if (path == null || "/".equals(path)) {
-                // Xem danh sách, tìm kiếm, lọc theo ngày, nhà cung cấp, trạng thái
                 out.print(searchInvoices(
                     req.getParameter("status"),
                     req.getParameter("q"),
@@ -48,7 +49,6 @@ public class PurchaseInvoiceController extends HttpServlet {
             } else if ("/lots".equals(path)) {
                 out.print(listLots());
             } else if ("/lookups".equals(path)) {
-                // Lấy danh sách NCC và Gói bán (packages) cho dropdown giao diện
                 out.print(getFormLookups());
             } else {
                 resp.setStatus(404);
@@ -77,7 +77,7 @@ public class PurchaseInvoiceController extends HttpServlet {
                     String invoiceNo = req.getParameter("invoiceNo");
                     String lookupCode = req.getParameter("lookupCode");
                     Date invoiceDate = Date.valueOf(req.getParameter("invoiceDate"));
-                    String inputMethod = req.getParameter("inputMethod"); // MANUAL | LOOKUP | QR
+                    String inputMethod = req.getParameter("inputMethod");
                     if (isDuplicateInvoice(supplierId, invoiceNo)) {
                         throw new Exception("Số hóa đơn " + invoiceNo + " của nhà cung cấp này đã tồn tại!");
                     }
@@ -87,7 +87,7 @@ public class PurchaseInvoiceController extends HttpServlet {
                 }
                 case "/add-line": {
                     long invoiceId = Long.parseLong(req.getParameter("purchaseInvoiceId"));
-                    int packageId = Integer.parseInt(req.getParameter("packageId"));
+                    int variantId = parseVariantIdParam(req);
                     String supItemCode = req.getParameter("supplierItemCode");
                     String supItemName = req.getParameter("supplierItemName");
                     int qty = Integer.parseInt(req.getParameter("quantity"));
@@ -96,7 +96,7 @@ public class PurchaseInvoiceController extends HttpServlet {
                     Date roastDate = parseDate(req.getParameter("roastDate"));
                     Date expiryDate = Date.valueOf(req.getParameter("expiryDate"));
 
-                    addLineAndLot(invoiceId, packageId, supItemCode, supItemName, qty, unitCost, lotCode, roastDate, expiryDate);
+                    addLineAndLot(invoiceId, variantId, supItemCode, supItemName, qty, unitCost, lotCode, roastDate, expiryDate, userId);
                     out.print("{\"success\":true}");
                     break;
                 }
@@ -117,17 +117,17 @@ public class PurchaseInvoiceController extends HttpServlet {
                     break;
                 }
                 case "/create-draft-variant": {
-                    // Tự tạo biến thể nháp (DRAFT) + gói bán mới khi gặp hàng mới từ hóa đơn NCC
                     String itemName = req.getParameter("itemName");
-                    int weightG = Integer.parseInt(req.getParameter("weightG"));
-                    int newPkgId = createDraftVariantAndPackage(itemName, weightG);
-                    out.print("{\"success\":true,\"packageId\":" + newPkgId + "}");
+                    String weightParam = req.getParameter("weightG");
+                    Integer weightG = (weightParam != null && !weightParam.isBlank())
+                            ? Integer.parseInt(weightParam.trim()) : null;
+                    int newVariantId = createDraftVariant(itemName, weightG);
+                    out.print("{\"success\":true,\"variantId\":" + newVariantId + ",\"packageId\":" + newVariantId + "}");
                     break;
                 }
                 case "/confirm": {
                     long invoiceId = Long.parseLong(req.getParameter("id"));
                     confirmInvoice(invoiceId, userId);
-                    // UC101: tạo QR cho các lô của phiếu (sau commit; lỗi Cloudinary không làm hỏng phiếu nhập)
                     service.LotQrService.afterPurchaseConfirmed(invoiceId, req);
                     out.print("{\"success\":true,\"message\":\"Đã xác nhận nhập kho, cộng tồn và ghi nhận khoản chi!\"}");
                     break;
@@ -156,8 +156,8 @@ public class PurchaseInvoiceController extends HttpServlet {
                     String mappingIdStr = req.getParameter("mappingId");
                     int supplierId = Integer.parseInt(req.getParameter("supplierId"));
                     String supplierItemCode = req.getParameter("supplierItemCode");
-                    int packageId = Integer.parseInt(req.getParameter("packageId"));
-                    saveMapping(mappingIdStr, supplierId, supplierItemCode, packageId);
+                    int variantId = parseVariantIdParam(req);
+                    saveMapping(mappingIdStr, supplierId, supplierItemCode, variantId);
                     out.print("{\"success\":true}");
                     break;
                 }
@@ -177,7 +177,17 @@ public class PurchaseInvoiceController extends HttpServlet {
         }
     }
 
-    // ==================== LOGIC XỬ LÝ DATABASE ====================
+    private int parseVariantIdParam(HttpServletRequest req) {
+        String vParam = req.getParameter("variantId");
+        if (vParam != null && !vParam.isBlank()) {
+            return Integer.parseInt(vParam.trim());
+        }
+        String pParam = req.getParameter("packageId");
+        if (pParam != null && !pParam.isBlank()) {
+            return Integer.parseInt(pParam.trim());
+        }
+        throw new IllegalArgumentException("Thiếu variantId");
+    }
 
     private String searchInvoices(String status, String q, String supplierId, String fromDate, String toDate) throws Exception {
         StringBuilder sql = new StringBuilder(
@@ -220,8 +230,8 @@ public class PurchaseInvoiceController extends HttpServlet {
                         .append("\"invoiceNo\":\"").append(esc(rs.getString("invoice_no"))).append("\",")
                         .append("\"lookupCode\":\"").append(esc(rs.getString("lookup_code"))).append("\",")
                         .append("\"invoiceDate\":\"").append(rs.getDate("invoice_date")).append("\",")
-                        .append("\"inputMethod\":\"").append(rs.getString("input_method")).append("\",")
-                        .append("\"status\":\"").append(rs.getString("status")).append("\",")
+                        .append("\"inputMethod\":\"").append(esc(rs.getString("input_method"))).append("\",")
+                        .append("\"status\":\"").append(esc(rs.getString("status"))).append("\",")
                         .append("\"supplierId\":").append(rs.getInt("supplier_id")).append(",")
                         .append("\"supplierName\":\"").append(esc(rs.getString("supplier_name"))).append("\",")
                         .append("\"totalAmount\":").append(rs.getLong("total_amount"))
@@ -233,11 +243,10 @@ public class PurchaseInvoiceController extends HttpServlet {
     }
 
     private String getInvoiceDetail(long invoiceId) throws Exception {
-        String sql = "SELECT pil.purchase_line_id, pil.line_no, pil.package_id, pil.supplier_item_code, pil.supplier_item_name, " +
-                     "p.sku, pv.variant_name, pil.quantity, pil.unit_cost, l.lot_id, l.lot_code, l.roast_date, l.expiry_date " +
+        String sql = "SELECT pil.purchase_line_id, pil.line_no, pil.variant_id, pil.supplier_item_code, pil.supplier_item_name, " +
+                     "pv.variant_code, pv.variant_name, pil.quantity, pil.unit_cost, l.lot_id, l.lot_code, l.roast_date, l.expiry_date, l.sale_price " +
                      "FROM purchase_invoice_lines pil " +
-                     "JOIN packages p ON p.package_id = pil.package_id " +
-                     "JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+                     "JOIN product_variants pv ON pv.variant_id = pil.variant_id " +
                      "LEFT JOIN lots l ON l.purchase_line_id = pil.purchase_line_id " +
                      "WHERE pil.purchase_invoice_id = ? ORDER BY pil.line_no";
         StringBuilder json = new StringBuilder("[");
@@ -251,16 +260,19 @@ public class PurchaseInvoiceController extends HttpServlet {
                     json.append("{")
                         .append("\"lineId\":").append(rs.getLong("purchase_line_id")).append(",")
                         .append("\"lineNo\":").append(rs.getInt("line_no")).append(",")
-                        .append("\"packageId\":").append(rs.getInt("package_id")).append(",")
+                        .append("\"variantId\":").append(rs.getInt("variant_id")).append(",")
+                        .append("\"packageId\":").append(rs.getInt("variant_id")).append(",")
                         .append("\"supplierItemCode\":\"").append(esc(rs.getString("supplier_item_code"))).append("\",")
-                        .append("\"sku\":\"").append(esc(rs.getString("sku"))).append("\",")
+                        .append("\"variantCode\":\"").append(esc(rs.getString("variant_code"))).append("\",")
+                        .append("\"sku\":\"").append(esc(rs.getString("variant_code"))).append("\",")
                         .append("\"variantName\":\"").append(esc(rs.getString("variant_name"))).append("\",")
                         .append("\"quantity\":").append(rs.getInt("quantity")).append(",")
                         .append("\"unitCost\":").append(rs.getLong("unit_cost")).append(",")
                         .append("\"lotId\":").append(rs.getLong("lot_id")).append(",")
                         .append("\"lotCode\":\"").append(esc(rs.getString("lot_code"))).append("\",")
                         .append("\"roastDate\":\"").append(rs.getDate("roast_date") != null ? rs.getDate("roast_date") : "").append("\",")
-                        .append("\"expiryDate\":\"").append(rs.getDate("expiry_date") != null ? rs.getDate("expiry_date") : "").append("\"")
+                        .append("\"expiryDate\":\"").append(rs.getDate("expiry_date") != null ? rs.getDate("expiry_date") : "").append("\",")
+                        .append("\"salePrice\":").append(rs.getLong("sale_price"))
                         .append("}");
                 }
             }
@@ -280,34 +292,31 @@ public class PurchaseInvoiceController extends HttpServlet {
     }
 
     private String autoMatchItem(int supplierId, String itemCode) throws Exception {
-        String sql = "SELECT m.package_id, p.sku, pv.variant_name FROM supplier_item_mappings m " +
-                     "JOIN packages p ON p.package_id = m.package_id " +
-                     "JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+        String sql = "SELECT m.variant_id, pv.variant_code, pv.variant_name FROM supplier_item_mappings m " +
+                     "JOIN product_variants pv ON pv.variant_id = m.variant_id " +
                      "WHERE m.supplier_id = ? AND lower(m.supplier_item_code) = lower(?)";
         try (Connection conn = DBConnect.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, supplierId);
             ps.setString(2, itemCode.trim());
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
-                    return String.format("{\"matched\":true,\"packageId\":%d,\"sku\":\"%s\",\"variantName\":\"%s\"}",
-                        rs.getInt("package_id"), esc(rs.getString("sku")), esc(rs.getString("variant_name")));
+                    return String.format("{\"matched\":true,\"variantId\":%d,\"packageId\":%d,\"variantCode\":\"%s\",\"sku\":\"%s\",\"variantName\":\"%s\"}",
+                        rs.getInt("variant_id"), rs.getInt("variant_id"),
+                        esc(rs.getString("variant_code")), esc(rs.getString("variant_code")), esc(rs.getString("variant_name")));
                 }
             }
         }
         return "{\"matched\":false}";
     }
 
-    private int createDraftVariantAndPackage(String itemName, int weightG) throws Exception {
+    private int createDraftVariant(String itemName, Integer weightG) throws Exception {
         try (Connection conn = DBConnect.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                // Hàng mới chưa biết thuộc nhóm nào -> đưa vào nhóm "Hàng chờ phân loại" (tạo nếu chưa có),
-                // KHÔNG gắn đại vào sản phẩm đầu tiên như trước (gây ra biến thể Liberica nằm trong nhóm Arabica).
-                // Chủ cửa hàng chuyển sang đúng nhóm ở trang Sản phẩm (Hoàn thiện nháp) rồi mới mở bán được.
-                int productId, grindSizeId = 1;
+                int productId;
                 try (PreparedStatement ps = conn.prepareStatement(
                         "SELECT product_id FROM products WHERE product_code = ?")) {
-                    ps.setString(1, dao.minhpvth08530.ProductVariantDAO.HOLDING_PRODUCT_CODE);
+                    ps.setString(1, HOLDING_PRODUCT_CODE);
                     ResultSet rs = ps.executeQuery();
                     if (rs.next()) {
                         productId = rs.getInt(1);
@@ -315,46 +324,34 @@ public class PurchaseInvoiceController extends HttpServlet {
                         try (PreparedStatement ins = conn.prepareStatement(
                                 "INSERT INTO products (product_code, product_name, description, qr_token, status) "
                                         + "VALUES (?, ?, ?, ?, 'INACTIVE') RETURNING product_id")) {
-                            ins.setString(1, dao.minhpvth08530.ProductVariantDAO.HOLDING_PRODUCT_CODE);
+                            ins.setString(1, HOLDING_PRODUCT_CODE);
                             ins.setString(2, "Hàng chờ phân loại (tự tạo khi nhập kho)");
-                            ins.setString(3, "Sản phẩm nháp tạo từ hóa đơn nhà cung cấp, cần chuyển sang đúng nhóm trước khi bán.");
-                            ins.setString(4, java.util.UUID.randomUUID().toString().replace("-", ""));
+                            ins.setString(3, "Sản phẩm nháp tạo từ hóa đơn nhà cung cấp, cần hoàn thiện trước khi mở bán.");
+                            ins.setString(4, UUID.randomUUID().toString().replace("-", ""));
                             ResultSet r2 = ins.executeQuery();
                             r2.next();
                             productId = r2.getInt(1);
                         }
                     }
                 }
-                try (Statement st = conn.createStatement()) {
-                    ResultSet rs2 = st.executeQuery("SELECT grind_size_id FROM grind_sizes ORDER BY sort_order LIMIT 1");
-                    if (rs2.next()) grindSizeId = rs2.getInt(1);
-                }
                 String suffix = String.valueOf(System.currentTimeMillis() % 100000);
                 String varCode = "VAR_DRAFT_" + suffix;
-                int variantId;
-                String sqlVar = "INSERT INTO product_variants (product_id, variant_code, variant_name, status) " +
-                                "VALUES (?, ?, ?, 'DRAFT') RETURNING variant_id";
+                String sqlVar = "INSERT INTO product_variants (product_id, variant_code, variant_name, weight_g, status) " +
+                                "VALUES (?, ?, ?, ?, 'DRAFT') RETURNING variant_id";
                 try (PreparedStatement ps = conn.prepareStatement(sqlVar)) {
                     ps.setInt(1, productId);
                     ps.setString(2, varCode);
                     ps.setString(3, itemName.trim());
+                    if (weightG != null && weightG > 0) {
+                        ps.setInt(4, weightG);
+                    } else {
+                        ps.setNull(4, Types.INTEGER);
+                    }
                     ResultSet rs = ps.executeQuery();
                     rs.next();
-                    variantId = rs.getInt(1);
-                }
-                String sku = "SKU_DRAFT_" + suffix;
-                String sqlPkg = "INSERT INTO packages (variant_id, grind_size_id, sku, weight_g, status) " +
-                                "VALUES (?, ?, ?, ?, 'ACTIVE') RETURNING package_id";
-                try (PreparedStatement ps = conn.prepareStatement(sqlPkg)) {
-                    ps.setInt(1, variantId);
-                    ps.setInt(2, grindSizeId);
-                    ps.setString(3, sku);
-                    ps.setInt(4, weightG > 0 ? weightG : 250);
-                    ResultSet rs = ps.executeQuery();
-                    rs.next();
-                    int pkgId = rs.getInt(1);
+                    int variantId = rs.getInt(1);
                     conn.commit();
-                    return pkgId;
+                    return variantId;
                 }
             } catch (Exception ex) {
                 conn.rollback();
@@ -379,8 +376,8 @@ public class PurchaseInvoiceController extends HttpServlet {
         }
     }
 
-    private void addLineAndLot(long invoiceId, int packageId, String supCode, String supName, int qty, long unitCost,
-                               String lotCode, Date roastDate, Date expiryDate) throws Exception {
+    private void addLineAndLot(long invoiceId, int variantId, String supCode, String supName, int qty, long unitCost,
+                               String lotCode, Date roastDate, Date expiryDate, int userId) throws Exception {
         try (Connection conn = DBConnect.getConnection()) {
             conn.setAutoCommit(false);
             try {
@@ -392,12 +389,12 @@ public class PurchaseInvoiceController extends HttpServlet {
                     if (rs.next()) nextLineNo = rs.getInt(1);
                 }
                 long lineId;
-                String sqlLine = "INSERT INTO purchase_invoice_lines (purchase_invoice_id, line_no, package_id, supplier_item_code, supplier_item_name, quantity, unit_cost) " +
+                String sqlLine = "INSERT INTO purchase_invoice_lines (purchase_invoice_id, line_no, variant_id, supplier_item_code, supplier_item_name, quantity, unit_cost) " +
                                  "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING purchase_line_id";
                 try (PreparedStatement ps = conn.prepareStatement(sqlLine)) {
                     ps.setLong(1, invoiceId);
                     ps.setInt(2, nextLineNo);
-                    ps.setInt(3, packageId);
+                    ps.setInt(3, variantId);
                     ps.setString(4, (supCode != null && !supCode.trim().isEmpty()) ? supCode.trim() : null);
                     ps.setString(5, (supName != null && !supName.trim().isEmpty()) ? supName.trim() : null);
                     ps.setInt(6, qty);
@@ -408,16 +405,15 @@ public class PurchaseInvoiceController extends HttpServlet {
                 }
                 String autoLot = (lotCode != null && !lotCode.trim().isEmpty())
                         ? lotCode.trim().toUpperCase() : "LOT_" + System.currentTimeMillis();
-                // Giá bán theo lô (phần Sản phẩm & giá bán): lô mới tự lấy giá của lô gần nhất cùng gói,
-                // gói chưa có lô nào thì lấy giá gói hiện hành. Chủ đổi lại trong trang Sản phẩm & giá bán.
                 String sqlLot = """
                         INSERT INTO lots (purchase_line_id, lot_code, roast_date, expiry_date, sale_price)
-                        VALUES (?, ?, ?, ?, COALESCE(
-                            (SELECT lo.sale_price FROM lots lo
-                             JOIN purchase_invoice_lines pl ON pl.purchase_line_id = lo.purchase_line_id
-                             WHERE pl.package_id = ? AND lo.sale_price IS NOT NULL
-                             ORDER BY lo.lot_id DESC LIMIT 1),
-                            (SELECT cp.sale_price FROM v_package_current_price cp WHERE cp.package_id = ?)))
+                        VALUES (?, ?, ?, ?, (
+                            SELECT lo.sale_price
+                            FROM lots lo
+                            JOIN purchase_invoice_lines pl ON pl.purchase_line_id = lo.purchase_line_id
+                            WHERE pl.variant_id = ? AND lo.sale_price IS NOT NULL
+                            ORDER BY lo.lot_id DESC LIMIT 1
+                        ))
                         RETURNING lot_id, sale_price
                         """;
                 try (PreparedStatement ps = conn.prepareStatement(sqlLot)) {
@@ -425,17 +421,17 @@ public class PurchaseInvoiceController extends HttpServlet {
                     ps.setString(2, autoLot);
                     if (roastDate != null) ps.setDate(3, roastDate); else ps.setNull(3, Types.DATE);
                     ps.setDate(4, expiryDate);
-                    ps.setInt(5, packageId);
-                    ps.setInt(6, packageId);
+                    ps.setInt(5, variantId);
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         if (rs.getBigDecimal("sale_price") != null) {
                             try (PreparedStatement ph = conn.prepareStatement("""
                                     INSERT INTO lot_price_histories (lot_id, sale_price, changed_by, note)
-                                    VALUES (?, ?, NULL, 'Giá tự lấy khi nhập kho')
+                                    VALUES (?, ?, ?, 'Giá kế thừa từ lô gần nhất khi nhập kho')
                                     """)) {
                                 ph.setLong(1, rs.getLong("lot_id"));
                                 ph.setBigDecimal(2, rs.getBigDecimal("sale_price"));
+                                ph.setInt(3, userId);
                                 ph.executeUpdate();
                             }
                         }
@@ -529,9 +525,8 @@ public class PurchaseInvoiceController extends HttpServlet {
     }
 
     private String listLots() throws Exception {
-        String sql = "SELECT s.lot_id, s.lot_code, p.sku, pv.variant_name, s.roast_date, s.expiry_date, s.quantity_on_hand " +
-                     "FROM v_lot_stock s JOIN packages p ON p.package_id = s.package_id " +
-                     "JOIN product_variants pv ON pv.variant_id = p.variant_id ORDER BY s.expiry_date ASC";
+        String sql = "SELECT s.lot_id, s.lot_code, pv.variant_code, pv.variant_name, s.roast_date, s.expiry_date, s.sale_price, s.quantity_on_hand " +
+                     "FROM v_lot_stock s JOIN product_variants pv ON pv.variant_id = s.variant_id ORDER BY s.expiry_date ASC";
         StringBuilder json = new StringBuilder("[");
         try (Connection conn = DBConnect.getConnection(); PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             boolean first = true;
@@ -541,10 +536,12 @@ public class PurchaseInvoiceController extends HttpServlet {
                 json.append("{")
                     .append("\"lotId\":").append(rs.getLong("lot_id")).append(",")
                     .append("\"lotCode\":\"").append(esc(rs.getString("lot_code"))).append("\",")
-                    .append("\"sku\":\"").append(esc(rs.getString("sku"))).append("\",")
+                    .append("\"variantCode\":\"").append(esc(rs.getString("variant_code"))).append("\",")
+                    .append("\"sku\":\"").append(esc(rs.getString("variant_code"))).append("\",")
                     .append("\"variantName\":\"").append(esc(rs.getString("variant_name"))).append("\",")
                     .append("\"roastDate\":\"").append(rs.getDate("roast_date") != null ? rs.getDate("roast_date") : "").append("\",")
                     .append("\"expiryDate\":\"").append(rs.getDate("expiry_date")).append("\",")
+                    .append("\"salePrice\":").append(rs.getLong("sale_price")).append(",")
                     .append("\"qty\":").append(rs.getInt("quantity_on_hand"))
                     .append("}");
             }
@@ -571,9 +568,9 @@ public class PurchaseInvoiceController extends HttpServlet {
     }
 
     private String listMappings() throws Exception {
-        String sql = "SELECT m.mapping_id, m.supplier_id, s.supplier_name, m.supplier_item_code, m.package_id, p.sku, pv.variant_name " +
+        String sql = "SELECT m.mapping_id, m.supplier_id, s.supplier_name, m.supplier_item_code, m.variant_id, pv.variant_code, pv.variant_name " +
                      "FROM supplier_item_mappings m JOIN suppliers s ON s.supplier_id = m.supplier_id " +
-                     "JOIN packages p ON p.package_id = m.package_id JOIN product_variants pv ON pv.variant_id = p.variant_id " +
+                     "JOIN product_variants pv ON pv.variant_id = m.variant_id " +
                      "ORDER BY m.mapping_id DESC";
         StringBuilder json = new StringBuilder("[");
         try (Connection conn = DBConnect.getConnection(); PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
@@ -586,8 +583,10 @@ public class PurchaseInvoiceController extends HttpServlet {
                     .append("\"supplierId\":").append(rs.getInt("supplier_id")).append(",")
                     .append("\"supplierName\":\"").append(esc(rs.getString("supplier_name"))).append("\",")
                     .append("\"supplierItemCode\":\"").append(esc(rs.getString("supplier_item_code"))).append("\",")
-                    .append("\"packageId\":").append(rs.getInt("package_id")).append(",")
-                    .append("\"sku\":\"").append(esc(rs.getString("sku"))).append("\",")
+                    .append("\"variantId\":").append(rs.getInt("variant_id")).append(",")
+                    .append("\"packageId\":").append(rs.getInt("variant_id")).append(",")
+                    .append("\"variantCode\":\"").append(esc(rs.getString("variant_code"))).append("\",")
+                    .append("\"sku\":\"").append(esc(rs.getString("variant_code"))).append("\",")
                     .append("\"variantName\":\"").append(esc(rs.getString("variant_name"))).append("\"")
                     .append("}");
             }
@@ -595,24 +594,24 @@ public class PurchaseInvoiceController extends HttpServlet {
         return json.append("]").toString();
     }
 
-    private void saveMapping(String mappingIdStr, int supplierId, String code, int packageId) throws Exception {
+    private void saveMapping(String mappingIdStr, int supplierId, String code, int variantId) throws Exception {
         try (Connection conn = DBConnect.getConnection()) {
             if (mappingIdStr != null && !mappingIdStr.isEmpty()) {
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "UPDATE supplier_item_mappings SET supplier_id=?, supplier_item_code=?, package_id=? WHERE mapping_id=?")) {
+                        "UPDATE supplier_item_mappings SET supplier_id=?, supplier_item_code=?, variant_id=? WHERE mapping_id=?")) {
                     ps.setInt(1, supplierId);
                     ps.setString(2, code.trim());
-                    ps.setInt(3, packageId);
+                    ps.setInt(3, variantId);
                     ps.setInt(4, Integer.parseInt(mappingIdStr));
                     ps.executeUpdate();
                 }
             } else {
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO supplier_item_mappings (supplier_id, supplier_item_code, package_id) VALUES (?, ?, ?) " +
-                        "ON CONFLICT (supplier_id, supplier_item_code) DO UPDATE SET package_id = EXCLUDED.package_id")) {
+                        "INSERT INTO supplier_item_mappings (supplier_id, supplier_item_code, variant_id) VALUES (?, ?, ?) " +
+                        "ON CONFLICT (supplier_id, supplier_item_code) DO UPDATE SET variant_id = EXCLUDED.variant_id")) {
                     ps.setInt(1, supplierId);
                     ps.setString(2, code.trim());
-                    ps.setInt(3, packageId);
+                    ps.setInt(3, variantId);
                     ps.executeUpdate();
                 }
             }
@@ -629,7 +628,7 @@ public class PurchaseInvoiceController extends HttpServlet {
 
     private String getFormLookups() throws Exception {
         StringBuilder sup = new StringBuilder("[");
-        StringBuilder pkg = new StringBuilder("[");
+        StringBuilder varJson = new StringBuilder("[");
         try (Connection conn = DBConnect.getConnection(); Statement st = conn.createStatement()) {
             ResultSet rs1 = st.executeQuery("SELECT supplier_id, supplier_code, supplier_name FROM suppliers WHERE status = 'ACTIVE' ORDER BY supplier_name");
             boolean f1 = true;
@@ -637,14 +636,18 @@ public class PurchaseInvoiceController extends HttpServlet {
                 if (!f1) sup.append(","); f1 = false;
                 sup.append("{\"id\":").append(rs1.getInt(1)).append(",\"name\":\"").append(esc(rs1.getString(2) + " - " + rs1.getString(3))).append("\"}");
             }
-            ResultSet rs2 = st.executeQuery("SELECT p.package_id, p.sku, pv.variant_name, p.weight_g FROM packages p JOIN product_variants pv ON pv.variant_id = p.variant_id ORDER BY p.sku");
+            ResultSet rs2 = st.executeQuery(
+                "SELECT pv.variant_id, pv.variant_code, pv.variant_name, pv.weight_g " +
+                "FROM product_variants pv WHERE pv.status <> 'INACTIVE' ORDER BY pv.variant_code");
             boolean f2 = true;
             while (rs2.next()) {
-                if (!f2) pkg.append(","); f2 = false;
-                pkg.append("{\"id\":").append(rs2.getInt(1)).append(",\"label\":\"").append(esc(rs2.getString(2) + " - " + rs2.getString(3) + " (" + rs2.getInt(4) + "g)")).append("\"}");
+                if (!f2) varJson.append(","); f2 = false;
+                String wt = rs2.getObject(4) != null ? " (" + rs2.getInt(4) + "g)" : "";
+                varJson.append("{\"id\":").append(rs2.getInt(1))
+                       .append(",\"label\":\"").append(esc(rs2.getString(2) + " - " + rs2.getString(3) + wt)).append("\"}");
             }
         }
-        return "{\"suppliers\":" + sup.append("]") + ",\"packages\":" + pkg.append("]") + "}";
+        return "{\"suppliers\":" + sup.append("]") + ",\"variants\":" + varJson.append("]") + ",\"packages\":" + varJson.toString() + "}";
     }
 
     private Date parseDate(String s) {

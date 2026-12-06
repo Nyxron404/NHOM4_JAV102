@@ -1,4 +1,3 @@
-
 package controllers.quangndth08631;
 
 import jakarta.servlet.ServletException;
@@ -124,10 +123,9 @@ public class AiStockInServlet extends HttpServlet {
                         String batch = batchCodes != null && i < batchCodes.length ? batchCodes[i] : "";
                         String rDate = roastDates != null && i < roastDates.length ? roastDates[i] : "";
                         String eDate = expiryDates != null && i < expiryDates.length ? expiryDates[i] : "";
-                        int qty = quantities != null && i < quantities.length ? Integer.parseInt(quantities[i]) : 1;
-                        long price = unitPrices != null && i < unitPrices.length ? Long.parseLong(unitPrices[i]) : 0L;
+                        int qty = quantities != null && i < quantities.length ? Integer.parseInt(quantities[i].trim()) : 1;
+                        long price = unitPrices != null && i < unitPrices.length ? Long.parseLong(unitPrices[i].trim()) : 0L;
 
-                        // TODO: Goi DAO cua quangndth08631 de luu phieu nhap / lo hang vao PostgreSQL
                         confirmedCount++;
                         summary.append(" [").append(pName)
                                .append(vName.isBlank() ? "" : " - " + vName)
