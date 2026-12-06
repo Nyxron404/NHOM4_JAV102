@@ -166,8 +166,9 @@ public class SalesInvoiceDAO {
      * Ô trạng thái (152). Tab nhanh: DRAFT, COMPLETED, AFTER_SALE (có đổi / trả), CANCELLED.
      * Lọc chuyên sâu: PARTIALLY_PAID, EXCHANGED, RETURNED (trả hàng / hoàn tiền), DEFECT; mã cũ vẫn nhận.
      */
+    // Bọc trong ngoặc: text block bỏ dấu cách cuối dòng, ghép "OR " + "CASE" sẽ thành "ORCASE"
     private static final String STATUS_FILTER = """
-            CASE CAST(? AS TEXT)
+            (CASE CAST(? AS TEXT)
                  WHEN 'DRAFT'          THEN si.order_status = 'DRAFT'
                  WHEN 'COMPLETED'      THEN si.order_status = 'COMPLETED'
                  WHEN 'CANCELLED'      THEN si.order_status = 'CANCELLED'
@@ -179,7 +180,7 @@ public class SalesInvoiceDAO {
                  WHEN 'REFUNDED'       THEN si.refund_status <> 'NONE'
                  WHEN 'DEFECT'         THEN si.has_defect
                  WHEN 'REJECTED'       THEN si.has_rejected_return
-                 ELSE false END
+                 ELSE false END)
             """;
 
     private static int setBaseFilter(PreparedStatement ps, String keyword, String fromDate, String toDate,
