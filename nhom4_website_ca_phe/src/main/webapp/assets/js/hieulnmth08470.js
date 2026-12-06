@@ -717,7 +717,7 @@ $("#grind-form").addEventListener("submit", async (e) => {
 
 // ===================================================== [Thông tin cung cấp NCC]
 // NCC cung cấp những gì: chọn từ danh mục có sẵn (chip bấm chọn nhiều), bấm nút Lưu để ghi.
-// Dạng hàng giao chỉ chọn 1. Chưa bấm Lưu thì chưa có gì thay đổi trong CSDL.
+// Dạng hàng giao chọn 1 hoặc cả 2. Chưa bấm Lưu thì chưa có gì thay đổi trong CSDL.
 // Độ xay chỉ hiện khi NCC có giao "Xay sẵn". Giống chỉ hiện của các loài đã chọn.
 
 // Tên, biểu tượng và thứ tự các phần trên màn hình
@@ -727,14 +727,14 @@ const CAP_PARTS = [["REGION", "Vùng trồng", "⛰️"], ["SPECIES", "Loài cà
 /** Ô tóm tắt ở danh sách NCC: dạng hàng + số mục từng phần; còn trống thì nhắc "Chưa khai báo". */
 function capSummary(s) {
     if (!s) return muted("Chưa khai báo");
-    const forms = { WHOLE: "Nguyên hạt", GROUND: "Xay sẵn" }[s.supplyForm] || "";
+    const forms = [s.wholeBean ? "Nguyên hạt" : "", s.ground ? "Xay sẵn" : ""].filter(Boolean).join(", ");
     const parts = [[s.regions, "vùng"], [s.species, "loài"], [s.varieties, "giống"], [s.processes, "sơ chế"], [s.roasts, "mức rang"]]
         .filter(([n]) => Number(n) > 0).map(([n, t]) => `${n} ${t}`);
     if (!forms && !parts.length) return muted("Chưa khai báo");
     return (forms ? `<div><strong>${esc(forms)}</strong></div>` : "") + `<div class="hl-muted">${esc(parts.join(" · ") || "Chưa chọn thuộc tính")}</div>`;
 }
 
-let capData = null;   // dữ liệu màn hình đang mở: {supplier, form, options, selected}
+let capData = null;   // dữ liệu màn hình đang mở: {supplier, forms, options, selected}
 let capDirty = false; // có thay đổi chưa lưu
 
 async function openCaps(id) {
@@ -757,24 +757,24 @@ const chip = (part, id, name, on) =>
     `<button type="button" class="hl-chip ${on ? "on" : ""}" data-part="${part}" data-id="${id}" aria-pressed="${on}">${esc(name)}</button>`;
 
 function renderCaps() {
-    const form = capData.form, sel = capData.selected, opt = capData.options;
+    const f = capData.forms, sel = capData.selected, opt = capData.options;
     // Các phần đang hiện (độ xay chỉ hiện khi NCC giao hàng xay sẵn) + số phần đã khai báo
-    const parts = CAP_PARTS.filter(([p]) => p !== "GRIND" || form === "GROUND");
-    const done = parts.filter(([p]) => sel[p].size).length + (form ? 1 : 0);
+    const parts = CAP_PARTS.filter(([p]) => p !== "GRIND" || f.GROUND);
+    const done = parts.filter(([p]) => sel[p].size).length + (f.WHOLE || f.GROUND ? 1 : 0);
     const total = parts.length + 1;
 
     // Thanh tiến độ: đã khai báo bao nhiêu phần
     let html = `<div class="cap-progress"><div><b>${done}/${total}</b> phần đã khai báo</div>
         <div class="cap-bar"><span style="width:${Math.round(done * 100 / total)}%"></span></div></div>`;
 
-    // Dạng hàng giao: 2 thẻ lựa chọn lớn, CHỈ CHỌN 1 (chọn thẻ này thì bỏ thẻ kia)
+    // Dạng hàng giao: 2 thẻ lựa chọn lớn, chọn 1 hoặc cả 2
     const formCard = (key, icon, title, hint, on) => `<button type="button" class="cap-form ${on ? "on" : ""}"
             data-part="FORM" data-id="${key}" aria-pressed="${on}">
             <span class="cap-form-icon">${icon}</span><span><b>${title}</b><small>${hint}</small></span>
             <span class="cap-check">${on ? "✓" : ""}</span></button>`;
-    html += `<section class="cap-card cap-wide"><header><h3>📦 Dạng hàng giao</h3><span class="cap-hint">Chọn 1</span></header>
-        <div class="cap-forms">${formCard("WHOLE", "🫘", "Nguyên hạt", "Cửa hàng bán nguyên hạt hoặc tự xay", form === "WHOLE")}
-        ${formCard("GROUND", "☕", "Xay sẵn", "NCC xay sẵn - khai báo thêm độ xay", form === "GROUND")}</div></section>`;
+    html += `<section class="cap-card cap-wide"><header><h3>📦 Dạng hàng giao</h3><span class="cap-hint">Chọn 1 hoặc cả 2</span></header>
+        <div class="cap-forms">${formCard("WHOLE", "🫘", "Nguyên hạt", "Cửa hàng bán nguyên hạt hoặc tự xay", f.WHOLE)}
+        ${formCard("GROUND", "☕", "Xay sẵn", "NCC xay sẵn - khai báo thêm độ xay", f.GROUND)}</div></section>`;
 
     // Mỗi phần 1 thẻ trong lưới 2 cột: tiêu đề + số đã chọn + các chip
     html += `<div class="cap-grid">`;
@@ -814,9 +814,9 @@ $("#cap-body").addEventListener("click", (e) => {
     if (!b) return;
     const part = b.dataset.part, id = Number(b.dataset.id), sel = capData.selected;
     if (part === "FORM") {
-        // Chọn 1: bấm thẻ đang chọn thì bỏ chọn, bấm thẻ kia thì đổi sang
-        capData.form = capData.form === b.dataset.id ? null : b.dataset.id;
-        if (capData.form !== "GROUND") sel.GRIND.clear();            // không xay sẵn -> bỏ độ xay
+        // Bật / tắt từng thẻ, chọn được cả 2
+        capData.forms[b.dataset.id] = !capData.forms[b.dataset.id];
+        if (!capData.forms.GROUND) sel.GRIND.clear();                // không xay sẵn -> bỏ độ xay
     } else if (sel[part].has(id)) {
         sel[part].delete(id);
         if (part === "SPECIES") {
@@ -832,7 +832,8 @@ $("#cap-body").addEventListener("click", (e) => {
 
 // Nút Lưu: gửi dạng hàng + toàn bộ lựa chọn của mọi phần (mỗi id 1 tham số lặp lại)
 $("#cap-save").addEventListener("click", async () => {
-    const params = new URLSearchParams({ action: "saveCaps", id: capData.supplier.supplierId, form: capData.form || "" });
+    const params = new URLSearchParams({ action: "saveCaps", id: capData.supplier.supplierId });
+    for (const k of ["WHOLE", "GROUND"]) if (capData.forms[k]) params.append("form", k);   // 0, 1 hoặc 2 giá trị
     for (const [part] of CAP_PARTS) for (const id of capData.selected[part]) params.append(part, id);
     $("#cap-save").disabled = true;
     let status = 0, body;

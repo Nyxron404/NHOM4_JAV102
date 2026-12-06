@@ -93,7 +93,7 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     protected boolean handleExtraPost(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
         // Không phải action=status -> không xử lý
-        // [Thông tin cung cấp NCC] nút Lưu: action=saveCaps&id=NCC&form=WHOLE|GROUND
+        // [Thông tin cung cấp NCC] nút Lưu: action=saveCaps&id=NCC&form=WHOLE&form=GROUND (1 hoặc cả 2)
         //   &REGION=1&REGION=2&SPECIES=..&VARIETY=..&PROCESS=..&ROAST=..&GRIND=.. (mỗi phần gửi lặp nhiều giá trị)
         if ("saveCaps".equals(action)) {
             Integer id = Form.parseId(req.getParameter("id"));
@@ -101,7 +101,9 @@ public class SupplierServlet extends CrudServlet<Supplier> {
                 fail(resp, 404, "Không tìm thấy nhà cung cấp");
                 return true;
             }
-            String form = Form.clean(req.getParameter("form"));     // rỗng = chưa chọn dạng hàng
+            // Dạng hàng giao: gửi 0, 1 hoặc 2 giá trị form
+            java.util.List<String> forms = req.getParameterValues("form") == null
+                    ? java.util.List.of() : java.util.List.of(req.getParameterValues("form"));
             java.util.Map<String, java.util.List<Integer>> chosen = new java.util.HashMap<>();
             for (String part : java.util.List.of("REGION", "SPECIES", "VARIETY", "PROCESS", "ROAST", "GRIND")) {
                 java.util.List<Integer> ids = new java.util.ArrayList<>();
@@ -115,7 +117,7 @@ public class SupplierServlet extends CrudServlet<Supplier> {
                 chosen.put(part, ids);
             }
             try {
-                capDao.saveAll(id, form, chosen);
+                capDao.saveAll(id, forms.contains("WHOLE"), forms.contains("GROUND"), chosen);
                 ok(resp, "Đã lưu thông tin cung cấp");
             } catch (IllegalArgumentException e) {
                 fail(resp, 400, e.getMessage());
@@ -146,7 +148,7 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     // Đổi chuỗi thành enum ActiveStatus; sai giá trị thì trả null
     /**
      * [Thông tin cung cấp NCC] GET ?action=caps&amp;id=5
-     * -> {"supplier", "form":WHOLE|GROUND|null, "options":{phần:[{id,name,..}]}, "selected":{phần:[id]}}
+     * -> {"supplier", "forms":{WHOLE:bool,GROUND:bool}, "options":{phần:[{id,name,..}]}, "selected":{phần:[id]}}
      */
     @Override
     protected boolean handleExtraGet(String action, HttpServletRequest req, HttpServletResponse resp)
