@@ -468,11 +468,17 @@ CREATE TABLE notifications (
     message d_note NOT NULL,
     created_at timestamp with time zone NOT NULL DEFAULT now(),
     sales_return_id bigint,
+    qr_report_id bigint,
     CONSTRAINT notifications_pkey PRIMARY KEY (notification_id),
-    CONSTRAINT ck_notif_target CHECK (((((notification_type)::text = 'LOW_STOCK'::text) AND (variant_id IS NOT NULL) AND (lot_id IS NULL) AND (sales_return_id IS NULL)) OR (((notification_type)::text = ANY ((ARRAY['NEAR_EXPIRY'::character varying, 'EXPIRED'::character varying])::text[])) AND (lot_id IS NOT NULL) AND (variant_id IS NULL) AND (sales_return_id IS NULL)) OR (((notification_type)::text = ANY ((ARRAY['RETURN_REQ'::character varying, 'DEFECT_ITEM'::character varying])::text[])) AND (sales_return_id IS NOT NULL) AND (lot_id IS NULL) AND (variant_id IS NULL)))),
-    CONSTRAINT ck_notif_type CHECK (((notification_type)::text = ANY ((ARRAY['NEAR_EXPIRY'::character varying, 'EXPIRED'::character varying, 'LOW_STOCK'::character varying, 'RETURN_REQ'::character varying, 'DEFECT_ITEM'::character varying])::text[])))
+    CONSTRAINT ck_notif_target CHECK (
+        (notification_type = 'LOW_STOCK' AND variant_id IS NOT NULL AND lot_id IS NULL AND sales_return_id IS NULL AND qr_report_id IS NULL)
+        OR (notification_type IN ('NEAR_EXPIRY', 'EXPIRED') AND lot_id IS NOT NULL AND variant_id IS NULL AND sales_return_id IS NULL AND qr_report_id IS NULL)
+        OR (notification_type IN ('RETURN_REQ', 'DEFECT_ITEM') AND sales_return_id IS NOT NULL AND lot_id IS NULL AND variant_id IS NULL AND qr_report_id IS NULL)
+        OR (notification_type = 'QR_REPORT' AND qr_report_id IS NOT NULL AND lot_id IS NULL AND variant_id IS NULL AND sales_return_id IS NULL)
+    ),
+    CONSTRAINT ck_notif_type CHECK (((notification_type)::text = ANY ((ARRAY['NEAR_EXPIRY'::character varying, 'EXPIRED'::character varying, 'LOW_STOCK'::character varying, 'RETURN_REQ'::character varying, 'DEFECT_ITEM'::character varying, 'QR_REPORT'::character varying])::text[])))
 );
-COMMENT ON TABLE notifications IS 'Thông báo hệ thống (cận hạn, hết hạn, tồn thấp theo biến thể, đổi trả)';
+COMMENT ON TABLE notifications IS 'Thông báo hệ thống (kho, đổi trả, QR không hợp lệ)';
 
 CREATE TABLE operators (
     operator_id integer GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -684,6 +690,7 @@ CREATE TABLE qr_invalid_reports (
     report_id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
     scanned_token character varying(64) NOT NULL,
     product_id integer,
+    reported_by integer,
     reason character varying(12) NOT NULL,
     note d_note,
     ip_address inet,
@@ -696,7 +703,7 @@ CREATE TABLE qr_invalid_reports (
     CONSTRAINT ck_qr_reports_resolve CHECK ((((status)::text = 'RESOLVED'::text) = ((resolved_by IS NOT NULL) AND (resolved_at IS NOT NULL)))),
     CONSTRAINT ck_qr_reports_status CHECK (((status)::text = ANY ((ARRAY['NEW'::character varying, 'RESOLVED'::character varying])::text[])))
 );
-COMMENT ON TABLE qr_invalid_reports IS 'Báo cáo QR không hợp lệ từ khách quét QR sản phẩm';
+COMMENT ON TABLE qr_invalid_reports IS 'Báo cáo QR không hợp lệ từ khách hàng hoặc nhân viên';
 
 CREATE TABLE roast_levels (
     roast_level_id integer GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -1062,6 +1069,7 @@ ALTER TABLE lots ADD CONSTRAINT lots_purchase_line_id_fkey FOREIGN KEY (purchase
 ALTER TABLE notification_reads ADD CONSTRAINT notification_reads_notification_id_fkey FOREIGN KEY (notification_id) REFERENCES notifications(notification_id);
 ALTER TABLE notification_reads ADD CONSTRAINT notification_reads_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(user_id);
 ALTER TABLE notifications ADD CONSTRAINT notifications_lot_id_fkey FOREIGN KEY (lot_id) REFERENCES lots(lot_id);
+ALTER TABLE notifications ADD CONSTRAINT notifications_qr_report_id_fkey FOREIGN KEY (qr_report_id) REFERENCES qr_invalid_reports(report_id);
 ALTER TABLE notifications ADD CONSTRAINT notifications_sales_return_id_fkey FOREIGN KEY (sales_return_id) REFERENCES sales_returns(sales_return_id);
 ALTER TABLE notifications ADD CONSTRAINT notifications_variant_id_fkey FOREIGN KEY (variant_id) REFERENCES product_variants(variant_id);
 ALTER TABLE operators ADD CONSTRAINT operators_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(user_id);
@@ -1085,6 +1093,7 @@ ALTER TABLE purchase_invoice_lines ADD CONSTRAINT purchase_invoice_lines_variant
 ALTER TABLE purchase_invoices ADD CONSTRAINT purchase_invoices_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(user_id);
 ALTER TABLE purchase_invoices ADD CONSTRAINT purchase_invoices_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES suppliers(supplier_id);
 ALTER TABLE qr_invalid_reports ADD CONSTRAINT qr_invalid_reports_product_id_fkey FOREIGN KEY (product_id) REFERENCES products(product_id);
+ALTER TABLE qr_invalid_reports ADD CONSTRAINT qr_invalid_reports_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES users(user_id) ON DELETE SET NULL;
 ALTER TABLE qr_invalid_reports ADD CONSTRAINT qr_invalid_reports_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES users(user_id);
 ALTER TABLE role_permissions ADD CONSTRAINT role_permissions_permission_id_fkey FOREIGN KEY (permission_id) REFERENCES permissions(permission_id);
 ALTER TABLE role_permissions ADD CONSTRAINT role_permissions_role_id_fkey FOREIGN KEY (role_id) REFERENCES roles(role_id);
@@ -1156,7 +1165,7 @@ CREATE INDEX ix_login_user ON public.login_histories USING btree (user_id, logge
 CREATE INDEX ix_lot_price_hist_lot ON public.lot_price_histories USING btree (lot_id, changed_at DESC);
 CREATE INDEX ix_lots_expiry ON public.lots USING btree (expiry_date);
 CREATE INDEX ix_notifications_created ON public.notifications USING btree (created_at DESC);
-CREATE UNIQUE INDEX ux_notif_once_per_day ON public.notifications USING btree (notification_type, COALESCE(lot_id, (0)::bigint), COALESCE(variant_id, 0), COALESCE(sales_return_id, (0)::bigint), (((created_at AT TIME ZONE 'Asia/Ho_Chi_Minh'::text))::date));
+CREATE UNIQUE INDEX ux_notif_once_per_day ON public.notifications USING btree (notification_type, COALESCE(lot_id, (0)::bigint), COALESCE(variant_id, 0), COALESCE(sales_return_id, (0)::bigint), COALESCE(qr_report_id, (0)::bigint), (((created_at AT TIME ZONE 'Asia/Ho_Chi_Minh'::text))::date));
 CREATE UNIQUE INDEX ux_operators_pin_active ON public.operators USING btree (pin_hmac) WHERE (is_active AND (pin_hmac IS NOT NULL));
 CREATE INDEX ix_payments_invoice ON public.payments USING btree (sales_invoice_id);
 CREATE INDEX ix_payments_operator ON public.payments USING btree (operator_id, paid_at);

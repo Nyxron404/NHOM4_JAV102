@@ -35,7 +35,7 @@ const CMS_MENU = [
     ] },
     { group: "Sản phẩm", items: [
         { icon: "📋", text: "Sản phẩm & giá bán", href: "pages/minhpvth08530/minhpvth08530.html", perm: "PRODUCT_MANAGE" },
-        { icon: "🔳", text: "QR sản phẩm", href: "qr.html", perm: "PRODUCT_MANAGE" },
+        { icon: "🔳", text: "QR sản phẩm", href: "qr.html" },
         { icon: "🗂️", text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html", perm: "CATALOG_MANAGE" },
     ] },
     { group: "Báo cáo", items: [

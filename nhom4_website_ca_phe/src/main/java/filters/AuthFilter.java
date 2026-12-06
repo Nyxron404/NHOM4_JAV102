@@ -70,14 +70,15 @@ public class AuthFilter implements Filter {
     /**
      * Phân quyền theo đường dẫn: trang / API -> mã quyền cần có (bảng permissions).
      * Khóa kết thúc bằng "/" hoặc "*" = khớp theo tiền tố, còn lại khớp đúng đường dẫn (và cả "/..." bên dưới).
-     * Nhân viên quầy (STAFF) mặc định chỉ có SALES_POS, SALES_INVOICE_VIEW nên không vào được sản phẩm, danh mục, kho.
+     * Nhân viên quầy (STAFF) không vào trang quản lý sản phẩm, danh mục hoặc kho;
+     * trang QR là ngoại lệ chỉ đọc, còn các thao tác ghi vẫn được kiểm tra bởi ProductController.
      */
     private static final Map<String, String> PATH_PERMISSIONS = new LinkedHashMap<>();
     static {
-        // Sản phẩm & giá bán, QR sản phẩm
+        // Sản phẩm & giá bán
         PATH_PERMISSIONS.put("/pages/minhpvth08530/minhpvth08530.html", "PRODUCT_MANAGE");
-        PATH_PERMISSIONS.put("/qr.html", "PRODUCT_MANAGE");
-        PATH_PERMISSIONS.put("/api/products", "PRODUCT_MANAGE");
+        // /qr.html và GET /api/products cho nhân viên đăng nhập xem/báo lỗi QR;
+        // ProductController vẫn yêu cầu PRODUCT_MANAGE cho mọi thao tác ghi.
         PATH_PERMISSIONS.put("/api/variants", "PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/variant-images", "PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/product-lookups", "PRODUCT_MANAGE");

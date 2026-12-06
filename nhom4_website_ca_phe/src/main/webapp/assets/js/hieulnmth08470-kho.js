@@ -30,7 +30,7 @@
     const COUNT_STATUS = { DRAFT: "Nháp", PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
     const COUNT_TYPE = { COUNT: "Kiểm kê", ADJUSTMENT: "Điều chỉnh lô" };
     // Nhãn loại thông báo (UC127)
-    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả" };
+    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả", QR_REPORT: "Báo cáo QR không hợp lệ" };
 
     // Các biểu tượng SVG dùng trên nút
     const ICON = {
@@ -1554,8 +1554,17 @@
         function notifyDetail(d) {
             const items = [["Loại", badge(d.notificationType, NOTIFY_TYPE)], ["Thời gian", dateTime(d.createdAt)]];
             let link = "";
+            if (d.qrReportId) {
+                const QR_STATUS = { NEW: "Chưa xử lý", RESOLVED: "Đã xử lý" };
+                const QR_REASON = { NOT_FOUND: "Không tìm thấy QR", INACTIVE: "Sản phẩm ngừng kinh doanh",
+                    WRONG_INFO: "Thông tin sai", OTHER: "Khác" };
+                items.push(["Mã báo cáo QR", esc(d.qrReportId)], ["Sản phẩm", esc(d.qrProductName || "Không xác định")],
+                    ["Mã QR", esc(d.qrScannedToken || "")], ["Lý do", esc(QR_REASON[d.qrReportReason] || d.qrReportReason || "")],
+                    ["Người báo", esc(d.qrReporterName || "Khách hàng")],
+                    ["Trạng thái", badge(d.qrReportStatus, QR_STATUS)], ["Ghi chú", esc(d.qrReportNote || "—")]);
+                link = `<a class="btn-big primary" href="../../qr.html?report=${encodeURIComponent(d.qrReportId)}">${ICON.box} Mở báo cáo QR</a>`;
             // Thông báo đổi/trả (RETURN_REQ, DEFECT_ITEM): mã phiếu, trạng thái, nút mở phiếu đổi/trả
-            if (d.salesReturnId) {
+            } else if (d.salesReturnId) {
                 const RETURN_STATUS = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
                 items.push(["Mã phiếu đổi/trả", esc(d.returnNo || "")], ["Trạng thái phiếu", badge(d.returnStatus, RETURN_STATUS)]);
                 link = `<a class="btn-big primary" href="../longdtta00178/longdtta001785.html?return=${encodeURIComponent(d.salesReturnId)}">${ICON.box} Mở phiếu đổi/trả</a>`;
