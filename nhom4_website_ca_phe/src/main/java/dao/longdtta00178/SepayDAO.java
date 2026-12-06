@@ -83,6 +83,7 @@ public class SepayDAO {
                     ps.executeUpdate();
                 }
 
+                SalesOrderDAO.touch(con, invoiceId);         // tạo QR = có thao tác: đơn (và QR) còn đủ 30 phút
                 con.commit();
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("paymentId", paymentId);

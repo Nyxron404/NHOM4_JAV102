@@ -78,7 +78,7 @@
                   <th class="col-prod">Sản phẩm</th>
                   <th class="col-lot">Lô</th>
                   <th class="col-exp">HSD</th>
-                  <th class="col-stock text-center">Tồn</th>
+                  <th class="col-stock text-center">Còn bán</th>
                   <th class="col-price text-end">Đơn giá</th>
                   <th class="col-act"></th>
                 </tr>
@@ -93,12 +93,9 @@
         <!-- ========== CỘT PHẢI: ĐƠN ĐANG LẬP (đầu đơn | danh sách cuộn | chân thanh toán ghim đáy) ========== -->
         <div class="panel order d-flex flex-column p-0">
 
-          <!-- Đầu đơn dải 1: tab các đơn chờ tạo hôm nay (tối đa 5) + danh sách đầy đủ + đơn mới -->
+          <!-- Đầu đơn dải 1: tab các đơn chờ (tối đa 5, cả cửa hàng) + đơn mới -->
           <div class="order-tabs">
             <div class="order-tab-list" id="draftTabs"></div>
-            <button type="button" class="btn btn-sm order-tab-more" id="btnPendingList" title="Tất cả đơn chờ">
-              <i class="bi bi-list-ul"></i><span class="badge" id="pendingBadge">0</span>
-            </button>
             <button type="button" class="btn btn-sm btn-primary" id="btnNewOrder"><i class="bi bi-plus-lg"></i> Đơn mới</button>
           </div>
           <!-- Đầu đơn dải 2: mã đơn · giờ tạo · người lập + hủy đơn chờ -->
@@ -190,24 +187,6 @@
             <a href="#ban-hang" class="btn">Đóng</a>
             <button class="btn" id="btnsepRenew">Tạo lại QR</button>
             <a class="btn btn-primary" id="sepOpen" href="#" target="_blank">Mở trang thanh toán</a>
-          </div>
-        </div>
-      </div>
-            <!-- Danh sách đơn chờ thanh toán: mở lại 1 đơn để thu tiền, xác nhận (JS điền) -->
-      <div id="modal-don-cho" class="modal">
-        <div class="modal-box">
-          <div class="modal-head">
-            <span>Đơn chờ thanh toán</span>
-            <a href="#ban-hang" class="icon-btn">✕</a>
-          </div>
-          <div class="field">
-            <input type="text" id="pendingSearch" placeholder="Tìm theo mã đơn, VD: 0009" />
-          </div>
-          <div class="muted" id="pendingInfo"></div>
-          <div id="pendingList"></div>
-          <div class="modal-actions">
-            <button class="btn" id="btnPendingMore" style="display: none">Xem thêm</button>
-            <a href="#ban-hang" class="btn">Đóng</a>
           </div>
         </div>
       </div>

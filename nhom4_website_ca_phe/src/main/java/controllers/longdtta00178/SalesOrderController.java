@@ -123,7 +123,7 @@ public class SalesOrderController extends HttpServlet {
         if (!SepayConfig.isConfigured()) throw new IllegalArgumentException("Chưa cấu hình tài khoản nhận tiền SePay");
         Map<String, Object> result = new LinkedHashMap<>(sepayDao.createPayment(invoiceId));
         result.put("qrImage", SepayConfig.qrImage((BigDecimal) result.get("amount"), (String) result.get("txnRef")));
-        result.put("expireMinutes", SepayConfig.EXPIRE_MINUTES);
+        result.put("expireMinutes", dao.draftExpireMinutes());   // QR hết hạn cùng đơn chờ
         resp.getWriter().write(SalesJson.object(result));
     }
 
