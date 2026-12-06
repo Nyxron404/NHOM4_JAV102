@@ -128,9 +128,8 @@ public class SupplierDAO extends BaseDAO {
         // [Sửa 2] Đếm thêm phiếu trả NCC (bảng supplier_returns) để chặn xóa NCC đã có phiếu trả
         return count("SELECT (SELECT count(*) FROM purchase_invoices WHERE supplier_id = ?)"
                 + " + (SELECT count(*) FROM supplier_item_mappings WHERE supplier_id = ?)"
-                + " + (SELECT count(*) FROM supplier_returns WHERE supplier_id = ?)"
-                // [Gán độ xay theo biến thể] NCC đã khai báo mặt hàng chào bán cũng không xóa được
-                + " + (SELECT count(*) FROM supplier_offerings WHERE supplier_id = ?)", id, id, id, id);
+                + " + (SELECT count(*) FROM supplier_returns WHERE supplier_id = ?)", id, id, id);
+        // [Bỏ mặt hàng NCC] không còn đếm supplier_offerings (bảng dư thừa trong mô hình 3 lớp)
     }
 
     /** supplier_id -> số hóa đơn nhập. */

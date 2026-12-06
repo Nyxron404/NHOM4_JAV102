@@ -340,9 +340,7 @@ const CATALOGS = {
         // NCC ngừng hợp tác: dòng hiện mờ
         rowClass: r => r.status === "INACTIVE" ? "is-inactive" : "",
         // Nút đổi trạng thái: đang hợp tác -> Ngừng, ngừng -> Hợp tác lại
-        // [Gán độ xay theo biến thể] nút "Mặt hàng" mở danh sách mặt hàng NCC chào bán
-        extraActions: r => `<a class="hl-btn hl-btn-sm" href="#nha-cung-cap/mat-hang?id=${r.supplierId}">Mặt hàng</a>`
-            + `<button type="button" class="hl-btn hl-btn-sm" data-act="status" data-id="${r.supplierId}"
+        extraActions: r => `<button type="button" class="hl-btn hl-btn-sm" data-act="status" data-id="${r.supplierId}"
                 data-status="${r.status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}">${r.status === "ACTIVE" ? "Ngừng hợp tác" : "Hợp tác lại"}</button>`,
         blocked: "Đã có hóa đơn nhập, hãy dùng Ngừng hợp tác",
     },
@@ -701,71 +699,6 @@ $("#grind-form").addEventListener("submit", async (e) => {
 
 // ===================================================== 5. ĐIỀU HƯỚNG THEO # TRÊN ĐỊA CHỈ
 
-// ===================================================== [Mặt hàng NCC]
-// [3 lớp] Tab "Gán độ xay theo biến thể" đã bỏ: bảng variant_grind_options bị nhóm xóa,
-// độ xay giờ là 1 thuộc tính của biến thể (khai báo ở trang Sản phẩm). Chỉ giữ phần mặt hàng NCC.
-
-// Tên hiển thị của dạng hàng NCC giao (supplier_offerings.supply_form)
-const SUPPLY_FORMS = { GREEN: "Nhân xanh", ROASTED_WHOLE: "Rang nguyên hạt", ROASTED_GROUND: "Rang xay sẵn" };
-
-// ---------- Mặt hàng NCC chào bán (#nha-cung-cap/mat-hang?id=..)
-let offerSupplierId = null;
-
-async function openOffers(id) {
-    const { status, body } = await api("nha-cung-cap", { action: "offers", id });
-    if (status !== 200) {
-        flash = { type: "error", message: body.message };
-        location.hash = "#nha-cung-cap";
-        return;
-    }
-    offerSupplierId = body.supplier.supplierId;
-    $("#of-title").textContent = `Mặt hàng của “${body.supplier.supplierName}”`;
-    // Ô chọn biến thể: "Sản phẩm – Biến thể (Vùng)"
-    $("#of-variant").innerHTML = optionsHtml(body.variants.map(v => ({
-        value: v.variantId,
-        text: `${v.productName} – ${v.variantName}${v.regionName ? " (" + v.regionName + ")" : ""}`,
-    })), "", "— Chọn biến thể —");
-    $("#of-grind").innerHTML = optionsHtml(body.grindSizes.map(g => ({ value: g.grindSizeId, text: g.grindName })), "", "— Độ xay NCC giao —");
-    toggleOfferGrind();
-    $("#of-body").innerHTML = body.offers.length ? body.offers.map(o => `<tr>
-            <td><strong>${esc(o.variantName)}</strong> <span class="hl-code">${esc(o.variantCode)}</span>
-                <div class="hl-muted">${esc(o.productName)}</div></td>
-            <td>${dash(o.regionName)}</td>
-            <td><span class="hl-badge hl-form-${o.supplyForm.toLowerCase()}">${esc(SUPPLY_FORMS[o.supplyForm])}</span>${o.grindName ? " " + esc(o.grindName) : ""}</td>
-            <td class="hl-muted">${esc(o.note)}</td>
-            <td class="hl-act"><button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-offer="${o.offeringId}">Xóa</button></td>
-        </tr>`).join("")
-        : `<tr><td colspan="5" class="hl-empty">Nhà cung cấp chưa có mặt hàng nào. Thêm ở khung phía trên.</td></tr>`;
-    $("#of-count").textContent = body.offers.length + " mặt hàng";
-}
-
-// Chỉ hiện ô "Độ xay NCC giao" khi dạng hàng là Rang xay sẵn
-function toggleOfferGrind() {
-    const ground = $("#of-form").elements.supplyForm.value === "ROASTED_GROUND";
-    $("#of-grind-wrap").hidden = !ground;
-    $("#of-grind").required = ground;
-}
-$("#of-form").elements.supplyForm.addEventListener("change", toggleOfferGrind);
-
-$("#of-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const { status, body } = await api("nha-cung-cap", formParams(e.target, { action: "addOffer", id: offerSupplierId }), "POST");
-    showAlert(status === 200 ? "success" : "error", body.message);
-    if (status === 200) {
-        e.target.reset();
-        openOffers(offerSupplierId);
-    }
-});
-
-$("#of-body").addEventListener("click", async (e) => {
-    const btn = e.target.closest("button[data-offer]");
-    if (!btn || !confirm("Xóa mặt hàng này của nhà cung cấp?")) return;
-    const { status, body } = await api("nha-cung-cap",
-        { action: "deleteOffer", id: offerSupplierId, offeringId: btn.dataset.offer }, "POST");
-    showAlert(status === 200 ? "success" : "error", body.message);
-    openOffers(offerSupplierId);
-});
-
 // Điều hướng theo phần # của địa chỉ: chọn màn hình và tab
 function route() {
     // Tách đường dẫn và tham số, VD #vung-trong?q=cau
@@ -783,16 +716,12 @@ function route() {
         tab = "phuong-phap-pha"; view = "view-grind";
         openGrind(params.id);
     // Tên danh mục hợp lệ -> màn hình danh sách
-    } else if (path === "nha-cung-cap/mat-hang") {
-        // [Gán độ xay theo biến thể] mặt hàng NCC chào bán
-        tab = "nha-cung-cap"; view = "view-offers";
-        openOffers(params.id);
     } else if (CATALOGS[path]) {
         tab = path; view = "view-list";
         openList(path, params);
     }
     // Hiện đúng 1 màn hình, tô tab đang chọn, đổi tiêu đề trang
-    for (const id of ["view-home", "view-list", "view-grind", "view-offers"]) $("#" + id).hidden = id !== view;
+    for (const id of ["view-home", "view-list", "view-grind"]) $("#" + id).hidden = id !== view;
     document.querySelectorAll(".hl-tab").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
     document.title = (tab === "tong-quan" ? "Tổng quan" : CATALOGS[tab].title) + " - Danh mục";
 }
