@@ -453,7 +453,12 @@ function updateForm(e) {
     const canAct = inv.orderStatus === "COMPLETED" && (afterLeave ? inv.afterLeaveAllowed && me.canRequest
         : inv.counterAllowed && me.canCounter);
 
-    document.getElementById("newInvoiceBox").style.display = type === "EXCHANGE" ? "" : "none";
+    const exchange = type === "EXCHANGE";
+    // Đổi hàng: tiền hàng trả cấn trừ khi phiếu được duyệt ngay (tại quầy, hoặc chủ tự làm)
+    const creditNow = !afterLeave || me.canApprove;
+    document.getElementById("typeHint").textContent = !exchange ? ""
+        : creditNow ? "Lập phiếu và đơn đổi, mở màn bán hàng chọn hàng mới. Tiền hàng trả cấn trừ vào đơn đổi."
+        : "Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, chủ duyệt xong hoàn tiền hàng trả riêng.";
     document.getElementById("customerBox").style.display = afterLeave ? "" : "none";
     document.getElementById("btnReject").style.display = afterLeave && me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
     document.getElementById("rtStep3").style.display = afterLeave ? "" : "none";
@@ -465,13 +470,14 @@ function updateForm(e) {
         <div><small>Bán lại được</small><b>${s.resalable} túi</b></div>
         <div><small>Hàng lỗi</small><b>${s.defective} túi</b></div>
         <div><small>Chưa kiểm xong</small><b>${s.bags - s.checked} túi</b></div>
-        <div><small>${afterLeave ? "Tiền hoàn dự kiến, chủ duyệt rồi hoàn" : "Tiền mặt trả lại khách"}</small>
+        <div><small>${exchange ? (creditNow ? "Cấn trừ vào đơn đổi tối đa" : "Hoàn sau khi chủ duyệt")
+                     : afterLeave ? "Tiền hoàn dự kiến, chủ duyệt rồi hoàn" : "Tiền mặt trả lại khách"}</small>
              <b class="money-big">${money(Math.min(s.total, Number(inv.paidAmount)))}</b></div>`;
 
     const submit = document.getElementById("btnSubmit");
-    submit.textContent = afterLeave
-        ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
-        : (type === "EXCHANGE" ? "Xác nhận đổi tại quầy" : "Xác nhận hoàn tại quầy");
+    submit.innerHTML = exchange ? '<i class="bi bi-arrow-left-right"></i> Lập đơn đổi'
+        : afterLeave ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
+        : "Xác nhận hoàn tại quầy";
     submit.disabled = !canAct || s.bags === 0 || s.checked < s.bags || (afterLeave && s.uploading > 0);
     submit.title = s.uploading && afterLeave ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
     renderSteps();
@@ -548,7 +554,7 @@ function resetForm() {
     Object.values(bagState).forEach(bag => Object.values(bag.img).forEach(dropImage));
     bagState = {};
     bags = [];
-    ["fNewInvoice", "fCustomerName", "fCustomerPhone", "fReason", "fRejectReason"].forEach(id => { document.getElementById(id).value = ""; });
+    ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason"].forEach(id => { document.getElementById(id).value = ""; });
     document.getElementById("fType").value = "RETURN";
     document.getElementById("rejectBox").style.display = "none";
     msg("submitMsg", "");
@@ -566,7 +572,6 @@ function buildForm(action, reason) {
     form.append("channel", channel);
     form.append("requestType", document.getElementById("fType").value);
     form.append("reason", reason);
-    form.append("newInvoiceNo", document.getElementById("fNewInvoice").value);
     const counter = channel === "COUNTER";
     form.append("bags", bags.map(bag => {
         const q = new URLSearchParams({ a: bag.allocationId });
@@ -603,8 +608,13 @@ async function submit(action) {
     if (s.uploading && channel !== "COUNTER") { msg("submitMsg", "Đợi tải xong " + s.uploading + " ảnh"); return; }
 
     const refund = money(Math.min(s.total, Number(current.invoice.paidAmount)));
+    const exchange = document.getElementById("fType").value === "EXCHANGE";
     const question = action === "reject"
         ? "Ghi nhận từ chối đổi / trả cho đơn này? Đơn sẽ bị gắn cờ cảnh báo."
+        : exchange
+            ? "Lập phiếu đổi " + s.bags + " túi và mở đơn đổi ở màn bán hàng?"
+              + (channel === "COUNTER" || me.canApprove ? " Hàng trả nhập lại kho ngay, tiền hàng trả cấn trừ vào đơn đổi."
+                 : " Phiếu chờ chủ duyệt, khách trả đủ đơn đổi.")
         : channel === "COUNTER"
             ? "Hoàn " + s.bags + " túi tại quầy và trả khách " + refund + " tiền mặt?"
               + (s.defective ? " " + s.defective + " túi lỗi sẽ được giữ riêng." : "")
@@ -620,6 +630,10 @@ async function submit(action) {
         // Ảnh đã gắn phiếu: không xóa khi dọn form
         Object.values(bagState).forEach(bag => Object.values(bag.img).forEach(im => { im.token = null; }));
         cmsToast(res.message, "ok");
+        if (res.newInvoiceId) {                       // đổi hàng: sang màn bán hàng chọn hàng cho đơn đổi
+            location.href = "longdtta00178.html?open=" + res.newInvoiceId;
+            return;
+        }
         await findInvoice({ id: current.invoice.salesInvoiceId });
         loadCounts();
         if (res.autoApproved) openDetail(res.id);      // chủ tự duyệt -> mở phiếu để chọn cách hoàn tiền
@@ -679,7 +693,11 @@ async function openDetail(id) {
     const legacy = checklist && checklist.tearNotch !== undefined;     // phiếu cũ: 4 mục kiểm cho cả phiếu
 
     let html = `
-      <div class="kv"><span>Đơn gốc</span><span>${esc(h.invoiceNo)}${h.newInvoiceNo ? " · đơn mới " + esc(h.newInvoiceNo) : ""}</span></div>
+      <div class="kv"><span>Đơn gốc</span><span>${esc(h.invoiceNo)}</span></div>
+      ${h.newInvoiceNo ? `<div class="kv"><span>Đơn đổi</span><span>${h.newInvoiceStatus === "DRAFT"
+            ? `<a class="link" href="longdtta00178.html?open=${h.newInvoiceId}">${esc(h.newInvoiceNo)}</a> · Đang lập`
+            : `<a class="link" href="longdtta001782.html?id=${h.newInvoiceId}" target="_blank">${esc(h.newInvoiceNo)}</a> · `
+              + (h.newInvoiceStatus === "COMPLETED" ? "Đã xác nhận" : "Đã hủy")}</span></div>` : ""}
       <div class="kv"><span>Kênh / loại</span><span>${CHANNEL_TEXT[h.channel]} · ${TYPE_TEXT[h.requestType]}</span></div>
       <div class="kv"><span>Trạng thái</span><span class="rt-status-${h.status}">${STATUS_TEXT[h.status]}</span></div>
       <div class="kv"><span>Lập</span><span>${dt(h.createdAt)} · ${esc(h.createdByName)}</span></div>
@@ -690,7 +708,10 @@ async function openDetail(id) {
       ${legacy ? `<div class="kv"><span>Kiểm tra bao bì</span><span>${Object.keys(LEGACY_CHECK)
             .map(k => `<i class="bi ${checklist[k] ? "bi-check-circle text-success" : "bi-x-circle text-danger"}"></i> ${LEGACY_CHECK[k]}`).join(" · ")}</span></div>` : ""}
       <div class="kv"><span>Giá trị hàng trả</span><span>${money(h.returnValue)}</span></div>
-      <div class="kv"><span>Đã hoàn</span><span>${money(h.refundedAmount)}</span></div>`;
+      ${Number(h.creditAmount) > 0 ? `<div class="kv"><span>Đã cấn trừ vào đơn đổi</span><span>${money(h.creditAmount)}</span></div>` : ""}
+      <div class="kv"><span>Đã hoàn tiền</span><span>${money(Number(h.refundedAmount) - Number(h.creditAmount || 0))}</span></div>
+      ${h.status === "APPROVED" && Number(h.refundableAmount) > 0
+        ? `<div class="kv"><span>Còn phải hoàn</span><b id="dRefundable">${money(h.refundableAmount)}</b></div>` : ""}`;
 
     if (d.lines.length) {
         html += `<table class="table table-sm"><thead><tr><th>Hàng</th><th>Lô</th><th class="num">SL</th><th>Tình trạng</th></tr></thead><tbody>`
@@ -732,13 +753,22 @@ async function openDetail(id) {
             <button class="btn btn-danger" data-act="rejectRequest" data-id="${h.salesReturnId}">Từ chối yêu cầu</button>
             <button class="btn btn-primary" data-act="approve" data-id="${h.salesReturnId}">Duyệt, nhập hàng về kho</button>
           </div>`;
-    } else if (me.canApprove && h.status === "APPROVED" && Number(h.refundedAmount) === 0 && Number(h.returnValue) > 0) {
-        actions = `
-          <div class="hint">Đã duyệt nhưng chưa hoàn tiền. Liên hệ khách ${esc(h.customerName || "")} ${esc(h.customerPhone || "")}, hoàn xong thì ghi nhận.</div>
-          <div class="modal-actions">
-            <button class="btn" data-act="refund" data-method="CASH" data-id="${h.salesReturnId}">Đã hoàn tiền mặt</button>
-            <button class="btn btn-primary" data-act="refund" data-method="BANK_TRANSFER_MANUAL" data-id="${h.salesReturnId}">Đã chuyển khoản hoàn</button>
-          </div>`;
+    } else if (h.status === "APPROVED" && Number(h.refundableAmount) > 0) {
+        const exchange = h.requestType === "EXCHANGE";
+        const staffCash = !me.canApprove && me.canCounter && h.channel === "COUNTER";
+        if (exchange && h.newInvoiceStatus === "DRAFT") {
+            actions = `<div class="hint">Đơn đổi ${esc(h.newInvoiceNo)} đang lập: tiền hàng trả sẽ cấn trừ khi xác nhận đơn.
+                         Khách bỏ đổi thì hủy đơn đổi ở màn bán hàng rồi hoàn tiền tại đây.</div>`;
+        } else if (me.canApprove || staffCash) {
+            const label = exchange ? "Hoàn tiền phần chưa đổi" : "Hoàn tiền";
+            actions = `
+              <div class="hint">${exchange ? "Phần giá trị hàng trả chưa cấn trừ hết vào đơn đổi." : "Đã duyệt nhưng chưa hoàn tiền."}
+                ${h.customerName ? " Liên hệ khách " + esc(h.customerName) + " " + esc(h.customerPhone || "") + "." : ""}</div>
+              <div class="modal-actions">
+                <button class="btn" data-act="refund" data-method="CASH" data-id="${h.salesReturnId}"><i class="bi bi-cash"></i> ${label}: tiền mặt</button>
+                ${me.canApprove ? `<button class="btn btn-primary" data-act="refund" data-method="BANK_TRANSFER_MANUAL" data-id="${h.salesReturnId}"><i class="bi bi-bank"></i> ${label}: chuyển khoản</button>` : ""}
+              </div>`;
+        }
     }
     document.getElementById("dActions").innerHTML = actions;
     msg("dMsg", "");
@@ -752,7 +782,8 @@ async function detailAction(button) {
     const note = noteBox ? noteBox.value.trim() : "";
     const question = act === "approve" ? "Duyệt yêu cầu? Hàng sẽ được nhập lại đúng lô (hàng lỗi giữ riêng)."
         : act === "rejectRequest" ? "Từ chối yêu cầu này?"
-        : "Xác nhận đã " + (button.dataset.method === "CASH" ? "đưa tiền mặt" : "chuyển khoản") + " hoàn cho khách?";
+        : "Xác nhận đã " + (button.dataset.method === "CASH" ? "đưa tiền mặt" : "chuyển khoản") + " hoàn "
+          + (document.getElementById("dRefundable") ? document.getElementById("dRefundable").textContent : "") + " cho khách?";
     if (act === "rejectRequest" && !note) { msg("dMsg", "Nhập lý do từ chối"); noteBox.focus(); return; }
     if (!(await cmsConfirm(question, { danger: act === "rejectRequest" }))) return;
 

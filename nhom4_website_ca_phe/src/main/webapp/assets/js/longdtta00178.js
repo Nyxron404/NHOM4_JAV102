@@ -490,6 +490,7 @@ function renderOrder() {
         document.getElementById("orderInfo").textContent = "Đơn mới";
         linesBox.innerHTML = '<div class="order-empty">Chưa có hàng nào trong đơn</div>';
         setSummary(0, 0, 0, 0, 0);
+        renderExchangeNote(null);
         updateLinesMore();
             return;
     }
@@ -512,8 +513,29 @@ function renderOrder() {
         : rows.map(rowHtmlOrder).join("") + missing.map(missingLotHtml).join("");
 
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
-    setSummary(rows.length + missing.length, totalQty, inv.totalAmount, inv.paidAmount, inv.dueAmount);
+    setSummary(rows.length + missing.length, totalQty, inv.totalAmount, inv.paidAmount, inv.dueAmount, inv);
+    renderExchangeNote(inv);
     updateLinesMore();
+}
+
+/* =====================================================================
+   ĐƠN ĐỔI HÀNG (lập từ trang Đổi / trả, sales_returns.new_invoice_id)
+   Phiếu đã duyệt: còn phải thu = tổng - cấn trừ tiền hàng trả (server tính, fn_exchange_credit).
+   Phiếu chờ chủ duyệt: khách trả đủ, chủ duyệt xong hoàn tiền riêng. Chủ duyệt trong lúc đang lập
+   thì lần đồng bộ 3 giây kế tiếp tự hiện dòng cấn trừ (duyệt sinh phiếu nhập kho -> đổi phiên bản).
+   ===================================================================== */
+function renderExchangeNote(inv) {
+    const box = document.getElementById("exchangeNote");
+    if (!inv || !inv.exchangeReturnId) { box.hidden = true; return; }
+    const pending = inv.exchangeStatus === "PENDING";
+    const rejected = inv.exchangeStatus === "REJECTED";
+    box.className = "exchange-note" + (pending ? " is-pending" : rejected ? " is-rejected" : "");
+    box.innerHTML = `<i class="bi ${pending ? "bi-hourglass-split" : rejected ? "bi-x-octagon" : "bi-arrow-left-right"}"></i>
+        <span>Đơn đổi của phiếu <b>${esc(inv.exchangeReturnNo)}</b>, đơn gốc ${esc(inv.exchangeInvoiceNo)}.
+        ${pending ? "Phiếu chờ chủ duyệt: khách trả đủ đơn này, hoàn tiền hàng trả sau khi duyệt."
+          : rejected ? "Phiếu đã bị từ chối: không cấn trừ, khách trả đủ đơn này."
+          : "Tiền hàng trả cấn trừ vào đơn này."}</span>`;
+    box.hidden = false;
 }
 
 /* =====================================================================
@@ -667,8 +689,13 @@ function missingLotHtml(l) {
       </div>`;
 }
 
-function setSummary(rows, bags, total, paid, due) {
-    document.getElementById("paidRows").hidden = !(Number(paid) > 0);
+function setSummary(rows, bags, total, paid, due, inv) {
+    const credit = inv ? Number(inv.exchangeCredit || 0) : 0;
+    document.getElementById("paidRows").hidden = !(Number(paid) > 0 || credit > 0);
+    document.getElementById("creditRow").hidden = !(credit > 0);
+    document.getElementById("paidRow").hidden = !(Number(paid) > 0);
+    document.getElementById("creditLabel").textContent = "Cấn trừ hàng trả" + (inv && inv.exchangeReturnNo ? " " + inv.exchangeReturnNo : "");
+    document.getElementById("sumCredit").textContent = "−" + money(credit);
     document.getElementById("sumRows").textContent = rows + " dòng";
     document.getElementById("sumBags").textContent = bags + " túi";
     document.getElementById("sumTotal").textContent = money(total);
@@ -900,6 +927,9 @@ function showConfirmModal() {
         .filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE")
         .map(p => p.methodName).join(" + ");
     document.getElementById("confirmCashRow").style.display = cashGiven > 0 ? "" : "none";
+    const backBtn = document.querySelector('#modal-xac-nhan .modal-actions a.btn-primary');
+    backBtn.innerHTML = order.invoice.exchangeInvoiceId
+        ? '<i class="bi bi-arrow-left-right"></i> Về đổi / trả' : '<i class="bi bi-plus-lg"></i> Đơn mới';
     document.getElementById("confirmChangeRow").style.display = cashGiven > 0 ? "" : "none";
 
     const rows = order.allocations.map(a => `
@@ -993,7 +1023,11 @@ function showBill() {
         + paid.map(p => billRow(esc(p.methodName), billMoney(p.amount))).join("")
         + (cashGiven > 0 ? billRow("Khách đưa", billMoney(cashGiven)) + billRow("Tiền thối", billMoney(change)) : "");
 
-    document.getElementById("billFooter").innerHTML =
+    const exNote = inv.exchangeReturnId
+        ? `<div>Đơn đổi hàng, phiếu ${esc(inv.exchangeReturnNo)}, đơn gốc ${esc(inv.exchangeInvoiceNo)}.`
+          + (inv.exchangeStatus === "PENDING" ? " Tiền hàng trả hoàn sau khi cửa hàng duyệt.</div>" : "</div>")
+        : "";
+    document.getElementById("billFooter").innerHTML = exNote +
         (storeInfo.footerNote ? `<div>${esc(storeInfo.footerNote)}</div>` : "")
         + "<div>Quét mã QR trên túi để xem thông tin cà phê.</div>"
         + '<div class="bill-thanks">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>';
@@ -1452,12 +1486,25 @@ async function checkCurrentOrder() {
         : " đã được xác nhận ở máy khác."), true);
 }
 
+/* ---------- Đơn đổi hàng: đóng hộp xác nhận / hóa đơn in -> quay về trang Đổi / trả, điền sẵn đơn gốc ---------- */
+function bindExchangeReturn() {
+    window.addEventListener("hashchange", () => {
+        const inv = lastConfirmed && lastConfirmed.order.invoice;
+        if (!inv || !inv.exchangeInvoiceId) return;
+        if (location.hash === "#modal-xac-nhan" || location.hash === "#modal-bill") return;
+        const id = inv.exchangeInvoiceId;
+        lastConfirmed = null;
+        location.href = "longdtta001785.html?invoice=" + id;
+    });
+}
+
 /* ---------- Khởi động ---------- */
 document.addEventListener("DOMContentLoaded", async () => {
     bindFilters();
     bindOrderEvents();
     bindPayEvents();
     bindOverStock();
+    bindExchangeReturn();
         // Đến từ trang cấu hình (?open=id): mở đơn chờ đó
     const openId = new URLSearchParams(location.search).get("open");
         loadCurrentOrder().then(() => {

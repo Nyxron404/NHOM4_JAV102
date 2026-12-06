@@ -32,7 +32,8 @@ import jakarta.servlet.http.Part;
  *   POST action=uploadImage    image (1 file, chụp xong là gửi ngay)      -> {token, url}  [182]
  *   POST action=deleteImage    token                                      -> xóa ảnh chưa dùng
  *   POST action=create   invoiceId, channel=COUNTER|AFTER_LEAVE, requestType=RETURN|EXCHANGE, reason,
- *                        customerName, customerPhone, newInvoiceNo,
+ *                        customerName, customerPhone,
+ *                        EXCHANGE: lập luôn đơn đổi DRAFT gắn phiếu, trả newInvoiceId để mở ở màn bán hàng
  *                        bags = mỗi túi 1 dòng dạng query string:
  *                          a=<allocationId>&<tiêu chí>=1|0&<tiêu chí>_note=...&<tiêu chí>_img=<token>
  *                                                                          -> [169][181][182]
@@ -165,11 +166,18 @@ public class SalesReturnController extends HttpServlet {
                     // Chủ tự tạo phiếu sau khi khách rời quầy -> duyệt luôn, không gửi yêu cầu (mục 6.1b)
                     boolean ownerApprove = "AFTER_LEAVE".equals(r.channel) && !r.reject
                             && AuthSession.can(session, PERM_APPROVE);
-                    long id = dao.create(r, userId, ownerApprove);
+                    SalesReturnDAO.Created created = dao.create(r, userId, ownerApprove);
                     synchronized (pending) { tokens.forEach(pending::remove); }     // ảnh đã gắn phiếu
-                    result.put("id", id);
-                    result.put("autoApproved", ownerApprove);   // true -> giao diện mở ngay hộp thoại hoàn tiền
+                    boolean exchange = created.newInvoiceId() != null;
+                    result.put("id", created.returnId());
+                    result.put("newInvoiceId", created.newInvoiceId());   // đổi hàng: mở đơn này ở màn bán hàng
+                    result.put("newInvoiceNo", created.newInvoiceNo());
+                    result.put("autoApproved", ownerApprove && !exchange);   // true -> mở hộp thoại hoàn tiền
                     result.put("message", r.reject ? "Đã ghi nhận từ chối đổi / trả"
+                            : exchange ? ("Đã lập đơn đổi " + created.newInvoiceNo()
+                                    + ("COUNTER".equals(r.channel) || ownerApprove
+                                        ? ". Tiền hàng trả được cấn trừ khi xác nhận đơn."
+                                        : ". Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, hoàn tiền sau khi duyệt."))
                             : "COUNTER".equals(r.channel) ? "Đã hoàn hàng, trả tiền mặt cho khách"
                             : ownerApprove ? "Đã duyệt, hàng đã hoàn về kho. Chọn cách hoàn tiền cho khách."
                             : "Đã gửi yêu cầu cho chủ cửa hàng duyệt");
@@ -179,7 +187,8 @@ public class SalesReturnController extends HttpServlet {
                     long id = Long.parseLong(req.getParameter("id"));
                     dao.approve(id, userId, req.getParameter("note"));
                     result.put("id", id);
-                    result.put("message", "Đã duyệt, hàng đã hoàn về kho. Liên hệ khách để hoàn tiền.");
+                    result.put("message", "Đã duyệt, hàng đã hoàn về kho. Đổi hàng: đơn đổi chưa xác nhận thì tự cấn trừ, "
+                            + "đã xác nhận thì hoàn tiền cho khách ở phiếu.");
                 }
                 case "rejectRequest" -> {
                     if (!AuthSession.can(session, PERM_APPROVE)) { fail(resp, 403, "Chỉ chủ cửa hàng từ chối yêu cầu"); return; }
@@ -189,9 +198,11 @@ public class SalesReturnController extends HttpServlet {
                     result.put("message", "Đã từ chối yêu cầu. Liên hệ khách đến lấy lại hàng.");
                 }
                 case "refund" -> {
-                    if (!AuthSession.can(session, PERM_APPROVE)) { fail(resp, 403, "Chỉ chủ cửa hàng ghi nhận hoàn tiền"); return; }
+                    boolean owner = AuthSession.can(session, PERM_APPROVE);
+                    // Nhân viên quầy: chỉ hoàn tiền mặt phần chưa đổi của phiếu tại quầy (DAO kiểm tra)
+                    if (!owner && !AuthSession.can(session, PERM_COUNTER)) { fail(resp, 403, "Không có quyền hoàn tiền"); return; }
                     long id = Long.parseLong(req.getParameter("id"));
-                    BigDecimal amount = dao.refund(id, req.getParameter("methodCode"), userId);
+                    BigDecimal amount = dao.refund(id, req.getParameter("methodCode"), userId, owner);
                     result.put("id", id);
                     result.put("amount", amount);
                     result.put("message", "Đã ghi nhận hoàn " + amount.toPlainString() + "đ");
@@ -244,7 +255,6 @@ public class SalesReturnController extends HttpServlet {
         r.reason = req.getParameter("reason");
         r.customerName = req.getParameter("customerName");
         r.customerPhone = req.getParameter("customerPhone");
-        r.newInvoiceNo = req.getParameter("newInvoiceNo");
         String bags = req.getParameter("bags");
         if (bags == null) return r;
         for (String line : bags.split("\n")) {

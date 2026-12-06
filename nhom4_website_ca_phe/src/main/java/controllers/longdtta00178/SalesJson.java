@@ -106,7 +106,14 @@ public final class SalesJson {
         field(sb, "paidAmount", inv.getPaidAmount()).append(',');
         field(sb, "dueAmount", inv.getDueAmount()).append(',');
         field(sb, "expireInSeconds", inv.getExpireInSeconds()).append(',');   // đơn chờ: còn n giây thì tự hủy
-        field(sb, "expireMinutes", inv.getExpireMinutes());
+        field(sb, "expireMinutes", inv.getExpireMinutes()).append(',');
+        // Đơn đổi hàng: phiếu gắn đơn, trạng thái phiếu, đơn gốc, số đang cấn trừ được
+        field(sb, "exchangeCredit", inv.getExchangeCredit()).append(',');
+        field(sb, "exchangeReturnId", inv.getExchangeReturnId()).append(',');
+        field(sb, "exchangeReturnNo", inv.getExchangeReturnNo()).append(',');
+        field(sb, "exchangeStatus", inv.getExchangeStatus()).append(',');
+        field(sb, "exchangeInvoiceId", inv.getExchangeInvoiceId()).append(',');
+        field(sb, "exchangeInvoiceNo", inv.getExchangeInvoiceNo());
         sb.append("},\"lines\":[");
         for (int i = 0; i < lines.size(); i++) {
             SalesInvoiceLine l = lines.get(i);

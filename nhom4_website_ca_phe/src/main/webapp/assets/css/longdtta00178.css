@@ -2952,3 +2952,11 @@ button.pay-method.active {
     .bag-table .c-label { min-width: 0; }
     .bag-table .c-proof { grid-column: 1 / -1; padding-top: 0; border-top: 0; }
 }
+
+/* POS: đơn đổi hàng (06/12) */
+.exchange-note { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; padding: 8px 10px; font-size: 13px;
+    background: #EFF6FF; border: 1px solid #BFDBFE; border-left: 3px solid #0D6EFD; border-radius: 4px; color: #1E3A8A; }
+.exchange-note i { margin-top: 2px; }
+.exchange-note.is-pending { background: #FFFBEB; border-color: #FDE68A; border-left-color: #D97706; color: #78350F; }
+.exchange-note.is-rejected { background: #FEF2F2; border-color: #FCA5A5; border-left-color: #DC2626; color: #991B1B; }
+.kv-credit span:last-child { color: #166534; font-weight: 700; }
