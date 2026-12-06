@@ -2846,9 +2846,14 @@ button.pay-method.active {
 .ret-status.is-approved { background: #E7F4EA; color: #15803D; }
 .ret-status.is-pending  { background: #FEF3E2; color: #B45309; }
 .ret-status.is-rejected { background: #FDECEC; color: #B91C1C; }
-.ret-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; row-gap: 2px; padding-bottom: 8px; border-bottom: 1px dashed #EAE2D6; }
-.ret-grid .kv { font-size: 14px; }
+.ret-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0; border-top: 1px solid #F1EBE2; }
+/* Kẻ mờ giữa các dòng và giữa 2 cột */
+.ret-grid .kv { font-size: 14px; margin: 0; padding: 6px 12px 6px 0; border-bottom: 1px solid #F1EBE2; }
+.ret-grid .kv:nth-child(even) { padding: 6px 0 6px 12px; border-left: 1px solid #F1EBE2; }
 .ret-items { margin: 8px 0 0; }
 .ret-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .ret-images img { height: 70px; border: 1px solid #EAE2D6; border-radius: 3px; }
-@media (max-width: 900px) { .ret-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) {
+    .ret-grid { grid-template-columns: 1fr; }
+    .ret-grid .kv:nth-child(even) { padding-left: 0; border-left: 0; }
+}
