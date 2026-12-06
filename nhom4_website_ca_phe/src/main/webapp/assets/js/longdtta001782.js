@@ -351,7 +351,7 @@ function renderDetail() {
             <span class="ret-status is-${(slip.status || "").toLowerCase()}">${label(slip.status)}</span>
           </div>
           <div class="ret-grid">
-            ${kv("Kênh", label(slip.channel))}
+            ${kv("Thời điểm", returnTiming(slip))}
             ${kv("Tạo lúc", slip.createdAt ? dateTimeText(slip.createdAt) : "—")}
             ${kv("Người tạo", esc(slip.createdOperatorName || "—"))}
             ${kv("Người duyệt", esc(slip.reviewedOperatorName || "—"))}
@@ -439,6 +439,21 @@ function renderDetail() {
         btnReturn.removeAttribute("aria-disabled");
     }
     document.getElementById("btnReturnText").textContent = block || "Đổi / trả hàng";
+}
+
+/* Thời điểm đổi/trả so với lúc mua: COUNTER = khách chưa rời quầy (≤ 30 phút), AFTER_LEAVE = khách quay lại sau */
+function returnTiming(slip) {
+    const g = detail.general;
+    let gap = "";
+    if (g.confirmedAt && slip.createdAt) {
+        const minutes = Math.max(0, Math.round((new Date(slip.createdAt) - new Date(g.confirmedAt)) / 60000));
+        gap = minutes < 60 ? minutes + " phút"
+            : minutes < 24 * 60 ? Math.floor(minutes / 60) + " giờ"
+            : Math.floor(minutes / (24 * 60)) + " ngày";
+    }
+    if (slip.channel === "COUNTER") return "Ngay sau khi mua" + (gap ? " · " + gap : "");
+    if (slip.channel === "AFTER_LEAVE") return "Khách quay lại" + (gap ? " · " + gap + " sau" : "");
+    return label(slip.channel);
 }
 
 /* Người hoàn (khi đơn có hậu mãi): phiếu sau khi rời quầy -> người duyệt; tại quầy (trong 30 phút) -> người làm phiếu */
