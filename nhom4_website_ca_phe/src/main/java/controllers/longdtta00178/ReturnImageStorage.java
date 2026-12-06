@@ -21,7 +21,6 @@ import jakarta.servlet.ServletContext;
 public final class ReturnImageStorage {
 
     public static final long MAX_BYTES = 5L * 1024 * 1024;
-    public static final int MAX_IMAGES = 4;
     private static final String FOLDER = "coffee-shop/returns";
     private static final String LOCAL_PREFIX = "local/returns/";
     private static final Pattern LOCAL_FILE = Pattern.compile("[0-9a-f-]{36}\\.(jpg|png|webp)");
