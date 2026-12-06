@@ -28,7 +28,7 @@ import jakarta.servlet.http.Part;
  *   GET  ?action=invoice&id=5 | &no=HD261202-0001          -> [184] đơn + lô đã bán + lịch sử đổi/trả
  *   GET  ?action=list&status=&channel=&keyword=            -> [185] danh sách phiếu
  *   GET  ?action=detail&id=3                               -> [184][186] chi tiết phiếu
- *   GET  ?action=defects                                   -> [188] hàng lỗi đang giữ
+ *   GET  ?action=defects[&view=history]                    -> [188] hàng lỗi đang giữ | đã xử lý
  *   POST action=uploadImage    image (1 file, chụp xong là gửi ngay)      -> {token, url}  [182]
  *   POST action=deleteImage    token                                      -> xóa ảnh chưa dùng
  *   POST action=create   invoiceId, channel=COUNTER|AFTER_LEAVE, requestType=RETURN|EXCHANGE, reason,
@@ -45,7 +45,7 @@ import jakarta.servlet.http.Part;
  *   POST action=approve        id, note                                            -> [186]
  *   POST action=rejectRequest  id, note                                            -> [186]
  *   POST action=refund         id, methodCode=CASH|BANK_TRANSFER_MANUAL            -> [187]
- *   POST action=resolveDefect  lineId, decision=DISPOSE|RELEASE, note              -> [188]
+ *   POST action=resolveDefect  lineId, decision=DISPOSE|RELEASE, note (bắt buộc)  -> [188]
  */
 @WebServlet("/api/doi-tra")
 @MultipartConfig(maxFileSize = 5 * 1024 * 1024, maxRequestSize = 6 * 1024 * 1024)
@@ -98,7 +98,7 @@ public class SalesReturnController extends HttpServlet {
                 }
                 case "defects" -> {
                     if (!AuthSession.can(session, PERM_DEFECT)) { fail(resp, 403, "Chỉ chủ cửa hàng xử lý hàng lỗi"); return; }
-                    write(resp, dao.findDefects());
+                    write(resp, "history".equals(req.getParameter("view")) ? dao.findDefectHistory() : dao.findDefects());
                 }
                 default -> fail(resp, 400, "Thao tác không hợp lệ: " + action);
             }

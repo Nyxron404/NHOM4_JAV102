@@ -650,31 +650,59 @@ public class SalesReturnDAO {
     /* =========================================================
        [188] HÀNG LỖI ĐANG GIỮ + XỬ LÝ (DISPOSE: xuất hủy tính lỗ | RELEASE: trả lại tồn bán)
        ========================================================= */
+    /** Hàng lỗi đang giữ: lâu nhất lên đầu, kèm giá nhập (lỗ nếu xuất hủy) và số ngày đã giữ */
     public List<Map<String, Object>> findDefects() throws SQLException {
         try (Connection con = connect()) {
-            return list(con, """
-                    SELECT rl.return_line_id, rl.quantity, rl.defect_note, r.sales_return_id, r.return_no,
-                           si.invoice_no, r.reviewed_at, lo.lot_id, lo.lot_code, lo.expiry_date,
-                           v.variant_code, v.variant_name, v.weight_g, g.grind_name
-                    FROM sales_return_lines rl
-                    JOIN sales_returns r          ON r.sales_return_id = rl.sales_return_id
-                    JOIN sales_invoices si        ON si.sales_invoice_id = r.sales_invoice_id
-                    JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
-                    JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
-                    JOIN product_variants v       ON v.variant_id = l.variant_id
-                    JOIN grind_sizes g            ON g.grind_size_id = v.grind_size_id
-                    JOIN lots lo                  ON lo.lot_id = a.lot_id
+            return list(con, SQL_DEFECT + """
                     WHERE rl.defect_status = 'HOLD' AND r.status = 'APPROVED'
                     ORDER BY r.reviewed_at, rl.return_line_id
                     """);
         }
     }
 
+    /** Hàng lỗi đã xử lý (xuất hủy / trả về bán), mới nhất lên đầu */
+    public List<Map<String, Object>> findDefectHistory() throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, SQL_DEFECT + """
+                    WHERE rl.defect_status IN ('DISPOSED', 'RELEASED') AND r.status = 'APPROVED'
+                    ORDER BY rl.resolved_at DESC, rl.return_line_id DESC
+                    LIMIT 200
+                    """);
+        }
+    }
+
+    private static final String SQL_DEFECT = """
+            SELECT rl.return_line_id, rl.quantity, rl.defect_note, rl.defect_status, rl.resolve_note, rl.resolved_at,
+                   rl.disposal_id, rl.checklist::text AS checklist,
+                   r.sales_return_id, r.return_no, r.channel, si.invoice_no, r.reviewed_at,
+                   GREATEST(0, (now()::date - r.reviewed_at::date))::int AS hold_days,
+                   lo.lot_id, lo.lot_code, lo.expiry_date,
+                   v.variant_code, v.variant_name, v.weight_g, g.grind_name,
+                   pil.unit_cost, rl.quantity * pil.unit_cost AS loss_amount,
+                   COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS resolved_by_name
+            FROM sales_return_lines rl
+            JOIN sales_returns r          ON r.sales_return_id = rl.sales_return_id
+            JOIN sales_invoices si        ON si.sales_invoice_id = r.sales_invoice_id
+            JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+            JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
+            JOIN product_variants v       ON v.variant_id = l.variant_id
+            JOIN grind_sizes g            ON g.grind_size_id = v.grind_size_id
+            JOIN lots lo                  ON lo.lot_id = a.lot_id
+            LEFT JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
+            LEFT JOIN users u             ON u.user_id = rl.resolved_by
+            LEFT JOIN operators op        ON op.operator_id = rl.resolved_operator_id
+            """;
+
     public void resolveDefect(long returnLineId, String decision, String note, int userId) throws SQLException {
         if (!"DISPOSE".equals(decision) && !"RELEASE".equals(decision)) {
             throw new IllegalArgumentException("Cách xử lý không hợp lệ");
         }
         note = trimToNull(note);
+        if (note == null) {
+            throw new IllegalArgumentException("DISPOSE".equals(decision) ? "Nhập ghi chú xuất hủy"
+                    : "Nhập lý do trả về bán (kiểm tra lại thấy dùng được ở điểm nào)");
+        }
+        if (note.length() > 500) throw new IllegalArgumentException("Ghi chú tối đa 500 ký tự");
         try (Connection con = connect()) {
             con.setAutoCommit(false);
             try {
@@ -709,7 +737,8 @@ public class SalesReturnDAO {
                             RETURNING disposal_id
                             """)) {
                         ps.setInt(1, userId);
-                        ps.setString(2, note != null ? note : "Hàng lỗi khách trả, phiếu " + line.get("returnNo"));
+                        String dn = "Hàng lỗi khách trả, phiếu " + line.get("returnNo") + ": " + note;
+                        ps.setString(2, dn.length() > 500 ? note : dn);
                         try (ResultSet rs = ps.executeQuery()) {
                             rs.next();
                             disposalId = rs.getLong(1);
@@ -736,13 +765,14 @@ public class SalesReturnDAO {
 
                 try (PreparedStatement ps = con.prepareStatement("""
                         UPDATE sales_return_lines
-                        SET defect_status = ?, disposal_id = ?, resolved_by = ?, resolved_at = now()
+                        SET defect_status = ?, disposal_id = ?, resolved_by = ?, resolved_at = now(), resolve_note = ?
                         WHERE return_line_id = ?
                         """)) {
                     ps.setString(1, "DISPOSE".equals(decision) ? "DISPOSED" : "RELEASED");
                     ps.setObject(2, disposalId, Types.BIGINT);
                     ps.setInt(3, userId);
-                    ps.setLong(4, returnLineId);
+                    ps.setString(4, note);
+                    ps.setLong(5, returnLineId);
                     ps.executeUpdate();
                 }
                 audit(con, userId, "DISPOSE".equals(decision) ? "DISPOSE_RETURN_DEFECT" : "RELEASE_RETURN_DEFECT",
