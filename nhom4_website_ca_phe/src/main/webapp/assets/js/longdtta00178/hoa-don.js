@@ -499,6 +499,7 @@ function stepsHtml(g) {
             state: g.paymentStatus === "PARTIALLY_PAID" ? "warn"
                  : paid > 0 && paid >= total ? "done"
                  : g.orderStatus === "DRAFT" ? "current" : "idle" };
+    if (payStep.state === "current") payStep.title = "Chờ thanh toán";      // đơn chờ chưa thu đồng nào
 
     const steps = [
         { title: "Tạo đơn", state: "done", at: g.createdAt },
@@ -509,9 +510,10 @@ function stepsHtml(g) {
         { title: "Hậu mãi", state: hasAfterSale ? "after" : "idle", at: hasAfterSale ? firstReturn : null }
     ];
 
-    // Vạch nối sang chặng sau: xanh khi chặng sau đã xong, vàng khi thu thiếu / chưa thu, đỏ khi chặng sau là hủy, còn lại xám
+    // Vạch nối sang chặng sau: xanh khi chặng sau đã xong, vàng khi chờ thanh toán / thu thiếu / chưa thu,
+    // đỏ khi chặng sau là hủy, còn lại xám
     const lineOf = next => !next ? "" : next.state === "cancel" ? "line-cancel"
-        : next.state === "warn" || next.state === "unpaid" ? "line-warn"
+        : next.state === "warn" || next.state === "unpaid" || next.state === "current" ? "line-warn"
         : next.state === "done" || next.state === "after" ? "line-done" : "line-plain";
     return steps.map((s, i) => `
         <li class="inv-step is-${s.state} ${lineOf(steps[i + 1])}">
