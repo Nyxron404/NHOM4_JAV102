@@ -365,3 +365,73 @@
 .hl-status.off { background: #f3e6d6; color: #5a3a1c; }
 /* Dòng nhắc "còn thiếu" khi khai báo thông tin cung cấp: cảnh báo -> cam đậm (đủ tương phản) */
 .cap-state { color: #92400e; }
+
+/* ===== [Giao diện gọn] (07/12) - chỉ bố cục, khoảng trắng, căn cột; GIỮ NGUYÊN màu ===== */
+.hl-head { align-items: flex-end; gap: 16px; margin-bottom: 14px; }
+.hl-search { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.hl-search input, .hl-search select, .hl-search .hl-btn { height: 40px; }
+.hl-table th { padding: 12px 14px; white-space: nowrap; vertical-align: middle; }
+.hl-table td { padding: 14px 14px; vertical-align: middle; line-height: 1.45; }
+/* Cột số: căn phải, chữ số đều bề rộng, không xuống dòng */
+.hl-table th.hl-num, .hl-table td.hl-num { text-align: right; width: 1%; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hl-table th.hl-num:first-child, .hl-table td.hl-num:first-child { text-align: left; width: 44px; }
+/* Cột mô tả: chiếm phần còn lại của bảng (bảng ít cột không còn khoảng trống dài), cắt gọn 2 dòng */
+.hl-table td.hl-clip { display: table-cell; max-width: none; width: auto; }
+.hl-clip-in { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 640px; }
+.hl-table td:nth-child(2) strong { white-space: nowrap; }
+.hl-table td.hl-wide { min-width: 180px; max-width: 230px; }
+/* Cột thao tác: nút xếp ngang sát phải, thiếu chỗ thì xuống dòng gọn */
+.hl-table th.hl-act { text-align: right; }
+.hl-table td.hl-act { width: 1%; white-space: normal; }
+.hl-act-in { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; width: max-content; max-width: 180px; margin-left: auto; }
+.hl-table td.hl-cap { width: 190px; max-width: 190px; }
+.hl-table th.hl-num { white-space: normal; }
+.hl-act-in > * { margin: 0 !important; white-space: nowrap; }
+.hl-table .hl-btn-sm { height: 32px; padding: 0 12px; display: inline-flex; align-items: center; }
+
+/* ===== [Giao diện mới] (07/12) Danh mục & NCC - giữ màu hệ thống ===== */
+/* Màn danh sách thành 1 khung trắng: tiêu đề + nút thêm, thanh tìm, bảng, dòng tổng */
+#view-list { background: #fff; border: 1px solid #eae2d6; border-radius: 12px; overflow: hidden; margin: 0 var(--ui-gap, 20px) 24px; }
+#view-list > * { margin-left: 0; margin-right: 0; }
+#view-list > .hl-head { padding: 20px 22px 16px; margin: 0; border-bottom: 1px solid #f1e9de; }
+#view-list > .hl-head h1 { font-size: 19px; }
+#view-list > .hl-head .hl-sub { color: #a0603a; font-size: 13px; }
+#view-list > .hl-panel { margin: 16px 22px; }
+#view-list > .hl-search { padding: 14px 22px; margin: 0; border-bottom: 1px solid #f1e9de; background: #fff; }
+#view-list > .hl-search input[type=search] { flex: 0 1 360px; }
+#view-list > .hl-search .hl-search-filters select { margin-left: auto; }
+#view-list > .hl-search > .hl-btn[type=submit] { margin-left: auto; }
+#view-list > .hl-search .hl-search-filters + .hl-btn[type=submit] { margin-left: 0; }
+#view-list > .hl-table-wrap { border: 0; border-radius: 0; margin: 0; box-shadow: none; }
+#view-list > .hl-count { margin: 0; padding: 12px 22px; font-size: 12.5px; color: #8b7764; border-top: 1px solid #f1e9de; }
+/* Bảng: tiêu đề chữ hoa nhỏ trên nền kem nhạt */
+#view-list .hl-table th { background: #faf6f0; color: #8c7b6e; font-size: 11px; font-weight: bold; letter-spacing: .5px; text-transform: uppercase; }
+#view-list .hl-table td { border-bottom: 1px solid #f3ece3; }
+.hl-chip-sm { display: inline-block; padding: 3px 9px; border-radius: 6px; background: #f4efe9; color: #3b2a1c; font-size: 12px; font-weight: bold; white-space: nowrap; }
+.hl-alt { display: inline-block; padding: 3px 9px; border-radius: 6px; background: #fdf3e6; color: #92400e; font-size: 12px; white-space: nowrap;
+  font-family: ui-monospace, Consolas, "Courier New", monospace; font-variant-numeric: tabular-nums; }
+.hl-count-pill { display: inline-block; min-width: 26px; padding: 3px 7px; border-radius: 6px; background: #f4efe9; text-align: center; font-weight: bold; font-size: 12.5px; }
+.hl-count-pill a { color: inherit; }
+
+/* ===== [Giao diện mới] form thêm / sửa danh mục, NCC dạng hộp thoại (các ô giữ nguyên) ===== */
+.hl-modal-wrap { display: none; }
+.hl-modal-wrap:has(> #form-panel:not([hidden])) { display: grid; place-items: center; position: fixed; inset: 0; z-index: 1000;
+  background: rgba(30, 20, 12, .45); backdrop-filter: blur(2px); padding: 20px; }
+#view-list .hl-modal-wrap > #form-panel { margin: 0; width: min(620px, 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 0;
+  border: 0; border-radius: 16px; background: #fff; box-shadow: 0 24px 60px rgba(30, 20, 12, .28); }
+.hl-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 14px; border-bottom: 1px solid #f1e9de; }
+.hl-modal-head h2 { font-size: 17px; margin: 0; color: #2c1e16; }
+.hl-modal-x { width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; font-size: 20px; color: #8c7b6e; cursor: pointer; }
+.hl-modal-x:hover { background: #f6efe6; color: #2c1e16; }
+#form-panel #item-form { padding: 18px 22px 0; }
+#form-panel .hl-grid { column-gap: 14px; row-gap: 14px; }
+#form-panel .hl-field > span { font-size: 13px; font-weight: 600; color: #3b2a1c; }
+#form-panel .hl-field input, #form-panel .hl-field select, #form-panel .hl-field textarea {
+  border: 1px solid #e6dccf; border-radius: 10px; font-size: 14px; background: #fff; }
+#form-panel .hl-field input, #form-panel .hl-field select { height: 42px; padding: 0 12px; }
+#form-panel .hl-field textarea { min-height: 88px; padding: 10px 12px; }
+#form-panel .hl-field input:focus, #form-panel .hl-field select:focus, #form-panel .hl-field textarea:focus {
+  outline: 0; border-color: #8b5a2b; box-shadow: 0 0 0 3px rgba(139, 90, 43, .12); }
+/* Nút: "Hủy" bên trái, "Lưu" bên phải, nằm sát góc phải dưới */
+#form-panel .hl-actions { flex-direction: row-reverse; justify-content: flex-start; margin: 18px -22px 0; padding: 14px 22px 18px; border-top: 1px solid #f1e9de; }
+#form-panel .hl-actions .hl-btn { height: 40px; padding: 0 18px; border-radius: 10px; }

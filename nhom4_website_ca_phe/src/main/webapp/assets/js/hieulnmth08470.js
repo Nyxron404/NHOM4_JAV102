@@ -141,14 +141,16 @@ const CATALOGS = {
             // Các cột của bảng danh sách vùng trồng
             { title: "#", cls: "hl-num", html: (r, c) => c.index + 1 },
             { title: "Vùng trồng", html: r => nameWithNote(r.regionName, r.description) },
-            { title: "Tỉnh/thành", html: (r, c) => esc((c.data.provinces || []).find(p => p.provinceId === r.provinceId)?.provinceName) },
+            // [Giao diện mới] tỉnh hiện dạng nhãn
+            { title: "Tỉnh/thành", html: (r, c) => `<span class="hl-chip-sm">${esc((c.data.provinces || []).find(p => p.provinceId === r.provinceId)?.provinceName)}</span>` },
             // Cột độ cao: hiện khoảng thấp - cao, hoặc chỉ 1 đầu
             {
                 title: "Độ cao (m)", cls: "hl-tnum", html: r => {   // [Quy chuẩn giao diện] số thẳng cột
                     const lo = r.altitudeMinM, hi = r.altitudeMaxM;
-                    if (lo != null && hi != null) return `${lo} – ${hi}`;
-                    if (lo != null) return `từ ${lo}`;
-                    if (hi != null) return `đến ${hi}`;
+                    // [Giao diện mới] độ cao hiện dạng nhãn "▲ 450 – 650 m"
+                    if (lo != null && hi != null) return `<span class="hl-alt">▲ ${lo} – ${hi} m</span>`;
+                    if (lo != null) return `<span class="hl-alt">▲ từ ${lo} m</span>`;
+                    if (hi != null) return `<span class="hl-alt">▲ đến ${hi} m</span>`;
                     return muted("—");
                 }
             },
@@ -325,7 +327,7 @@ const CATALOGS = {
         ],
         columns: [
             { title: "Mã", html: r => `<span class="hl-code">${esc(r.supplierCode)}</span>` },
-            { title: "Nhà cung cấp", html: r => nameWithNote(r.supplierName, r.address) },
+            { title: "Nhà cung cấp", cls: "hl-wide", html: r => nameWithNote(r.supplierName, r.address) },   // [Giao diện gọn] cột tên rộng hơn
             {
                 title: "Liên hệ", html: r => (r.phone || r.email)
                     ? (r.phone ? `<div>${esc(r.phone)}</div>` : "") + (r.email ? `<div class="hl-muted">${esc(r.email)}</div>` : "")
@@ -445,14 +447,22 @@ function renderRows() {
         // Dòng đang sửa được tô nổi
         const classes = [cat.rowClass ? cat.rowClass(r) : "", state.editingId === id ? "is-editing" : ""].join(" ");
         // Các ô theo khai báo columns
-        const cells = cat.columns.map(c => `<td class="${c.cls || ""}">${c.html(r, ctx)}</td>`).join("");
+        // [Giao diện gọn] cột mô tả (hl-clip): bọc nội dung trong div để cắt 2 dòng mà ô bảng vẫn là ô bảng
+        // (trước đây ô td bị đổi kiểu hiển thị nên đường kẻ dưới bị đứt, cột bị hẹp lại)
+        const cells = cat.columns.map(c => (c.cls || "").includes("hl-clip")
+            ? `<td class="${c.cls}"><div class="hl-clip-in">${c.html(r, ctx)}</div></td>`
+            // [Giao diện mới] số đếm (sản phẩm, giống, hóa đơn...) hiện trong ô vuông nhỏ; cột "#" giữ chữ thường
+            : (c.cls || "").includes("hl-num") && c.title !== "#" && c.title !== "Thứ tự"
+                ? `<td class="${c.cls}"><span class="hl-count-pill">${c.html(r, ctx)}</span></td>`
+                : `<td class="${c.cls || ""}">${c.html(r, ctx)}</td>`).join("");
         // Cột thao tác: nút riêng + Sửa + Xóa
         // [Ẩn nút Xóa] đã có sản phẩm/nơi dùng -> không hiện nút Xóa nữa (trước là nút mờ);
         // server vẫn chặn xóa (409) nên không lo xóa nhầm qua request trực tiếp
         const actions = (cat.extraActions ? cat.extraActions(r) : "")
             + `<button type="button" class="hl-btn hl-btn-sm" data-act="edit" data-id="${id}">Sửa</button>`
             + (used > 0 ? "" : `<button type="button" class="hl-btn hl-btn-sm hl-btn-danger" data-act="delete" data-id="${id}" title="Xóa">Xóa</button>`);
-        return `<tr class="${classes}">${cells}<td class="hl-act">${actions}</td></tr>`;
+        // [Giao diện gọn] nút thao tác nằm trong 1 khung xếp ngang, thiếu chỗ thì xuống dòng gọn, không tràn khỏi bảng
+        return `<tr class="${classes}">${cells}<td class="hl-act"><div class="hl-act-in">${actions}</div></td></tr>`;
     }).join("");
 
     // Không có dòng: báo không tìm thấy (đang lọc) hoặc chưa có dữ liệu
@@ -463,7 +473,8 @@ function renderRows() {
             : "Chưa có " + esc(cat.label) + " nào. Bấm “+ Thêm " + esc(cat.label) + "” để bắt đầu."}</td></tr>`;
     }
     // Số bản ghi trên tiêu đề bảng
-    $("#list-count").textContent = items.length + " " + cat.label;
+    // [Giao diện mới] dòng tổng cuối bảng: "Tổng cộng 4 vùng trồng"
+    $("#list-count").innerHTML = "Tổng cộng <b>" + items.length + "</b> " + esc(cat.label);
 }
 
 /** Tạo các ô nhập theo khai báo fields, điền sẵn giá trị của item. */
@@ -537,7 +548,7 @@ async function openForm(id) {
     // Hiện form, cuộn tới và đặt con trỏ vào ô đầu tiên
     $("#form-panel").hidden = false;
     renderRows();
-    $("#form-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+    // [Giao diện mới] form là hộp thoại nổi nên không cần cuộn tới nữa
     const first = $("#form-fields input:not([type=checkbox]), #form-fields select");
     if (first) first.focus({ preventScroll: true });
 }
@@ -950,3 +961,8 @@ document.addEventListener("click", (e) => {
     const menu = document.getElementById("accountMenu");
     if (menu && !e.target.closest(".account")) menu.classList.remove("show");
 });
+
+// [Giao diện mới] đóng hộp thoại thêm / sửa: nút ×, bấm ra ngoài, phím Esc (đều = bấm "Hủy")
+$("#btn-x").addEventListener("click", () => $("#btn-cancel").click());
+$("#form-wrap").addEventListener("mousedown", (e) => { if (e.target.id === "form-wrap") $("#btn-cancel").click(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#form-panel").hidden) $("#btn-cancel").click(); });
