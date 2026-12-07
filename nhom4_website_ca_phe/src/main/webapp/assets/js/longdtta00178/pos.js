@@ -1506,7 +1506,7 @@ function bindExchangeReturn() {
         if (location.hash === "#modal-xac-nhan" || location.hash === "#modal-bill") return;
         const id = inv.exchangeInvoiceId;
         lastConfirmed = null;
-        location.href = "longdtta001785.html?invoice=" + id;
+        location.href = "doi-tra.html?invoice=" + id;
     });
 }
 

@@ -1,5 +1,5 @@
 /* =====================================================================
-   TRANG ĐỔI / TRẢ HÀNG (longdtta001785)
+   TRANG ĐỔI / TRẢ HÀNG (longdtta00178)
    169 hoàn/đổi tại quầy · 181 yêu cầu sau rời cửa hàng · 182 kiểm bao bì từng túi + ảnh · 183 từ chối
    184 lịch sử + cảnh báo · 185 danh sách · 186 duyệt · 187 hoàn tiền · 188 hàng lỗi
    API: ../../api/doi-tra (SalesReturnController)
@@ -119,7 +119,7 @@ function renderInvoice() {
     const minutes = inv.minutesSince;
     const since = minutes < 60 ? minutes + " phút" : minutes < 1440 ? Math.floor(minutes / 60) + " giờ"
         : Math.floor(minutes / 1440) + " ngày";
-    document.getElementById("iNo").innerHTML = `<a class="link" href="longdtta001782.html?id=${inv.salesInvoiceId}" target="_blank" title="Mở chi tiết hóa đơn">${esc(inv.invoiceNo)} <i class="bi bi-box-arrow-up-right"></i></a>`;
+    document.getElementById("iNo").innerHTML = `<a class="link" href="hoa-don.html?id=${inv.salesInvoiceId}" target="_blank" title="Mở chi tiết hóa đơn">${esc(inv.invoiceNo)} <i class="bi bi-box-arrow-up-right"></i></a>`;
     document.getElementById("iInfo").textContent = "Xác nhận lúc " + dt(inv.confirmedAt) + ", " + since + " trước · Tổng "
         + money(inv.totalAmount) + " · Đã thu thực tế " + money(inv.paidAmount);
 
@@ -663,7 +663,7 @@ async function submit(action) {
         Object.values(bagState).forEach(bag => Object.values(bag.img).forEach(im => { im.token = null; }));
         cmsToast(res.message, "ok");
         if (res.newInvoiceId) {                       // đổi hàng: sang màn bán hàng chọn hàng cho đơn đổi
-            location.href = "longdtta00178.html?open=" + res.newInvoiceId;
+            location.href = "pos.html?open=" + res.newInvoiceId;
             return;
         }
         await findInvoice({ id: current.invoice.salesInvoiceId });
@@ -802,13 +802,13 @@ async function openDetail(id) {
     // ---- Thông tin chung ----
     const newInv = h.newInvoiceNo
         ? (h.newInvoiceStatus === "DRAFT"
-            ? `<a class="link" href="longdtta00178.html?open=${h.newInvoiceId}">${esc(h.newInvoiceNo)}</a> · Đang lập`
-            : `<a class="link" href="longdtta001782.html?id=${h.newInvoiceId}" target="_blank">${esc(h.newInvoiceNo)}</a> · `
+            ? `<a class="link" href="pos.html?open=${h.newInvoiceId}">${esc(h.newInvoiceNo)}</a> · Đang lập`
+            : `<a class="link" href="hoa-don.html?id=${h.newInvoiceId}" target="_blank">${esc(h.newInvoiceNo)}</a> · `
               + (h.newInvoiceStatus === "COMPLETED" ? "Đã xác nhận" : "Đã hủy"))
         : "";
     const rejectNote = h.status === "REJECTED" ? (h.reviewNote || h.reason) : "";
     let html = `<div class="rt-sec"><div class="rt-sec-title">Thông tin chung</div><div class="rt-grid">
-        ${kvRow("Đơn gốc", `<a class="link" href="longdtta001782.html?id=${h.salesInvoiceId}" target="_blank">${esc(h.invoiceNo)}</a>`)}
+        ${kvRow("Đơn gốc", `<a class="link" href="hoa-don.html?id=${h.salesInvoiceId}" target="_blank">${esc(h.invoiceNo)}</a>`)}
         ${kvRow("Đơn đổi", newInv)}
         ${kvRow("Người lập", dt(h.createdAt) + " · " + esc(h.createdByName))}
         ${kvRow(h.status === "REJECTED" ? "Người từ chối" : "Người duyệt", h.reviewedAt ? dt(h.reviewedAt) + " · " + esc(h.reviewedByName || "") : "")}

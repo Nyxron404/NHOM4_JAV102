@@ -1,5 +1,5 @@
 /* =====================================================================
-   TRANG HÓA ĐƠN (longdtta001782)
+   TRANG HÓA ĐƠN (longdtta00178)
    147 in lại · 148–152 danh sách + lọc · 153 chi tiết · 154 hủy đơn đã xác nhận
    156/158 hoàn kho đúng lô · 157 trừ tiền (khoản hoàn tiền mặt)
    API: ../../api/hoa-don (SalesInvoiceController)
@@ -442,7 +442,7 @@ function renderDetail() {
         btnReturn.removeAttribute("href");
         btnReturn.setAttribute("aria-disabled", "true");
     } else {
-        btnReturn.href = "longdtta001785.html?invoice=" + inv.salesInvoiceId;
+        btnReturn.href = "doi-tra.html?invoice=" + inv.salesInvoiceId;
         btnReturn.removeAttribute("aria-disabled");
     }
     document.getElementById("btnReturnText").textContent = block || "Đổi / trả hàng";

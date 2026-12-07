@@ -1,5 +1,5 @@
 /* =====================================================================
-   TRANG CẤU HÌNH BÁN HÀNG (longdtta001784) - chỉ chủ cửa hàng
+   TRANG CẤU HÌNH BÁN HÀNG (longdtta00178) - chỉ chủ cửa hàng
    159 lưu / 164 xem thông tin hóa đơn · 163 bật tắt phương thức · 162 thanh toán ngoại lệ
    API: ../../api/cau-hinh-ban-hang (SalesConfigController)
    ===================================================================== */
@@ -269,7 +269,7 @@ function renderExceptions() {
 }
 
 function exceptionRow(e) {
-    const openLink = `<a class="btn btn-sm" href="longdtta00178.html?open=${e.salesInvoiceId}">Mở đơn</a>`;
+    const openLink = `<a class="btn btn-sm" href="pos.html?open=${e.salesInvoiceId}">Mở đơn</a>`;
     let action;
     if (e.kind === "PAID_NOT_CONFIRMED") {
         action = openLink + '<div class="sub">Thu thêm hoặc giảm số lượng rồi xác nhận</div>';

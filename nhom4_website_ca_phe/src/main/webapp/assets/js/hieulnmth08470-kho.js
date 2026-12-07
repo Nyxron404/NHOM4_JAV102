@@ -1598,7 +1598,7 @@
             } else if (d.salesReturnId) {
                 const RETURN_STATUS = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
                 items.push(["Mã phiếu đổi/trả", esc(d.returnNo || "")], ["Trạng thái phiếu", badge(d.returnStatus, RETURN_STATUS)]);
-                link = `<a class="btn-big primary" href="../longdtta00178/longdtta001785.html?return=${encodeURIComponent(d.salesReturnId)}">${ICON.box} Mở phiếu đổi/trả</a>`;
+                link = `<a class="btn-big primary" href="../longdtta00178/doi-tra.html?return=${encodeURIComponent(d.salesReturnId)}">${ICON.box} Mở phiếu đổi/trả</a>`;
             // Thông báo về lô (hết hạn / cận hạn): hạn, tồn lô; lô hết hạn còn tồn thì có nút xuất hủy
             } else if (d.lotId) {
                 items.push(["Mã lô", esc(d.lotCode)], ["Hạn sử dụng", `${day(d.expiryDate)} (${daysLeft(d.daysLeft)})`],
