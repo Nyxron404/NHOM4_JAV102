@@ -17,6 +17,7 @@ let bagState = {};        // "allocationId-n" -> {allocationId, n, ok:{}, note:{
 let bags = [];            // danh sách túi theo thứ tự hiển thị (tham chiếu tới bagState)
 let camStream = null;
 let camTarget = null;     // {bag, key}
+let openKey = null;       // túi đang mở ở bước 3 ("allocationId-n"); các túi khác thu gọn
 
 const CHANNEL_TEXT = { COUNTER: "Tại quầy", AFTER_LEAVE: "Sau khi rời cửa hàng" };
 const TYPE_TEXT = { RETURN: "Trả hàng", EXCHANGE: "Đổi hàng" };
@@ -158,8 +159,12 @@ function renderInvoice() {
           <td class="num">${it.returnedQty}</td>
           <td class="num">${it.pendingQty}</td>
           <td class="num">${it.returnableQty > 0
-                ? `<input class="rt-qty" type="number" inputmode="numeric" min="0" max="${it.returnableQty}" step="1"
-                          value="0" data-i="${i}" title="Tối đa ${it.returnableQty} túi" />`
+                ? `<div class="rt-stepper">
+                     <button type="button" class="btn" data-qstep="${i}|-1" title="Bớt 1 túi"><i class="bi bi-dash-lg"></i></button>
+                     <input class="rt-qty" type="number" inputmode="numeric" min="0" max="${it.returnableQty}" step="1"
+                            value="0" data-i="${i}" title="Tối đa ${it.returnableQty} túi" />
+                     <button type="button" class="btn" data-qstep="${i}|1" title="Thêm 1 túi"><i class="bi bi-plus-lg"></i></button>
+                   </div>`
                 : `<span class="sub">Đã trả hết</span>`}</td>
         </tr>`).join("");
     rebuildBags();
@@ -183,6 +188,13 @@ function rebuildBags() {
     bags = [];
     current.items.forEach((it, i) => {
         const q = qtyOf(i);
+        const input = document.querySelector(`#itemRows input.rt-qty[data-i="${i}"]`);
+        if (input) {                                   // dòng có trả túi: tô nền, nút - khóa ở 0, + khóa ở tối đa
+            input.closest("tr").classList.toggle("picked", q > 0);
+            const [minus, plus] = input.parentElement.querySelectorAll("button");
+            minus.disabled = q <= 0;
+            plus.disabled = q >= it.returnableQty;
+        }
         for (let n = 1; n <= q; n++) {
             const key = it.allocationId + "-" + n;
             if (!bagState[key]) bagState[key] = { allocationId: it.allocationId, item: it, n: n, ok: {}, note: {}, img: {} };
@@ -195,6 +207,7 @@ function rebuildBags() {
         Object.values(bagState[key].img).forEach(dropImage);
         delete bagState[key];
     });
+    if (!bags.some(x => x.allocationId + "-" + x.n === openKey)) openKey = firstOpenKey();
     // Không đổi số túi thì không vẽ lại (rời ô số lượng bằng cú bấm vào nút trong thẻ túi vẫn ăn)
     if (before !== bags.map(x => x.allocationId + "-" + x.n).join(",") || !document.querySelector(".bag-card")) renderBags();
 }
@@ -233,6 +246,14 @@ function bagLabel(bag) {
     return "Túi " + (bags.indexOf(bag) + 1);
 }
 
+function keyOf(bag) { return bag.allocationId + "-" + bag.n; }
+
+/** Túi mở mặc định: túi đầu tiên chưa kiểm xong (hết thì túi đầu) */
+function firstOpenKey() {
+    const todo = bags.find(x => { const p = bagProgress(x); return !p.opened && p.done < p.total; });
+    return todo ? keyOf(todo) : bags.length ? keyOf(bags[0]) : null;
+}
+
 function renderBags() {
     const box = document.getElementById("bagList");
     if (!bags.length) {
@@ -248,16 +269,34 @@ function renderBag(bag) {
     if (el) el.outerHTML = bagHtml(bag, b);
 }
 
+/** Mở 1 túi, thu gọn túi đang mở */
+function openBag(b) {
+    const bag = bags[b];
+    if (!bag || keyOf(bag) === openKey) return;
+    const old = bags.find(x => keyOf(x) === openKey);
+    openKey = keyOf(bag);
+    if (old) renderBag(old);
+    renderBag(bag);
+}
+
+// Thanh tiêu đề nhóm: nói luôn hậu quả khi không đạt
+const GROUP_NOTE = { CUSTOMER: "Không đạt: từ chối nhận", PRODUCT: "Không đạt: nhận vào kho hàng lỗi" };
+
 function bagHtml(bag, b) {
     const it = bag.item;
     const p = bagProgress(bag);
     const st = bagStatus(p);
-    const cls = st.cls;
+    const open = keyOf(bag) === openKey || bags.length === 1;
+    const started = Object.keys(bag.ok).length > 0 || Object.keys(bag.img).length > 0;
     const badge = st.text + (st.cls === "ok" && it.toDispose ? " · về lô chờ xuất hủy" : "");
     let lastGroup = "";
-    const rows = criteria().map(c => {
+    const rows = !open ? "" : criteria().map(c => {
         const v = evalOf(bag, c);
-        const group = c.group !== lastGroup ? esc(c.group) : "";
+        let head = "";
+        if (c.group !== lastGroup) {
+            const g = c.fault === "PRODUCT" ? "g-product" : "g-customer";
+            head = `<tr class="grp-row ${g}"><td colspan="3"><b>${esc(c.group)}</b><span>${GROUP_NOTE[c.fault] || ""}</span></td></tr>`;
+        }
         lastGroup = c.group;
         let ev, proof;
         if (c.mode === "AUTO") {
@@ -270,35 +309,40 @@ function bagHtml(bag, b) {
                   </div>`;
             if (c.mode === "PHOTO") {
                 const im = bag.img[c.key];
-                proof = !im ? `<button type="button" class="btn-shot" data-shoot="${b}|${c.key}"><i class="bi bi-camera"></i> Chụp ảnh</button>`
-                    : `<span class="shot"><img src="${esc(im.url)}" alt="${esc(c.label)}" data-zoom="${esc(im.url)}" />
-                         <span class="shot-state ${im.status === "error" ? "err" : ""}">${im.status === "uploading" ? "Đang tải lên"
-                            : im.status === "error" ? "Lỗi tải lên" : "Đã lưu"}</span>
-                         <button type="button" class="btn btn-sm" data-shoot="${b}|${c.key}" title="Chụp lại"><i class="bi bi-arrow-repeat"></i></button></span>`;
+                proof = !im
+                    ? `<button type="button" class="shot-sq" data-shoot="${b}|${c.key}" title="Chụp ảnh: ${esc(c.hint)}"><i class="bi bi-camera"></i></button>`
+                    : `<span class="shot-sq has-img ${im.status}" title="${im.status === "uploading" ? "Đang tải lên"
+                            : im.status === "error" ? "Lỗi tải lên, chụp lại" : "Đã lưu, bấm để xem"}">
+                         <img src="${esc(im.url)}" alt="${esc(c.label)}" data-zoom="${esc(im.url)}" />
+                         ${im.status === "uploading" ? '<span class="spinner-border spinner-border-sm"></span>' : ""}
+                         ${im.status === "error" ? '<i class="bi bi-exclamation-triangle-fill"></i>' : ""}
+                       </span>
+                       <button type="button" class="btn btn-sm shot-redo" data-shoot="${b}|${c.key}" title="Chụp lại"><i class="bi bi-arrow-repeat"></i></button>`;
             } else {
-                proof = `<input type="text" maxlength="200" data-note="${b}|${c.key}" value="${esc(bag.note[c.key] || "")}"
-                           placeholder="${v === false ? "Ghi điểm khác lạ: ẩm, mốc, mùi lạ..." : "Không đạt thì ghi điểm khác lạ"}"
-                           ${v === false ? "" : "disabled"} />`;
+                // Tiêu chí không chụp được: chỉ mở ô ghi chú khi bấm Không đạt
+                proof = v === false
+                    ? `<input type="text" maxlength="200" data-note="${b}|${c.key}" value="${esc(bag.note[c.key] || "")}"
+                              placeholder="Ghi điểm khác lạ: ẩm, mốc, mùi lạ..." />`
+                    : `<span class="sub">Không cần chụp ảnh</span>`;
             }
         }
-        return `<tr class="${v === false ? "fail" : ""}">
-                  <td class="c-group ${c.fault === "PRODUCT" ? "g-product" : "g-customer"}">${group}</td>
+        return head + `<tr class="${v === false ? "fail" : ""}">
                   <td class="c-label"><b>${esc(c.label)}</b><div class="sub">${esc(c.hint)}</div></td>
                   <td class="c-eval">${ev}</td>
                   <td class="c-proof">${proof}</td>
                 </tr>`;
     }).join("");
-    return `<div class="bag-card ${cls}" data-bag="${b}">
-        <div class="bag-head">
-          <div><span class="bag-name">Túi ${b + 1} · ${esc(itemName(it.variantName, it.weightG))}</span>
+    return `<div class="bag-card ${st.cls} ${open ? "open" : "closed"}" data-bag="${b}">
+        <div class="bag-head" ${open ? "" : `data-openbag="${b}" title="Mở túi này"`}>
+          <div><span class="bag-name">${open ? "" : '<i class="bi bi-chevron-right"></i> '}Túi ${b + 1} · ${esc(itemName(it.variantName, it.weightG))}</span>
                <div class="sub">${esc(it.grindName)} · Lô ${esc(it.lotCode)} · HSD ${dateOnly(it.expiryDate)}</div></div>
           <div class="bag-tools">
-            <span class="bag-badge">${badge}</span>
-            <button type="button" class="btn btn-sm" data-allok="${b}"><i class="bi bi-check2-all"></i> Tất cả đạt</button>
-            <button type="button" class="btn btn-sm btn-primary" data-shootall="${b}"><i class="bi bi-camera"></i> Chụp lần lượt</button>
+            <span class="bag-badge">${started ? badge : "Chưa kiểm"}</span>
+            ${open ? `<button type="button" class="btn btn-sm" data-allok="${b}"><i class="bi bi-check2-all"></i> Tất cả đạt</button>
+            <button type="button" class="btn btn-sm btn-primary" data-shootall="${b}"><i class="bi bi-camera"></i> Chụp lần lượt</button>` : ""}
           </div>
         </div>
-        <table class="bag-table"><tbody>${rows}</tbody></table>
+        ${open ? `<table class="bag-table"><tbody>${rows}</tbody></table>` : ""}
       </div>`;
 }
 
@@ -307,6 +351,10 @@ function setEval(b, key, value) {
     bag.ok[key] = value;
     renderBag(bag);
     updateForm();
+    if (value === false && crit(key).mode === "TEXT") {
+        const input = document.querySelector(`#bagList input[data-note="${b}|${key}"]`);
+        if (input) input.focus();
+    }
 }
 
 function allOk(b) {
@@ -335,6 +383,7 @@ function nextMissing(fromBag, fromKey) {
 
 async function openCamera(b, key) {
     camTarget = { bag: b, key: key };
+    openBag(b);
     const box = document.getElementById("camBox");
     box.style.display = "";
     renderCamTitle();
@@ -414,6 +463,7 @@ function afterShot(blob) {
     const next = nextMissing(b, key);
     if (next) {
         camTarget = next;
+        openBag(next.bag);
         renderCamTitle();
     } else {
         closeCamera();
@@ -488,14 +538,22 @@ function updateForm(e) {
     if (!afterLeave) document.getElementById("rejectBox").style.display = "none";
 
     const s = stepState();
+    const left = s.bags - s.checked - s.blocked;
+    const moneyLabel = exchange ? (creditNow ? "Cấn trừ vào đơn đổi tối đa" : "Tiền hàng trả")
+        : afterLeave ? "Tiền hoàn dự kiến" : "Tiền mặt trả lại khách";
+    const moneyState = exchange ? (creditNow ? "Cấn trừ ngay" : "Chờ chủ duyệt")
+        : !afterLeave ? "Hoàn ngay tại quầy" : me.canApprove ? "Chủ duyệt luôn" : "Chờ chủ duyệt";
     document.getElementById("rtSummary").innerHTML = `
-        <div><small>Nhận lại</small><b>${s.resalable} túi</b>${s.toDispose ? `<small>${s.toDispose} túi về lô chờ xuất hủy</small>` : ""}</div>
-        <div><small>Hàng lỗi sản phẩm</small><b>${s.defective} túi</b></div>
-        ${s.blocked ? `<div class="sum-blocked"><small>Không nhận, đã mở</small><b>${s.blocked} túi</b></div>` : ""}
-        <div><small>Chưa kiểm xong</small><b>${s.bags - s.checked - s.blocked} túi</b></div>
-        <div><small>${exchange ? (creditNow ? "Cấn trừ vào đơn đổi tối đa" : "Hoàn sau khi chủ duyệt")
-                     : afterLeave ? "Tiền hoàn dự kiến, chủ duyệt rồi hoàn" : "Tiền mặt trả lại khách"}</small>
-             <b class="money-big">${money(Math.min(s.total, Number(inv.paidAmount)))}</b></div>`;
+        <div class="kpi kpi-ok"><small>Hoàn về kho bán</small><b>${s.resalable} túi</b>
+             ${s.toDispose ? `<small>${s.toDispose} túi về lô chờ xuất hủy</small>` : ""}</div>
+        ${afterLeave ? `<div class="kpi kpi-defect"><small>Chuyển kho hàng lỗi</small><b>${s.defective} túi</b></div>` : ""}
+        ${s.blocked ? `<div class="kpi kpi-blocked"><small>Không nhận, đã mở</small><b>${s.blocked} túi</b></div>` : ""}
+        ${afterLeave ? (left > 0 || s.bags === 0
+            ? `<div class="kpi kpi-wait"><small>Chưa kiểm xong</small><b>${left} túi</b></div>`
+            : `<div class="kpi kpi-ok"><small>Kiểm bao bì</small><b><i class="bi bi-check-circle"></i> Đã kiểm đủ</b></div>`) : ""}
+        <div class="kpi kpi-money"><small>${moneyLabel}</small>
+             <b>${money(Math.min(s.total, Number(inv.paidAmount)))}</b>
+             <span class="kpi-state">${moneyState}</span></div>`;
 
     const submit = document.getElementById("btnSubmit");
     submit.innerHTML = exchange ? '<i class="bi bi-arrow-left-right"></i> Lập đơn đổi'
@@ -505,6 +563,19 @@ function updateForm(e) {
     submit.title = s.blocked ? "Có túi đã mở: không nhận đổi / trả, bỏ túi đó hoặc ghi nhận từ chối"
         : s.uploading && afterLeave ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
     document.getElementById("blockedNote").hidden = !s.blocked;
+
+    // Dòng nhắc cạnh nút: còn thiếu bước nào
+    const need = [];
+    if (canAct) {
+        if (s.bags === 0) need.push("Chọn số túi trả ở bước 2");
+        if (afterLeave && left > 0) need.push("Còn " + left + " túi chưa kiểm xong");
+        if (s.blocked) need.push("Bỏ túi đã mở ở bước 2");
+        if (afterLeave && s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
+        if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do");
+    }
+    const needEl = document.getElementById("submitNeed");
+    needEl.innerHTML = need.length ? '<i class="bi bi-exclamation-circle"></i>' + esc(need.join(" · ")) : "";
+    needEl.hidden = need.length === 0;
     renderSteps();
 }
 
@@ -582,6 +653,7 @@ function resetForm() {
     Object.values(bagState).forEach(bag => Object.values(bag.img).forEach(dropImage));
     bagState = {};
     bags = [];
+    openKey = null;
     ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode"].forEach(id => { document.getElementById(id).value = ""; });
     document.getElementById("fType").value = "RETURN";
     document.getElementById("rejectBox").style.display = "none";
@@ -1151,6 +1223,15 @@ function bindEvents() {
     ["fChannel", "fType"].forEach(id => document.getElementById(id).addEventListener("change", updateForm));
     document.getElementById("itemRows").addEventListener("input", updateForm);
     document.getElementById("itemRows").addEventListener("change", updateForm);   // rời ô: chỉnh về 0..tối đa
+    document.getElementById("itemRows").addEventListener("click", e => {
+        const btn = e.target.closest("[data-qstep]");
+        if (!btn) return;
+        const [i, d] = btn.dataset.qstep.split("|").map(Number);
+        const input = document.querySelector(`#itemRows input.rt-qty[data-i="${i}"]`);
+        input.value = qtyOf(i) + d;
+        updateForm({ target: input, type: "change" });
+    });
+    document.getElementById("fReasonCode").addEventListener("change", updateForm);
 
     // Bước 3: đánh giá, ghi chú, chụp ảnh
     const bagList = document.getElementById("bagList");
@@ -1168,6 +1249,8 @@ function bindEvents() {
         }
         const ok = e.target.closest("[data-allok]");
         if (ok) { allOk(Number(ok.dataset.allok)); return; }
+        const head = e.target.closest("[data-openbag]");
+        if (head) { openBag(Number(head.dataset.openbag)); return; }
         const zoom = e.target.closest("[data-zoom]");
         if (zoom) window.open(zoom.dataset.zoom, "_blank");
     });
