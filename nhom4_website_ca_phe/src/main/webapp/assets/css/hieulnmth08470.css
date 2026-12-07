@@ -443,3 +443,17 @@
 #view-list .hl-code { font-family: inherit; font-size: 13.5px; }
 .hl-chip-sm, .hl-alt, .hl-count-pill { font-size: 14px; }
 #view-list .hl-table .hl-btn-sm { font-size: 14px; height: 34px; }
+/* [Giao diện mới] gọn hơn: nút thao tác nằm 1 hàng khi đủ chỗ (chỉ xuống dòng ở màn hẹp), tiêu đề cột số không vỡ 3 dòng */
+#view-list .hl-act-in { max-width: 420px; flex-wrap: nowrap; }
+@media (max-width: 1500px) {
+  #view-list .hl-act-in { max-width: 175px; flex-wrap: wrap; }
+  #view-list .hl-table th, #view-list .hl-table td { padding-left: 11px; padding-right: 11px; }
+  #view-list .hl-table th.hl-num { white-space: normal; }
+  #view-list .hl-table td.hl-cap { max-width: 190px; }
+}
+/* Tên NCC dài được xuống dòng, không đè sang cột Liên hệ */
+#view-list .hl-table td.hl-wide strong { white-space: normal; }
+@media (min-width: 1501px) { #view-list .hl-table th.hl-num { white-space: nowrap; } }
+#view-list .hl-table td { padding-top: 12px; padding-bottom: 12px; }
+#view-list .hl-status { font-size: 13px; padding: 4px 11px; }
+#view-list .hl-table td.hl-cap { width: auto; max-width: 260px; }
