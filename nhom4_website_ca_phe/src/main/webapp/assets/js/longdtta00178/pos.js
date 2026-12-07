@@ -445,9 +445,9 @@ function changeLotQty(lineId, lotId, quantity) {
 }
 
 async function changeLotQtyNow(lineId, lotId, quantity) {
-    if (!currentOrder) return;
+    if (!currentOrder) return true;
     const a = (currentOrder.allocations || []).find(x => x.salesLineId === lineId && x.lotId === lotId);
-    if ((a ? a.quantity : 0) === quantity) { renderOrder(); return; }      // không đổi: khỏi gọi server
+    if ((a ? a.quantity : 0) === quantity) { renderOrder(); return true; }   // không đổi: khỏi gọi server
     try {
         saveOrder(await postOrder({
             action: "updateLotQty",
@@ -458,63 +458,86 @@ async function changeLotQtyNow(lineId, lotId, quantity) {
         }));
         showOrderMessage("");
         syncNow();
+        return true;
     } catch (error) {
         showOrderMessage(error.message);
         renderOrder();                       // trả ô số lượng về giá trị cũ
+        return false;
     }
 }
 
 /* Bấm −/+ liên tục: số túi đổi ngay trên màn hình, ngừng bấm 350 ms mới gửi 1 lần với số cuối cùng.
-   (Trước đây mỗi lần bấm gửi 1 yêu cầu, tính từ số cũ chưa kịp cập nhật -> bấm nhiều lần chỉ trừ 1,
-   các yêu cầu sau xếp hàng chạy lần lượt nên màn hình tải mãi mà số không đổi.) */
+   wantedQty giữ "số người bán muốn" của từng lô cho tới khi server lưu xong đúng số đó:
+   - bấm tiếp trong lúc đang gửi: cộng / trừ tiếp từ số đang hiện, không lấy lại số cũ của server
+   - kết quả server / đồng bộ 3 giây về giữa chừng: màn hình vẫn giữ số đang muốn, không nhảy lui
+   - server báo lỗi (VD vượt tồn): bỏ số đang muốn, trả về số server */
 const QTY_DEBOUNCE_MS = 350;
-const pendingQty = {};           // "lineId:lotId" -> {lineId, lotId, quantity, timer}
+const wantedQty = {};            // "lineId:lotId" -> {lineId, lotId, quantity, timer, sending}
 
 function stepLotQty(lineId, lotId, delta) {
     const key = lineId + ":" + lotId;
-    let p = pendingQty[key];
-    if (!p) {
+    let w = wantedQty[key];
+    if (!w) {
         const a = currentOrder.allocations.find(x => x.salesLineId === lineId && x.lotId === lotId);
         if (!a) return;
-        p = pendingQty[key] = { lineId: lineId, lotId: lotId, quantity: a.quantity, timer: null };
+        w = wantedQty[key] = { lineId: lineId, lotId: lotId, quantity: a.quantity, timer: null, sending: 0 };
     }
-    p.quantity = Math.max(0, p.quantity + delta);
-    clearTimeout(p.timer);
-    p.timer = setTimeout(() => flushLotQty(key), QTY_DEBOUNCE_MS);
-    applyPendingQty();
+    w.quantity = Math.max(0, w.quantity + delta);
+    clearTimeout(w.timer);
+    w.timer = setTimeout(() => sendWantedQty(key), QTY_DEBOUNCE_MS);
+    applyWantedQty();
 }
 
-function flushLotQty(key) {
-    const p = pendingQty[key];
-    if (!p) return;
-    clearTimeout(p.timer);
-    delete pendingQty[key];
-    changeLotQty(p.lineId, p.lotId, p.quantity);
+function sendWantedQty(key) {
+    const w = wantedQty[key];
+    if (!w) return Promise.resolve();
+    clearTimeout(w.timer);
+    w.timer = null;
+    const quantity = w.quantity;
+    w.sending++;
+    return changeLotQty(w.lineId, w.lotId, quantity).then(ok => {
+        if (wantedQty[key] !== w) return;            // đã bỏ (gõ số / bấm X / đổi đơn)
+        w.sending--;
+        // Lỗi: bỏ hẳn. Thành công: xong khi không còn bấm thêm và không còn lần gửi nào đang chạy
+        if (!ok || (!w.timer && w.sending === 0 && w.quantity === quantity)) {
+            if (!ok) clearTimeout(w.timer);
+            delete wantedQty[key];
+            renderOrder();
+        }
+    });
+}
+
+function hasWantedQty() {
+    return Object.keys(wantedQty).length > 0;
 }
 
 // Xác nhận đơn / tạo QR khi vừa bấm −/+: gửi ngay số đang chờ rồi đợi server cập nhật xong
 async function settlePendingQty() {
-    Object.keys(pendingQty).forEach(flushLotQty);
+    Object.keys(wantedQty).forEach(k => { if (wantedQty[k].timer) sendWantedQty(k); });
     await orderQueue;
 }
 
-// Gõ số / bấm X / đổi đơn: bỏ số đang chờ gửi của lô đó (hoặc tất cả)
+// Gõ số / bấm X / đổi đơn: bỏ số đang muốn của lô đó (hoặc tất cả)
 function dropPendingQty(key) {
-    Object.keys(pendingQty).forEach(k => {
+    Object.keys(wantedQty).forEach(k => {
         if (key && k !== key) return;
-        clearTimeout(pendingQty[k].timer);
-        delete pendingQty[k];
+        clearTimeout(wantedQty[k].timer);
+        delete wantedQty[k];
     });
 }
 
-// Vẽ lại đơn (đồng bộ 3 giây...) mà vẫn còn số chưa gửi: giữ số người bán đang bấm
-function applyPendingQty() {
-    Object.values(pendingQty).forEach(p => {
-        const sel = `[data-line-id="${p.lineId}"][data-lot-id="${p.lotId}"]`;
+// Mỗi lần vẽ lại đơn: lô nào đang có số muốn thì hiện số đó (cả thành tiền), không hiện số cũ của server
+function applyWantedQty() {
+    if (!currentOrder) return;
+    Object.values(wantedQty).forEach(w => {
+        const sel = `[data-line-id="${w.lineId}"][data-lot-id="${w.lotId}"]`;
         const input = document.querySelector("#orderLines .lot-qty-input" + sel);
-        if (input) input.value = p.quantity;
+        if (input && document.activeElement !== input) input.value = w.quantity;
         const minus = document.querySelector('#orderLines button[data-action="lot-minus"]' + sel);
-        if (minus) minus.disabled = p.quantity <= 0;
+        if (minus) minus.disabled = w.quantity <= 0;
+        const line = currentOrder.lines.find(l => l.salesLineId === w.lineId);
+        const amount = document.querySelector("#orderLines .oline" + sel + " .oline-amount");
+        if (line && amount) amount.textContent = money(w.quantity * line.unitPrice);
     });
 }
 
@@ -584,7 +607,7 @@ function renderOrder() {
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
     setSummary(rows.length + missing.length, totalQty, inv.totalAmount, inv.paidAmount, inv.dueAmount, inv);
     renderExchangeNote(inv);
-    applyPendingQty();
+    applyWantedQty();
     updateLinesMore();
 }
 
@@ -1544,7 +1567,7 @@ async function syncTick(force) {
 // Đơn đang mở còn là đơn chờ không; máy khác sửa thì vẽ lại
 async function checkCurrentOrder() {
     if (!currentOrder || currentOrder.invoice.orderStatus !== "DRAFT") return;
-    if (Object.keys(pendingQty).length) return;                   // đang bấm −/+ dở: lần đồng bộ sau hỏi lại
+    if (hasWantedQty()) return;                                   // đang bấm −/+ dở: lần đồng bộ sau hỏi lại
     const id = currentOrder.invoice.salesInvoiceId;
     let order;
     try {
