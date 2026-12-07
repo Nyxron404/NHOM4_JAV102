@@ -56,7 +56,7 @@ async function loadSimpleReport() {
             expiryBody.innerHTML = nearExpiry.length
                 ? nearExpiry.map(row => `<tr>
                     <td>${escapeHtml(row.lotCode)}</td>
-                    <td>${escapeHtml(row.variantCode || row.sku)} — ${escapeHtml(row.variantName)}</td>
+                    <td>${escapeHtml(row.sku)} — ${escapeHtml(row.variantName)}</td>
                     <td>${escapeHtml(row.expiryDate)}</td><td>${row.qty}</td>
                   </tr>`).join('')
                 : '<tr><td colspan="4">Không có hàng cận hạn</td></tr>';
@@ -102,14 +102,14 @@ function renderReportTable(endpoint, rows) {
     if (!thead || !tbody) return;
 
     if (endpoint === 'best-selling') {
-        thead.innerHTML = '<tr><th>Mã biến thể</th><th>Tên biến thể</th><th>Số lượng bán</th><th>Doanh thu</th></tr>';
-        tbody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.variantCode || row.sku)}</td><td>${escapeHtml(row.name)}</td><td>${row.qty}</td><td>${fmtMoney(row.revenue)}</td></tr>`).join('');
+        thead.innerHTML = '<tr><th>SKU</th><th>Tên sản phẩm</th><th>Số lượng bán</th><th>Doanh thu</th></tr>';
+        tbody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.sku)}</td><td>${escapeHtml(row.name)}</td><td>${row.qty}</td><td>${fmtMoney(row.revenue)}</td></tr>`).join('');
     } else if (endpoint === 'inventory') {
-        thead.innerHTML = '<tr><th>Mã biến thể</th><th>Tên biến thể</th><th>Tồn hiện tại</th><th>Mức tối thiểu</th><th>Cảnh báo</th></tr>';
-        tbody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.variantCode || row.sku)}</td><td>${escapeHtml(row.variantName)}</td><td>${row.qty}</td><td>${row.minStock}</td><td>${row.lowStock ? 'Tồn thấp' : 'Ổn định'}</td></tr>`).join('');
+        thead.innerHTML = '<tr><th>SKU</th><th>Tên sản phẩm</th><th>Tồn hiện tại</th><th>Mức tối thiểu</th><th>Cảnh báo</th></tr>';
+        tbody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.sku)}</td><td>${escapeHtml(row.variantName)}</td><td>${row.qty}</td><td>${row.minStock}</td><td>${row.lowStock ? 'Tồn thấp' : 'Ổn định'}</td></tr>`).join('');
     } else if (endpoint === 'near-expiry') {
-        thead.innerHTML = '<tr><th>Mã lô</th><th>Mã biến thể</th><th>Tên biến thể</th><th>Hạn sử dụng</th><th>Tồn</th></tr>';
-        tbody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.lotCode)}</td><td>${escapeHtml(row.variantCode || row.sku)}</td><td>${escapeHtml(row.variantName)}</td><td>${escapeHtml(row.expiryDate)}</td><td>${row.qty}</td></tr>`).join('');
+        thead.innerHTML = '<tr><th>Mã lô</th><th>SKU</th><th>Tên sản phẩm</th><th>Hạn sử dụng</th><th>Tồn</th></tr>';
+        tbody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.lotCode)}</td><td>${escapeHtml(row.sku)}</td><td>${escapeHtml(row.variantName)}</td><td>${escapeHtml(row.expiryDate)}</td><td>${row.qty}</td></tr>`).join('');
     } else {
         thead.innerHTML = '<tr><th>Hạng mục / Thời gian</th><th>Số tiền (đ)</th></tr>';
         tbody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.label)}</td><td>${fmtMoney(row.value)}</td></tr>`).join('');
