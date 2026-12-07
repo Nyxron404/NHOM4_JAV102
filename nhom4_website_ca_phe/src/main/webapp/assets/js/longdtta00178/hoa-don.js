@@ -287,6 +287,29 @@ function kv(name, value) {
     return `<div class="kv"><span>${name}</span><span>${value}</span></div>`;
 }
 
+/* Tiền của 1 phiếu đã duyệt: giá trị hàng hoàn -> cấn trừ đơn đổi -> hoàn khách phần dư / khách bù thêm */
+function slipMoneyHtml(slip) {
+    if (slip.status !== "APPROVED") return "";
+    const value = Number(slip.returnValue), credit = Number(slip.creditAmount), back = Number(slip.cashBackAmount);
+    const rows = [["Giá trị hàng hoàn", money(value)]];
+    if (slip.requestType === "EXCHANGE") {
+        if (slip.newInvoiceStatus === "DRAFT") {
+            rows.push(["Đơn đổi " + esc(slip.newInvoiceNo || ""), "Đang lập, chưa cấn trừ"]);
+        } else if (slip.newInvoiceStatus === "COMPLETED") {
+            rows.push(["Cấn trừ vào " + esc(slip.newInvoiceNo || "đơn đổi"), "−" + money(credit)]);
+            const topUp = Number(slip.newInvoiceTotal) - credit;
+            if (topUp > 0) rows.push(["Khách bù thêm", money(topUp)]);
+        }
+    }
+    if (back > 0) rows.push([slip.requestType === "EXCHANGE" ? "Đã hoàn khách phần dư" : "Đã hoàn tiền", "−" + money(back)]);
+    const left = value - credit - back;
+    if (left > 0 && (slip.requestType !== "EXCHANGE" || slip.newInvoiceStatus === "COMPLETED")) {
+        rows.push([slip.requestType === "EXCHANGE" ? "Chờ hoàn phần dư" : "Chờ hoàn tiền", money(left)]);
+    }
+    return `<table class="table table-sm ret-money"><tbody>${rows.map(([k, v]) =>
+        `<tr><td>${k}</td><td class="num">${v}</td></tr>`).join("")}</tbody></table>`;
+}
+
 function renderDetail() {
     const g = detail.general;
     const inv = detail.order.invoice;
@@ -305,6 +328,7 @@ function renderDetail() {
     // KHỐI 1
     document.getElementById("dGeneral").innerHTML =
         (g.parentInvoiceNo ? kv("Đơn gốc", esc(g.parentInvoiceNo)) : "")
+        + (g.parentReturnNo ? kv("Phiếu đổi", esc(g.parentReturnNo)) : "")
         + (g.childInvoiceNos ? kv("Đơn đổi mới", esc(g.childInvoiceNos)) : "")
         + kv("Tạo lúc", dateTimeText(g.createdAt))
         + (g.confirmedAt ? kv("Xác nhận lúc", dateTimeText(g.confirmedAt)) : "")
@@ -321,20 +345,30 @@ function renderDetail() {
             : "")
         + '<div style="border-top:1px dashed #EAE2D6;margin:6px 0"></div>'
         + kv("Tổng tiền", "<b>" + money(g.totalAmount) + "</b>")
+        + (Number(g.exchangeCreditUsed) > 0
+            ? kv("Cấn trừ từ hàng hoàn", "−" + money(g.exchangeCreditUsed))
+              + kv("Khách bù thêm", money(Number(g.paidAmount) - Number(g.exchangeCreditUsed)))
+            : "")
         + kv("Đã thu", money(g.paidAmount))
         + kv("Đã hoàn lại", money(g.refundedAmount))
         + kv("Doanh thu thực giữ", "<b>" + money(g.netRevenue) + "</b>");
 
-    // KHỐI 2a: hàng đã xuất theo lô
+    // KHỐI 2a: hàng đã xuất theo lô. Đơn đổi: mọi dòng là hàng đổi.
+    // Cột "Đã hoàn về": số túi đã hoàn, kèm phiếu và loại (túi đi theo phiếu đổi vẫn là hoàn hàng)
+    const isExchangeOrder = !!g.parentInvoiceNo;
+    const slipsOf = l => !l.returnSlips ? "" : l.returnSlips.split(",").map(x => {
+        const [no, type, qty] = x.split("|");
+        return `<div class="sub">${qty} · ${esc(no)} · ${type === "EXCHANGE" ? "đổi" : "trả"}</div>`;
+    }).join("");
     document.getElementById("dLines").innerHTML = detail.lines.length === 0
         ? '<tr><td colspan="6" class="muted">Chưa có hàng.</td></tr>'
         : detail.lines.map(l => `
         <tr>
-          <td>${esc(itemName(l.variantName, l.weightG))}
+          <td>${esc(itemName(l.variantName, l.weightG))}${isExchangeOrder ? ' <span class="tag-ex">Hàng đổi</span>' : ""}
             <div class="sub">${esc(l.grindName)} · HSD ${dateText(l.expiryDate)}</div></td>
           <td><span class="lot-code">${esc(l.lotCode)}</span></td>
           <td class="num">${l.quantity}</td>
-          <td class="num">${l.returnedQty > 0 ? "<b>" + l.returnedQty + "</b>" : "0"}</td>
+          <td class="num">${l.returnedQty > 0 ? "<b>" + l.returnedQty + "</b>" + slipsOf(l) : "0"}</td>
           <td class="num">${money(l.unitPrice)}</td>
           <td class="num">${money(l.amount)}</td>
         </tr>`).join("") + `
@@ -374,13 +408,14 @@ function renderDetail() {
                     : r.status === "PENDING" ? "Cửa hàng đang giữ, chờ chủ duyệt"
                     : label(r.itemCondition) + (r.defectStatus ? " · " + label(r.defectStatus) : "");
                 return `<tr>
-                  <td>${esc(itemName(r.variantName, r.weightG))}</td>
+                  <td>${esc(itemName(r.variantName, r.weightG))} <span class="tag-ret">Hoàn hàng</span></td>
                   <td><span class="lot-code">${esc(r.lotCode || "")}</span></td>
                   <td class="num">${r.quantity == null ? "" : r.quantity}</td>
                   <td>${target}</td>
                 </tr>`;
             }).join("") || '<tr><td colspan="4" class="muted">Không có dòng hàng.</td></tr>'}</tbody>
           </table>
+          ${slipMoneyHtml(slip)}
           ${images.length ? `<div class="ret-images">${images.map(i =>
               `<a href="${esc(i.imageUrl)}" target="_blank"><img src="${esc(i.imageUrl)}" alt="Ảnh phiếu ${esc(i.returnNo)}"></a>`).join("")}</div>` : ""}
         </div>`;

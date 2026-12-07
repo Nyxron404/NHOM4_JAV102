@@ -141,10 +141,15 @@ public class SalesOrderController extends HttpServlet {
         }
         String json = SalesJson.order(invoice, dao.findLines(invoiceId),
                 dao.findPayments(invoiceId), dao.findAllocations(invoiceId));
-        if (warning != null) {
-            Map<String, Object> w = new LinkedHashMap<>();
-            w.put("warning", warning);
-            String head = SalesJson.object(w);                       // {"warning":"..."}
+        Map<String, Object> w = new LinkedHashMap<>();
+        if (warning != null) w.put("warning", warning);
+        // Đổi tại quầy sang hàng rẻ hơn: tiền thối lại khách (phần hàng hoàn chưa cấn trừ hết)
+        if (invoice.getExchangeReturnId() != null) {
+            BigDecimal back = dao.exchangeCashBack(invoiceId);
+            if (back.signum() > 0) w.put("exchangeCashBack", back);
+        }
+        if (!w.isEmpty()) {
+            String head = SalesJson.object(w);                       // {"warning":"...","exchangeCashBack":...}
             json = head.substring(0, head.length() - 1) + "," + json.substring(1);
         }
         resp.getWriter().write(json);

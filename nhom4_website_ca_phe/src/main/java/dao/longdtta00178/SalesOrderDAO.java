@@ -816,8 +816,9 @@ public class SalesOrderDAO {
     private void applyExchangeCredit(Connection con, long invoiceId, Integer userId) throws SQLException {
         Long returnId = null, oldInvoiceId = null;
         Integer reviewer = null;
+        String channel = null;
         try (PreparedStatement ps = con.prepareStatement("""
-                SELECT sales_return_id, sales_invoice_id, reviewed_by FROM sales_returns
+                SELECT sales_return_id, sales_invoice_id, reviewed_by, channel FROM sales_returns
                 WHERE new_invoice_id = ? AND request_type = 'EXCHANGE' AND status = 'APPROVED'
                 FOR UPDATE
                 """)) {
@@ -827,6 +828,7 @@ public class SalesOrderDAO {
                 returnId = rs.getLong(1);
                 oldInvoiceId = rs.getLong(2);
                 reviewer = (Integer) rs.getObject(3);
+                channel = rs.getString(4);
             }
         }
         BigDecimal credit = exchangeCredit(con, invoiceId);
@@ -854,6 +856,89 @@ public class SalesOrderDAO {
             ps.executeBatch();
         }
         writeAudit(con, by, "EXCHANGE_CREDIT", invoiceId, "Cấn trừ " + money(credit) + " từ phiếu đổi #" + returnId);
+
+        // Đổi tại quầy sang hàng rẻ hơn: phần hàng hoàn chưa cấn trừ hết -> thối tiền mặt cho khách ngay
+        // (kênh đã rời cửa hàng: chủ hoàn ở phiếu như cũ)
+        if ("COUNTER".equals(channel)) {
+            BigDecimal back = exchangeLeftover(con, returnId, oldInvoiceId);
+            if (back.signum() > 0) {
+                try (PreparedStatement ps = con.prepareStatement("""
+                        INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status, payment_kind,
+                                              confirmed_by, paid_at, sales_return_id)
+                        VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = 'CASH'),
+                                ?, 'SUCCESS', 'REFUND', ?, now(), ?)
+                        """)) {
+                    ps.setLong(1, oldInvoiceId);
+                    ps.setBigDecimal(2, back);
+                    ps.setObject(3, by, Types.INTEGER);
+                    ps.setLong(4, returnId);
+                    ps.executeUpdate();
+                }
+                writeAudit(con, by, "REFUND_RETURN", invoiceId,
+                        "Thối tiền mặt " + money(back) + " phần hàng hoàn chưa đổi, phiếu #" + returnId);
+            }
+        }
+    }
+
+    /** Phần giá trị hàng hoàn của phiếu chưa hoàn / cấn trừ, không vượt số thực thu còn lại của đơn gốc */
+    private BigDecimal exchangeLeftover(Connection con, long returnId, long oldInvoiceId) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("""
+                SELECT GREATEST(0, LEAST(
+                    (SELECT COALESCE(SUM(rl.quantity * l.unit_price), 0)
+                       FROM sales_return_lines rl
+                       JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                       JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
+                      WHERE rl.sales_return_id = ?)
+                  - (SELECT COALESCE(SUM(amount), 0) FROM payments
+                      WHERE sales_return_id = ? AND status = 'SUCCESS' AND payment_kind = 'REFUND'),
+                    (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
+                       FROM payments WHERE sales_invoice_id = ? AND status = 'SUCCESS')))
+                """)) {
+            ps.setLong(1, returnId);
+            ps.setLong(2, returnId);
+            ps.setLong(3, oldInvoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getBigDecimal(1);
+            }
+        }
+    }
+
+    /**
+     * Tiền thối lại khách của đơn đổi tại quầy (màn POS hiện ở dòng "Tiền thối lại"):
+     *   đơn đang lập: dự kiến = phần hàng hoàn còn lại - số sẽ cấn trừ vào đơn này
+     *   đơn đã xác nhận: số tiền mặt đã hoàn ở phiếu
+     * Không phải đơn đổi tại quầy -> 0.
+     */
+    public BigDecimal exchangeCashBack(long invoiceId) throws SQLException {
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement("""
+                     SELECT r.sales_return_id, r.sales_invoice_id, r.status, si.order_status
+                     FROM sales_returns r JOIN sales_invoices si ON si.sales_invoice_id = r.new_invoice_id
+                     WHERE r.new_invoice_id = ? AND r.request_type = 'EXCHANGE' AND r.channel = 'COUNTER'
+                     """)) {
+            ps.setLong(1, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next() || !"APPROVED".equals(rs.getString(3))) return BigDecimal.ZERO;
+                long returnId = rs.getLong(1), oldInvoiceId = rs.getLong(2);
+                if ("DRAFT".equals(rs.getString(4))) {
+                    BigDecimal left = exchangeLeftover(con, returnId, oldInvoiceId).subtract(exchangeCredit(con, invoiceId));
+                    return left.signum() > 0 ? left : BigDecimal.ZERO;
+                }
+                try (PreparedStatement ps2 = con.prepareStatement("""
+                        SELECT COALESCE(SUM(p.amount), 0) FROM payments p
+                        JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                        WHERE p.sales_return_id = ? AND p.status = 'SUCCESS' AND p.payment_kind = 'REFUND'
+                          AND pm.method_code = 'CASH'
+                        """)) {
+                    ps2.setLong(1, returnId);
+                    try (ResultSet rs2 = ps2.executeQuery()) {
+                        rs2.next();
+                        return rs2.getBigDecimal(1);
+                    }
+                }
+            }
+        }
     }
 
     private void writeAudit(Connection con, Integer userId, String action, long invoiceId, String reason) throws SQLException {
