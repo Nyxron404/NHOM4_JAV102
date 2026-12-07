@@ -38,6 +38,11 @@ public class InvoiceDetailDAO {
                    si.confirmed_at + make_interval(days => s.max_days) AS return_deadline,
                    (SELECT o.invoice_no FROM sales_returns r JOIN sales_invoices o ON o.sales_invoice_id = r.sales_invoice_id
                      WHERE r.new_invoice_id = si.sales_invoice_id LIMIT 1) AS parent_invoice_no,
+                   (SELECT r.return_no FROM sales_returns r WHERE r.new_invoice_id = si.sales_invoice_id LIMIT 1) AS parent_return_no,
+                   COALESCE((SELECT SUM(pc.amount) FROM payments pc
+                             JOIN payment_methods mc ON mc.payment_method_id = pc.payment_method_id
+                             WHERE pc.sales_invoice_id = si.sales_invoice_id AND pc.status = 'SUCCESS'
+                               AND pc.payment_kind = 'CHARGE' AND mc.method_code = 'EXCHANGE_CREDIT'), 0) AS exchange_credit_used,
                    (SELECT string_agg(n.invoice_no, ', ') FROM sales_returns r JOIN sales_invoices n ON n.sales_invoice_id = r.new_invoice_id
                      WHERE r.sales_invoice_id = si.sales_invoice_id) AS child_invoice_nos
             FROM sales_invoices si
@@ -63,7 +68,11 @@ public class InvoiceDetailDAO {
                    a.quantity, l.unit_price, a.quantity * l.unit_price AS amount,
                    COALESCE((SELECT SUM(rl.quantity) FROM sales_return_lines rl
                              JOIN sales_returns sr ON sr.sales_return_id = rl.sales_return_id
-                             WHERE rl.allocation_id = a.allocation_id AND sr.status = 'APPROVED'), 0) AS returned_qty
+                             WHERE rl.allocation_id = a.allocation_id AND sr.status = 'APPROVED'), 0) AS returned_qty,
+                   (SELECT string_agg(sr.return_no || '|' || sr.request_type || '|' || rl.quantity, ',' ORDER BY sr.created_at)
+                    FROM sales_return_lines rl
+                    JOIN sales_returns sr ON sr.sales_return_id = rl.sales_return_id
+                    WHERE rl.allocation_id = a.allocation_id AND sr.status = 'APPROVED') AS return_slips
             FROM sales_invoice_lines l
             JOIN product_variants pv  ON pv.variant_id = l.variant_id
             JOIN products pr          ON pr.product_id = pv.product_id
@@ -79,7 +88,22 @@ public class InvoiceDetailDAO {
                    sr.created_at, sr.reviewed_at, ni.invoice_no AS new_invoice_no,
                    (oc.operator_code || ' · ' || oc.full_name) AS created_operator_name, (orv.operator_code || ' · ' || orv.full_name) AS reviewed_operator_name,
                    rl.return_line_id, pv.variant_code, pv.variant_name, lt.weight_g, lt.lot_code, rl.quantity,
-                   rl.item_condition, rl.defect_status
+                   rl.item_condition, rl.defect_status,
+                   ni.order_status AS new_invoice_status,
+                   (SELECT COALESCE(SUM(rv.quantity * lv.unit_price), 0) FROM sales_return_lines rv
+                     JOIN sales_line_allocations av ON av.allocation_id = rv.allocation_id
+                     JOIN sales_invoice_lines lv    ON lv.sales_line_id = av.sales_line_id
+                    WHERE rv.sales_return_id = sr.sales_return_id) AS return_value,
+                   (SELECT COALESCE(SUM(pr.amount), 0) FROM payments pr
+                     JOIN payment_methods mr ON mr.payment_method_id = pr.payment_method_id
+                    WHERE pr.sales_return_id = sr.sales_return_id AND pr.status = 'SUCCESS'
+                      AND pr.payment_kind = 'REFUND' AND mr.method_code = 'EXCHANGE_CREDIT') AS credit_amount,
+                   (SELECT COALESCE(SUM(pr.amount), 0) FROM payments pr
+                     JOIN payment_methods mr ON mr.payment_method_id = pr.payment_method_id
+                    WHERE pr.sales_return_id = sr.sales_return_id AND pr.status = 'SUCCESS'
+                      AND pr.payment_kind = 'REFUND' AND mr.method_code <> 'EXCHANGE_CREDIT') AS cash_back_amount,
+                   (SELECT COALESCE(SUM(ln.quantity * ln.unit_price), 0) FROM sales_invoice_lines ln
+                    WHERE ln.sales_invoice_id = sr.new_invoice_id) AS new_invoice_total
             FROM sales_returns sr
             LEFT JOIN sales_invoices ni  ON ni.sales_invoice_id = sr.new_invoice_id
             LEFT JOIN operators oc       ON oc.operator_id = sr.created_operator_id

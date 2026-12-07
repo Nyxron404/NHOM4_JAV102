@@ -1001,7 +1001,9 @@ async function confirmOrder() {
             invoiceId: currentOrder.invoice.salesInvoiceId,
             cashGiven: due > 0 ? given : ""
         });
-        lastConfirmed = { order: order, cashGiven: due > 0 ? given : 0, change: due > 0 ? given - due : 0 };
+        // Đơn đổi rẻ hơn: tiền thối = phần hàng hoàn chưa cấn trừ hết (server đã ghi hoàn tiền mặt)
+        const back = Number(order.exchangeCashBack || 0);
+        lastConfirmed = { order: order, cashGiven: due > 0 ? given : 0, change: due > 0 ? given - due : back };
 
         document.getElementById("cashGiven").value = "";
         document.getElementById("cashPanel").hidden = true;
@@ -1032,7 +1034,7 @@ function showConfirmModal() {
     const backBtn = document.querySelector('#modal-xac-nhan .modal-actions a.btn-primary');
     backBtn.innerHTML = order.invoice.exchangeInvoiceId
         ? '<i class="bi bi-arrow-left-right"></i> Về đổi / trả' : '<i class="bi bi-plus-lg"></i> Đơn mới';
-    document.getElementById("confirmChangeRow").style.display = cashGiven > 0 ? "" : "none";
+    document.getElementById("confirmChangeRow").style.display = cashGiven > 0 || change > 0 ? "" : "none";
 
     const rows = order.allocations.map(a => `
         <tr>
@@ -1123,8 +1125,8 @@ function showBill() {
         billRow("Tổng số lượng", bags)
         + billRow("TỔNG CỘNG", billMoney(inv.totalAmount), "bill-total")
         + paid.map(p => billRow(esc(p.methodName), billMoney(p.amount))).join("")
-        + (cashGiven > 0 ? billRow(transfer ? "Khách chuyển" : "Khách đưa", billMoney(cashGiven))
-                           + billRow("Tiền thối", billMoney(change)) : "");
+        + (cashGiven > 0 ? billRow(transfer ? "Khách chuyển" : "Khách đưa", billMoney(cashGiven)) : "")
+        + (cashGiven > 0 || change > 0 ? billRow("Tiền thối", billMoney(change)) : "");
 
     const exNote = inv.exchangeReturnId
         ? `<div>Đơn đổi hàng, phiếu ${esc(inv.exchangeReturnNo)}, đơn gốc ${esc(inv.exchangeInvoiceNo)}.`

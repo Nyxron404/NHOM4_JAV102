@@ -3137,3 +3137,11 @@ button.shot-sq:hover { border-color: #D97706; color: #D97706; background: #FFF9F
 /* Dòng nhắc còn thiếu bước, ngay trên nút xác nhận */
 .rt-need { text-align: right; font-size: 13px; color: #B45309; margin-top: 6px; }
 .rt-need .bi { margin-right: 4px; }
+
+/* Hóa đơn (07/12): nhãn hàng đổi / hoàn hàng, bảng tiền của phiếu đổi / trả */
+.tag-ex, .tag-ret { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 3px; vertical-align: 1px; }
+.tag-ex { background: #FEF3C7; color: #92400E; }
+.tag-ret { background: #F3EEEA; color: #5C4A3D; }
+.ret-money { margin: 8px 0 0; max-width: 420px; margin-left: auto; }
+.ret-money td { padding: 4px 8px; border-bottom: 1px dashed #EAE2D6; font-size: 14px; }
+.ret-money td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
