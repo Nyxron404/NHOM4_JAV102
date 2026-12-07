@@ -888,7 +888,8 @@ function bindOrderEvents() {
    ===================================================================== */
 
 let storeInfo = {};          // thông tin in hóa đơn (system_settings invoice.*)
-let lastConfirmed = null;    // đơn vừa xác nhận: {order, cashGiven, change} -> hộp thoại + in hóa đơn
+let lastConfirmed = null;    // đơn vừa xác nhận: {order, cashGiven, change, transfer} -> hộp thoại + in hóa đơn
+                             // transfer = true: SePay chuyển dư, cashGiven = số khách chuyển, change = thối tiền mặt
 
 /* ---------- Tiền ---------- */
 // "500.000" -> 500000
@@ -1016,7 +1017,9 @@ async function confirmOrder() {
 }
 
 function showConfirmModal() {
-    const { order, cashGiven, change } = lastConfirmed;
+    const { order, cashGiven, change, transfer } = lastConfirmed;
+    document.querySelector("#confirmCashRow span").textContent = transfer ? "Khách chuyển" : "Khách đưa";
+    document.querySelector("#confirmChangeRow span").textContent = transfer ? "Thối tiền mặt" : "Tiền thối lại";
     document.getElementById("confirmTitle").innerHTML =
         '<i class="bi bi-check-circle-fill text-success"></i> Đã xác nhận đơn ' + esc(order.invoice.invoiceNo);
     document.getElementById("confirmTotal").textContent = money(order.invoice.totalAmount);
@@ -1090,7 +1093,7 @@ function billRow(label, value, cls) {
 
 function showBill() {
     if (!lastConfirmed) return;
-    const { order, cashGiven, change } = lastConfirmed;
+    const { order, cashGiven, change, transfer } = lastConfirmed;
     const inv = order.invoice;
     const now = new Date();
 
@@ -1120,7 +1123,8 @@ function showBill() {
         billRow("Tổng số lượng", bags)
         + billRow("TỔNG CỘNG", billMoney(inv.totalAmount), "bill-total")
         + paid.map(p => billRow(esc(p.methodName), billMoney(p.amount))).join("")
-        + (cashGiven > 0 ? billRow("Khách đưa", billMoney(cashGiven)) + billRow("Tiền thối", billMoney(change)) : "");
+        + (cashGiven > 0 ? billRow(transfer ? "Khách chuyển" : "Khách đưa", billMoney(cashGiven))
+                           + billRow("Tiền thối", billMoney(change)) : "");
 
     const exNote = inv.exchangeReturnId
         ? `<div>Đơn đổi hàng, phiếu ${esc(inv.exchangeReturnNo)}, đơn gốc ${esc(inv.exchangeInvoiceNo)}.`
@@ -1365,7 +1369,9 @@ async function checkSepayStatus() {
         // Đã thu đủ và hệ thống đã xác nhận đơn (kể cả khi hộp thoại QR đang đóng)
         clearSepay();
         const order = await getJson(API_ORDER + "?id=" + status.salesInvoiceId);
-        lastConfirmed = { order: order, cashGiven: 0, change: 0 };
+        // Khách chuyển dư: hộp xác nhận hiện số khách chuyển + số phải thối tiền mặt
+        const change = Number(status.changeAmount || 0);
+        lastConfirmed = { order: order, cashGiven: change > 0 ? Number(status.transferred) : 0, change: change, transfer: change > 0 };
         saveOrder(null);
         showConfirmModal();
         loadProducts();

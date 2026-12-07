@@ -2783,6 +2783,7 @@ button.pay-method.active {
 }
 .inv-step.line-done:not(:last-child)::after   { background: #4CAF6E; }
 .inv-step.line-cancel:not(:last-child)::after { background: #B91C1C; }
+.inv-step.line-warn:not(:last-child)::after   { background: #D97706; }
 .inv-step.line-plain:not(:last-child)::after  { background: #D9CEC0; }
 .inv-step-dot {
     position: relative; z-index: 1; flex: 0 0 28px; height: 28px; border-radius: 50%;
@@ -2795,6 +2796,9 @@ button.pay-method.active {
 .inv-step.is-done .inv-step-dot    { background: #15803D; color: #fff; box-shadow: 0 0 0 1px #15803D; }
 .inv-step.is-warn .inv-step-dot    { background: #D97706; color: #fff; box-shadow: 0 0 0 1px #D97706; }
 .inv-step.is-warn .inv-step-text   { color: #B45309; font-weight: 600; }
+.inv-step.is-warn .inv-step-title  { color: #B45309; }
+.inv-step.is-unpaid .inv-step-dot  { background: #FEF3C7; color: #B45309; box-shadow: 0 0 0 1px #D97706; }
+.inv-step.is-unpaid .inv-step-title { color: #B45309; }
 .inv-step.is-current .inv-step-dot { background: #fff; color: #D97706; box-shadow: 0 0 0 2px #D97706; }
 .inv-step.is-cancel .inv-step-dot  { background: #B91C1C; color: #fff; box-shadow: 0 0 0 1px #B91C1C; }
 .inv-step.is-cancel .inv-step-title { color: #B91C1C; }

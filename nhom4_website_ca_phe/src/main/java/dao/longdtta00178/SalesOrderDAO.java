@@ -538,6 +538,9 @@ public class SalesOrderDAO {
                 ps.setBigDecimal(5, cashGiven.subtract(due));   // tiền thối
                 ps.executeUpdate();
             }
+        } else if (due.signum() < 0) {
+            // 3b. Khách chuyển khoản dư tại quầy: nhân viên thối tiền mặt phần dư ngay
+            settleTransferOverpay(con, invoiceId, due.negate());
         }
 
                 // 4. Trừ kho đúng các lô đã chọn / đã quét (142, bán theo mã lô)
@@ -555,6 +558,33 @@ public class SalesOrderDAO {
         try (PreparedStatement ps = con.prepareStatement(
                 "UPDATE payments SET status = 'CANCELLED' WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
             ps.setLong(1, invoiceId);
+            ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Khách chuyển khoản (SePay) dư tại quầy -> nhân viên thối tiền mặt phần dư ngay lúc xác nhận, không qua chủ.
+     * Ghi vào giao dịch chuyển khoản gần nhất giống cách ghi tiền mặt:
+     *   amount = phần tính vào đơn, cash_received = số khách chuyển, change_amount = số thối.
+     * (CHECK ck_payments_cash_calc: cash_received >= amount, change_amount = cash_received - amount)
+     * Giao dịch đó nhỏ hơn hoặc bằng phần dư (VD chuyển trùng nguyên khoản) -> giữ nguyên, đơn vẫn "Thu dư", chủ hoàn ở trang Cấu hình.
+     */
+    private void settleTransferOverpay(Connection con, long invoiceId, BigDecimal over) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("""
+                UPDATE payments SET cash_received = amount, change_amount = ?, amount = amount - ?
+                WHERE payment_id = (
+                    SELECT p.payment_id
+                    FROM payments p
+                    JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                    WHERE p.sales_invoice_id = ? AND p.status = 'SUCCESS' AND p.payment_kind = 'CHARGE'
+                      AND pm.is_online AND p.cash_received IS NULL AND p.amount > ?
+                    ORDER BY p.paid_at DESC, p.payment_id DESC
+                    LIMIT 1)
+                """)) {
+            ps.setBigDecimal(1, over);
+            ps.setBigDecimal(2, over);
+            ps.setLong(3, invoiceId);
+            ps.setBigDecimal(4, over);
             ps.executeUpdate();
         }
     }

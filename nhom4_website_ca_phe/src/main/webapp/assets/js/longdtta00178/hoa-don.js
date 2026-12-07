@@ -387,11 +387,15 @@ function renderDetail() {
     }).join("");
 
     // KHỐI 3: dòng tiền (cả giao dịch chờ / thất bại để đối soát). Thu vào nền xanh nhạt, chi hoàn nền đỏ nhạt
+    // Số tiền = phần tính vào đơn; tiền mặt: "Khách đưa", chuyển khoản dư: "Khách chuyển", phần dư thối ở cột Thối
+    const given = detail.payments.filter(p => p.cashReceived != null);
+    const hasCash = given.some(p => p.methodCode === "CASH"), hasTransfer = given.some(p => p.methodCode !== "CASH");
+    const givenTitle = hasCash && hasTransfer ? "Khách đưa / chuyển" : hasTransfer ? "Khách chuyển" : "Khách đưa";
     document.getElementById("dPayments").innerHTML = detail.payments.length === 0
         ? '<div class="muted">Chưa có giao dịch.</div>'
         : `<table class="table table-sm inv-money">
             <thead><tr><th>Thời gian</th><th>Loại</th><th>Phương thức</th><th>Trạng thái</th><th>Ghi chú</th>
-                       <th class="num">Số tiền</th><th class="num">Khách đưa</th><th class="num">Thối</th></tr></thead>
+                       <th class="num">Số tiền</th><th class="num">${givenTitle}</th><th class="num">Thối</th></tr></thead>
             <tbody>${detail.payments.map(p => {
                 const refund = p.paymentKind === "REFUND";
                 const notes = [];
@@ -474,7 +478,9 @@ function refunderRow() {
 }
 
 /* Thanh tiến trình 4 chặng: dưới mỗi chặng chỉ có ngày giờ (chưa tới: --/-- --:--).
-   state: done | warn | current | cancel | after | idle */
+   state: done | warn | unpaid | current | cancel | after | idle
+   Đơn hủy: chặng 2 tô vàng, "Chưa thanh toán" (chưa thu đồng nào, không có giờ)
+            hoặc "Thu một phần" (có tiền vào, giờ = lần nhận tiền cuối) */
 const NO_TIME = "--/-- --:--";
 
 function stepsHtml(g) {
@@ -485,26 +491,34 @@ function stepsHtml(g) {
         && (detail.returns.length > 0 || g.returnStatus !== "NONE" || g.hasExchange);
     const paid = Number(g.paidAmount), total = Number(g.totalAmount);
 
+    const cancelled = g.orderStatus === "CANCELLED";
+    const payStep = cancelled
+        ? (paid > 0 ? { title: "Thu một phần", state: "warn", at: lastPaid }
+                    : { title: "Chưa thanh toán", state: "unpaid", at: null })
+        : { title: "Thanh toán", at: lastPaid,
+            state: g.paymentStatus === "PARTIALLY_PAID" ? "warn"
+                 : paid > 0 && paid >= total ? "done"
+                 : g.orderStatus === "DRAFT" ? "current" : "idle" };
+
     const steps = [
         { title: "Tạo đơn", state: "done", at: g.createdAt },
-        { title: "Thanh toán", at: lastPaid,
-          state: g.paymentStatus === "PARTIALLY_PAID" ? "warn"
-               : paid > 0 && paid >= total ? "done"
-               : g.orderStatus === "DRAFT" ? "current" : "idle" },
+        payStep,
         g.orderStatus === "CANCELLED"
             ? { title: "Đã hủy", state: "cancel", at: g.cancelledAt }
             : { title: "Hoàn thành", state: g.orderStatus === "COMPLETED" ? "done" : "idle", at: g.confirmedAt },
         { title: "Hậu mãi", state: hasAfterSale ? "after" : "idle", at: hasAfterSale ? firstReturn : null }
     ];
 
-    // Vạch nối sang chặng sau: xanh khi chặng sau đã xong, đỏ khi chặng sau là hủy, còn lại xám
+    // Vạch nối sang chặng sau: xanh khi chặng sau đã xong, vàng khi thu thiếu / chưa thu, đỏ khi chặng sau là hủy, còn lại xám
     const lineOf = next => !next ? "" : next.state === "cancel" ? "line-cancel"
-        : next.state === "done" || next.state === "after" || next.state === "warn" ? "line-done" : "line-plain";
+        : next.state === "warn" || next.state === "unpaid" ? "line-warn"
+        : next.state === "done" || next.state === "after" ? "line-done" : "line-plain";
     return steps.map((s, i) => `
         <li class="inv-step is-${s.state} ${lineOf(steps[i + 1])}">
           <span class="inv-step-dot">${s.state === "cancel" ? '<i class="bi bi-x-lg"></i>'
               : s.state === "done" || s.state === "after" ? '<i class="bi bi-check-lg"></i>'
-              : s.state === "warn" ? '<i class="bi bi-exclamation-lg"></i>' : i + 1}</span>
+              : s.state === "warn" ? '<i class="bi bi-exclamation-lg"></i>'
+              : s.state === "unpaid" ? '<i class="bi bi-dash-lg"></i>' : i + 1}</span>
           <div class="inv-step-title">${s.title}</div>
           <div class="inv-step-text">${s.at ? shortDateTime(s.at) : NO_TIME}</div>
         </li>`).join("");
@@ -559,7 +573,8 @@ function showReprint() {
         + order.payments.filter(p => p.status === "SUCCESS")
             .map(p => billRow((p.paymentKind === "REFUND" ? "Hoàn tiền " : "") + esc(p.methodName),
                               (p.paymentKind === "REFUND" ? "−" : "") + number(p.amount))).join("")
-        + (cash ? billRow("Khách đưa", number(cash.cashReceived)) + billRow("Tiền thối", number(cash.changeAmount)) : "");
+        + (cash ? billRow(cash.methodCode === "CASH" ? "Khách đưa" : "Khách chuyển", number(cash.cashReceived))
+                + billRow("Tiền thối", number(cash.changeAmount)) : "");
 
     document.getElementById("billFooter").innerHTML =
         (storeInfo.footerNote ? `<div>${esc(storeInfo.footerNote)}</div>` : "")
