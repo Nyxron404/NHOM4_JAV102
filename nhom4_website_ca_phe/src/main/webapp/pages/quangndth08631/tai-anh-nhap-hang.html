@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tải Ảnh Phiếu Nhập Hàng</title>
+  <title>Tải Ảnh Phiếu Nhập Hàng</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     body { margin: 0; font-family: system-ui, sans-serif; background: #FAF7F2; color: #2C1E16; }
     .top { background: #FFFFFF; border-bottom: 1px solid #EAE2D6; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; }
@@ -12,6 +13,7 @@
     .btn { padding: 8px 14px; border-radius: 9px; border: 1px solid #D97706; cursor: pointer; font-weight: 600; font-size: 13px; }
     .btn-primary { background: #D97706; color: #FFFFFF; }
     .btn-outline { background: #FFFFFF; color: #2C1E16; border-color: #EAE2D6; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
     .dropzone { border: 2px dashed #D97706; border-radius: 12px; padding: 18px; text-align: center; background: #FAF7F2; cursor: pointer; display: block; }
     .preview { width: 100%; max-height: 280px; object-fit: contain; margin-top: 12px; border-radius: 10px; border: 1px solid #EAE2D6; display: none; background: #FAF7F2; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
@@ -19,6 +21,7 @@
     .inp { width: 100%; padding: 6px 8px; border: 1px solid #EAE2D6; border-radius: 7px; box-sizing: border-box; color: #2C1E16; }
     .msg { background: #FEF3C7; border: 1px solid #D97706; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; font-size: 13px; display: none; }
     .msg.error { background: #FEE2E2; border-color: #DC2626; color: #991B1B; }
+    .ocr-box { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #FAF7F2; border: 1px solid #EAE2D6; font-size: 12px; color: #6B5B4F; display: none; }
     @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -38,6 +41,8 @@
         </label>
         <input type="file" id="imgInput" name="invoiceImage" accept="image/png,image/jpeg,image/webp" style="display:none;">
         <div id="fileInfo" style="margin-top:10px; font-size:13px; color:#8B5A2B;">Chưa chọn tệp ảnh nào.</div>
+        <div id="ocrStatus" class="ocr-box"></div>
+        <button type="button" id="btnRescan" class="btn btn-outline" style="margin-top:8px; display:none; width:100%;" onclick="runOcrOnCurrentFile()">Đọc lại thông tin từ ảnh</button>
         <button type="button" id="btnClearImg" class="btn btn-outline" style="margin-top:8px; display:none; width:100%;" onclick="clearImage()">Xóa ảnh đã chọn</button>
         <img id="preview" class="preview" alt="Xem trước ảnh phiếu nhập">
       </div>
@@ -88,7 +93,11 @@
     const preview = document.getElementById("preview");
     const fileInfo = document.getElementById("fileInfo");
     const btnClearImg = document.getElementById("btnClearImg");
+    const btnRescan = document.getElementById("btnRescan");
+    const ocrStatus = document.getElementById("ocrStatus");
     const resultMsg = document.getElementById("resultMsg");
+    const supplierInput = document.getElementById("supplierName");
+    const formBody = document.getElementById("formBody");
 
     imgInput.addEventListener("change", () => {
       const f = imgInput.files[0];
@@ -97,6 +106,8 @@
       preview.src = URL.createObjectURL(f);
       preview.style.display = "block";
       btnClearImg.style.display = "block";
+      btnRescan.style.display = "block";
+      runOcrOnCurrentFile();
     });
 
     function clearImage() {
@@ -104,27 +115,37 @@
       preview.src = "";
       preview.style.display = "none";
       btnClearImg.style.display = "none";
+      btnRescan.style.display = "none";
+      ocrStatus.style.display = "none";
       fileInfo.textContent = "Chưa chọn tệp ảnh nào.";
     }
 
-    function rowTemplate(i) {
+    function escapeAttr(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function rowTemplate(i, item = {}) {
       return `
         <tr>
           <td><input type="checkbox" class="rowCheck" name="selectedRow" value="${i}" checked></td>
-          <td><input type="text" class="inp" name="productName" placeholder="Tên SP"></td>
-          <td><input type="text" class="inp" name="variantName" placeholder="Biến thể"></td>
-          <td><input type="text" class="inp" name="batchCode" placeholder="Mã lô"></td>
-          <td><input type="date" class="inp" name="roastDate"></td>
-          <td><input type="date" class="inp" name="expiryDate"></td>
-          <td><input type="number" class="inp" name="quantity" min="1" value="1"></td>
-          <td><input type="number" class="inp" name="unitPrice" min="0" value="0"></td>
+          <td><input type="text" class="inp" name="productName" placeholder="Tên SP" value="${escapeAttr(item.productName)}"></td>
+          <td><input type="text" class="inp" name="variantName" placeholder="Biến thể" value="${escapeAttr(item.variantName)}"></td>
+          <td><input type="text" class="inp" name="batchCode" placeholder="Mã lô" value="${escapeAttr(item.batchCode)}"></td>
+          <td><input type="date" class="inp" name="roastDate" value="${escapeAttr(item.roastDate)}"></td>
+          <td><input type="date" class="inp" name="expiryDate" value="${escapeAttr(item.expiryDate)}"></td>
+          <td><input type="number" class="inp" name="quantity" min="1" value="${item.quantity || 1}"></td>
+          <td><input type="number" class="inp" name="unitPrice" min="0" value="${item.unitPrice || 0}"></td>
           <td><button type="button" class="btn btn-outline" style="padding:4px 8px;" onclick="this.closest('tr').remove()">✕</button></td>
         </tr>
       `;
     }
 
-    function addRow() {
-      document.getElementById("formBody").insertAdjacentHTML("beforeend", rowTemplate(idx++));
+    function addRow(item = {}) {
+      formBody.insertAdjacentHTML("beforeend", rowTemplate(idx++, item));
     }
 
     function toggleAll(checked) {
@@ -135,6 +156,161 @@
       resultMsg.textContent = text;
       resultMsg.className = isError ? "msg error" : "msg";
       resultMsg.style.display = "block";
+    }
+
+    function addMonthsISO(isoDate, months) {
+      if (!isoDate) return "";
+      const [y, m, d] = isoDate.split("-").map(Number);
+      if (!y || !m || !d) return "";
+      const dt = new Date(y, m - 1 + months, d);
+      const yy = dt.getFullYear();
+      const mm = String(dt.getMonth() + 1).padStart(2, "0");
+      const dd = String(dt.getDate()).padStart(2, "0");
+      return `${yy}-${mm}-${dd}`;
+    }
+
+    function extractDateISO(text) {
+      const vnDate = text.match(/Ng[aà]y\s+(\d{1,2})\s+th[aá]ng\s+(\d{1,2})\s+n[aă]m\s+(\d{4})/i);
+      if (vnDate) {
+        return `${vnDate[3]}-${vnDate[2].padStart(2, "0")}-${vnDate[1].padStart(2, "0")}`;
+      }
+      const slashDate = text.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})\b/);
+      if (slashDate) {
+        return `${slashDate[3]}-${slashDate[2].padStart(2, "0")}-${slashDate[1].padStart(2, "0")}`;
+      }
+      return "";
+    }
+
+    function extractSupplier(lines) {
+      for (const line of lines) {
+        const companyMatch = line.match(/(?:CÔNG TY|CONG TY|NCC|NHÀ CUNG CẤP|NHA CUNG CAP)[^:]*[:\-]?\s*(.+)/i);
+        if (companyMatch) {
+          const full = line.match(/(CÔNG TY\s+[A-ZÀ-Ỹ0-9\s\.\-&]+|CONG TY\s+[A-Z0-9\s\.\-&]+)/i);
+          if (full && full[1].trim().length >= 8) {
+            return full[1].trim();
+          }
+          if (companyMatch[1].trim().length >= 4) {
+            return companyMatch[1].trim();
+          }
+        }
+      }
+      return "";
+    }
+
+    function extractBatchCode(text) {
+      const m = text.match(/(?:S[ốo]|M[aã]\s*l[oô]|Phi[ếe]u)\s*[:\.]?\s*([A-Z0-9\-_]{3,20})/i);
+      return m ? m[1].trim() : "";
+    }
+
+    function parseNumberToken(tok) {
+      if (!tok) return 0;
+      const cleaned = tok.replace(/[^\d.,]/g, "");
+      if (!cleaned) return 0;
+      // Dạng 105.00 hoặc 200.00 -> số lượng thập phân .00
+      if (/^\d+\.\d{2}$/.test(cleaned)) {
+        return Math.round(parseFloat(cleaned));
+      }
+      // Dạng 165,000 hoặc 1.507.000 -> đơn giá phân cách hàng nghìn
+      const digits = cleaned.replace(/[.,]/g, "");
+      return Number(digits) || 0;
+    }
+
+    function parseInvoiceText(rawText) {
+      const lines = rawText
+        .split(/\r?\n/)
+        .map(l => l.replace(/\s+/g, " ").trim())
+        .filter(Boolean);
+
+      const supplierName = extractSupplier(lines);
+      const batchCode = extractBatchCode(rawText);
+      const roastDate = extractDateISO(rawText);
+      const expiryDate = roastDate ? addMonthsISO(roastDate, 6) : "";
+      const items = [];
+
+      for (const line of lines) {
+        // Bỏ qua dòng tiêu đề / cộng / chữ ký
+        if (/^(STT|TÊN|CỘNG|TỔNG|NGƯỜI|THỦ KHO|KẾ TOÁN|PHIẾU NHẬP|MẪU SỐ|ĐỊA ĐIỂM|NHẬP TẠI)/i.test(line)) {
+          continue;
+        }
+
+        // Khớp dòng có STT ở đầu: "1 Bulong liên kết M6x20 BULONG Cái 200.00 165,000 33,000"
+        const rowMatch = line.match(/^(\d{1,2})\s+(.+?)\s+([\d.,]+)\s+([\d.,]+)(?:\s+([\d.,]+))?$/);
+        if (rowMatch) {
+          let middle = rowMatch[2].trim();
+          const num1 = parseNumberToken(rowMatch[3]);
+          const num2 = parseNumberToken(rowMatch[4]);
+
+          // Tách mã/đơn vị ở cuối phần tên nếu có (VD: "... BULONG Cái")
+          let variantName = "";
+          const codeMatch = middle.match(/\b([A-Z0-9\-_]{3,})\s+(?:Cái|Cuộn|Kg|Gói|Hộp|Túi|Bộ|Lít|Chai|Lon)\b/i);
+          if (codeMatch) {
+            variantName = codeMatch[1];
+            middle = middle.replace(codeMatch[0], "").trim();
+          }
+
+          if (middle.length >= 2 && (num1 > 0 || num2 > 0)) {
+            items.push({
+              productName: middle,
+              variantName,
+              batchCode,
+              roastDate,
+              expiryDate,
+              quantity: num1 > 0 ? num1 : 1,
+              unitPrice: num2 > 0 ? num2 : 0
+            });
+          }
+        }
+      }
+
+      return { supplierName, batchCode, roastDate, expiryDate, items };
+    }
+
+    async function runOcrOnCurrentFile() {
+      const f = imgInput.files[0];
+      if (!f) return;
+
+      ocrStatus.style.display = "block";
+      ocrStatus.textContent = "Đang đọc chữ từ ảnh phiếu nhập... (lần đầu mất khoảng 5–10 giây)";
+      btnRescan.disabled = true;
+
+      try {
+        const result = await Tesseract.recognize(f, "vie+eng", {
+          logger: m => {
+            if (m.status === "recognizing text") {
+              const pct = Math.round((m.progress || 0) * 100);
+              ocrStatus.textContent = `Đang nhận diện nội dung ảnh: ${pct}%...`;
+            }
+          }
+        });
+
+        const text = result?.data?.text || "";
+        const parsed = parseInvoiceText(text);
+
+        if (parsed.supplierName) {
+          supplierInput.value = parsed.supplierName;
+        }
+
+        if (parsed.items.length > 0) {
+          formBody.innerHTML = "";
+          idx = 0;
+          parsed.items.forEach(item => addRow(item));
+          ocrStatus.textContent = `Đã đọc xong và tự điền ${parsed.items.length} dòng sản phẩm. Vui lòng kiểm tra lại trước khi lưu.`;
+        } else {
+          // Vẫn điền mã lô / ngày nếu nhận diện được vào dòng đầu tiên
+          const firstRow = formBody.querySelector("tr");
+          if (firstRow) {
+            if (parsed.batchCode) firstRow.querySelector('input[name="batchCode"]').value = parsed.batchCode;
+            if (parsed.roastDate) firstRow.querySelector('input[name="roastDate"]').value = parsed.roastDate;
+            if (parsed.expiryDate) firstRow.querySelector('input[name="expiryDate"]').value = parsed.expiryDate;
+          }
+          ocrStatus.textContent = "Đã đọc ảnh nhưng bảng hàng chưa tách được tự động — đã điền các thông tin chung, mời bạn kiểm tra và nhập chi tiết sản phẩm.";
+        }
+      } catch (err) {
+        console.error(err);
+        ocrStatus.textContent = "Không thể tự đọc chữ từ ảnh này. Bạn vẫn có thể nhập thông tin thủ công bên phải.";
+      } finally {
+        btnRescan.disabled = false;
+      }
     }
 
     async function submitUploadForm(event) {
