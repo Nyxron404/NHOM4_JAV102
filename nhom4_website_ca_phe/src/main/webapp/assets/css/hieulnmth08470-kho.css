@@ -161,3 +161,128 @@ td.num { font-weight: normal; }   /* bỏ đậm cả cột (khó nhìn); chỉ 
 .badge-LOW_STOCK, .badge-NEAR_EXPIRY, .badge-PENDING { background: #fdf0d9; color: #92400e; }
 .badge-OUT_OF_STOCK, .badge-EXPIRED, .badge-REJECTED, .badge-DISPOSAL { background: #fdecea; color: #b3261e; }
 .badge-DRAFT, .badge-COUNT, .badge-ADJUSTMENT { background: #f3e6d6; color: #5a3a1c; }
+
+/* ===== [Giao diện gọn] (07/12) - chỉ bố cục, khoảng trắng, căn cột; GIỮ NGUYÊN màu ===== */
+body.cms table.staff th { padding: 12px 12px; vertical-align: middle; line-height: 1.3; }
+body.cms table.staff td { padding: 13px 12px; vertical-align: middle; line-height: 1.4; }
+/* Tiêu đề cột số dài (Khối lượng túi, Tổng khối lượng...) được xuống dòng để bảng vừa màn hình ngang */
+body.cms table.staff th.num { white-space: normal; width: 1%; min-width: 64px; }
+body.cms table.staff th.num { text-align: right; }
+body.cms table.staff td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Mã biến thể / mã lô: 1 dòng, không bẻ ở dấu gạch ngang */
+body.cms table.staff td.cell-code { white-space: nowrap; font-size: 13px; letter-spacing: .1px; }
+/* Bảng tồn theo biến thể: mã dài thì cắt "…" (rê chuột xem đủ), tên sản phẩm tối đa 2 dòng */
+body.cms table.staff tr.row-main > td.cell-code[title] { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+body.cms table.staff tr.row-main > td:nth-child(4) { min-width: 150px; }
+/* Ô thao tác (QR / Hủy hỏng...): giữ là ô bảng để đường kẻ liền mạch, nút cách đều */
+body.cms table.staff td.row-actions { display: table-cell; width: 1%; white-space: nowrap; }
+body.cms table.staff td.row-actions > * + * { margin-left: 6px; }
+/* Tồn thấp / hết hàng nổi rõ hơn, vẫn dùng đúng sắc cam / đỏ của nhãn gốc */
+body.cms table.staff tr.st-LOW_STOCK td { background: #fffaf2; }
+body.cms table.staff tr.st-LOW_STOCK td:first-child { box-shadow: inset 3px 0 0 #d97706; }
+body.cms table.staff tr.st-LOW_STOCK td.num b { color: #92400e; }
+body.cms table.staff tr.st-OUT_OF_STOCK td { background: #fdf5f4; }
+body.cms table.staff tr.st-OUT_OF_STOCK td:first-child { box-shadow: inset 3px 0 0 #b3261e; }
+body.cms table.staff tr.st-OUT_OF_STOCK td.num b { color: #b3261e; }
+body.cms table.staff tr.row-main.st-LOW_STOCK:hover td, body.cms table.staff tr.row-main.st-OUT_OF_STOCK:hover td { background: #fdf3e6; }
+/* Nút trên tiêu đề, hàng tab, thanh lọc: cùng chiều cao, thẳng hàng */
+.title-actions { align-items: center; }
+.title-actions .btn-big { height: 40px; }
+#mainTabs { gap: 8px; row-gap: 8px; }
+.staff-side form { align-items: flex-end; gap: 12px; }
+
+/* ===== [Giao diện mới] (07/12) trang Tồn kho, Kiểm kê, Thông báo kho - giữ màu hệ thống (nâu #8b5a2b, kem, cam, xanh, đỏ) ===== */
+
+/* Khung trắng chứa tab + lọc + bảng */
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel { margin: 0 var(--ui-gap, 20px) 24px; background: #fff; border: 1px solid var(--ui-line, #eae2d6); border-radius: 12px; overflow: hidden; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-tabs { margin: 0; padding: 12px 16px; border-bottom: 1px solid #f1e9de; align-items: center; gap: 8px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) #mainTabs .tab-group { font-size: 12px; letter-spacing: .6px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) #mainTabs #tabGroupOps { margin-left: auto; border-left: 0; padding-left: 0; }
+/* Nút tab giữ đúng kiểu cũ (nút viền riêng từng cái, đang chọn tô nâu); chỉ chia 2 cụm trái / phải */
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .tab-seg { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side { margin: 0; border: 0; border-radius: 0; box-shadow: none; padding: 14px 16px; border-bottom: 1px solid #f1e9de; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side .acc-field:has(input[type=search]) { flex: 0 1 380px; min-width: 220px; margin-right: auto; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side input[type=date] { min-width: 140px !important; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side form { justify-content: flex-end; align-items: center; }
+/* Nhãn bộ lọc nằm ngang bên trái ô chọn: "Trạng thái tồn: [Tất cả]" */
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side .acc-field:has(> label) { flex-direction: row; align-items: center; gap: 8px; flex: 0 0 auto; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side .acc-field > label { white-space: nowrap; font-weight: normal; font-size: 13.5px; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side .acc-field:has(> label) select,
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side .acc-field:has(> label) input { width: auto; min-width: 150px; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-table-wrap { margin: 0; padding: 0; border: 0; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel #tableBox .scroll, body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel #tableBox table { border: 0; border-radius: 0; margin: 0; box-shadow: none; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel #chipBox:not(:empty) { padding: 12px 16px 0; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel #expiredBox:not(:empty) { padding: 0; }
+
+/* Bảng: tiêu đề chữ hoa nhỏ, nền kem nhạt */
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff th { background: #faf6f0; color: #8c7b6e; font-size: 12px; font-weight: bold; letter-spacing: .4px; text-transform: uppercase; border-right: 0; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff td { border-bottom: 1px solid #f3ece3; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff td.cell-code { font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 13px; letter-spacing: 0; color: #3b2a1c; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff td.cell-name b { display: block; font-size: 15px; color: #2c1e16; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff td.cell-name small { display: block; font-size: 13px; color: #8c7b6e; margin-top: 2px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .grind-chip { display: inline-block; padding: 4px 10px; border-radius: 6px; font-size: 13px; white-space: nowrap; background: #fdf0d9; color: #92400e; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .grind-chip.whole { background: #f3e6d6; color: #5a3a1c; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .min-pill { display: inline-block; padding: 4px 10px; border-radius: 6px; font-size: 13px; background: #f4efe9; color: #6b5d50; white-space: nowrap; }
+/* Nhãn trạng thái có chấm màu phía trước */
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; font-size: 13px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+/* Các tab còn lại (Lịch sử biến động, Xuất hủy, Trả NCC, Biến động tồn hàng): cùng kiểu khung */
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .expired-box { margin: 16px; border-radius: 10px; overflow: hidden; border-top-width: 3px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .expired-head { padding: 12px 16px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .expired-head h2 { font-size: 15px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .expired-box table.staff th { background: #fdf5f4; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel #tableBox > .section-label { display: block; margin: 0 !important; padding: 14px 16px 10px; font-size: 14px; border-top: 1px solid #f1e9de; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .lot-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; margin: 0; background: #fffdfa; border-bottom: 1px solid #f1e9de; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .lot-toolbar .section-label { margin: 0; font-size: 13.5px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side .acc-hint { flex: 1 1 100%; margin-top: -4px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-empty { padding: 36px 16px; text-align: center; }
+
+/* ===== [Giao diện mới] Hộp thoại (Tồn đầu kỳ, Đặt ngưỡng, Xuất hủy, Trả NCC...) - chỉ đổi kiểu, giữ nguyên các ô ===== */
+
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-backdrop { background: rgba(30, 20, 12, .45); backdrop-filter: blur(2px); }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal { border: 0; border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px rgba(30, 20, 12, .28); }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-head { padding: 18px 22px 14px; border-bottom: 1px solid #f1e9de; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-head h3 { font-size: 17px; color: #2c1e16; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-close { width: 32px; height: 32px; border-radius: 8px; font-size: 20px; color: #8c7b6e; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-close:hover { background: #f6efe6; color: #2c1e16; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-body { padding: 18px 22px 20px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; row-gap: 14px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-body > * { grid-column: 1 / -1; margin: 0; }
+/* Ô số / ô ngày đứng cạnh nhau thành 2 cột (giữ nguyên thứ tự và nội dung các ô) */
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-body > .acc-field:has(> input[type=number]),
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-body > .acc-field:has(> input[type=date]) { grid-column: auto; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field + .acc-field { margin-top: 0; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field > label { font-size: 13px; font-weight: 600; color: #3b2a1c; margin-bottom: 2px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field input, body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field select, body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field textarea {
+  height: 42px; border: 1px solid #e6dccf; border-radius: 10px; padding: 0 12px; background: #fff; font-size: 14px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field textarea { height: auto; min-height: 88px; padding: 10px 12px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field input:focus, body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field select:focus, body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field textarea:focus {
+  outline: 0; border-color: #8b5a2b; box-shadow: 0 0 0 3px rgba(139, 90, 43, .12); }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-field input[readonly] { background: #faf6f0; color: #6b5d50; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .callout { background: #faf6f0; border: 0; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.5; color: #5a4636; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal .acc-hint { font-size: 12px; color: #8c7b6e; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-foot { padding: 14px 22px 18px; border-top: 1px solid #f1e9de; gap: 10px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-foot .btn { height: 40px; padding: 0 18px; border-radius: 10px; font-weight: 600; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .modal-foot .btn:not(.btn-primary):not(.btn-danger) { background: #fff; border: 1px solid #e6dccf; color: #2c1e16; }
+
+/* [Giao diện mới] Kiểm kê + Thông báo kho: phần riêng */
+body.cms[data-page="counts"] .count-panel .count-head { margin: 0; border: 0; border-radius: 0; box-shadow: none; border-bottom: 1px solid #f1e9de; padding: 16px 18px; }
+body.cms[data-page="counts"] .count-panel .count-bar { margin: 0; padding: 14px 16px; border-top: 1px solid #f1e9de; background: #fffdfa; }
+body.cms:is([data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side form { justify-content: flex-start; }
+body.cms[data-page="notifications"] .stock-panel .acc-check { margin-left: auto; font-size: 13px; color: #5a4636; }
+body.cms:is([data-page="counts"], [data-page="notifications"]) .stock-panel .pager { padding: 12px 16px; border-top: 1px solid #f1e9de; margin: 0; }
+/* Màn phiếu kiểm: mã lô, mã biến thể nằm 1 dòng (chữ máy nhỏ) */
+body.cms[data-page="counts"] #lineBox table.staff td:nth-child(-n+2) { white-space: nowrap; font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 12px; }
+/* Nhãn "Yêu cầu đổi/trả", "Hàng lỗi khách trả" chưa có màu riêng: dùng nâu nhạt trung tính */
+body[data-page="notifications"] .badge-RETURN_REQ, body[data-page="notifications"] .badge-DEFECT_ITEM, body[data-page="notifications"] .badge-QR_REPORT { background: #f3e6d6; color: #5a3a1c; }
+/* [Giao diện mới] cỡ chữ bảng 15px cho dễ đọc khi làm việc lâu */
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff { font-size: 15px; }
+/* [Giao diện mới] tăng cỡ chữ lần 2: mã SKU / mã lô dùng chữ thường (chữ máy nhìn nhỏ hơn), mọi chữ trong bảng >= 14px */
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff td.cell-code,
+body.cms[data-page="counts"] #lineBox table.staff td:nth-child(-n+2) { font-family: inherit; font-size: 14px; letter-spacing: .2px; color: #3b2a1c; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff th { font-size: 12.5px; }
+body.cms[data-page="stock"] table.staff td.cell-name b { font-size: 15.5px; }
+body.cms[data-page="stock"] table.staff td.cell-name small { font-size: 14px; }
+body[data-page="stock"] .grind-chip, body[data-page="stock"] .min-pill { font-size: 14px; }
+body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff .badge { font-size: 13.5px; }
+body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side .acc-field > label { font-size: 14px; }

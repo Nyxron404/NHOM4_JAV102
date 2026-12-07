@@ -347,23 +347,25 @@
             // Vẽ các ô thống kê
             // [Tồn theo khối lượng] mỗi dòng = 1 biến thể + 1 khối lượng túi; thêm cột tổng khối lượng (kg)
             const kg = (g) => (Number(g || 0) / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + " kg";
-            const head = `<th></th><th>Mã biến thể</th><th>Nhóm sản phẩm</th><th>Sản phẩm</th><th class="num">Khối lượng túi</th>
-                <th>Dạng hạt</th><th class="num">Tồn (túi)</th><th class="num">Tổng khối lượng</th><th class="num">Ngưỡng tồn thấp</th><th class="num">Giá trị tồn</th><th>Trạng thái</th>`;
+            // [Giao diện mới] gộp "Nhóm sản phẩm" + "Sản phẩm" vào 1 cột (tên đậm, nhóm chữ nhỏ bên dưới)
+            const head = `<th></th><th>Mã biến thể (SKU)</th><th>Nhóm &amp; tên sản phẩm</th><th class="num">Khối lượng túi</th>
+                <th>Dạng hạt</th><th class="num">Tồn (túi)</th><th class="num">Tổng KL</th><th class="num">Ngưỡng thấp</th><th class="num">Giá trị tồn</th><th>Trạng thái</th>`;
             // Mỗi gói 1 dòng; dòng đang mở thì thêm khung chi tiết (giá trị tồn, số đang giữ...)
             const rows = data.rows.map((p) => {
                 state.labels["pkg" + p.packageId] = p.sku;
                 state.labels["w" + p.rowId] = p.sku + " · " + num(p.weightG) + " g";
                 const open = state.open === p.rowId;   // [Tồn theo khối lượng] khóa dòng = biến thể + khối lượng
-                return `<tr class="row-main ${open ? "open" : ""}" data-id="${p.rowId}">
+                // [Giao diện gọn] gắn class theo trạng thái tồn để tô nhẹ dòng tồn thấp / hết hàng; mã biến thể không bẻ dòng
+                return `<tr class="row-main st-${esc(p.stockStatus)} ${open ? "open" : ""}" data-id="${p.rowId}">
                     <td class="caret"><span>▶</span></td>
-                    <td>${esc(p.sku)}</td><td>${esc(p.productName)}</td><td>${esc(p.variantName)}</td>
-                    <td class="num">${num(p.weightG)} g</td><td>${esc(p.grindName)}</td>
+                    <td class="cell-code" title="${esc(p.sku)}">${esc(p.sku)}</td><td class="cell-name"><b>${esc(p.variantName)}</b><small>${esc(p.productName)}</small></td>
+                    <td class="num">${num(p.weightG)} g</td><td><span class="grind-chip ${/nguyên/i.test(p.grindName || "") ? "whole" : ""}">${esc(p.grindName)}</span></td>
                     <td class="num"><b>${num(p.quantityOnHand)}</b>${Number(p.reservedQty) > 0 ? `<br><span class="acc-hint">giữ ${num(p.reservedQty)}</span>` : ""}</td>
                     <td class="num">${kg(p.totalWeightG)}</td>
-                    <td class="num">${num(p.minStockLevel)}${p.isAutoMin ? ' <span class="acc-hint">tự động</span>' : ""}</td><td class="num">${money(p.stockValue)}</td>
+                    <td class="num"><span class="min-pill">${num(p.minStockLevel)}${p.isAutoMin ? " tự động" : ""}</span></td><td class="num">${money(p.stockValue)}</td>
                     <td>${badge(p.stockStatus, STOCK_TEXT)}</td>
                   </tr>
-                  ${open ? `<tr class="row-detail"><td colspan="11">${detailBox("Chi tiết gói", pairs([
+                  ${open ? `<tr class="row-detail"><td colspan="10">${detailBox("Chi tiết gói", pairs([
                         ["Mã biến thể", esc(p.sku)], ["Trạng thái tồn", badge(p.stockStatus, STOCK_TEXT)],
                         ["Nhóm sản phẩm", esc(p.productName)], ["Tồn hiện tại", `<b>${num(p.quantityOnHand)}</b> túi ${num(p.weightG)} g · ${kg(p.totalWeightG)}`],
                         ["Sản phẩm", `${esc(p.variantName)} · ${num(p.weightG)} g · ${esc(p.grindName)}`],
@@ -486,7 +488,7 @@
                 return `<tr class="row-main ${open ? "open" : ""}" data-id="${l.lotId}">
                     <td class="pick"><input type="checkbox" class="lot-pick" value="${l.lotId}" ${state.picked.has(l.lotId) ? "checked" : ""}></td>
                     <td class="caret"><span>▶</span></td>
-                    <td>${esc(l.lotCode)}</td><td>${esc(l.sku)}${l.weightG ? ` <span class="acc-hint">· ${num(l.weightG)} g</span>` : ""}</td><td>${day(l.roastDate)}</td><td>${day(l.expiryDate)}</td>
+                    <td class="cell-code">${esc(l.lotCode)}</td><td class="cell-code">${esc(l.sku)}${l.weightG ? ` <span class="acc-hint">· ${num(l.weightG)} g</span>` : ""}</td><td>${day(l.roastDate)}</td><td>${day(l.expiryDate)}</td>
                     <td class="num">${daysLeft(l.daysLeft)}</td><td class="num"><b>${num(l.quantityOnHand)}</b>${Number(l.reservedQty) > 0 ? `<br><span class="acc-hint">giữ ${num(l.reservedQty)}</span>` : ""}</td>
                     <td>${badge(l.expiryStatus, EXPIRY_TEXT)}</td>
                     <td class="row-actions">${actions}</td>

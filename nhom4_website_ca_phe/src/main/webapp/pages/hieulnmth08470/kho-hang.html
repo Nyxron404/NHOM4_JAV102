@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261206n">
     <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261128d">
     <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261128d">
-    <link rel="stylesheet" href="../../assets/css/hieulnmth08470-kho.css?v=20261206f">
+    <link rel="stylesheet" href="../../assets/css/hieulnmth08470-kho.css?v=20261207i">
     <title>Tồn kho - Quản lý bán hàng</title>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
 </head>
@@ -31,13 +31,17 @@
             </div>
 
             <!-- Ô thống kê theo trạng thái tồn (UC107) -->
+            <!-- [Giao diện mới] tab + bộ lọc + bảng gộp trong 1 khung trắng -->
+            <section class="stock-panel">
 
             <!-- [Nhóm tab] chia 2 cụm: Xem tồn (ai có quyền xem cũng dùng) | Nghiệp vụ (chỉ chủ cửa hàng) -->
             <div class="staff-tabs" id="mainTabs">
                 <span class="tab-group">Xem tồn</span>
+                <span class="tab-seg">
                 <button type="button" class="active" data-tab="packages">Tồn theo biến thể</button>
                 <button type="button" data-tab="lots">Lô hàng</button>
                 <button type="button" data-tab="movements">Lịch sử biến động</button>
+                </span>
                 <span class="tab-group" id="tabGroupOps">Nghiệp vụ</span>
                 <button type="button" data-tab="disposals">Xuất hủy</button>
                 <button type="button" data-tab="supplierReturns">Trả NCC</button>
@@ -104,12 +108,13 @@
             <div id="chipBox"></div>
             <div id="expiredBox"></div>
             <div class="staff-table-wrap" id="tableBox"></div>
+            </section>
         </main>
     </div>
 
     <div id="modalRoot"></div>
     <div id="toastRoot" class="toast-root"></div>
     <script src="../../assets/js/shared.js?v=20261206m"></script>
-    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261207b"></script>
+    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261207g"></script>
 </body>
 </html>

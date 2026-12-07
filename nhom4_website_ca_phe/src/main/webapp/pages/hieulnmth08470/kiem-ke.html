@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261206n">
     <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261128d">
     <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261128d">
-    <link rel="stylesheet" href="../../assets/css/hieulnmth08470-kho.css?v=20261206f">
+    <link rel="stylesheet" href="../../assets/css/hieulnmth08470-kho.css?v=20261207i">
     <title>Kiểm kê - Quản lý bán hàng</title>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
 </head>
@@ -29,6 +29,8 @@
                 </div>
             </div>
             <!-- Bộ lọc (trước đây là cột trái) -->
+            <!-- [Giao diện mới] bộ lọc + bảng phiếu trong 1 khung trắng (giống trang Tồn kho) -->
+            <section class="stock-panel">
         <aside class="staff-side">
             <div class="side-title"><svg viewBox="0 0 24 24"><path d="M3 5h2v2H3V5Zm4 0h14v2H7V5ZM3 11h2v2H3v-2Zm4 0h14v2H7v-2Zm-4 6h2v2H3v-2Zm4 0h14v2H7v-2Z"/></svg> TÌM KIẾM</div>
             <!-- UC120 -->
@@ -43,6 +45,7 @@
             </form>
         </aside>
             <div class="staff-table-wrap" id="tableBox"></div>
+            </section>
           </div>
 
           <!-- UC118, UC121, UC119, UC122, UC123 -->
@@ -51,9 +54,12 @@
                 <div class="title-actions"><button type="button" class="btn-big warn" id="btnBack">
                     <svg viewBox="0 0 24 24"><path d="M11 6v12l-8.5-6L11 6Zm9 0v12l-8.5-6L20 6Z"/></svg> Thoát</button></div>
             </div>
+            <!-- [Giao diện mới] thông tin phiếu + các dòng kiểm + thanh nút trong 1 khung trắng -->
+            <section class="stock-panel count-panel">
             <div class="count-head acc-panel" id="countHead"></div>
             <div class="staff-table-wrap" id="lineBox"></div>
             <div class="count-bar" id="countBar"></div>
+            </section>
           </div>
         </main>
     </div>
@@ -61,6 +67,6 @@
     <div id="modalRoot"></div>
     <div id="toastRoot" class="toast-root"></div>
     <script src="../../assets/js/shared.js?v=20261206m"></script>
-    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261207b"></script>
+    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261207g"></script>
 </body>
 </html>
