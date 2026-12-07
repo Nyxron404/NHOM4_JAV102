@@ -562,6 +562,20 @@ public class SalesReturnDAO {
                     WHERE p.sales_return_id = ? AND p.status = 'SUCCESS'
                     ORDER BY p.payment_id
                     """, returnId));
+            // Phiếu đổi: hàng khách lấy theo đơn đổi (xem ngay trong phiếu, không phải mở đơn đổi)
+            result.put("newLines", list(con, """
+                    SELECT v.variant_name, g.grind_name, COALESCE(lo.weight_g, l.weight_g) AS weight_g,
+                           lo.lot_code, lo.expiry_date, COALESCE(a.quantity, l.quantity) AS quantity, l.unit_price,
+                           COALESCE(a.quantity, l.quantity) * l.unit_price AS line_value
+                    FROM sales_returns r
+                    JOIN sales_invoice_lines l    ON l.sales_invoice_id = r.new_invoice_id
+                    JOIN product_variants v       ON v.variant_id = l.variant_id
+                    JOIN grind_sizes g            ON g.grind_size_id = v.grind_size_id
+                    LEFT JOIN sales_line_allocations a ON a.sales_line_id = l.sales_line_id
+                    LEFT JOIN lots lo             ON lo.lot_id = a.lot_id
+                    WHERE r.sales_return_id = ?
+                    ORDER BY l.sales_line_id, lo.expiry_date
+                    """, returnId));
             result.put("criteria", criteriaList());
             return result;
         }

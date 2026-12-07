@@ -845,6 +845,7 @@ function imgThumb(img, caption) {
     const i = detailImages.length;
     detailImages.push({ url: img.imageUrl, caption: caption });
     return `<figure class="rt-shot"><img src="${esc(img.imageUrl)}" alt="${esc(caption)}" data-lb="${i}" loading="lazy" />
+              <i class="bi bi-zoom-in rt-zoom"></i>
               <figcaption>${esc(caption)}</figcaption></figure>`;
 }
 
@@ -860,9 +861,12 @@ function bagsHtml(line, crits, imgs, lineNo) {
             const r = b.criteria[c.key];
             if (!r) return "";
             const im = imgs.find(x => x.returnLineId === line.returnLineId && x.bagNo === b.bag && x.criterionKey === c.key);
-            return `<li class="${r.ok ? "ok" : "fail"}">
-                      <span class="lbl">${esc(c.label)}${r.note ? `<small>${esc(r.note)}</small>` : ""}</span>
-                      ${im ? imgThumb(im, "Túi " + b.bag + " · " + c.label + " · Lô " + line.lotCode) : ""}
+            const proof = im ? imgThumb(im, "Túi " + b.bag + " · " + c.label + " · Lô " + line.lotCode)
+                : `<div class="rt-noshot"><i class="bi ${r.ok ? "bi-check-circle" : "bi-x-circle"}"></i>
+                     <span>${r.ok ? "Không yêu cầu ảnh · Đạt" : esc(r.note || "Không đạt")}</span></div>`;
+            return `<li class="${r.ok ? "ok" : "fail"} ${c.fault === "PRODUCT" ? "g-product" : "g-customer"}">
+                      <span class="lbl">${esc(c.label)}${r.note && im ? `<small>${esc(r.note)}</small>` : ""}</span>
+                      ${proof}
                     </li>`;
         }).join("");
         return `<div class="rt-bag ${failed.length ? "defect" : "ok"}">
@@ -897,45 +901,53 @@ async function openDetail(id) {
         ? (h.newInvoiceStatus === "DRAFT"
             ? `<a class="link" href="pos.html?open=${h.newInvoiceId}">${esc(h.newInvoiceNo)}</a> · Đang lập`
             : `<a class="link" href="hoa-don.html?id=${h.newInvoiceId}" target="_blank">${esc(h.newInvoiceNo)}</a> · `
-              + (h.newInvoiceStatus === "COMPLETED" ? "Đã xác nhận" : "Đã hủy"))
+              + (h.newInvoiceStatus === "COMPLETED" ? "Hoàn thành" : "Đã hủy"))
         : "";
     const rejectNote = h.status === "REJECTED" ? (h.reviewNote || h.reason) : "";
-    let html = `<div class="rt-sec"><div class="rt-sec-title">Thông tin chung</div><div class="rt-grid">
+    let html = `<div class="rt-sec"><div class="rt-sec-title">Thông tin chung</div><div class="rt-cards">
+      <div class="rt-card"><div class="rt-card-title">Yêu cầu của khách</div>
         ${kvRow("Đơn gốc", `<a class="link" href="hoa-don.html?id=${h.salesInvoiceId}" target="_blank">${esc(h.invoiceNo)}</a>`)}
-        ${kvRow("Đơn đổi", newInv)}
         ${kvRow("Người lập", dt(h.createdAt) + " · " + esc(h.createdByName))}
-        ${kvRow(h.status === "REJECTED" ? "Người từ chối" : "Người duyệt", h.reviewedAt ? dt(h.reviewedAt) + " · " + esc(h.reviewedByName || "") : "")}
         ${kvRow("Khách", h.customerName ? esc(h.customerName) + " · " + esc(h.customerPhone || "") : "")}
         ${kvRow("Lý do khách", h.status === "REJECTED" && !h.reviewNote ? "" : esc(h.reason))}
+      </div>
+      <div class="rt-card"><div class="rt-card-title">Kết quả xử lý</div>
+        ${kvRow("Đơn đổi", newInv)}
+        ${kvRow(h.status === "REJECTED" ? "Người từ chối" : "Người duyệt", h.reviewedAt ? dt(h.reviewedAt) + " · " + esc(h.reviewedByName || "") : "Chưa duyệt")}
         ${kvRow("Lý do từ chối", rejectNote ? `<span class="text-danger">${esc(rejectNote)}</span>` : "")}
         ${kvRow("Ghi chú duyệt", h.status === "APPROVED" && h.reviewNote ? esc(h.reviewNote) : "")}
         ${legacy ? kvRow("Kiểm bao bì", Object.keys(LEGACY_CHECK).map(k =>
             `<i class="bi ${checklist[k] ? "bi-check-circle text-success" : "bi-x-circle text-danger"}"></i> ${LEGACY_CHECK[k]}`).join(" · ")) : ""}
-      </div></div>`;
+      </div>
+    </div></div>`;
 
-    // ---- Tiền ----
+    // ---- Tiền: dải đối soát giá trị hàng trả -> tổng đơn đổi -> chênh lệch ----
+    const value = Number(h.returnValue || 0), credit = Number(h.creditAmount || 0);
+    const refunded = Number(h.refundedAmount || 0) - credit;               // hoàn thật (không tính cấn trừ)
+    const refundable = Number(h.refundableAmount || 0);
+    const exOpen = exchange && h.newInvoiceNo && h.newInvoiceStatus !== "CANCELLED";
+    const newTotal = Number(h.newInvoiceTotal || 0);
     if (d.lines.length) {
-        const value = Number(h.returnValue), credit = Number(h.creditAmount || 0);
-        const refunded = Number(h.refundedAmount) - credit;
-        let diff = "";
-        if (exchange && h.newInvoiceStatus === "COMPLETED" && credit > 0) {     // chỉ có ý nghĩa khi đã cấn trừ
-            const delta = Number(h.newInvoiceTotal) - value;
-            diff = kvRow("Chênh lệch", delta >= 0 ? `Khách trả thêm <b>${money(delta)}</b>` : `Cửa hàng hoàn <b>${money(-delta)}</b>`);
+        const cell = (label, val, cls, sub) => `<div class="rt-calc-cell ${cls || ""}"><small>${label}</small><b>${val}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+        let cells = cell("Giá trị hàng trả", money(value));
+        if (exOpen) {
+            cells += `<i class="bi bi-arrow-right rt-calc-op"></i>` + cell("Tổng đơn đổi " + esc(h.newInvoiceNo), money(newTotal), "",
+                h.newInvoiceStatus === "DRAFT" ? "Đơn đang lập" : "");
+            const delta = newTotal - value;
+            cells += `<i class="bi bi-arrow-right rt-calc-op"></i>` + (delta >= 0
+                ? cell("Khách trả thêm", money(delta), "hl", h.newInvoiceStatus === "COMPLETED" ? "Thu tại đơn " + esc(h.newInvoiceNo) : "")
+                : cell("Cửa hàng hoàn", money(-delta), "hl",
+                    refundable > 0 ? `Còn phải hoàn <span id="dRefundable">${money(refundable)}</span>` : refunded > 0 ? "Đã hoàn đủ" : ""));
+        } else {
+            if (refunded > 0) cells += cell("Đã hoàn tiền", money(refunded));
+            if (h.status === "APPROVED" && refundable > 0) cells += cell("Còn phải hoàn", `<span id="dRefundable">${money(refundable)}</span>`, "hl");
         }
-        html += `<div class="rt-sec"><div class="rt-sec-title">Tiền</div><div class="rt-grid">
-            ${kvRow("Giá trị hàng trả", `<b>${money(value)}</b>`)}
-            ${exchange && h.newInvoiceNo ? kvRow("Tổng đơn đổi", money(h.newInvoiceTotal)) : ""}
-            ${diff}
-            ${credit > 0 ? kvRow("Đã cấn trừ", money(credit)) : ""}
-            ${kvRow("Đã hoàn tiền", money(refunded))}
-            ${h.status === "APPROVED" && Number(h.refundableAmount) > 0
-                ? kvRow("Còn phải hoàn", `<b id="dRefundable" class="text-danger">${money(h.refundableAmount)}</b>`) : ""}
-          </div></div>`;
+        html += `<div class="rt-sec"><div class="rt-sec-title">Tiền</div><div class="rt-calc">${cells}</div></div>`;
     }
 
     // ---- Hàng trả ----
     if (d.lines.length) {
-        html += `<div class="rt-sec"><div class="rt-sec-title">Hàng trả</div>
+        html += `<div class="rt-sec"><div class="rt-sec-title">Hàng trả · ${money(value)}</div>
           <table class="table table-sm rt-lines"><thead><tr>
             <th>#</th><th>Hàng</th><th>Lô</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th><th>Tình trạng</th>
           </tr></thead><tbody>` + d.lines.map((l, i) => `
@@ -954,12 +966,29 @@ async function openDetail(id) {
             </tr>`).join("") + `</tbody></table></div>`;
     }
 
+    // ---- Hàng đổi mới (theo đơn đổi) ----
+    if (exOpen && d.newLines && d.newLines.length) {
+        html += `<div class="rt-sec"><div class="rt-sec-title">Hàng đổi mới · theo đơn ${esc(h.newInvoiceNo)} · ${money(newTotal)}</div>
+          <table class="table table-sm rt-lines"><thead><tr>
+            <th>#</th><th>Hàng</th><th>Lô</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th>
+          </tr></thead><tbody>` + d.newLines.map((l, i) => `
+            <tr>
+              <td>${i + 1}</td>
+              <td>${esc(itemName(l.variantName, l.weightG))}<div class="sub">${esc(l.grindName)}</div></td>
+              <td>${l.lotCode ? esc(l.lotCode) + `<div class="sub">HSD ${dateOnly(l.expiryDate)}</div>` : '<span class="sub">Chưa chọn lô</span>'}</td>
+              <td class="num">${l.quantity}</td>
+              <td class="num">${money(l.unitPrice)}</td>
+              <td class="num">${money(l.lineValue)}</td>
+            </tr>`).join("") + `</tbody></table></div>`;
+    }
+
     // ---- Kiểm bao bì từng túi + ảnh ----
     const bagBlocks = d.lines.map((l, i) => bagsHtml(l, crits, d.images, i + 1)).join("");
     const loose = d.images.filter(im => !d.lines.some(l => l.returnLineId === im.returnLineId && l.checklist));
     const critLabel = k => (crits.find(c => c.key === k) || {}).label || CRITERIA_LABEL[k] || "";
     if (bagBlocks || loose.length) {
-        html += `<div class="rt-sec"><div class="rt-sec-title">Kiểm bao bì từng túi</div>${bagBlocks}`
+        html += `<div class="rt-sec"><div class="rt-sec-title">Kiểm bao bì từng túi</div>
+            <div class="rt-legend"><span class="g-customer">Dấu hiệu đã mở</span><span class="g-product">Lỗi sản phẩm</span></div>${bagBlocks}`
             + (loose.length ? `<div class="rt-loose">${loose.map(im => imgThumb(im,
                 [im.bagNo ? "Túi " + im.bagNo : "", critLabel(im.criterionKey)].filter(Boolean).join(" · ") || "Ảnh bằng chứng")).join("")}</div>` : "")
             + `</div>`;
@@ -972,9 +1001,13 @@ async function openDetail(id) {
         html += `<div class="rt-sec"><div class="rt-sec-title">Dòng tiền</div>
           <table class="table table-sm"><thead><tr><th>Thời gian</th><th>Phương thức</th><th>Người thực hiện</th><th class="num">Số tiền</th></tr></thead><tbody>`
             + d.refunds.map(p => `<tr class="${p.methodCode === "EXCHANGE_CREDIT" ? "row-credit" : "row-refund"}">
-                <td>${dt(p.paidAt)}</td><td>${p.methodCode === "EXCHANGE_CREDIT" ? "Cấn trừ vào đơn đổi" : "Hoàn " + esc(p.methodName).toLowerCase()}</td>
+                <td>${dt(p.paidAt)}</td><td>${p.methodCode === "EXCHANGE_CREDIT"
+                    ? `Cấn trừ vào đơn đổi <span class="rt-chip">Cấn trừ nội bộ</span>` : "Hoàn " + esc(p.methodName).toLowerCase()}</td>
                 <td>${esc(p.confirmedByName || "")}</td><td class="num">${money(p.amount)}</td></tr>`).join("")
-            + `</tbody></table></div>`;
+            + `</tbody></table>`
+            + (exOpen && h.newInvoiceStatus === "COMPLETED" && newTotal > value
+                ? `<div class="sub">Khoản thu thêm ${money(newTotal - value)} ghi nhận tại đơn ${esc(h.newInvoiceNo)}.</div>` : "")
+            + `</div>`;
     }
     document.getElementById("dBody").innerHTML = html;
 
