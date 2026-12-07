@@ -1025,6 +1025,14 @@ function showConfirmModal() {
     document.getElementById("confirmTitle").innerHTML =
         '<i class="bi bi-check-circle-fill text-success"></i> Đã xác nhận đơn ' + esc(order.invoice.invoiceNo);
     document.getElementById("confirmTotal").textContent = money(order.invoice.totalAmount);
+    // Đơn đổi: tách số cấn trừ từ hàng hoàn và số khách thực trả
+    const credit = order.payments
+        .filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE" && p.methodCode === "EXCHANGE_CREDIT")
+        .reduce((t, p) => t + Number(p.amount), 0);
+    document.getElementById("confirmCreditRow").style.display = credit > 0 ? "" : "none";
+    document.getElementById("confirmDueRow").style.display = credit > 0 ? "" : "none";
+    document.getElementById("confirmCredit").textContent = "−" + money(credit);
+    document.getElementById("confirmDue").textContent = money(Math.max(0, Number(order.invoice.totalAmount) - credit));
     document.getElementById("confirmCash").textContent = money(cashGiven);
     document.getElementById("confirmChange").textContent = money(change);
     document.getElementById("confirmMethod").textContent = order.payments

@@ -121,8 +121,20 @@ function renderInvoice() {
     const since = minutes < 60 ? minutes + " phút" : minutes < 1440 ? Math.floor(minutes / 60) + " giờ"
         : Math.floor(minutes / 1440) + " ngày";
     document.getElementById("iNo").innerHTML = `<a class="link" href="hoa-don.html?id=${inv.salesInvoiceId}" target="_blank" title="Mở chi tiết hóa đơn">${esc(inv.invoiceNo)} <i class="bi bi-box-arrow-up-right"></i></a>`;
-    document.getElementById("iInfo").textContent = "Xác nhận lúc " + dt(inv.confirmedAt) + ", " + since + " trước · Tổng "
-        + money(inv.totalAmount) + " · Đã thu thực tế " + money(inv.paidAmount);
+    // Thông tin đơn: thời điểm + hạn đổi/trả, rồi tiền theo thứ tự tổng tiền -> đã thu -> trừ cấn trừ / hoàn -> còn giữ
+    const deadline = new Date(new Date(inv.confirmedAt).getTime() + inv.maxDays * 86400000);
+    const credited = Number(inv.creditedAmount || 0), refunded = Number(inv.refundedAmount || 0);
+    const cell = (label, value, cls) => `<div class="rt-inv-cell ${cls || ""}"><small>${label}</small><b>${value}</b></div>`;
+    document.getElementById("iInfo").innerHTML = `
+        <div class="rt-inv-time">Xác nhận lúc <b>${dt(inv.confirmedAt)}</b> · ${since} trước
+            <span class="sep">|</span> Hạn đổi / trả <b>${dt(deadline.toISOString())}</b></div>
+        <div class="rt-inv-money">
+          ${cell("Tổng tiền hàng", money(inv.totalAmount))}
+          ${cell("Đã thu", money(inv.chargedAmount))}
+          ${credited > 0 ? cell("Đã cấn trừ sang đơn đổi", "−" + money(credited), "minus") : ""}
+          ${refunded > 0 ? cell("Đã hoàn tiền", "−" + money(refunded), "minus") : ""}
+          ${cell("Doanh thu thực giữ", money(inv.paidAmount), "net")}
+        </div>`;
 
     let warn = "";
     if (inv.orderStatus !== "COMPLETED") warn += `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn ${inv.orderStatus === "CANCELLED" ? "đã hủy" : "chưa xác nhận"}, không đổi / trả được.</span></div>`;
@@ -135,7 +147,7 @@ function renderInvoice() {
     document.getElementById("iHistory").innerHTML = current.returns.length === 0 ? ""
         : `<div class="sub" style="margin-top: 8px"><b>Lịch sử đổi / trả</b></div>` + current.returns.map(r => `
             <div class="sub rt-clickable" data-open="${r.salesReturnId}">
-              ${esc(r.returnNo)} · ${CHANNEL_TEXT[r.channel]} · ${TYPE_TEXT[r.requestType]} ·
+              ${esc(r.returnNo)} · ${CHANNEL_TEXT[r.channel]} · ${TYPE_TEXT[r.requestType]}${r.newInvoiceNo ? " sang " + esc(r.newInvoiceNo) : ""} ·
               <span class="rt-status-${r.status}">${STATUS_TEXT[r.status]}</span> · ${dt(r.createdAt)} · ${esc(r.reason)}
               ${r.reviewNote ? " · Ghi chú: " + esc(r.reviewNote) : ""}
             </div>`).join("");
@@ -279,6 +291,14 @@ function openBag(b) {
     renderBag(bag);
 }
 
+/** Bấm thanh tiêu đề / mũi tên: túi đang mở thì thu gọn, đang gọn thì mở */
+function toggleBag(b) {
+    const bag = bags[b];
+    if (!bag) return;
+    if (keyOf(bag) === openKey) { openKey = null; renderBag(bag); }
+    else openBag(b);
+}
+
 // Thanh tiêu đề nhóm: nói luôn hậu quả khi không đạt
 const GROUP_NOTE = { CUSTOMER: "Không đạt: từ chối nhận", PRODUCT: "Không đạt: nhận vào kho hàng lỗi" };
 
@@ -286,7 +306,7 @@ function bagHtml(bag, b) {
     const it = bag.item;
     const p = bagProgress(bag);
     const st = bagStatus(p);
-    const open = keyOf(bag) === openKey || bags.length === 1;
+    const open = keyOf(bag) === openKey;
     const started = Object.keys(bag.ok).length > 0 || Object.keys(bag.img).length > 0;
     const badge = st.text + (st.cls === "ok" && it.toDispose ? " · về lô chờ xuất hủy" : "");
     let lastGroup = "";
@@ -333,9 +353,10 @@ function bagHtml(bag, b) {
                 </tr>`;
     }).join("");
     return `<div class="bag-card ${st.cls} ${open ? "open" : "closed"}" data-bag="${b}">
-        <div class="bag-head" ${open ? "" : `data-openbag="${b}" title="Mở túi này"`}>
-          <div><span class="bag-name">${open ? "" : '<i class="bi bi-chevron-right"></i> '}Túi ${b + 1} · ${esc(itemName(it.variantName, it.weightG))}</span>
-               <div class="sub">${esc(it.grindName)} · Lô ${esc(it.lotCode)} · HSD ${dateOnly(it.expiryDate)}</div></div>
+        <div class="bag-head" data-togglebag="${b}" title="${open ? "Thu gọn túi này" : "Mở túi này"}">
+          <div class="bag-title"><i class="bi ${open ? "bi-chevron-down" : "bi-chevron-right"} bag-caret"></i>
+            <div><span class="bag-name">Túi ${b + 1} · ${esc(itemName(it.variantName, it.weightG))}</span>
+               <div class="sub">${esc(it.grindName)} · Lô ${esc(it.lotCode)} · HSD ${dateOnly(it.expiryDate)}</div></div></div>
           <div class="bag-tools">
             <span class="bag-badge">${started ? badge : "Chưa kiểm"}</span>
             ${open ? `<button type="button" class="btn btn-sm" data-allok="${b}"><i class="bi bi-check2-all"></i> Tất cả đạt</button>
@@ -1249,8 +1270,8 @@ function bindEvents() {
         }
         const ok = e.target.closest("[data-allok]");
         if (ok) { allOk(Number(ok.dataset.allok)); return; }
-        const head = e.target.closest("[data-openbag]");
-        if (head) { openBag(Number(head.dataset.openbag)); return; }
+        const head = e.target.closest("[data-togglebag]");
+        if (head) { toggleBag(Number(head.dataset.togglebag)); return; }
         const zoom = e.target.closest("[data-zoom]");
         if (zoom) window.open(zoom.dataset.zoom, "_blank");
     });

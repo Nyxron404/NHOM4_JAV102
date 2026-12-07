@@ -122,6 +122,17 @@ public class SalesReturnDAO {
             invoice.put("counterAllowed", paid && minutes <= counterMinutes);
             invoice.put("afterLeaveAllowed", paid && minutes <= maxDays * 24 * 60);
             invoice.put("paidAmount", paidAmount(con, id));
+            // Tiền của đơn để so sánh: đã thu ban đầu, đã cấn trừ sang đơn đổi, đã hoàn tiền (net = paidAmount)
+            invoice.putAll(one(con, """
+                    SELECT COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'CHARGE'), 0) AS charged_amount,
+                           COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'REFUND'
+                                                            AND pm.method_code = 'EXCHANGE_CREDIT'), 0) AS credited_amount,
+                           COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'REFUND'
+                                                            AND pm.method_code <> 'EXCHANGE_CREDIT'), 0) AS refunded_amount
+                    FROM payments p
+                    JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                    WHERE p.sales_invoice_id = ? AND p.status = 'SUCCESS'
+                    """, id));
 
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("invoice", invoice);
