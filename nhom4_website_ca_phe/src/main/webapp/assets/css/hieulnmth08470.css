@@ -405,12 +405,12 @@
 #view-list > .hl-table-wrap { border: 0; border-radius: 0; margin: 0; box-shadow: none; }
 #view-list > .hl-count { margin: 0; padding: 12px 22px; font-size: 12.5px; color: #8b7764; border-top: 1px solid #f1e9de; }
 /* Bảng: tiêu đề chữ hoa nhỏ trên nền kem nhạt */
-#view-list .hl-table th { background: #faf6f0; color: #8c7b6e; font-size: 11px; font-weight: bold; letter-spacing: .5px; text-transform: uppercase; }
+#view-list .hl-table th { background: #faf6f0; color: #8c7b6e; font-size: 12px; font-weight: bold; letter-spacing: .5px; text-transform: uppercase; }
 #view-list .hl-table td { border-bottom: 1px solid #f3ece3; }
-.hl-chip-sm { display: inline-block; padding: 3px 9px; border-radius: 6px; background: #f4efe9; color: #3b2a1c; font-size: 12px; font-weight: bold; white-space: nowrap; }
-.hl-alt { display: inline-block; padding: 3px 9px; border-radius: 6px; background: #fdf3e6; color: #92400e; font-size: 12px; white-space: nowrap;
+.hl-chip-sm { display: inline-block; padding: 4px 10px; border-radius: 6px; background: #f4efe9; color: #3b2a1c; font-size: 13px; font-weight: bold; white-space: nowrap; }
+.hl-alt { display: inline-block; padding: 4px 10px; border-radius: 6px; background: #fdf3e6; color: #92400e; font-size: 13px; white-space: nowrap;
   font-family: ui-monospace, Consolas, "Courier New", monospace; font-variant-numeric: tabular-nums; }
-.hl-count-pill { display: inline-block; min-width: 26px; padding: 3px 7px; border-radius: 6px; background: #f4efe9; text-align: center; font-weight: bold; font-size: 12.5px; }
+.hl-count-pill { display: inline-block; min-width: 26px; padding: 3px 7px; border-radius: 6px; background: #f4efe9; text-align: center; font-weight: bold; font-size: 13.5px; }
 .hl-count-pill a { color: inherit; }
 
 /* ===== [Giao diện mới] form thêm / sửa danh mục, NCC dạng hộp thoại (các ô giữ nguyên) ===== */
@@ -435,3 +435,11 @@
 /* Nút: "Hủy" bên trái, "Lưu" bên phải, nằm sát góc phải dưới */
 #form-panel .hl-actions { flex-direction: row-reverse; justify-content: flex-start; margin: 18px -22px 0; padding: 14px 22px 18px; border-top: 1px solid #f1e9de; }
 #form-panel .hl-actions .hl-btn { height: 40px; padding: 0 18px; border-radius: 10px; }
+/* [Giao diện mới] cỡ chữ bảng 15px cho dễ đọc khi làm việc lâu */
+#view-list .hl-table { font-size: 15px; }
+/* [Giao diện mới] tăng cỡ chữ lần 2 */
+#view-list .hl-table th { font-size: 12.5px; }
+#view-list .hl-table .hl-muted, #view-list .hl-table small { font-size: 14px; }
+#view-list .hl-code { font-family: inherit; font-size: 13.5px; }
+.hl-chip-sm, .hl-alt, .hl-count-pill { font-size: 14px; }
+#view-list .hl-table .hl-btn-sm { font-size: 14px; height: 34px; }
