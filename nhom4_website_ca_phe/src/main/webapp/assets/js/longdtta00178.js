@@ -149,8 +149,12 @@ function rowHtml(p) {
         ? '<span class="badge badge-wb">Nguyên hạt</span>'
         : `<span class="badge badge-ground">${esc(p.grindName || "Xay sẵn")}</span>`;
 
+    // Không còn lô bán được: ô lô khóa, ghi Hết hàng đỏ (có túi thật thì quét QR để bán âm)
     const lotCell = lots.length === 0
-        ? '<span class="text-muted small">Hết hàng</span>'
+        ? `<select class="lot-select lot-out form-select form-select-sm" aria-label="Hết hàng" disabled>
+             <option value="" selected>Hết hàng</option>
+           </select>
+           ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`
         : `<select class="lot-select form-select form-select-sm" aria-label="Chọn lô">
              ${p.matchedLotNote ? '<option value="" selected disabled>Chọn lô khác</option>' : ""}
              ${lots.map(l => `<option value="${l.lotId}" ${l.salePrice == null ? "disabled" : ""}

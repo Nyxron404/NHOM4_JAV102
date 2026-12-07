@@ -22,7 +22,9 @@ public class SalesProductDAO {
     /**
      * 1 dòng = 1 biến thể ACTIVE + 1 khối lượng (07/12: khối lượng nằm ở LÔ, nhập kho cắt từ tên hàng trên
      * hóa đơn nhập; 1 biến thể có thể có lô 250g và lô 500g -> 2 dòng "Tên biến thể 250g", "Tên biến thể 500g").
-     * Biến thể chưa nhập lô nào: 1 dòng, khối lượng trống.
+     * Chỉ lấy lô CÓ GIÁ (07/12): lô chưa có giá không hiện, không cộng vào Còn bán, không tìm thấy theo mã.
+     * Biến thể + khối lượng từng có lô có giá nhưng nay hết hàng / hết hạn -> vẫn 1 dòng, ô lô ghi "Hết hàng".
+     * Biến thể chưa có lô có giá nào -> không hiện.
      */
     private static final String SQL_SELLABLE = """
             WITH params AS (
@@ -35,18 +37,18 @@ public class SalesProductDAO {
                        (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS today,
                        COALESCE((SELECT setting_value::int FROM system_settings
                                  WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_days
-            ), lot_stock AS (            -- lô còn hạn bán (HSD > hôm nay + 3 ngày chờ xuất hủy), còn hàng
+            ), lot_stock AS (            -- lô bán được: có giá, còn hạn bán (HSD > hôm nay + 3 ngày chờ xuất hủy), còn tồn
                 SELECT a.variant_id, lo.weight_g, a.lot_id, lo.expiry_date, GREATEST(a.available_qty, 0) AS qty
                 FROM v_lot_available a
                 JOIN lots lo ON lo.lot_id = a.lot_id
                 CROSS JOIN params
-                WHERE lo.expiry_date > fn_sell_cutoff() AND a.on_hand_qty > 0
-            ), variant_weights AS (      -- các khối lượng biến thể đã từng nhập (kể cả đã hết hàng)
+                WHERE lo.sale_price IS NOT NULL AND lo.expiry_date > fn_sell_cutoff() AND a.on_hand_qty > 0
+            ), variant_weights AS (      -- khối lượng biến thể từng có lô CÓ GIÁ (kể cả đã hết hàng / hết hạn)
                 SELECT DISTINCT pil.variant_id, lo.weight_g
                 FROM lots lo
                 JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                 JOIN purchase_invoices pi       ON pi.purchase_invoice_id = pil.purchase_invoice_id
-                WHERE pi.status <> 'CANCELLED'
+                WHERE pi.status <> 'CANCELLED' AND lo.sale_price IS NOT NULL
             ), weight_stock AS (         -- còn bán theo biến thể + khối lượng
                 SELECT variant_id, weight_g, SUM(qty) AS sellable_qty, MIN(expiry_date) AS nearest_expiry
                 FROM lot_stock
@@ -71,7 +73,7 @@ public class SalesProductDAO {
             LEFT JOIN coffee_species sp    ON sp.species_id = cv.species_id
             LEFT JOIN processing_methods pm ON pm.process_id = v.process_id
             LEFT JOIN roast_levels rl      ON rl.roast_level_id = v.roast_level_id
-            LEFT JOIN variant_weights vw   ON vw.variant_id = v.variant_id
+            JOIN variant_weights vw        ON vw.variant_id = v.variant_id
             LEFT JOIN weight_stock vs      ON vs.variant_id = v.variant_id AND vs.weight_g IS NOT DISTINCT FROM vw.weight_g
             LEFT JOIN variant_weight_min_stock m ON m.variant_id = v.variant_id AND m.weight_g = vw.weight_g
             CROSS JOIN params
@@ -84,6 +86,7 @@ public class SalesProductDAO {
                    OR EXISTS (SELECT 1 FROM lots lo2                                   -- tìm theo mã lô
                               JOIN purchase_invoice_lines pil2 ON pil2.purchase_line_id = lo2.purchase_line_id
                               WHERE pil2.variant_id = v.variant_id
+                                AND lo2.sale_price IS NOT NULL
                                 AND lo2.weight_g IS NOT DISTINCT FROM vw.weight_g
                                 AND lo2.lot_code ILIKE '%' || params.keyword || '%'))
               AND (params.species_name   IS NULL OR sp.species_name    = params.species_name)
@@ -150,7 +153,11 @@ public class SalesProductDAO {
         return new ArrayList<>(cards.values());
     }
 
-    /** Gắn danh sách lô bán được vào từng biến thể (ô chọn lô) + đánh dấu lô khớp mã lô đang tìm */
+    /**
+     * Gắn danh sách lô vào từng biến thể (ô chọn lô) + đánh dấu lô khớp mã lô đang tìm.
+     * Lô trong ô chọn: có giá, còn hạn bán, tồn > 0. Lô bị đơn chờ khác giữ hết (tồn > 0, còn bán 0) vẫn hiện.
+     * Lô tồn <= 0 không hiện: có hàng thật thì quét QR trên túi để bán âm (addLot tra thẳng DB).
+     */
     private void attachLots(Map<String, SalesProductCard> byKey, String keyword) throws SQLException {
         if (byKey.isEmpty()) return;
         Integer[] variantIds = byKey.values().stream().map(SalesProductCard::getVariantId).distinct().toArray(Integer[]::new);
@@ -163,6 +170,7 @@ public class SalesProductDAO {
                 FROM v_lot_available a
                 JOIN lots lo ON lo.lot_id = a.lot_id
                 WHERE a.variant_id = ANY (?)
+                  AND lo.sale_price IS NOT NULL                      -- lô chưa có giá: không lấy ra
                   AND lo.expiry_date > fn_sell_cutoff()              -- 3 ngày cuối: chờ xuất hủy, không bán
                   AND a.on_hand_qty > 0
                 ORDER BY lo.expiry_date, lo.lot_id
@@ -183,7 +191,7 @@ public class SalesProductDAO {
                     lot.put("onHand", rs.getInt("on_hand_qty"));      // tồn kho
                     lot.put("reserved", rs.getInt("reserved_qty"));   // đơn chờ đang giữ
                     lot.put("nearExpiry", rs.getBoolean("near_expiry"));
-                    lot.put("salePrice", rs.getBigDecimal("sale_price"));      // null = lô chưa có giá, không bán
+                    lot.put("salePrice", rs.getBigDecimal("sale_price"));
                     c.getLots().add(lot);
                     if (kw != null && !kw.isEmpty() && c.getMatchedLotId() == null
                             && rs.getString("lot_code").toUpperCase().contains(kw)) {
@@ -203,6 +211,7 @@ public class SalesProductDAO {
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         LEFT JOIN stock_movements m     ON m.lot_id = lo.lot_id
                         WHERE pil.variant_id = ANY (?) AND lo.lot_code ILIKE '%' || ? || '%'
+                          AND lo.sale_price IS NOT NULL
                         GROUP BY pil.variant_id, lo.weight_g, lo.lot_id, lo.lot_code, lo.expiry_date
                         ORDER BY lo.expiry_date DESC
                         """;
