@@ -29,17 +29,6 @@
         .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 999; }
         .modal-content { background: #fff; padding: 20px; border-radius: 8px; width: 920px; max-width: 96%; max-height: 92vh; overflow-y: auto; }
         .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-        .lot-table tbody tr { cursor: pointer; }
-        .lot-table tbody tr:hover { background: #faf5ee; }
-        .lot-detail { display: grid; grid-template-columns: 1.1fr 1fr; gap: 18px; align-items: start; }
-        .lot-image { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; min-height: 360px;
-                     display: flex; align-items: center; justify-content: center; overflow: hidden; }
-        .lot-image img { width: 100%; max-height: 70vh; object-fit: contain; cursor: zoom-in; }
-        .lot-image .empty { color: #9ca3af; font-size: 13px; text-align: center; padding: 20px; }
-        .info-table td { padding: 7px 8px; border-bottom: 1px solid #f1f5f9; font-size: 14px; }
-        .info-table td:first-child { color: #6b7280; width: 38%; }
-        .info-section { font-weight: 700; color: #6f4e37; margin: 14px 0 4px; font-size: 13px; text-transform: uppercase; }
-        @media (max-width: 860px) { .lot-detail { grid-template-columns: 1fr; } }
         .form-grid input, .form-grid select { width: 100%; padding: 8px; border: 1px solid #d1d5db; border-radius: 4px; }
     </style>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
@@ -55,7 +44,7 @@
 
     <div class="tabs">
         <button class="tab-btn active" onclick="switchTab('tab-invoices', this)">1. Phiếu nhập kho</button>
-        <button class="tab-btn" onclick="switchTab('tab-lots', this)">2. Quản lý Lô hàng</button>
+        <button class="tab-btn" onclick="switchTab('tab-lots', this)">2. Quản lý Lô hàng (Ngày rang / HSD)</button>
         <button class="tab-btn" onclick="switchTab('tab-mappings', this)">3. Ánh xạ mã hàng NCC</button>
     </div>
 
@@ -76,7 +65,11 @@
             <div style="margin-left:auto; display:flex; gap:8px;">
                 <button class="btn btn-warn" onclick="openQrModal()">📷 Quét QR Hóa đơn</button>
                 <button class="btn btn-success" onclick="openCreateModal()">+ Tạo phiếu nhập</button>
-                <a class="btn btn-warn" href="../../quangndth08631/ai-stock-in" style="text-decoration:none;">🤖 Quét ảnh AI</a>
+                <a href="tai-anh-nhap-hang.html"
+   style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;background:#FAF7F2;color:#2C1E16;border:1px solid #D97706;text-decoration:none;font-weight:600;font-size:13.5px;">
+  Tải ảnh phiếu nhập <span style="font-size:14px;">📤</span>
+</a>
+
             </div>
         </div>
 
@@ -99,19 +92,15 @@
 
     <!-- TAB 2: QUẢN LÝ LÔ HÀNG -->
     <div id="tab-lots" class="tab-panel">
-        <div class="toolbar">
-            <input type="text" id="lotSearch" placeholder="Tìm mã lô / tên lô..." style="min-width:260px;">
-            <button class="btn btn-primary" onclick="loadLots()">Tìm</button>
-            <span style="margin-left:auto; color:#6b7280; font-size:13px;">Bấm vào một lô để xem ảnh hóa đơn và chi tiết</span>
-        </div>
-        <table class="lot-table">
+        <table>
             <thead>
                 <tr>
                     <th>Mã Lô</th>
-                    <th>Tên Lô</th>
-                    <th style="text-align:right;">SL</th>
-                    <th style="text-align:right;">Giá</th>
-                    <th>Thời gian nhập</th>
+                    <th>Biến thể (Mã)</th>
+                    <th>Tồn hiện tại</th>
+                    <th>Ngày rang</th>
+                    <th>Hạn sử dụng</th>
+                    <th>Cập nhật nhanh</th>
                 </tr>
             </thead>
             <tbody id="lotTableBody"></tbody>
@@ -124,7 +113,7 @@
             <input type="hidden" id="editMappingId">
             <select id="mapSupplierId"></select>
             <input type="text" id="mapItemCode" placeholder="Mã hàng trên HĐ NCC">
-            <select id="mapPackageId"></select>
+            <select id="mapVariantId"></select>
             <button class="btn btn-success" onclick="saveMapping()">Lưu ánh xạ</button>
             <button class="btn" onclick="resetMappingForm()">Làm mới</button>
         </div>
@@ -133,7 +122,7 @@
                 <tr>
                     <th>Nhà cung cấp</th>
                     <th>Mã hàng NCC</th>
-                    <th>Gói bán nội bộ (SKU)</th>
+                    <th>Biến thể nội bộ (Mã)</th>
                     <th>Thao tác</th>
                 </tr>
             </thead>
@@ -189,7 +178,7 @@
     </div>
 </div>
 
-<!-- MODAL CHI TIẾT PHIẾU NHẬP (THÊM / SỬA / XÓA DÒNG, AUTO-MATCH, TẠO SẢN PHẨM NHÁP) -->
+<!-- MODAL CHI TIẾT PHIẾU NHẬP (THÊM / SỬA / XÓA DÒNG, AUTO-MATCH, TẠO BIẾN THỂ NHÁP) -->
 <div class="modal" id="detailModal">
     <div class="modal-content">
         <h3>Chi tiết Phiếu Nhập #<span id="detailInvoiceId"></span></h3>
@@ -204,15 +193,15 @@
                     </div>
                 </div>
                 <div>
-                    <label>Gói bán nội bộ (SKU)</label>
-                    <select id="linePackageId"></select>
+                    <label>Biến thể nội bộ (Mã)</label>
+                    <select id="lineVariantId"></select>
                 </div>
-                <div><label>Tên hàng NCC (nếu tạo sản phẩm nháp)</label><input type="text" id="lineSupName" placeholder="VD: Arabica Cầu Đất 250g"></div>
+                <div><label>Tên hàng NCC (nếu tạo biến thể nháp)</label><input type="text" id="lineSupName" placeholder="VD: Arabica Cầu Đất 250g"></div>
                 <div>
-                    <label>Chưa có sản phẩm? Tạo sản phẩm nháp</label>
+                    <label>Chưa có biến thể? Tạo biến thể nháp</label>
                     <div style="display:flex; gap:6px;">
                         <input type="number" id="draftWeightG" value="250" placeholder="Trọng lượng (g)">
-                        <button class="btn btn-warn" type="button" onclick="createDraftVariant()">+ Tạo sản phẩm nháp</button>
+                        <button class="btn btn-warn" type="button" onclick="createDraftVariant()">+ Tạo biến thể nháp</button>
                     </div>
                 </div>
                 <div><label>Mã lô (tự sinh nếu để trống)</label><input type="text" id="lineLotCode" placeholder="VD: LOT_2026_01"></div>
@@ -227,8 +216,8 @@
         <table>
             <thead>
                 <tr>
-                    <th>SKU</th>
-                    <th>Sản phẩm</th>
+                    <th>Mã biến thể</th>
+                    <th>Tên biến thể</th>
                     <th>Mã Lô</th>
                     <th>Ngày rang</th>
                     <th>Hạn sử dụng</th>
@@ -245,21 +234,7 @@
     </div>
 </div>
 
-<!-- MODAL CHI TIẾT LÔ: ảnh hóa đơn bên trái, thông tin lô bên phải -->
-<div class="modal" id="lotModal" onclick="if (event.target === this) closeModal('lotModal')">
-    <div class="modal-content" style="width:1100px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-            <h3 style="margin:0;">Lô <span id="lotModalCode"></span></h3>
-            <button class="btn" onclick="closeModal('lotModal')">✕</button>
-        </div>
-        <div class="lot-detail">
-            <div class="lot-image" id="lotImageBox"></div>
-            <div id="lotInfoBox"></div>
-        </div>
-    </div>
-</div>
-
 <script src="../../assets/js/shared.js?v=20261128d"></script>
-<script src="../../assets/js/quangndth08631-nhap-kho.js?v=20261207a"></script>
+<script src="../../assets/js/quangndth08631-nhap-kho.js?v=20261128d"></script>
 </body>
 </html>
