@@ -45,7 +45,7 @@ public final class DBContext {
                 setting("DB_USER", "postgres"),
                 setting("DB_PASSWORD", ""));
                 connection.setAutoCommit(true);
-        util.OperatorContext.applyTo(connection);   // người đang giữ quầy (app.operator_id)
+        util.longdtta00178.OperatorContext.applyTo(connection);   // người đang giữ quầy (app.operator_id)
         return connection;
     }
 

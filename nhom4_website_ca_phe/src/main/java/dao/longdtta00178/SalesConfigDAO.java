@@ -164,7 +164,7 @@ public class SalesConfigDAO {
                 throw e;
             }
         }
-        if (changed > 0) util.OperatorContext.invalidateSettings();
+        if (changed > 0) util.longdtta00178.OperatorContext.invalidateSettings();
         return changed;
     }
 

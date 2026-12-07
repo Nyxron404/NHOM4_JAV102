@@ -1,7 +1,7 @@
-package dao;
+package dao.longdtta00178;
 
 import dao.minhpvth08530.DBContext;
-import models.CurrentOperator;
+import models.longdtta00178.CurrentOperator;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;

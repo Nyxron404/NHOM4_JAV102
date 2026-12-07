@@ -1,4 +1,4 @@
-package models;
+package models.longdtta00178;
 import java.io.Serializable;
 /** Người đang giữ quầy, lưu trong session (CURRENT_OPERATOR). */
 public class CurrentOperator implements Serializable {
