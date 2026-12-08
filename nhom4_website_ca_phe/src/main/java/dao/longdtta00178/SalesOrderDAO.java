@@ -868,12 +868,18 @@ public class SalesOrderDAO {
                                               confirmed_by, paid_at, sales_return_id)
                         VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = 'CASH'),
                                 ?, 'SUCCESS', 'REFUND', ?, now(), ?)
+                        RETURNING payment_id
                         """)) {
                     ps.setLong(1, oldInvoiceId);
                     ps.setBigDecimal(2, back);
                     ps.setObject(3, by, Types.INTEGER);
                     ps.setLong(4, returnId);
-                    ps.executeUpdate();
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        // Khách có mặt, hóa đơn đổi đã in số tiền thối: chứng từ = người nhận lấy từ phiếu (08/12)
+                        RefundProofDAO.insertAuto(con, rs.getLong(1), returnId, by,
+                                "Tự thối tiền mặt khi xác nhận đơn đổi tại quầy");
+                    }
                 }
                 writeAudit(con, by, "REFUND_RETURN", invoiceId,
                         "Thối tiền mặt " + money(back) + " phần hàng hoàn chưa đổi, phiếu #" + returnId);

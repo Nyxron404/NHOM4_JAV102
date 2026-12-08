@@ -56,6 +56,7 @@ function dt(iso) {
     const d = new Date(iso);
     return d.toLocaleDateString("vi-VN") + " " + d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 }
+const PHONE_RE = /^(\+84|0)[0-9]{9,10}$/;
 function dateOnly(iso) { return iso ? new Date(iso).toLocaleDateString("vi-VN") : ""; }
 function msg(id, text, ok) {
     const box = document.getElementById(id);
@@ -146,7 +147,14 @@ function renderInvoice() {
     if (current.rejectedCount > 0) {
         warn += `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn này đã từng bị từ chối đổi / trả ${current.rejectedCount} lần. Xem lịch sử bên dưới trước khi xử lý.</span></div>`;
     }
+    const prior = current.priorRefunds || [];
+    if (prior.length) {
+        const sum = prior.reduce((n, p) => n + Number(p.amount), 0);
+        warn += `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn này đã hoàn ${money(sum)} qua ${prior.length} lần.
+                 Đối chiếu chứng từ trước khi nhận đổi / trả tiếp.</span></div>` + priorList(prior);
+    }
     document.getElementById("iWarn").innerHTML = warn;
+    document.getElementById("phoneWarn").innerHTML = "";
 
     document.getElementById("iHistory").innerHTML = current.returns.length === 0 ? ""
         : `<div class="sub" style="margin-top: 8px"><b>Lịch sử đổi / trả</b></div>` + current.returns.map(r => `
@@ -409,6 +417,11 @@ function nextMissing(fromBag, fromKey) {
 async function openCamera(b, key) {
     camTarget = { bag: b, key: key };
     openBag(b);
+    await startCamera();
+}
+
+/** Mở hộp chụp (webcam, không có thì chọn ảnh từ máy) cho camTarget hiện tại */
+async function startCamera() {
     const box = document.getElementById("camBox");
     box.style.display = "";
     renderCamTitle();
@@ -428,6 +441,14 @@ async function openCamera(b, key) {
 }
 
 function renderCamTitle() {
+    if (camTarget.proof) {
+        const cash = refundState && refundState.method === "CASH";
+        document.getElementById("camTitle").textContent = cash ? "Ảnh phiếu chi đã ký" : "Ảnh giao dịch chuyển khoản";
+        document.getElementById("camHint").textContent = cash
+            ? "Chụp rõ số tiền, chữ ký và họ tên người nhận" : "Chụp rõ số tiền, mã giao dịch, tài khoản nhận";
+        document.getElementById("camLeft").textContent = "";
+        return;
+    }
     const c = crit(camTarget.key);
     const bag = bags[camTarget.bag];
     document.getElementById("camTitle").textContent = bagLabel(bag) + " · " + c.label;
@@ -483,6 +504,7 @@ async function pickFile(file) {
 
 /** Lưu ảnh vào ô tiêu chí, upload nền; chuyển sang ô còn thiếu tiếp theo */
 function afterShot(blob) {
+    if (camTarget.proof) { closeCamera(); uploadProof(blob); return; }
     const { bag: b, key } = camTarget;
     uploadImage(bags[b], key, blob);
     const next = nextMissing(b, key);
@@ -556,7 +578,9 @@ function updateForm(e) {
     document.getElementById("typeHint").textContent = !exchange ? ""
         : creditNow ? "Lập phiếu và đơn đổi, mở màn bán hàng chọn hàng mới. Tiền hàng trả cấn trừ vào đơn đổi."
         : "Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, chủ duyệt xong hoàn tiền hàng trả riêng.";
-    document.getElementById("customerBox").style.display = afterLeave ? "" : "none";
+    document.getElementById("refundPrefField").style.display = afterLeave ? "" : "none";
+    const custOk = !!document.getElementById("fCustomerName").value.trim()
+        && PHONE_RE.test(document.getElementById("fCustomerPhone").value.trim());
     document.getElementById("btnReject").style.display = afterLeave && me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
     document.getElementById("rtStep3").style.display = afterLeave ? "" : "none";
     if (!afterLeave) closeCamera();
@@ -584,7 +608,7 @@ function updateForm(e) {
     submit.innerHTML = exchange ? '<i class="bi bi-arrow-left-right"></i> Lập đơn đổi'
         : afterLeave ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
         : "Xác nhận hoàn tại quầy";
-    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || (afterLeave && s.uploading > 0);
+    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || (afterLeave && s.uploading > 0) || !custOk;
     submit.title = s.blocked ? "Có túi đã mở: không nhận đổi / trả, bỏ túi đó hoặc ghi nhận từ chối"
         : s.uploading && afterLeave ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
     document.getElementById("blockedNote").hidden = !s.blocked;
@@ -597,6 +621,7 @@ function updateForm(e) {
         if (s.blocked) need.push("Bỏ túi đã mở ở bước 2");
         if (afterLeave && s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
         if (afterLeave && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
+        if (!custOk) need.push("Chưa nhập đủ họ tên, SĐT khách");
         if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do");
     }
     const needEl = document.getElementById("submitNeed");
@@ -681,6 +706,7 @@ function resetForm() {
     bags = [];
     openKey = null;
     ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode", "fRefundPref"].forEach(id => { document.getElementById(id).value = ""; });
+    document.getElementById("phoneWarn").innerHTML = "";
     document.getElementById("fType").value = "RETURN";
     document.getElementById("rejectBox").style.display = "none";
     msg("submitMsg", "");
@@ -712,11 +738,9 @@ function buildForm(action, reason) {
         });
         return q.toString();
     }).join("\n"));
-    if (channel === "AFTER_LEAVE") {
-        form.append("refundPref", document.getElementById("fRefundPref").value);
-        form.append("customerName", document.getElementById("fCustomerName").value);
-        form.append("customerPhone", document.getElementById("fCustomerPhone").value);
-    }
+    if (channel === "AFTER_LEAVE") form.append("refundPref", document.getElementById("fRefundPref").value);
+    form.append("customerName", document.getElementById("fCustomerName").value.trim());
+    form.append("customerPhone", document.getElementById("fCustomerPhone").value.trim());
     return form;
 }
 
@@ -730,6 +754,16 @@ async function submit(action) {
         if (!reason) { msg("submitMsg", "Nhập lý do từ chối"); document.getElementById("fRejectReason").focus(); return; }
         if (s.photos === 0) { msg("submitMsg", "Chụp ít nhất 1 ảnh bằng chứng ở bước 3"); goStep(3); return; }
     } else {
+        if (!document.getElementById("fCustomerName").value.trim()) {
+            msg("submitMsg", "Nhập họ tên khách");
+            document.getElementById("fCustomerName").focus();
+            return;
+        }
+        if (!PHONE_RE.test(document.getElementById("fCustomerPhone").value.trim())) {
+            msg("submitMsg", "Số điện thoại khách không hợp lệ (VD 0912345678)");
+            document.getElementById("fCustomerPhone").focus();
+            return;
+        }
         if (channel === "AFTER_LEAVE" && !document.getElementById("fRefundPref").value) {
             msg("submitMsg", "Chọn cách khách nhận tiền");
             document.getElementById("fRefundPref").focus();
@@ -833,12 +867,34 @@ function renderList() {
           <td class="num">${bags ? bags : `<span class="sub">--</span>`}
               ${r.defectiveQty ? `<div class="sub text-danger">${r.defectiveQty} lỗi</div>` : ""}</td>
           <td class="num">${money(r.returnValue)}</td>
-          <td class="num">${money(Number(r.refundedAmount) + Number(r.creditAmount))}
-              ${Number(r.creditAmount) > 0 ? `<div class="sub">Cấn trừ ${money(r.creditAmount)}</div>` : ""}</td>
+          <td>${moneyState(r)}</td>
           <td>${statusBadge(r.status)}
               ${r.defectHoldLines > 0 ? '<div class="sub">Hàng lỗi chờ xử lý</div>' : ""}</td>
         </tr>`;
         }).join("");
+}
+
+/** Cột Tiền của danh sách: đã hoàn bao nhiêu, bằng gì, còn chờ hoàn, cấn trừ, khách bù; thiếu chứng từ thì báo */
+function moneyState(r) {
+    const value = Number(r.returnValue || 0), refunded = Number(r.refundedAmount || 0), credit = Number(r.creditAmount || 0);
+    const exchange = r.requestType === "EXCHANGE";
+    const out = [];
+    if (refunded > 0) out.push(`<span class="b-ok">Đã hoàn ${money(refunded)}</span><div class="sub">${esc(r.refundMethods || "")}</div>`);
+    if (credit > 0) out.push(`<span class="b-info">Cấn trừ ${money(credit)}</span>`);
+    if (exchange && r.newInvoiceStatus === "COMPLETED" && Number(r.newInvoiceTotal) > value) {
+        out.push(`<span class="b-neutral">Khách bù ${money(Number(r.newInvoiceTotal) - value)}</span>`);
+    }
+    if (r.status === "APPROVED") {
+        const left = value - refunded - credit;
+        if (exchange && r.newInvoiceStatus === "DRAFT") out.push('<span class="b-warn">Chờ cấn trừ</span>');
+        else if (left > 0 && !(exchange && Number(r.newInvoiceTotal) >= value && r.newInvoiceStatus === "COMPLETED")) {
+            out.push(`<span class="b-warn">Chờ hoàn ${money(left)}</span>`);
+        }
+    }
+    if (r.refundsWithoutProof > 0) out.push('<div class="sub text-danger"><i class="bi bi-exclamation-triangle"></i> Thiếu chứng từ</div>');
+    if (!out.length) return r.status === "PENDING" ? '<span class="sub">Chờ duyệt</span>'
+        : r.status === "REJECTED" ? '<span class="sub">Không hoàn</span>' : '<span class="sub">--</span>';
+    return out.join("");
 }
 
 /* =====================================================================
@@ -897,6 +953,7 @@ async function openDetail(id) {
         return;
     }
     const h = d.header;
+    lastDetail = d;
     const crits = d.criteria || [];
     const exchange = h.requestType === "EXCHANGE";
     const checklist = h.checklist ? JSON.parse(h.checklist) : null;
@@ -1013,11 +1070,14 @@ async function openDetail(id) {
     // ---- Dòng tiền ----
     if (d.refunds.length) {
         html += `<div class="rt-sec"><div class="rt-sec-title">Dòng tiền</div>
-          <table class="table table-sm"><thead><tr><th>Thời gian</th><th>Phương thức</th><th>Người thực hiện</th><th class="num">Số tiền</th></tr></thead><tbody>`
+          <table class="table table-sm"><thead><tr><th>Thời gian</th><th>Phương thức</th><th>Người thực hiện</th>
+            <th>Người nhận, chứng từ</th><th class="num">Số tiền</th></tr></thead><tbody>`
             + d.refunds.map(p => `<tr class="${p.methodCode === "EXCHANGE_CREDIT" ? "row-credit" : "row-refund"}">
                 <td>${dt(p.paidAt)}</td><td>${p.methodCode === "EXCHANGE_CREDIT"
                     ? `Cấn trừ vào đơn đổi <span class="rt-chip">Cấn trừ nội bộ</span>` : "Hoàn " + esc(p.methodName).toLowerCase()}</td>
-                <td>${esc(p.confirmedByName || "")}</td><td class="num">${money(p.amount)}</td></tr>`).join("")
+                <td>${esc(p.confirmedByName || "")}</td>
+                <td>${p.methodCode === "EXCHANGE_CREDIT" ? '<span class="sub">--</span>' : proofCell(p, h)}</td>
+                <td class="num">${money(p.amount)}</td></tr>`).join("")
             + `</tbody></table>`
             + (exOpen && h.newInvoiceStatus === "COMPLETED" && newTotal > value
                 ? `<div class="sub">Khoản thu thêm ${money(newTotal - value)} ghi nhận tại đơn ${esc(h.newInvoiceNo)}.</div>` : "")
@@ -1079,6 +1139,8 @@ async function openDetail(id) {
 async function detailAction(button) {
     const act = button.dataset.act;
     const id = button.dataset.id;
+    if (act === "refund") { openRefundForReturn(Number(id), button.dataset.method); return; }
+    if (act === "attachProof") { openAttachProof(button.dataset.payment); return; }
     const noteBox = document.getElementById(act === "rejectRequest" ? "dRejectNote" : "dNote");
     const note = noteBox ? noteBox.value.trim() : "";
     const question = act === "pickedUp" ? "Xác nhận đã trả túi cho khách?"
@@ -1428,26 +1490,331 @@ function setRefundBadge() {
     document.getElementById("refundBadge").textContent = q.refunds.length + q.overpaid.length + q.pickups.length;
 }
 
-async function refundFromQueue(button) {
-    const cash = button.dataset.method === "CASH";
+function refundFromQueue(button) {
     const over = button.dataset.over !== undefined;
-    const item = over ? refundQueue.overpaid[Number(button.dataset.over)] : refundQueue.refunds[Number(button.dataset.rq)];
-    const amount = money(over ? item.overAmount : item.refundableAmount);
-    const who = over ? "đơn " + item.invoiceNo : (item.customerName || "khách") + " · phiếu " + item.returnNo;
-    if (!(await cmsConfirm("Xác nhận đã " + (cash ? "đưa tiền mặt" : "chuyển khoản") + " hoàn " + amount + " cho " + who + "?"))) return;
-    const form = new FormData();
-    form.append("action", over ? "refundOverpaid" : "refund");
-    form.append(over ? "invoiceId" : "id", over ? item.salesInvoiceId : item.salesReturnId);
-    form.append("methodCode", button.dataset.method);
-    button.disabled = true;
+    if (over) openRefundOverpaid(refundQueue.overpaid[Number(button.dataset.over)], button.dataset.method);
+    else openRefundForReturn(refundQueue.refunds[Number(button.dataset.rq)].salesReturnId, button.dataset.method);
+}
+
+/* =====================================================================
+   HOÀN TIỀN + CHỨNG TỪ (08/12)
+   Mọi lần hoàn tay đều lưu người nhận + ảnh chứng từ:
+     tiền mặt  -> in phiếu chi 80mm, khách ký, chụp ảnh phiếu đã ký
+     chuyển khoản -> ngân hàng, 4 số cuối TK, chủ TK, mã giao dịch, ảnh giao dịch
+   Người nhận khác khách trên phiếu: bắt buộc ghi lý do. Đơn / SĐT đã từng hoàn: hiện cảnh báo kèm chứng từ cũ.
+   ===================================================================== */
+let refundState = null;     // {kind: return|over|attach, id, paymentId, invoiceId, invoiceNo, returnNo, method, amount, slipName, slipPhone, detail, proof}
+let lastDetail = null;      // chi tiết phiếu đang mở (bổ sung chứng từ lấy khoản hoàn từ đây)
+let storeInfo = null;       // thông tin in đầu phiếu chi (giống hóa đơn)
+
+function normName(t) { return String(t || "").trim().toLowerCase().replace(/\s+/g, " "); }
+function methodText(code) { return code === "CASH" ? "Tiền mặt" : "Chuyển khoản"; }
+
+/** Danh sách khoản đã hoàn (cảnh báo đòi hoàn lại): thời gian · số tiền · phương thức · người nhận · chứng từ */
+function priorList(rows) {
+    return `<div class="rf-prior-list">` + rows.map(p => `
+        <div class="rf-prior-row">
+          <span>${dt(p.paidAt)}</span>
+          <b>${money(p.amount)}</b>
+          <span>${esc(p.methodName)}${p.bankTxnRef ? " · GD " + esc(p.bankTxnRef) : ""}</span>
+          <span>${esc(p.invoiceNo)}${p.returnNo ? ` · <span class="link rt-clickable" data-open="${p.salesReturnId}">${esc(p.returnNo)}</span>` : ""}</span>
+          <span>${p.hasProof ? esc(p.receiverName) + " · " + esc(p.receiverPhone) : '<span class="text-danger">Chưa có chứng từ</span>'}</span>
+          <span>${p.imageUrl ? `<a class="link" href="${esc(p.imageUrl)}" target="_blank"><i class="bi bi-image"></i> Xem ảnh</a>` : ""}</span>
+        </div>`).join("") + `</div>`;
+}
+
+/** Ô "Người nhận, chứng từ" của 1 khoản hoàn trong chi tiết phiếu */
+function proofCell(p, h) {
+    if (!p.hasProof) {
+        return `<span class="text-danger"><i class="bi bi-exclamation-triangle"></i> Chưa có chứng từ</span>`
+            + (me.canApprove ? ` <button class="btn btn-sm" data-act="attachProof" data-payment="${p.paymentId}" data-id="${h.salesReturnId}"><i class="bi bi-paperclip"></i> Bổ sung</button>` : "");
+    }
+    const lines = [`<b>${esc(p.receiverName)}</b> · ${esc(p.receiverPhone)}`];
+    if (p.receiverNote) lines.push(`<span class="sub">Nhận hộ: ${esc(p.receiverNote)}</span>`);
+    if (p.bankTxnRef) lines.push(`<span class="sub">${esc(p.bankName)} ••••${esc(p.accountLast4)} · ${esc(p.accountHolder)} · GD ${esc(p.bankTxnRef)}</span>`);
+    if (p.isAuto) lines.push(`<span class="sub">${esc(p.proofNote || "Tự thối tại quầy")}</span>`);
+    else if (p.proofNote) lines.push(`<span class="sub">${esc(p.proofNote)}</span>`);
+    return `<div class="rf-proof-cell"><div>${lines.join("<br>")}</div>`
+        + (p.proofImage ? `<div class="rt-thumbs">${imgThumb({ imageUrl: p.proofImage }, "Chứng từ hoàn " + money(p.amount))}</div>` : "")
+        + `</div>`;
+}
+
+/** Lập phiếu: SĐT khách đã từng được hoàn ở đơn khác -> cảnh báo */
+async function checkPhonePrior() {
+    const box = document.getElementById("phoneWarn");
+    const phone = document.getElementById("fCustomerPhone").value.trim();
+    box.innerHTML = "";
+    if (!current || !PHONE_RE.test(phone)) return;
     try {
-        const res = await postForm(form);
-        cmsToast(res.message, "ok");
-        loadRefundQueue();
+        const rows = (await getJson({ action: "priorRefunds", phone: phone }))
+            .filter(p => p.salesInvoiceId !== current.invoice.salesInvoiceId);
+        if (!rows.length) return;
+        box.innerHTML = `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>SĐT ${esc(phone)} đã được hoàn
+            ${money(rows.reduce((n, p) => n + Number(p.amount), 0))} ở ${rows.length} lần khác.</span></div>` + priorList(rows);
+    } catch (e) { /* tra cứu phụ, lỗi thì bỏ qua */ }
+}
+
+async function openRefundForReturn(returnId, method) {
+    let d;
+    try {
+        d = await getJson({ action: "detail", id: returnId });
     } catch (e) {
         cmsToast(e.message, "error");
-        button.disabled = false;
+        return;
     }
+    const h = d.header;
+    if (!(Number(h.refundableAmount) > 0)) { cmsToast("Phiếu không còn tiền phải hoàn", "error"); return; }
+    refundState = {
+        kind: "return", id: returnId, invoiceId: h.salesInvoiceId, invoiceNo: h.invoiceNo, returnNo: h.returnNo,
+        method: method, amount: Number(h.refundableAmount), slipName: h.customerName || "", slipPhone: h.customerPhone || "",
+        detail: d, proof: null
+    };
+    showRefundBox();
+}
+
+function openRefundOverpaid(o, method) {
+    refundState = {
+        kind: "over", invoiceId: o.salesInvoiceId, invoiceNo: o.invoiceNo, method: method,
+        amount: Number(o.overAmount), slipName: "", slipPhone: "", detail: null, proof: null
+    };
+    showRefundBox();
+}
+
+/** Chủ bổ sung chứng từ cho khoản hoàn cũ (trước 08/12) */
+function openAttachProof(paymentId) {
+    const p = lastDetail && lastDetail.refunds.find(x => String(x.paymentId) === String(paymentId));
+    if (!p) return;
+    const h = lastDetail.header;
+    refundState = {
+        kind: "attach", paymentId: p.paymentId, id: h.salesReturnId, invoiceId: h.salesInvoiceId, invoiceNo: h.invoiceNo,
+        returnNo: h.returnNo, method: p.methodCode, amount: Number(p.amount),
+        slipName: h.customerName || "", slipPhone: h.customerPhone || "", detail: lastDetail, proof: null
+    };
+    showRefundBox();
+}
+
+async function showRefundBox() {
+    const st = refundState;
+    const cash = st.method === "CASH";
+    document.getElementById("rfTitle").textContent = st.kind === "attach" ? "Bổ sung chứng từ hoàn tiền"
+        : st.kind === "over" ? "Hoàn tiền thu dư · đơn " + st.invoiceNo : "Hoàn tiền · phiếu " + st.returnNo;
+    document.getElementById("rfSub").textContent = st.kind === "over" ? "Khách trả dư so với tổng đơn"
+        : "Đơn " + st.invoiceNo + (st.slipName ? " · khách " + st.slipName + " " + st.slipPhone : "");
+    document.getElementById("rfMethod").innerHTML = `<i class="bi ${cash ? "bi-cash" : "bi-bank"}"></i> ${methodText(st.method)}`;
+    document.getElementById("rfAmount").textContent = money(st.amount);
+    document.getElementById("rfName").value = st.slipName;
+    document.getElementById("rfPhone").value = st.slipPhone;
+    ["rfOther", "rfBank", "rfLast4", "rfHolder", "rfTxn", "rfNote"].forEach(id => { document.getElementById(id).value = ""; });
+    document.getElementById("rfBankBox").hidden = cash;
+    document.getElementById("rfPrint").hidden = !cash;
+    document.getElementById("rfProofHint").textContent = cash
+        ? "In phiếu chi, đưa tiền và cho người nhận ký, ghi rõ họ tên, rồi chụp ảnh phiếu đã ký."
+        : "Chụp ảnh màn hình giao dịch đã chuyển: thấy rõ số tiền, mã giao dịch, tài khoản nhận.";
+    document.getElementById("rfOk").innerHTML = st.kind === "attach" ? '<i class="bi bi-paperclip"></i> Lưu chứng từ'
+        : `<i class="bi bi-check2-circle"></i> Xác nhận đã ${cash ? "đưa tiền" : "chuyển khoản"} ${money(st.amount)}`;
+    renderProofShot();
+    toggleOtherReceiver();
+    msg("rfMsg", "");
+    document.getElementById("rfPrior").innerHTML = "";
+    document.getElementById("refundBox").style.display = "";
+    document.getElementById(st.slipName ? (cash ? "rfPrint" : "rfBank") : "rfName").focus();
+
+    // Đơn / SĐT này đã từng được hoàn: hiện để đối chiếu, tránh hoàn 2 lần
+    try {
+        const rows = (await getJson({ action: "priorRefunds", invoiceId: st.invoiceId, phone: st.slipPhone }))
+            .filter(p => String(p.paymentId) !== String(st.paymentId));
+        if (refundState !== st || !rows.length) return;
+        document.getElementById("rfPrior").innerHTML = `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i>
+            <span>Đơn hoặc SĐT này đã được hoàn ${rows.length} lần. Đối chiếu trước khi hoàn tiếp.</span></div>` + priorList(rows);
+    } catch (e) { /* bỏ qua */ }
+}
+
+function toggleOtherReceiver() {
+    if (!refundState) return;
+    const st = refundState;
+    const name = document.getElementById("rfName").value, phone = document.getElementById("rfPhone").value.trim();
+    const other = !!st.slipPhone && (phone !== st.slipPhone || normName(name) !== normName(st.slipName));
+    document.getElementById("rfOtherBox").hidden = !other;
+}
+
+function renderProofShot() {
+    const im = refundState && refundState.proof;
+    document.getElementById("rfShot").innerHTML = !im
+        ? '<i class="bi bi-image"></i><span>Chưa có ảnh</span>'
+        : `<img src="${esc(im.url)}" alt="Ảnh chứng từ" title="Bấm để xem lớn" />`
+          + (im.status === "uploading" ? '<span class="rf-shot-st">Đang tải lên…</span>'
+             : im.status === "error" ? '<span class="rf-shot-st err">Tải lên lỗi, chụp lại</span>'
+             : '<span class="rf-shot-st ok"><i class="bi bi-check-circle"></i> Đã tải lên</span>');
+    document.getElementById("rfCam").innerHTML = im ? '<i class="bi bi-camera"></i> Chụp lại' : '<i class="bi bi-camera"></i> Chụp ảnh';
+}
+
+async function uploadProof(blob) {
+    const st = refundState;
+    if (!st) return;
+    const old = st.proof;
+    const im = { url: URL.createObjectURL(blob), status: "uploading", token: null };
+    st.proof = im;
+    renderProofShot();
+    const form = new FormData();
+    form.append("action", "uploadProof");
+    form.append("image", blob, "chung-tu.jpg");
+    try {
+        const res = await postForm(form, true);
+        im.token = res.token;
+        im.status = "done";
+        msg("rfMsg", "");
+    } catch (e) {
+        im.status = "error";
+        msg("rfMsg", e.message);
+    }
+    if (old) dropImage(old);
+    if (refundState !== st || st.proof !== im) dropImage(im);     // đã đóng hộp / chụp lại trong lúc tải
+    else renderProofShot();
+}
+
+function closeRefund() {
+    if (refundState && refundState.proof) dropImage(refundState.proof);
+    refundState = null;
+    document.getElementById("refundBox").style.display = "none";
+}
+
+async function submitRefund() {
+    const st = refundState;
+    if (!st) return;
+    const cash = st.method === "CASH";
+    const v = id => document.getElementById(id).value.trim();
+    const need = (cond, text, id) => { if (cond) return false; msg("rfMsg", text); if (id) document.getElementById(id).focus(); return true; };
+    if (need(v("rfName"), "Nhập tên người nhận tiền", "rfName")) return;
+    if (need(PHONE_RE.test(v("rfPhone")), "Số điện thoại người nhận không hợp lệ (VD 0912345678)", "rfPhone")) return;
+    if (need(document.getElementById("rfOtherBox").hidden || v("rfOther"), "Người nhận khác khách trên phiếu: ghi rõ lý do, quan hệ", "rfOther")) return;
+    if (!cash) {
+        if (need(v("rfBank"), "Nhập ngân hàng nhận tiền", "rfBank")) return;
+        if (need(/^[0-9]{4}$/.test(v("rfLast4")), "Nhập đúng 4 số cuối tài khoản nhận", "rfLast4")) return;
+        if (need(v("rfHolder"), "Nhập tên chủ tài khoản nhận", "rfHolder")) return;
+        if (need(/^[A-Za-z0-9._\/-]{4,60}$/.test(v("rfTxn")), "Nhập mã giao dịch chuyển khoản (4-60 ký tự chữ, số)", "rfTxn")) return;
+    }
+    if (need(st.proof && st.proof.status === "done",
+        st.proof && st.proof.status === "uploading" ? "Đợi ảnh tải lên xong"
+            : cash ? "Chụp ảnh phiếu chi đã có chữ ký người nhận" : "Chụp ảnh màn hình giao dịch chuyển khoản")) return;
+    if (st.kind !== "attach" && !(await cmsConfirm("Xác nhận đã " + (cash ? "đưa tiền mặt " : "chuyển khoản ") + money(st.amount)
+        + " cho " + v("rfName") + " · " + v("rfPhone") + "?"))) return;
+
+    const form = new FormData();
+    form.append("action", st.kind === "attach" ? "attachProof" : st.kind === "over" ? "refundOverpaid" : "refund");
+    if (st.kind === "attach") form.append("paymentId", st.paymentId);
+    else if (st.kind === "over") form.append("invoiceId", st.invoiceId);
+    else form.append("id", st.id);
+    form.append("methodCode", st.method);
+    form.append("receiverName", v("rfName"));
+    form.append("receiverPhone", v("rfPhone"));
+    form.append("receiverNote", document.getElementById("rfOtherBox").hidden ? "" : v("rfOther"));
+    if (!cash) {
+        form.append("bankName", v("rfBank"));
+        form.append("accountLast4", v("rfLast4"));
+        form.append("accountHolder", v("rfHolder"));
+        form.append("txnRef", v("rfTxn"));
+    }
+    form.append("proofToken", st.proof.token);
+    form.append("proofNote", v("rfNote"));
+    const ok = document.getElementById("rfOk");
+    ok.disabled = true;
+    try {
+        const res = await postForm(form);
+        st.proof = null;                    // ảnh đã gắn khoản hoàn: không xóa khi đóng hộp
+        closeRefund();
+        cmsToast(res.message, "ok");
+        loadRefundQueue();
+        loadCounts();
+        if (document.getElementById("tabList").style.display !== "none") loadList();
+        if (location.hash === "#modal-phieu" && st.id) openDetail(st.id);
+        if (current && current.invoice.salesInvoiceId === st.invoiceId) findInvoice({ id: st.invoiceId });
+    } catch (e) {
+        msg("rfMsg", e.message);
+    } finally {
+        ok.disabled = false;
+    }
+}
+
+/** Phiếu chi hoàn tiền khổ 80mm (cùng khung hóa đơn): khách ký, ghi rõ họ tên rồi chụp lại làm chứng từ */
+async function printVoucher() {
+    const st = refundState;
+    if (!st) return;
+    const name = document.getElementById("rfName").value.trim(), phone = document.getElementById("rfPhone").value.trim();
+    if (!name || !PHONE_RE.test(phone)) { msg("rfMsg", "Nhập tên, SĐT người nhận trước khi in phiếu chi"); return; }
+    if (storeInfo === null) {
+        try {
+            const r = await fetch("../../api/ban-hang/don?action=overview");
+            storeInfo = r.ok ? await r.json() : {};
+        } catch (e) { storeInfo = {}; }
+    }
+    const kv = (a, b, cls) => `<div class="bill-kv ${cls || ""}"><span>${a}</span><span>${b}</span></div>`;
+    const now = new Date();
+    let items = "", sums = "";
+    if (st.detail && st.detail.lines.length) {
+        const h = st.detail.header;
+        items = `<table class="bill-items"><thead><tr><th>Hàng hoàn</th><th class="r">SL</th><th class="r">Thành tiền</th></tr></thead><tbody>`
+            + st.detail.lines.map(l => `<tr class="bill-item-name"><td colspan="3">${esc(itemName(l.variantName, l.weightG))}</td></tr>
+                <tr class="bill-item-nums"><td>${esc(l.grindName)} · Lô ${esc(l.lotCode)}</td><td class="r">${l.quantity}</td><td class="r">${money(l.lineValue)}</td></tr>`).join("")
+            + `</tbody></table>`;
+        const credit = Number(h.creditAmount || 0), before = Number(h.refundedAmount || 0) - credit;
+        sums = kv("Giá trị hàng hoàn", money(h.returnValue))
+            + (credit > 0 ? kv("Đã cấn trừ đơn đổi", "−" + money(credit)) : "")
+            + (before > 0 ? kv("Đã hoàn trước", "−" + money(before)) : "");
+    } else {
+        sums = kv("Lý do", "Khách trả dư");
+    }
+    document.getElementById("rfVoucher").innerHTML = `
+        <div class="bill-center">
+          <div class="bill-store">${esc((storeInfo.storeName || "").toUpperCase())}</div>
+          <div class="bill-sub">${esc(storeInfo.address || "")}</div>
+          <div class="bill-sub">${storeInfo.phone ? "ĐT: " + esc(storeInfo.phone) : ""}</div>
+          <div class="bill-title">PHIẾU CHI HOÀN TIỀN</div>
+        </div>
+        <div class="bill-meta">
+          ${st.returnNo ? kv("Số phiếu", esc(st.returnNo)) : ""}
+          ${kv("Đơn gốc", esc(st.invoiceNo))}
+          ${kv("Ngày", now.toLocaleDateString("vi-VN") + " " + now.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }))}
+          ${kv("Người nhận", esc(name))}
+          ${kv("SĐT", esc(phone))}
+        </div>
+        ${items}
+        <div class="bill-sums">
+          ${sums}
+          ${kv("SỐ TIỀN HOÀN", money(st.amount), "bill-total")}
+          ${kv("Hình thức", "Tiền mặt")}
+        </div>
+        <div class="rf-sign">
+          <div><b>Người nhận tiền</b><small>Ký, ghi rõ họ tên</small></div>
+          <div><b>Nhân viên chi</b><small>Ký, ghi rõ họ tên</small></div>
+        </div>`;
+    window.print();
+}
+
+/* ---------- Tra cứu khoản đã hoàn ---------- */
+async function searchRefunds() {
+    const box = document.getElementById("rhResult");
+    const k = document.getElementById("rhKeyword").value.trim();
+    if (k.length < 3) { box.innerHTML = '<div class="sub">Nhập ít nhất 3 ký tự</div>'; return; }
+    let rows;
+    try {
+        rows = await getJson({ action: "refundHistory", keyword: k });
+    } catch (e) {
+        box.innerHTML = `<div class="order-msg" style="display:block">${esc(e.message)}</div>`;
+        return;
+    }
+    box.innerHTML = rows.length === 0 ? '<div class="cfg-empty"><i class="bi bi-search"></i> Không tìm thấy khoản hoàn nào</div>'
+        : `<table class="table rt-list"><thead><tr><th>Thời gian</th><th>Đơn, phiếu</th><th>Người nhận</th><th>Hình thức</th>
+             <th class="num">Số tiền</th><th>Chứng từ</th></tr></thead><tbody>` + rows.map(p => `<tr>
+              <td class="nowrap">${dt(p.paidAt)}<div class="sub">${esc(p.refundedByName || "")}</div></td>
+              <td><a class="link" href="hoa-don.html?id=${p.salesInvoiceId}" target="_blank">${esc(p.invoiceNo)}</a>
+                  ${p.returnNo ? `<div class="sub link rt-clickable" data-open="${p.salesReturnId}">${esc(p.returnNo)}</div>` : '<div class="sub">Hoàn thu dư</div>'}</td>
+              <td>${p.hasProof ? esc(p.receiverName) + `<div class="sub">${esc(p.receiverPhone)}${p.receiverNote ? " · nhận hộ" : ""}</div>`
+                  : esc(p.slipName || "") + `<div class="sub">${esc(p.slipPhone || "")}</div>`}</td>
+              <td>${esc(p.methodName)}${p.bankTxnRef ? `<div class="sub">${esc(p.bankName)} ••••${esc(p.accountLast4)} · GD ${esc(p.bankTxnRef)}</div>` : ""}</td>
+              <td class="num"><b>${money(p.amount)}</b></td>
+              <td>${p.imageUrl ? `<a class="link" href="${esc(p.imageUrl)}" target="_blank"><i class="bi bi-image"></i> Xem ảnh</a>`
+                  : p.isAuto ? '<span class="sub">Tự thối tại quầy</span>' : '<span class="text-danger">Chưa có chứng từ</span>'}</td>
+            </tr>`).join("") + `</tbody></table>`;
 }
 
 /* ---------- Số đếm trên tab ---------- */
@@ -1505,6 +1872,22 @@ function bindEvents() {
     });
     document.getElementById("fReasonCode").addEventListener("change", updateForm);
     document.getElementById("fRefundPref").addEventListener("change", updateForm);
+    ["fCustomerName", "fCustomerPhone"].forEach(id => document.getElementById(id).addEventListener("input", updateForm));
+    document.getElementById("fCustomerPhone").addEventListener("change", checkPhonePrior);
+
+    // Hộp hoàn tiền + chứng từ
+    document.getElementById("rfOk").addEventListener("click", submitRefund);
+    document.getElementById("rfCancel").addEventListener("click", closeRefund);
+    document.getElementById("rfClose").addEventListener("click", closeRefund);
+    document.getElementById("rfCam").addEventListener("click", () => { camTarget = { proof: true }; startCamera(); });
+    document.getElementById("rfPrint").addEventListener("click", printVoucher);
+    ["rfName", "rfPhone"].forEach(id => document.getElementById(id).addEventListener("input", toggleOtherReceiver));
+    document.getElementById("rfShot").addEventListener("click", e => {
+        const img = e.target.closest("img");
+        if (img) window.open(img.src, "_blank");
+    });
+    document.getElementById("btnRhSearch").addEventListener("click", searchRefunds);
+    document.getElementById("rhKeyword").addEventListener("keydown", e => { if (e.key === "Enter") searchRefunds(); });
 
     // Bước 3: đánh giá, ghi chú, chụp ảnh
     const bagList = document.getElementById("bagList");
@@ -1608,6 +1991,8 @@ function bindEvents() {
     });
     document.addEventListener("keydown", e => {
         if (e.key === "Escape" && document.getElementById("resolveBox").style.display !== "none") closeResolve();
+        if (e.key === "Escape" && document.getElementById("refundBox").style.display !== "none"
+            && document.getElementById("camBox").style.display === "none") closeRefund();
     });
     document.getElementById("lbPrev").addEventListener("click", () => openLightbox(lbIndex - 1));
     document.getElementById("lbNext").addEventListener("click", () => openLightbox(lbIndex + 1));

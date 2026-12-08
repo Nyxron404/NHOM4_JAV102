@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208m" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208m" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208p" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208m" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208m" />
     <title>Đổi / trả hàng</title>
@@ -116,16 +116,17 @@
 
           <div class="panel" id="rtStep4">
             <div class="section-title">4. Xác nhận</div>
-            <div class="rt-row" id="customerBox" style="display: none">
+            <!-- 08/12: mọi phiếu đều cần tên, SĐT khách để truy vết khoản hoàn tiền -->
+            <div class="rt-row" id="customerBox">
               <div class="field">
-                <label for="fCustomerName">Họ tên khách</label>
-                <input type="text" id="fCustomerName" maxlength="200" />
+                <label for="fCustomerName">Họ tên khách <span class="req">*</span></label>
+                <input type="text" id="fCustomerName" maxlength="100" />
               </div>
               <div class="field">
-                <label for="fCustomerPhone">Số điện thoại</label>
+                <label for="fCustomerPhone">Số điện thoại <span class="req">*</span></label>
                 <input type="text" id="fCustomerPhone" maxlength="15" inputmode="tel" placeholder="VD: 0912345678" />
               </div>
-              <div class="field">
+              <div class="field" id="refundPrefField">
                 <label for="fRefundPref">Khách nhận tiền <span class="req">*</span></label>
                 <select id="fRefundPref">
                   <option value="">Chọn cách nhận</option>
@@ -135,6 +136,7 @@
                 </select>
               </div>
             </div>
+            <div id="phoneWarn"></div>
             <div class="rt-row">
               <div class="field">
                 <label for="fReasonCode">Lý do khách đổi / trả</label>
@@ -224,7 +226,7 @@
                 <th>Khách</th>
                 <th class="num">Túi</th>
                 <th class="num">Giá trị</th>
-                <th class="num">Hoàn / cấn trừ</th>
+                <th>Tiền</th>
                 <th>Trạng thái</th>
               </tr>
             </thead>
@@ -236,6 +238,17 @@
       <!-- ================= CHỜ HOÀN TIỀN =================
            Phiếu đã duyệt còn tiền phải hoàn · đơn thu dư (chỉ chủ) · túi bị từ chối chờ khách lấy lại -->
       <div id="tabRefund" style="display: none">
+        <!-- Tra khoản đã hoàn: khách quay lại đòi hoàn thì đối chiếu chứng từ -->
+        <div class="panel">
+          <div class="section-title">Tra cứu khoản đã hoàn</div>
+          <div class="rt-row rh-search">
+            <div class="field field-grow">
+              <input type="search" id="rhKeyword" maxlength="60" placeholder="SĐT khách, mã giao dịch, số hóa đơn hoặc mã phiếu" />
+            </div>
+            <button class="btn" id="btnRhSearch"><i class="bi bi-search"></i> Tra cứu</button>
+          </div>
+          <div id="rhResult"></div>
+        </div>
         <div class="panel">
           <div class="section-title">Phiếu chờ hoàn tiền</div>
           <table class="table rt-list">
@@ -319,6 +332,88 @@
       </div>
     </div>
 
+    <!-- ================= HOÀN TIỀN + CHỨNG TỪ (08/12) =================
+         Tiền mặt: in phiếu chi, khách ký, chụp ảnh phiếu đã ký. Chuyển khoản: thông tin tài khoản nhận + mã GD + ảnh giao dịch -->
+    <div class="cam-box" id="refundBox" style="display: none" role="dialog" aria-modal="true">
+      <div class="cam-card rf-card">
+        <div class="cam-head">
+          <div><b id="rfTitle"></b><div class="sub" id="rfSub"></div></div>
+          <button class="icon-btn" id="rfClose" title="Đóng"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div class="rf-body">
+          <div class="rf-amount"><span id="rfMethod"></span><b id="rfAmount"></b></div>
+          <div id="rfPrior"></div>
+          <div class="rt-row">
+            <div class="field">
+              <label for="rfName">Người nhận tiền <span class="req">*</span></label>
+              <input type="text" id="rfName" maxlength="100" />
+            </div>
+            <div class="field">
+              <label for="rfPhone">Số điện thoại <span class="req">*</span></label>
+              <input type="text" id="rfPhone" maxlength="15" inputmode="tel" placeholder="VD: 0912345678" />
+            </div>
+          </div>
+          <div class="field" id="rfOtherBox" hidden>
+            <label for="rfOther">Người nhận khác khách trên phiếu: lý do, quan hệ <span class="req">*</span></label>
+            <input type="text" id="rfOther" maxlength="300" placeholder="VD: Vợ khách nhận hộ, đã gọi khách xác nhận" />
+          </div>
+          <div id="rfBankBox">
+            <div class="rt-row">
+              <div class="field">
+                <label for="rfBank">Ngân hàng nhận <span class="req">*</span></label>
+                <input type="text" id="rfBank" maxlength="100" list="rfBankList" placeholder="VD: Vietcombank" />
+              </div>
+              <div class="field">
+                <label for="rfLast4">4 số cuối tài khoản <span class="req">*</span></label>
+                <input type="text" id="rfLast4" maxlength="4" inputmode="numeric" placeholder="VD: 6789" />
+              </div>
+            </div>
+            <div class="rt-row">
+              <div class="field">
+                <label for="rfHolder">Chủ tài khoản <span class="req">*</span></label>
+                <input type="text" id="rfHolder" maxlength="100" placeholder="Tên in trên ảnh giao dịch" />
+              </div>
+              <div class="field">
+                <label for="rfTxn">Mã giao dịch <span class="req">*</span></label>
+                <input type="text" id="rfTxn" maxlength="60" placeholder="Mã trên ảnh giao dịch" />
+              </div>
+            </div>
+            <datalist id="rfBankList">
+              <option value="Vietcombank"></option><option value="BIDV"></option><option value="VietinBank"></option>
+              <option value="Agribank"></option><option value="Techcombank"></option><option value="MB Bank"></option>
+              <option value="ACB"></option><option value="VPBank"></option><option value="TPBank"></option>
+              <option value="Sacombank"></option><option value="VIB"></option><option value="HDBank"></option>
+              <option value="SHB"></option><option value="OCB"></option><option value="MoMo"></option>
+            </datalist>
+          </div>
+          <div class="field">
+            <label>Ảnh chứng từ <span class="req">*</span></label>
+            <div class="rf-proof">
+              <div class="rf-shot" id="rfShot"></div>
+              <div class="rf-proof-act">
+                <div class="hint" id="rfProofHint"></div>
+                <div class="rf-btns">
+                  <button class="btn" type="button" id="rfPrint"><i class="bi bi-printer"></i> In phiếu chi</button>
+                  <button class="btn" type="button" id="rfCam"><i class="bi bi-camera"></i> Chụp ảnh</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <label for="rfNote">Ghi chú</label>
+            <input type="text" id="rfNote" maxlength="500" placeholder="Không bắt buộc" />
+          </div>
+          <div class="order-msg" id="rfMsg"></div>
+        </div>
+        <div class="cam-foot">
+          <button class="btn" id="rfCancel">Hủy</button>
+          <button class="btn btn-primary" id="rfOk"></button>
+        </div>
+      </div>
+    </div>
+    <!-- Phiếu chi hoàn tiền khổ 80mm: chỉ hiện khi in -->
+    <div class="bill rf-voucher" id="rfVoucher"></div>
+
     <!-- Xem ảnh lớn: mũi tên trái / phải chuyển ảnh, Esc đóng -->
     <div class="lightbox" id="lightbox" style="display: none" role="dialog" aria-modal="true">
       <button class="lb-btn lb-close" id="lbClose" title="Đóng"><i class="bi bi-x-lg"></i></button>
@@ -352,6 +447,6 @@
     </div>
 
     <script src="../../assets/js/shared.js?v=20261208i"></script>
-    <script src="../../assets/js/longdtta00178/doi-tra.js?v=20261208e"></script>
+    <script src="../../assets/js/longdtta00178/doi-tra.js?v=20261208p"></script>
   </body>
 </html>

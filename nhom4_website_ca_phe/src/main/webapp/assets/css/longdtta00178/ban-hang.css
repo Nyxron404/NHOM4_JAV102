@@ -3404,3 +3404,51 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .bill-preview .pv-live:empty { display: none; }
 .bill-preview .pv-flash { animation: pvFlash 1s ease-out; }
 @keyframes pvFlash { 0%, 60% { outline-color: #F59E0B; background: var(--c-warn-bg); } 100% { outline-color: transparent; background: transparent; } }
+
+/* =====================================================================
+   08/12: HOÀN TIỀN + CHỨNG TỪ (trang Đổi / trả)
+   ===================================================================== */
+.rf-card { width: 680px; max-height: 94vh; display: flex; flex-direction: column; }
+.rf-body { padding: 14px 16px; overflow-y: auto; }
+.rf-body .rt-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.rf-body .field { margin-bottom: 10px; }
+.rf-amount { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; margin-bottom: 12px;
+             background: var(--c-accent-soft); border: 1px solid var(--c-warn-line); border-radius: 4px; }
+.rf-amount span { font-weight: 600; color: var(--c-ink-2); }
+.rf-amount b { font-size: 22px; color: var(--c-warn); font-variant-numeric: tabular-nums; }
+.rf-proof { display: flex; gap: 14px; align-items: flex-start; }
+.rf-shot { position: relative; width: 160px; height: 120px; flex: 0 0 160px; display: flex; flex-direction: column; gap: 4px;
+           align-items: center; justify-content: center; background: var(--c-surface); border: 1px dashed var(--c-line-strong);
+           border-radius: 4px; color: var(--c-muted); overflow: hidden; }
+.rf-shot .bi { font-size: 26px; }
+.rf-shot img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+.rf-shot-st { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 6px; font-size: 12px; text-align: center;
+              background: rgba(28, 25, 23, .7); color: #FFFFFF; }
+.rf-shot-st.ok { background: rgba(4, 120, 87, .85); }
+.rf-shot-st.err { background: rgba(185, 28, 28, .85); }
+.rf-proof-act { flex: 1; }
+.rf-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.rf-btns [hidden] { display: none; }
+#rfBankBox[hidden], #rfOtherBox[hidden] { display: none; }
+.rf-prior-list { margin: 6px 0 12px; border: 1px solid var(--c-warn-line); border-radius: 4px; background: var(--c-warn-bg); }
+.rf-prior-row { display: grid; grid-template-columns: 110px 90px 1fr 1.6fr 1.4fr 70px; gap: 8px; padding: 6px 10px;
+                font-size: 14px; border-top: 1px solid var(--c-warn-line); align-items: center; }
+.rf-prior-row:first-child { border-top: 0; }
+.rf-proof-cell { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.rf-proof-cell .rt-thumbs figure { width: 96px; }
+.rf-proof-cell .rt-thumbs img { width: 96px; height: 72px; }
+.rh-search { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.rh-search .field { margin: 0; flex: 1; }
+
+/* Phiếu chi 80mm: ẩn trên màn hình, chỉ hiện khi in */
+.rf-voucher { display: none; }
+.rf-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 10px; text-align: center; font-size: 12px; }
+.rf-sign > div { display: flex; flex-direction: column; min-height: 90px; }
+.rf-sign small { color: #333; }
+@media print {
+    .rf-voucher { display: block; }
+}
+@media (max-width: 700px) {
+    .rf-body .rt-row { grid-template-columns: 1fr; }
+    .rf-prior-row { grid-template-columns: 1fr 1fr; }
+}

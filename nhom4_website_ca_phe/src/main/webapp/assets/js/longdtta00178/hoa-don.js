@@ -277,6 +277,7 @@ const LABEL = {
     EXPORT_INVOICE: "In hóa đơn", REPRINT_INVOICE: "In lại hóa đơn",
     CANCEL_PENDING_INVOICE: "Hủy đơn chờ", AUTO_CANCEL_DRAFT: "Tự hủy đơn chờ quá hạn",
     EXCHANGE_CREDIT: "Cấn trừ tiền hàng hoàn", DISPOSE: "Xuất hủy hàng",
+    ATTACH_REFUND_PROOF: "Bổ sung chứng từ hoàn tiền",
     ENABLE_PAYMENT_METHOD: "Bật phương thức thanh toán", DISABLE_PAYMENT_METHOD: "Tắt phương thức thanh toán", CANCEL_PAID_INVOICE: "Hủy đơn đã xác nhận (cũ)", EDIT_PAID_INVOICE: "Sửa đơn (cũ)",
     CLOSE_PAYMENT: "Đóng giao dịch", ACCEPT_LATE_PAYMENT: "Nhận tiền chuyển trễ", REFUND_OVERPAID: "Hoàn tiền trả dư",
     CREATE_RETURN: "Tạo phiếu đổi/trả", APPROVE_RETURN: "Duyệt đổi/trả", REJECT_RETURN: "Từ chối đổi/trả tại quầy",
@@ -443,6 +444,19 @@ function renderDetail() {
                 const notes = [];
                 if (p.referenceCode || p.gatewayTxnNo) notes.push("Mã GD " + esc(p.referenceCode || p.gatewayTxnNo) + (p.bankCode ? " · " + esc(p.bankCode) : ""));
                 if (p.returnNo) notes.push("Phiếu " + esc(p.returnNo));
+                // 08/12: khoản hoàn thật kèm người nhận + chứng từ để đối chiếu khi khách đòi hoàn lại
+                if (refund && p.status === "SUCCESS" && p.methodCode !== "EXCHANGE_CREDIT") {
+                    if (p.hasProof) {
+                        notes.push("Người nhận " + esc(p.receiverName) + " · " + esc(p.receiverPhone)
+                            + (p.receiverNote ? " · nhận hộ: " + esc(p.receiverNote) : ""));
+                        if (p.bankTxnRef) notes.push(esc(p.bankName) + " ••••" + esc(p.accountLast4) + " · " + esc(p.accountHolder) + " · GD " + esc(p.bankTxnRef));
+                        if (p.proofImage) notes.push(`<a class="link" href="${esc(p.proofImage)}" target="_blank"><i class="bi bi-image"></i> Xem chứng từ</a>`);
+                        else if (p.isAuto) notes.push("Tự thối tại quầy");
+                    } else {
+                        notes.push('<span class="text-danger"><i class="bi bi-exclamation-triangle"></i> Chưa có chứng từ</span>'
+                            + (p.salesReturnId ? ` · <a class="link" href="doi-tra.html?return=${p.salesReturnId}" target="_blank">Bổ sung</a>` : ""));
+                    }
+                }
                 return `<tr class="${refund ? "row-refund" : "row-charge"} ${p.status === "SUCCESS" ? "" : "row-dim"}">
                   <td class="nowrap">${shortDateTime(p.paidAt || p.createdAt)}</td>
                   <td>${refund ? "Chi hoàn" : "Thu vào"}</td>

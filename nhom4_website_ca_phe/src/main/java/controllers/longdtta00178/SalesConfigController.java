@@ -14,7 +14,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * API trang cấu hình bán hàng (longdtta001784). Chỉ tài khoản có quyền SALES_CONFIG (chủ cửa hàng).
- *   POST action=refundOverpaid invoiceId, methodCode=CASH|BANK_TRANSFER_MANUAL             [177.5]
+ *   (Hoàn tiền thu dư [177.5] chuyển sang /api/doi-tra action=refundOverpaid, bắt buộc chứng từ, 08/12)
  *   GET  /api/cau-hinh-ban-hang                       -> {"settings":[...],"methods":[...],"exceptions":[...]}
  *   POST action=saveSettings  store_name, address, phone, footer_note (không còn thuế, 03/12)   [159]
  *   POST action=saveSystem    return.counter_minutes, return.max_days, pos.lock_idle_minutes,
@@ -85,14 +85,6 @@ public class SalesConfigController extends HttpServlet {
                 case "acceptPayment" -> {
                     dao.acceptPaidPayment(Long.parseLong(req.getParameter("paymentId")), userId);
                     message = "Đã ghi nhận tiền. Mở đơn ở màn bán hàng để xác nhận.";
-                }
-
-                                case "refundOverpaid" -> {
-                    String methodCode = req.getParameter("methodCode");
-                    dao.refundOverpaid(Long.parseLong(req.getParameter("invoiceId")), methodCode, userId);
-                    message = "CASH".equals(methodCode)
-                            ? "Đã ghi nhận hoàn tiền mặt phần thu dư"
-                            : "Đã ghi nhận hoàn chuyển khoản phần thu dư";
                 }
 
                 default -> {

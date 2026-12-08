@@ -379,7 +379,11 @@ public class SalesReturnDAO {
                 } else if ("APPROVED".equals(status)) {
                     // [169] tại quầy: hoàn kho + hoàn tiền mặt ngay
                     applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
-                    refunded = insertRefund(con, returnId, r.invoiceId, "CASH", userId);
+                    Refunded rf = insertRefund(con, returnId, r.invoiceId, "CASH", userId);
+                    refunded = rf.amount();
+                    if (rf.paymentId() != null) {
+                        RefundProofDAO.insertAuto(con, rf.paymentId(), returnId, userId, "Hoàn tiền mặt tại quầy khi lập phiếu");
+                    }
                 } else if ("PENDING".equals(status)) {
                     // [189] báo chủ có yêu cầu mới
                     notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref) ? "Khách đang chờ tại quầy: " : "")
@@ -443,10 +447,12 @@ public class SalesReturnDAO {
             if (r.refundPref == null || !REFUND_PREFS.contains(r.refundPref)) {
                 throw new IllegalArgumentException("Chọn cách khách nhận tiền");
             }
-            if (r.customerName == null) throw new IllegalArgumentException("Nhập họ tên khách");
-            if (r.customerPhone == null || !PHONE.matcher(r.customerPhone).matches()) {
-                throw new IllegalArgumentException("Số điện thoại khách không hợp lệ (VD 0912345678)");
-            }
+        }
+        // 08/12: mọi phiếu nhận hàng (kể cả tại quầy) đều có thể phát sinh hoàn tiền -> bắt buộc tên, SĐT để truy vết
+        if (r.customerName == null) throw new IllegalArgumentException("Nhập họ tên khách");
+        if (r.customerName.length() > 100) throw new IllegalArgumentException("Họ tên khách tối đa 100 ký tự");
+        if (r.customerPhone == null || !PHONE.matcher(r.customerPhone).matches()) {
+            throw new IllegalArgumentException("Số điện thoại khách không hợp lệ (VD 0912345678)");
         }
     }
 
@@ -473,6 +479,18 @@ public class SalesReturnDAO {
                                      JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
                                      WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
                                        AND pm.method_code = 'EXCHANGE_CREDIT'), 0) AS credit_amount,
+                           (SELECT string_agg(DISTINCT pm.method_name, ', ') FROM payments p
+                              JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                             WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
+                               AND p.payment_kind = 'REFUND' AND pm.method_code <> 'EXCHANGE_CREDIT') AS refund_methods,
+                           (SELECT COUNT(*) FROM payments p
+                              JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                             WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
+                               AND p.payment_kind = 'REFUND' AND pm.method_code <> 'EXCHANGE_CREDIT'
+                               AND NOT EXISTS (SELECT 1 FROM refund_proofs f WHERE f.payment_id = p.payment_id))::int
+                               AS refunds_without_proof,
+                           (SELECT COALESCE(SUM(quantity * unit_price), 0) FROM sales_invoice_lines
+                             WHERE sales_invoice_id = r.new_invoice_id) AS new_invoice_total,
                            COALESCE((SELECT SUM(rl.quantity) FROM sales_return_lines rl
                                      WHERE rl.sales_return_id = r.sales_return_id AND rl.item_condition = 'RESALABLE'), 0)::int
                                AS resalable_qty,
@@ -564,11 +582,15 @@ public class SalesReturnDAO {
                     """, returnId));
             result.put("refunds", list(con, """
                     SELECT p.payment_id, p.amount, p.paid_at, pm.method_code, pm.method_name,
-                           COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS confirmed_by_name
+                           COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS confirmed_by_name,
+                           f.receiver_name, f.receiver_phone, f.receiver_note, f.bank_name, f.account_last4,
+                           f.account_holder, f.bank_txn_ref, f.image_url AS proof_image, f.note AS proof_note,
+                           f.is_auto, (f.payment_id IS NOT NULL) AS has_proof
                     FROM payments p
                     JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
                     LEFT JOIN users u       ON u.user_id = p.confirmed_by
                     LEFT JOIN operators op  ON op.operator_id = p.operator_id
+                    LEFT JOIN refund_proofs f ON f.payment_id = p.payment_id
                     WHERE p.sales_return_id = ? AND p.status = 'SUCCESS'
                     ORDER BY p.payment_id
                     """, returnId));
@@ -656,7 +678,8 @@ public class SalesReturnDAO {
     /* =========================================================
        [187] CHỦ HOÀN TIỀN YÊU CẦU ĐÃ DUYỆT (CASH | BANK_TRANSFER_MANUAL), mỗi phiếu hoàn 1 lần
        ========================================================= */
-    public BigDecimal refund(long returnId, String methodCode, int userId, boolean owner) throws SQLException {
+    public BigDecimal refund(long returnId, String methodCode, int userId, boolean owner,
+                             RefundProofDAO.Proof proof) throws SQLException {
         if (!"CASH".equals(methodCode) && !"BANK_TRANSFER_MANUAL".equals(methodCode)) {
             throw new IllegalArgumentException("Phương thức hoàn không hợp lệ");
         }
@@ -665,7 +688,7 @@ public class SalesReturnDAO {
             try {
                 Map<String, Object> r = one(con, """
                         SELECT r.sales_invoice_id, r.status, r.channel, r.request_type, r.refund_pref,
-                               ni.order_status AS new_status, ni.invoice_no AS new_no
+                               ni.order_status AS new_status, ni.invoice_no AS new_no, r.customer_name, r.customer_phone
                         FROM sales_returns r
                         LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
                         WHERE r.sales_return_id = ? FOR UPDATE OF r
@@ -683,9 +706,12 @@ public class SalesReturnDAO {
                     throw new IllegalArgumentException("Đơn đổi " + r.get("newNo")
                             + " đang lập: xác nhận hoặc hủy đơn đổi trước khi hoàn phần chưa đổi");
                 }
+                RefundProofDAO.validate(proof, methodCode, (String) r.get("customerName"), (String) r.get("customerPhone"));
                 long invoiceId = ((Number) r.get("salesInvoiceId")).longValue();
-                BigDecimal amount = insertRefund(con, returnId, invoiceId, methodCode, userId);
+                Refunded rf = insertRefund(con, returnId, invoiceId, methodCode, userId);
+                BigDecimal amount = rf.amount();
                 if (amount.signum() <= 0) throw new IllegalArgumentException("Không còn tiền để hoàn cho phiếu này");
+                RefundProofDAO.insert(con, rf.paymentId(), proof, userId);
                 audit(con, userId, "REFUND_RETURN", returnId,
                         "{\"method\":\"" + methodCode + "\",\"amount\":" + amount.toPlainString() + "}");
                 con.commit();
@@ -1067,25 +1093,31 @@ public class SalesReturnDAO {
         }
     }
 
-    /** Ghi 1 khoản REFUND = giá trị hàng trả (không vượt số còn đã thu của đơn). Trả về số đã ghi. */
-    private BigDecimal insertRefund(Connection con, long returnId, long invoiceId, String methodCode, int userId)
+    /** Khoản hoàn vừa ghi: số tiền + payment_id (null nếu không còn gì để hoàn) */
+    private record Refunded(BigDecimal amount, Long paymentId) {}
+
+    /** Ghi 1 khoản REFUND = giá trị hàng trả (không vượt số còn đã thu của đơn). */
+    private Refunded insertRefund(Connection con, long returnId, long invoiceId, String methodCode, int userId)
             throws SQLException {
         BigDecimal amount = refundable(con, returnId, invoiceId);
-        if (amount.signum() <= 0) return BigDecimal.ZERO;
+        if (amount.signum() <= 0) return new Refunded(BigDecimal.ZERO, null);
         try (PreparedStatement ps = con.prepareStatement("""
                 INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status, payment_kind,
                                       confirmed_by, paid_at, sales_return_id)
                 VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = ?),
                         ?, 'SUCCESS', 'REFUND', ?, now(), ?)
+                RETURNING payment_id
                 """)) {
             ps.setLong(1, invoiceId);
             ps.setString(2, methodCode);
             ps.setBigDecimal(3, amount);
             ps.setInt(4, userId);
             ps.setLong(5, returnId);
-            ps.executeUpdate();
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return new Refunded(amount, rs.getLong(1));
+            }
         }
-        return amount;
     }
 
     private void movement(Connection con, long lotId, String type, int qty, long invoiceId, long returnId, int userId)

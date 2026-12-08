@@ -459,10 +459,12 @@ public class SalesConfigDAO {
     }
 
     /** [177.5] Hoàn phần thu dư. methodCode: CASH | BANK_TRANSFER_MANUAL */
-    public void refundOverpaid(long invoiceId, String methodCode, int userId) throws SQLException {
+    public void refundOverpaid(long invoiceId, String methodCode, int userId, RefundProofDAO.Proof proof)
+            throws SQLException {
         if (!"CASH".equals(methodCode) && !"BANK_TRANSFER_MANUAL".equals(methodCode)) {
             throw new IllegalArgumentException("Phương thức hoàn không hợp lệ");
         }
+        RefundProofDAO.validate(proof, methodCode, null, null);      // 08/12: bắt buộc chứng từ
         try (Connection con = connect()) {
             con.setAutoCommit(false);
             try {
@@ -489,12 +491,16 @@ public class SalesConfigDAO {
                                               payment_kind, confirmed_by, paid_at)
                         VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = ?),
                                 ?, 'SUCCESS', 'REFUND', ?, now())
+                        RETURNING payment_id
                         """)) {
                     ps.setLong(1, invoiceId);
                     ps.setString(2, methodCode);
                     ps.setBigDecimal(3, over);
                     ps.setInt(4, userId);
-                    ps.executeUpdate();
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        RefundProofDAO.insert(con, rs.getLong(1), proof, userId);
+                    }
                 }
                 audit(con, userId, "REFUND_OVERPAID", "sales_invoices", invoiceId, methodCode);
                 con.commit();

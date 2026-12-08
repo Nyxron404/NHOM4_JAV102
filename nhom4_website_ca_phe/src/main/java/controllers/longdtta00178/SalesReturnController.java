@@ -3,6 +3,8 @@ package controllers.longdtta00178;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -48,7 +50,13 @@ import jakarta.servlet.http.Part;
  * tạo phiếu xong thì token được dùng hết, ảnh bỏ dở xóa bằng deleteImage.
  *   POST action=approve        id, note                                            -> [186]
  *   POST action=rejectRequest  id, note                                            -> [186]
- *   POST action=refund         id, methodCode=CASH|BANK_TRANSFER_MANUAL            -> [187]
+ *   POST action=refund         id, methodCode=CASH|BANK_TRANSFER_MANUAL + chứng từ -> [187]
+ *        chứng từ (08/12): receiverName, receiverPhone, receiverNote (người nhận khác khách trên phiếu),
+ *        bankName, accountLast4, accountHolder, txnRef (chuyển khoản), proofToken (ảnh từ uploadProof), proofNote
+ *   POST action=uploadProof    image -> {token, url}: ảnh phiếu chi có chữ ký / ảnh giao dịch chuyển khoản
+ *   POST action=attachProof    paymentId + chứng từ -> chủ bổ sung chứng từ cho khoản hoàn cũ
+ *   GET  ?action=refundHistory&keyword=   -> tra khoản đã hoàn theo SĐT / mã giao dịch / số đơn / mã phiếu
+ *   GET  ?action=priorRefunds&invoiceId=&phone= -> khoản đã hoàn của đơn / SĐT (cảnh báo đòi hoàn lại)
  *   POST action=resolveDefect  lineId, decision=DISPOSE|RELEASE, note (bắt buộc)  -> [188]
  *   POST action=returnSupplier lineId, note (bắt buộc) -> trả NCC qua SupplierReturnDAO (phần Kho)
  */
@@ -62,9 +70,11 @@ public class SalesReturnController extends HttpServlet {
     private static final String PERM_DEFECT = "SALES_DEFECT_RESOLVE";
 
     private static final String UPLOADS = "returnUploads";       // session: token -> ảnh đã upload chưa gắn phiếu
+    private static final String PROOF_HASHES = "refundProofHashes";  // session: token ảnh chứng từ -> sha256
     private static final int MAX_PENDING_UPLOADS = 600;
 
     private final SalesReturnDAO dao = new SalesReturnDAO();
+    private final dao.longdtta00178.RefundProofDAO proofDao = new dao.longdtta00178.RefundProofDAO();
     private final dao.longdtta00178.SalesInvoiceDAO invoiceDao = new dao.longdtta00178.SalesInvoiceDAO();
 
     @Override
@@ -89,6 +99,7 @@ public class SalesReturnController extends HttpServlet {
                         fail(resp, 403, SalesAccess.OUT_OF_SCOPE);
                         return;
                     }
+                    data.put("priorRefunds", proofDao.prior(invoiceId, null));   // đơn đã từng hoàn tiền
                     write(resp, data);
                 }
                 case "list" -> {
@@ -106,6 +117,15 @@ public class SalesReturnController extends HttpServlet {
                     String view = String.valueOf(req.getParameter("view"));
                     write(resp, "history".equals(view) ? dao.findDefectHistory()
                             : "abandoned".equals(view) ? dao.findAbandoned() : dao.findDefects());
+                }
+                case "refundHistory" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền xem đổi / trả"); return; }
+                    write(resp, proofDao.search(req.getParameter("keyword")));
+                }
+                case "priorRefunds" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền xem đổi / trả"); return; }
+                    String inv = blank(req.getParameter("invoiceId"));
+                    write(resp, proofDao.prior(inv == null ? null : Long.valueOf(inv), blank(req.getParameter("phone"))));
                 }
                 case "refundQueue" -> {
                     if (!canView(session)) { fail(resp, 403, "Không có quyền xem đổi / trả"); return; }
@@ -165,6 +185,34 @@ public class SalesReturnController extends HttpServlet {
                     result.put("token", token);
                     result.put("url", s.url());
                 }
+                case "uploadProof" -> {
+                    // Ảnh chứng từ hoàn tiền: ảnh trùng ảnh đã dùng cho khoản hoàn khác -> từ chối ngay
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền hoàn tiền"); return; }
+                    Part part = req.getPart("image");
+                    if (part == null || part.getSize() == 0) throw new IllegalArgumentException("Chưa có ảnh");
+                    String ext = ReturnImageStorage.extension(part.getContentType());
+                    if (ext == null) throw new IllegalArgumentException("Chỉ nhận ảnh JPG, PNG, WEBP");
+                    if (part.getSize() > ReturnImageStorage.MAX_BYTES) throw new IllegalArgumentException("Ảnh tối đa 5MB");
+                    byte[] data;
+                    try (InputStream in = part.getInputStream()) {
+                        data = in.readAllBytes();
+                    }
+                    String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+                    if (proofDao.hashUsed(sha)) {
+                        throw new IllegalArgumentException("Ảnh này đã làm chứng từ cho khoản hoàn khác, chụp ảnh mới");
+                    }
+                    Map<String, ReturnImageStorage.Stored> pending = pendingUploads(session);
+                    if (pending.size() >= MAX_PENDING_UPLOADS) {
+                        throw new IllegalArgumentException("Quá nhiều ảnh chưa lưu, tải lại trang rồi chụp lại");
+                    }
+                    ReturnImageStorage.Stored s = storage.save(data, ext, req.getContextPath());
+                    String token = UUID.randomUUID().toString();
+                    synchronized (pending) { pending.put(token, s); }
+                    Map<String, String> hashes = proofHashes(session);
+                    synchronized (hashes) { hashes.put(token, sha); }
+                    result.put("token", token);
+                    result.put("url", s.url());
+                }
                 case "deleteImage" -> {
                     Map<String, ReturnImageStorage.Stored> pending = pendingUploads(session);
                     ReturnImageStorage.Stored s;
@@ -220,7 +268,9 @@ public class SalesReturnController extends HttpServlet {
                     // Nhân viên quầy: chỉ hoàn tiền mặt phần chưa đổi của phiếu tại quầy (DAO kiểm tra)
                     if (!owner && !AuthSession.can(session, PERM_COUNTER)) { fail(resp, 403, "Không có quyền hoàn tiền"); return; }
                     long id = Long.parseLong(req.getParameter("id"));
-                    BigDecimal amount = dao.refund(id, req.getParameter("methodCode"), userId, owner);
+                    String token = blank(req.getParameter("proofToken"));
+                    BigDecimal amount = dao.refund(id, req.getParameter("methodCode"), userId, owner, readProof(req, session));
+                    forgetProof(session, token);
                     result.put("id", id);
                     result.put("amount", amount);
                     result.put("message", "Đã ghi nhận hoàn " + amount.toPlainString() + "đ");
@@ -228,8 +278,15 @@ public class SalesReturnController extends HttpServlet {
                 case "refundOverpaid" -> {
                     if (!AuthSession.can(session, PERM_APPROVE)) { fail(resp, 403, "Chỉ chủ cửa hàng hoàn phần thu dư"); return; }
                     new dao.longdtta00178.SalesConfigDAO().refundOverpaid(Long.parseLong(req.getParameter("invoiceId")),
-                            req.getParameter("methodCode"), userId);
+                            req.getParameter("methodCode"), userId, readProof(req, session));
+                    forgetProof(session, blank(req.getParameter("proofToken")));
                     result.put("message", "Đã ghi nhận hoàn phần thu dư");
+                }
+                case "attachProof" -> {
+                    if (!AuthSession.can(session, PERM_APPROVE)) { fail(resp, 403, "Chỉ chủ cửa hàng bổ sung chứng từ"); return; }
+                    proofDao.attach(Long.parseLong(req.getParameter("paymentId")), readProof(req, session), userId);
+                    forgetProof(session, blank(req.getParameter("proofToken")));
+                    result.put("message", "Đã bổ sung chứng từ hoàn tiền");
                 }
                 case "pickedUp" -> {
                     if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
@@ -269,6 +326,54 @@ public class SalesReturnController extends HttpServlet {
         } catch (Exception e) {
             e.printStackTrace();
             fail(resp, 500, "Lỗi xử lý đổi / trả: " + e.getMessage());
+        }
+    }
+
+    /** Chứng từ hoàn tiền từ form; ảnh lấy theo proofToken đã upload trong phiên (token lạ = lỗi) */
+    private static dao.longdtta00178.RefundProofDAO.Proof readProof(HttpServletRequest req, HttpSession session) {
+        dao.longdtta00178.RefundProofDAO.Proof p = new dao.longdtta00178.RefundProofDAO.Proof();
+        p.receiverName = req.getParameter("receiverName");
+        p.receiverPhone = req.getParameter("receiverPhone");
+        p.receiverNote = req.getParameter("receiverNote");
+        p.bankName = req.getParameter("bankName");
+        p.accountLast4 = req.getParameter("accountLast4");
+        p.accountHolder = req.getParameter("accountHolder");
+        p.txnRef = req.getParameter("txnRef");
+        p.note = req.getParameter("proofNote");
+        String token = blank(req.getParameter("proofToken"));
+        if (token != null) {
+            Map<String, ReturnImageStorage.Stored> pending = pendingUploads(session);
+            Map<String, String> hashes = proofHashes(session);
+            ReturnImageStorage.Stored s;
+            String sha;
+            synchronized (pending) { s = pending.get(token); }
+            synchronized (hashes) { sha = hashes.get(token); }
+            if (s == null || sha == null) throw new IllegalArgumentException("Ảnh chứng từ không còn trong phiên, chụp lại");
+            p.imageUrl = s.url();
+            p.imagePublicId = s.publicId();
+            p.imageSha256 = sha;
+        }
+        return p;
+    }
+
+    /** Ảnh chứng từ đã gắn vào khoản hoàn: bỏ khỏi danh sách chờ (không xóa file) */
+    private static void forgetProof(HttpSession session, String token) {
+        if (token == null) return;
+        Map<String, ReturnImageStorage.Stored> pending = pendingUploads(session);
+        Map<String, String> hashes = proofHashes(session);
+        synchronized (pending) { pending.remove(token); }
+        synchronized (hashes) { hashes.remove(token); }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> proofHashes(HttpSession session) {
+        synchronized (session) {
+            Object m = session.getAttribute(PROOF_HASHES);
+            if (m == null) {
+                m = new LinkedHashMap<String, String>();
+                session.setAttribute(PROOF_HASHES, m);
+            }
+            return (Map<String, String>) m;
         }
     }
 

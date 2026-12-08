@@ -128,12 +128,17 @@ public class InvoiceDetailDAO {
             SELECT p.payment_id, p.payment_kind, pm.method_code, pm.method_name, p.amount, p.status,
                    p.created_at, p.paid_at, p.cash_received, p.change_amount,
                    g.reference_code, g.gateway_txn_no, g.bank_code,
-                   (o.operator_code || ' · ' || o.full_name) AS operator_name, sr.return_no
+                   (o.operator_code || ' · ' || o.full_name) AS operator_name, sr.return_no,
+                   sr.sales_return_id, sr.customer_name AS slip_name, sr.customer_phone AS slip_phone,
+                   f.receiver_name, f.receiver_phone, f.receiver_note, f.bank_name, f.account_last4, f.account_holder,
+                   f.bank_txn_ref, f.image_url AS proof_image, f.note AS proof_note, f.is_auto,
+                   (f.payment_id IS NOT NULL) AS has_proof
             FROM payments p
             JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
             LEFT JOIN payment_gateway_transactions g ON g.payment_id = p.payment_id
             LEFT JOIN operators o ON o.operator_id = p.operator_id
             LEFT JOIN sales_returns sr ON sr.sales_return_id = p.sales_return_id
+            LEFT JOIN refund_proofs f ON f.payment_id = p.payment_id
             WHERE p.sales_invoice_id = ?
             ORDER BY p.created_at
             """;
