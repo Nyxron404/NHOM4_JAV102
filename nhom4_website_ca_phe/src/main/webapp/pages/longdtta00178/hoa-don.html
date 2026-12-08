@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208m" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208p" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208q" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208m" />
     <title>Hóa đơn bán hàng</title>
       <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208m">
@@ -123,6 +123,7 @@
             <div class="inv-card inv-tabs-wrap">
               <div class="inv-tabs" id="invTabs">
                 <button type="button" data-tab="goods" class="active">Hàng <span class="tab-count" id="cntGoods"></span></button>
+                <button type="button" data-tab="returns" id="tabReturnsBtn" hidden>Đổi / trả <span class="tab-count" id="cntReturns"></span></button>
                 <button type="button" data-tab="money">Dòng tiền <span class="tab-count" id="cntMoney"></span></button>
                 <button type="button" data-tab="log">Lịch sử thao tác <span class="tab-count" id="cntLog"></span></button>
               </div>
@@ -136,17 +137,18 @@
                       <th>Hàng</th>
                       <th>Lô</th>
                       <th class="num">SL</th>
-                      <th class="num">Đã hoàn về</th>
+                      <th class="num">Đã trả</th>
                       <th class="num">Đơn giá</th>
                       <th class="num">Thành tiền</th>
                     </tr>
                   </thead>
                   <tbody id="dLines"></tbody>
                 </table>
-                <div id="dReturnsBox" style="display: none">
-                  <div class="pane-title">Hàng nhận về</div>
-                  <div id="dReturns"></div>
-                </div>
+              </section>
+
+              <!-- KHỐI 2b: phiếu đổi / trả của đơn - ai lập, ai duyệt, ai hoàn, ai nhận, chứng từ -->
+              <section class="inv-pane" data-pane="returns" hidden>
+                <div id="dReturns"></div>
               </section>
 
               <!-- KHỐI 3: dòng tiền -->
@@ -205,6 +207,6 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="../../assets/js/shared.js?v=20261208i"></script>
-    <script src="../../assets/js/longdtta00178/hoa-don.js?v=20261208p"></script>
+    <script src="../../assets/js/longdtta00178/hoa-don.js?v=20261208q"></script>
   </body>
 </html>

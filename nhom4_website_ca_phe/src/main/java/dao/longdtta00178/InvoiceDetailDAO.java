@@ -85,7 +85,8 @@ public class InvoiceDetailDAO {
 
     private static final String SQL_RETURNS = """
             SELECT sr.sales_return_id, sr.return_no, sr.request_type, sr.channel, sr.status, sr.reason, sr.review_note,
-                   sr.created_at, sr.reviewed_at, ni.invoice_no AS new_invoice_no,
+                   sr.created_at, sr.reviewed_at, ni.invoice_no AS new_invoice_no, sr.new_invoice_id,
+                   sr.customer_name, sr.customer_phone, sr.refund_pref, sr.pickup_status,
                    (oc.operator_code || ' · ' || oc.full_name) AS created_operator_name, (orv.operator_code || ' · ' || orv.full_name) AS reviewed_operator_name,
                    rl.return_line_id, pv.variant_code, pv.variant_name, lt.weight_g, lt.lot_code, rl.quantity,
                    rl.item_condition, rl.defect_status,
@@ -118,7 +119,7 @@ public class InvoiceDetailDAO {
             """;
 
     private static final String SQL_IMAGES = """
-            SELECT r.return_no, i.image_url, i.captured_at
+            SELECT r.return_no, r.sales_return_id, i.image_url, i.captured_at
             FROM sales_return_images i JOIN sales_returns r ON r.sales_return_id = i.sales_return_id
             WHERE r.sales_invoice_id = ?
             ORDER BY i.captured_at
@@ -145,40 +146,61 @@ public class InvoiceDetailDAO {
 
     /** Sự kiện từ dữ liệu (tạo đơn, nhận tiền, xác nhận) + audit_logs của đơn, phiếu đổi/trả, giao dịch */
     private static final String SQL_TIMELINE = """
-            SELECT t.at, t.action, t.note, t.amount, t.account_username, t.operator_name
+            SELECT t.at, t.action, t.note, t.amount, t.method_name, t.account_username, t.operator_name
             FROM (
               SELECT si.created_at AS at, 1 AS seq, 'CREATE_INVOICE'::text AS action, NULL::text AS note,
-                     NULL::numeric AS amount, u.username AS account_username, (o.operator_code || ' · ' || o.full_name) AS operator_name
+                     NULL::numeric AS amount, NULL::text AS method_name,
+                     u.username AS account_username, (o.operator_code || ' · ' || o.full_name) AS operator_name
               FROM sales_invoices si
               JOIN users u ON u.user_id = si.created_by
               LEFT JOIN operators o ON o.operator_id = si.created_operator_id
               WHERE si.sales_invoice_id = ?
               UNION ALL
-              SELECT p.paid_at, 2, 'PAYMENT_RECEIVED', pm.method_name, p.amount, u.username, (o.operator_code || ' · ' || o.full_name)
+              SELECT p.paid_at, 2,
+                     CASE WHEN p.payment_kind = 'CHARGE' THEN 'PAYMENT_RECEIVED'
+                          WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN 'CREDIT_TO_EXCHANGE'
+                          WHEN f.is_auto THEN 'REFUND_AUTO' ELSE 'REFUND_PAID' END,
+                     CASE WHEN p.payment_kind = 'REFUND'
+                          THEN concat_ws(' · ', sr.return_no, f.receiver_name,
+                                         CASE WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN 'sang ' || ni.invoice_no END)
+                     END,
+                     p.amount, CASE WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN NULL ELSE pm.method_name END,
+                     u.username, (o.operator_code || ' · ' || o.full_name)
               FROM payments p
               JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
               LEFT JOIN users u ON u.user_id = p.confirmed_by
               LEFT JOIN operators o ON o.operator_id = p.operator_id
-              WHERE p.sales_invoice_id = ? AND p.status = 'SUCCESS' AND p.payment_kind = 'CHARGE'
+              LEFT JOIN sales_returns sr ON sr.sales_return_id = p.sales_return_id
+              LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = sr.new_invoice_id
+              LEFT JOIN refund_proofs f ON f.payment_id = p.payment_id
+              WHERE p.sales_invoice_id = ? AND p.status = 'SUCCESS'
               UNION ALL
-              SELECT si.confirmed_at, 3, 'CONFIRM_INVOICE', NULL, NULL, NULL, (o.operator_code || ' · ' || o.full_name)
+              -- Tài khoản xác nhận = tài khoản ghi nhận lần thu tiền cuối (không có thì tài khoản tạo đơn)
+              SELECT si.confirmed_at, 3, 'CONFIRM_INVOICE', NULL, NULL, NULL,
+                     COALESCE((SELECT uc.username FROM payments pc JOIN users uc ON uc.user_id = pc.confirmed_by
+                               WHERE pc.sales_invoice_id = si.sales_invoice_id AND pc.status = 'SUCCESS'
+                                 AND pc.payment_kind = 'CHARGE' ORDER BY pc.paid_at DESC LIMIT 1), uo.username),
+                     (o.operator_code || ' · ' || o.full_name)
               FROM sales_invoices si
+              JOIN users uo ON uo.user_id = si.created_by
               LEFT JOIN operators o ON o.operator_id = si.confirmed_operator_id
               WHERE si.sales_invoice_id = ? AND si.confirmed_at IS NOT NULL
               UNION ALL
               SELECT a.created_at, 4, a.action,
                      CASE WHEN a.entity_type = 'sales_returns'
                           THEN (SELECT r.return_no FROM sales_returns r WHERE r.sales_return_id = a.entity_id)
-                          ELSE a.detail ->> 'reason' END,
-                     NULL, u.username, (o.operator_code || ' · ' || o.full_name)
+                          WHEN jsonb_typeof(a.detail) = 'object' THEN a.detail ->> 'reason' END,
+                     NULL, NULL, u.username, (o.operator_code || ' · ' || o.full_name)
               FROM audit_logs a
               LEFT JOIN users u ON u.user_id = a.user_id
               LEFT JOIN operators o ON o.operator_id = a.operator_id
-              WHERE (a.entity_type = 'sales_invoices' AND a.entity_id = ?)
+              -- Hoàn tiền đã có dòng từ payments (kể cả hoàn tự động) -> bỏ audit trùng
+              WHERE a.action NOT IN ('REFUND_RETURN', 'REFUND_OVERPAID')
+                AND ((a.entity_type = 'sales_invoices' AND a.entity_id = ?)
                  OR (a.entity_type = 'sales_returns'
                      AND a.entity_id IN (SELECT sales_return_id FROM sales_returns WHERE sales_invoice_id = ?))
                  OR (a.entity_type = 'payments'
-                     AND a.entity_id IN (SELECT payment_id FROM payments WHERE sales_invoice_id = ?))
+                     AND a.entity_id IN (SELECT payment_id FROM payments WHERE sales_invoice_id = ?)))
             ) t
             ORDER BY t.at, t.seq
             """;

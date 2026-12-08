@@ -3452,3 +3452,36 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
     .rf-body .rt-row { grid-template-columns: 1fr; }
     .rf-prior-row { grid-template-columns: 1fr 1fr; }
 }
+
+/* =====================================================================
+   08/12: CHI TIẾT HÓA ĐƠN - tab Đổi / trả (ai lập · duyệt · hoàn · nhận), dòng tiền gọn
+   ===================================================================== */
+.ret-card { scroll-margin-top: 8px; }
+.ret-card.flash { animation: pvFlash 1.2s ease-out; }
+.ret-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ret-open { margin-left: auto; font-size: 14px; }
+.ret-cust { margin: 6px 0 10px; color: var(--c-ink-2); font-size: 15px; }
+.ret-cust .bi { color: var(--c-brand); }
+.ret-flow { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.ret-step { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--c-line);
+            border-left: 3px solid var(--c-ok); border-radius: 4px; background: var(--c-card); font-size: 14px; line-height: 1.4; }
+.ret-step > .bi { font-size: 18px; color: var(--c-ok); margin-top: 2px; }
+.ret-step small { display: block; color: var(--c-muted); font-size: 12px; font-weight: 600; text-transform: none; }
+.ret-step.wait { border-left-color: var(--c-accent); background: var(--c-warn-bg); }
+.ret-step.wait > .bi { color: var(--c-warn); }
+.ret-step.bad { border-left-color: var(--c-bad); background: var(--c-bad-bg); }
+.ret-step.bad > .bi { color: var(--c-bad); }
+.ret-photos { margin-top: 8px; }
+.ret-photos summary { cursor: pointer; color: var(--c-brand); font-weight: 600; font-size: 14px; list-style: none; }
+.ret-photos summary::-webkit-details-marker { display: none; }
+.ret-photos[open] summary { margin-bottom: 8px; }
+.ret-jump { border: 0; background: none; padding: 0; color: var(--c-brand); font-size: 13px; cursor: pointer; text-decoration: underline dotted; }
+.ret-jump:hover { color: var(--c-accent-hover); }
+.inv-money .sub-cell { min-width: 170px; font-size: 14px; }
+.inv-money td.wrap { white-space: normal; min-width: 120px; }
+.pay-proof > div { font-weight: 400; }
+.pay-proof summary { cursor: pointer; list-style: none; }
+.pay-proof summary::-webkit-details-marker { display: none; }
+.pay-proof summary .bi { color: var(--c-brand); }
+.pay-proof[open] > div { margin-top: 4px; padding: 6px 8px; background: var(--c-surface); border-radius: 4px; }
+.inv-money .row-credit { background: var(--c-info-bg); }
