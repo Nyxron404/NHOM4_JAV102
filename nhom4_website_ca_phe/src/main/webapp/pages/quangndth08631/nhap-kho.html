@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Quản lý Nhập kho & Lô hàng</title>
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261128d">
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208m">
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
     <style>
         .container { max-width: 1280px; margin: 20px auto; padding: 0 16px; }
@@ -18,14 +18,14 @@
         table { width: 100%; border-collapse: collapse; background: #fff; font-size: 14px; }
         th, td { padding: 10px; border-bottom: 1px solid #e5e7eb; text-align: left; }
         .badge { padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; }
-        .badge-DRAFT { background: #fef3c7; color: #92400e; }
+        .badge-DRAFT { background: var(--c-warn-bg); color: var(--c-warn); }
         .badge-CONFIRMED { background: #d1fae5; color: #065f46; }
-        .badge-CANCELLED { background: #fee2e2; color: #991b1b; }
+        .badge-CANCELLED { background: var(--c-bad-bg); color: var(--c-bad); }
         .btn { padding: 7px 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: 500; }
         .btn-primary { background: #6f4e37; color: #fff; }
         .btn-success { background: #059669; color: #fff; }
         .btn-danger { background: #dc2626; color: #fff; }
-        .btn-warn { background: #d97706; color: #fff; }
+        .btn-warn { background: var(--c-accent-btn); color: #fff; }
         .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 999; }
         .modal-content { background: #fff; padding: 20px; border-radius: 8px; width: 920px; max-width: 96%; max-height: 92vh; overflow-y: auto; }
         .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
@@ -42,7 +42,7 @@
         @media (max-width: 860px) { .lot-detail { grid-template-columns: 1fr; } }
         .form-grid input, .form-grid select { width: 100%; padding: 8px; border: 1px solid #d1d5db; border-radius: 4px; }
     </style>
-    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208m">
 </head>
 <body>
 <!-- Header + menu CMS chung (shared.js vẽ vào đây) -->

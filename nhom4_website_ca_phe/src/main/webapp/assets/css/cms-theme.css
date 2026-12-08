@@ -9,13 +9,13 @@
    ===================================================================== */
 
 :root {
-  --ui-bg: #faf7f2;
-  --ui-card: #ffffff;
-  --ui-line: #eae2d6;
-  --ui-ink: #2c1e16;
-  --ui-muted: #8c7b6e;
-  --ui-brown: #8b5a2b;
-  --ui-amber: #d97706;
+  --ui-bg: var(--c-bg);
+  --ui-card: var(--c-card);
+  --ui-line: var(--c-line);
+  --ui-ink: var(--c-ink);
+  --ui-muted: var(--c-muted);
+  --ui-brown: var(--c-brand);
+  --ui-amber: var(--c-accent);
   --ui-radius: 12px;
   --ui-gap: 20px;           /* lề trái/phải nội dung */
 }
@@ -219,7 +219,7 @@ body.cms .hl-tab:hover { border-color: var(--ui-amber); color: var(--ui-amber); 
 body.cms .hl-tab.active { background: var(--ui-brown); border-color: var(--ui-brown); color: #fff; }
 body.cms .hl-tab-group {
   margin: 0 0 0 6px; padding-left: 12px; border-left: 1px solid var(--ui-line);
-  font-size: 11px; color: #a8927c;
+  font-size: 11px; color: var(--c-muted);
 }
 body.cms .hl-tab-group:first-of-type { margin-left: 4px; }
 body.cms .hl-content { padding: 0; }
@@ -279,4 +279,52 @@ body.cms > main > .card h2 { color: var(--ui-ink); font-size: 17px; }
 
 /* Danh sách đang tải / lỗi tải */
 body.cms .empty.loading { color: var(--ui-muted); font-style: italic; }
-body.cms .empty.error { color: #b3261e; }
+body.cms .empty.error { color: var(--c-bad); }
+
+/* =====================================================================
+   08/12: LÀM SÁNG GIAO DIỆN — topbar trắng, chữ trung tính, thẻ có bóng nhẹ,
+   tiêu đề khối không viết hoa, nhãn trạng thái 4 màu chuẩn
+   ===================================================================== */
+/* Topbar trắng: bỏ mảng nâu lớn nhất màn hình, thương hiệu giữ ở logo */
+body.cms .header {
+  background: var(--c-card);
+  border-bottom: 1px solid var(--c-line);
+  box-shadow: var(--c-shadow);
+}
+body.cms .logo { color: var(--c-espresso); }
+body.cms .header .cms-burger span { background: var(--c-ink-2); }
+body.cms .header .cms-burger:hover { background: var(--c-surface); }
+body.cms .notify { background: var(--c-surface); border: 1px solid var(--c-line); color: var(--c-ink-2); }
+body.cms .notify:hover { box-shadow: none; border-color: var(--c-accent); }
+body.cms .account-btn { border-color: var(--c-line); }
+body.cms .cms-sidebar { border-right-color: var(--c-line); }
+body.cms .cms-nav-item, body.cms .cms-nav-subitem { color: var(--c-ink-2); }
+body.cms .cms-nav-item.active, body.cms .cms-nav-subitem.active { background: var(--c-accent-soft); color: var(--c-espresso); }
+body.cms .cms-nav-title, body.cms .cms-sidebar-foot { color: var(--c-muted); }
+
+/* Khung tiêu đề trang: nền trắng thay dải kem */
+.page-hero, body.cms .acc-title, body.cms .staff-main .acc-title, body.cms #editView .acc-title, body.cms .ui-hero {
+  background: var(--c-card);
+  box-shadow: var(--c-shadow);
+}
+
+/* Thẻ trắng nổi khỏi nền bằng bóng nhẹ */
+body.cms :is(.panel, .stat, .hl-card, .card, .modal-box) { box-shadow: var(--c-shadow); }
+
+/* Tiêu đề khối: chữ đậm trung tính, không viết hoa toàn bộ */
+body.cms :is(.section-title, .rt-sec-title, .rt-card-title, .sys-title) {
+  color: var(--c-ink);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* Nhãn trạng thái dùng chung (cho trang mới): b-ok · b-warn · b-bad · b-info · b-neutral */
+.b-ok, .b-warn, .b-bad, .b-info, .b-neutral {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px;
+  font-size: 13px; font-weight: 600; border: 1px solid transparent; white-space: nowrap;
+}
+.b-ok      { background: var(--c-ok-bg);      color: var(--c-ok);      border-color: var(--c-ok-line); }
+.b-warn    { background: var(--c-warn-bg);    color: var(--c-warn);    border-color: var(--c-warn-line); }
+.b-bad     { background: var(--c-bad-bg);     color: var(--c-bad);     border-color: var(--c-bad-line); }
+.b-info    { background: var(--c-info-bg);    color: var(--c-info);    border-color: var(--c-info-line); }
+.b-neutral { background: var(--c-neutral-bg); color: var(--c-neutral); }

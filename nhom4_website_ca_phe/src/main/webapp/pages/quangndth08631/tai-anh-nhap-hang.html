@@ -10,13 +10,13 @@
             location.replace(location.pathname.replace(/\/pages\/quangndth08631\/.*$/, "/quangndth08631/ai-stock-in"));
         }
     </script>
-    <link rel="stylesheet" href="../assets/css/shared.css?v=20261128d">
-    <link rel="stylesheet" href="../assets/css/cms-theme.css?v=20261128d">
+    <link rel="stylesheet" href="../assets/css/shared.css?v=20261208m">
+    <link rel="stylesheet" href="../assets/css/cms-theme.css?v=20261208m">
     <style>
         .ai-wrap { max-width: 1400px; margin: 20px auto; padding: 0 16px; }
         .ai-grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; align-items: start; }
         .ai-grid > * { min-width: 0; }
-        .ai-card { background: #fff; border: 1px solid #eae2d6; border-radius: 14px; padding: 18px; }
+        .ai-card { background: #fff; border: 1px solid var(--c-line); border-radius: 14px; padding: 18px; }
         .ai-card h3 { margin: 0 0 12px; font-size: 16px; color: #3b2a1e; }
         .ai-side { position: sticky; top: 76px; }
         .drop { display: flex; flex-direction: column; align-items: center; gap: 4px; box-sizing: border-box; width: 100%;
@@ -25,16 +25,16 @@
         .drop:hover, .drop.drag { border-color: #b7791f; background: #fbf3e6; }
         .drop input { display: none !important; }
         .drop div { margin: 0; }
-        .preview { width: 100%; max-height: 520px; object-fit: contain; border-radius: 10px; border: 1px solid #eae2d6;
-                   margin-top: 12px; display: none; background: #faf7f2; cursor: zoom-in; }
+        .preview { width: 100%; max-height: 520px; object-fit: contain; border-radius: 10px; border: 1px solid var(--c-line);
+                   margin-top: 12px; display: none; background: var(--c-bg); cursor: zoom-in; }
         .status { margin-top: 10px; font-size: 13px; line-height: 1.5; color: #6b4f37; min-height: 18px; }
-        .status.err { color: #b42318; }
+        .status.err { color: var(--c-bad); }
         .status.ok { color: #067647; }
         .btn { padding: 8px 14px; border-radius: 9px; border: 1px solid #d6c4ad; background: #fff; color: #3b2a1e;
                cursor: pointer; font-weight: 600; font-size: 13px; }
         .btn:disabled { opacity: .55; cursor: not-allowed; }
         .btn-primary { background: #6f4e37; border-color: #6f4e37; color: #fff; }
-        .btn-accent { background: #d97706; border-color: #d97706; color: #fff; }
+        .btn-accent { background: var(--c-accent-btn); border-color: var(--c-accent); color: #fff; }
         .btn-sm { padding: 4px 8px; font-size: 12px; }
         .btn-block { width: 100%; margin-top: 12px; }
         .head-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px 12px; }
@@ -42,7 +42,7 @@
         .head-grid .span2 { grid-column: span 2; } .head-grid .span3 { grid-column: span 3; } .head-grid .span4 { grid-column: span 4; }
         .f label { font-size: 12px; font-weight: 600; color: #6b4f37; }
         .inp { width: 100%; padding: 7px 9px; border: 1px solid #e3d8c8; border-radius: 8px; box-sizing: border-box;
-               font-size: 13px; color: #2c1e16; background: #fff; }
+               font-size: 13px; color: var(--c-ink); background: #fff; }
         .inp:focus { outline: none; border-color: #b7791f; box-shadow: 0 0 0 3px rgba(217,119,6,.12); }
         .inp.warn { border-color: #f79009; background: #fffaeb; }
         .inp.bad { border-color: #f04438; background: #fef3f2; }
@@ -51,7 +51,7 @@
         .tbl-wrap { overflow-x: auto; margin-top: 14px; border: 1px solid #eee5d8; border-radius: 10px; }
         table.items { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 820px; }
         table.items th { background: #faf5ee; color: #5a4030; font-weight: 700; text-align: left; padding: 8px 6px;
-                         border-bottom: 1px solid #eae2d6; white-space: nowrap; }
+                         border-bottom: 1px solid var(--c-line); white-space: nowrap; }
         table.items td { padding: 6px; border-bottom: 1px solid #f2ebe1; vertical-align: top; }
         table.items td.num { text-align: right; white-space: nowrap; padding-top: 13px; font-variant-numeric: tabular-nums; }
         .w-stt { width: 40px; } .w-unit { width: 80px; } .w-qty { width: 76px; } .w-price { width: 120px; }

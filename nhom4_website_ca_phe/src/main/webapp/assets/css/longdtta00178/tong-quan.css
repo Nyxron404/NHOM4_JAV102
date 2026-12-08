@@ -3,7 +3,7 @@
   display: flex;
   align-items: stretch;
   background-color: #ffffff;
-  border: 1px solid #eae2d6;
+  border: 1px solid var(--c-line);
   border-radius: 4px;
   margin-bottom: 20px;
   font-variant-numeric: tabular-nums;
@@ -15,7 +15,7 @@
   align-items: center;
   gap: 14px;
   padding: 16px 22px;
-  border-right: 1px solid #eae2d6;
+  border-right: 1px solid var(--c-line);
   min-width: 300px;
 }
 .ti-main > .bi {
@@ -24,14 +24,14 @@
 }
 .ti-label {
   font-size: 13px;
-  color: #6b5b4e;
+  color: var(--c-ink-2);
   text-transform: uppercase;
   letter-spacing: 0.4px;
 }
 .ti-total {
   font-size: 28px;
   font-weight: 700;
-  color: #3e2723;
+  color: var(--c-ink);
   line-height: 1.2;
 }
 
@@ -42,18 +42,18 @@
 .ti-part {
   flex: 1;
   padding: 16px 22px;
-  border-right: 1px solid #eae2d6;
+  border-right: 1px solid var(--c-line);
 }
 .ti-part:last-child { border-right: 0; }
 .ti-part .ti-label .bi { margin-right: 6px; }
 .ti-value {
   font-size: 20px;
   font-weight: 600;
-  color: #3e2723;
+  color: var(--c-ink);
   margin-top: 2px;
 }
 
 @media (max-width: 900px) {
   .today-income { flex-direction: column; }
-  .ti-main { border-right: 0; border-bottom: 1px solid #eae2d6; min-width: 0; }
+  .ti-main { border-right: 0; border-bottom: 1px solid var(--c-line); min-width: 0; }
 }

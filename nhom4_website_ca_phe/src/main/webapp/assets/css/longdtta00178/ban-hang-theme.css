@@ -5,13 +5,13 @@
    ===================================================================== */
 :root {
     /* Bảng màu dịu mắt cho ca trực 8–10 tiếng */
-    --cf-canvas: #FAF7F2;          /* nền tổng thể: kem ấm, không dùng trắng tinh */
-    --cf-espresso: #3E2723;        /* màu chủ đạo: nav active, nút chính, tiêu đề */
+    --cf-canvas: var(--c-bg);          /* nền tổng thể: kem ấm, không dùng trắng tinh */
+    --cf-espresso: var(--c-espresso);        /* màu chủ đạo: nav active, nút chính, tiêu đề */
     --cf-espresso-dark: #2A1A17;
-    --cf-amber: #D97706;           /* màu nhấn: xay sẵn, cận hạn, đang chờ */
-    --cf-line: #EAE2D6;
-    --cf-muted: #8C7B6E;
-    --cf-sepay: #0D6EFD;           /* riêng cổng chuyển khoản SePay VietQR */
+    --cf-amber: var(--c-accent);           /* màu nhấn: xay sẵn, cận hạn, đang chờ */
+    --cf-line: var(--c-line);
+    --cf-muted: var(--c-muted);
+    --cf-sepay: var(--c-info);           /* riêng cổng chuyển khoản SePay VietQR */
 
     /* Ánh xạ vào biến Bootstrap 5.3 */
     --bs-body-bg: var(--cf-canvas);
