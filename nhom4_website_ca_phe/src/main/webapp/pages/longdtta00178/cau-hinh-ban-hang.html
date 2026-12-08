@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261203c" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208d" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208i" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261205a" />
     <title>Cấu hình bán hàng</title>
       <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261203c">
@@ -20,31 +20,23 @@
     <div class="page">
       <div class="order-msg" id="pageMsg"></div>
 
-      <div class="config-layout" id="configBox" style="display: none">
-        <!-- [159] [164] Thông tin hóa đơn -->
-        <div class="panel">
+      <div id="configBox" style="display: none">
+        <!-- [159] [164] Thông tin hóa đơn: form bên trái, xem trước bên phải, gõ đến đâu đổi đến đó -->
+        <div class="panel cfg-invoice">
           <div class="section-title">Thông tin in trên hóa đơn</div>
-          <div id="settingFields"></div>
-          <div class="muted" id="settingUpdated"></div>
-          <div class="order-msg" id="settingMsg"></div>
-          <div class="modal-actions">
-            <button class="btn" id="btnResetSettings">Hoàn tác</button>
-            <button class="btn btn-primary" id="btnSaveSettings">Lưu thông tin</button>
-          </div>
-        </div>
-
-        <div>
-          <!-- [163] Phương thức thanh toán -->
-          <div class="panel">
-            <div class="section-title">Phương thức thanh toán</div>
-            <div id="methodList"></div>
-            <div class="hint">Tắt SePay: màn bán hàng không tạo được QR mới. Tiền mặt luôn bật để thu và hoàn tiền.</div>
-          </div>
-
-          <!-- Xem trước đầu hóa đơn -->
-          <div class="panel">
-            <div class="section-title">Xem trước đầu hóa đơn</div>
-            <div class="bill bill-preview">
+          <div class="cfg-invoice-grid">
+            <div>
+              <div id="settingFields"></div>
+              <div class="muted" id="settingUpdated"></div>
+              <div class="order-msg" id="settingMsg"></div>
+              <div class="modal-actions">
+                <button class="btn" id="btnResetSettings">Hoàn tác</button>
+                <button class="btn btn-primary" id="btnSaveSettings">Lưu thông tin</button>
+              </div>
+            </div>
+            <div class="cfg-preview">
+              <div class="cfg-preview-title">Xem trước đầu hóa đơn</div>
+              <div class="bill bill-preview">
               <div class="bill-center">
                 <div class="bill-store" id="pvStore"></div>
                 <div id="pvAddress"></div>
@@ -55,8 +47,16 @@
               <div class="kv kv-total"><span>TỔNG CỘNG</span><span>108.000đ</span></div>
               <div class="bill-line"></div>
               <div class="bill-center" id="pvFooter" style="white-space: pre-line"></div>
+              </div>
             </div>
           </div>
+        </div>
+
+        <!-- [163] Phương thức thanh toán -->
+        <div class="panel">
+          <div class="section-title">Phương thức thanh toán</div>
+          <div class="method-grid" id="methodList"></div>
+          <div class="hint">Tắt SePay: màn bán hàng không tạo được QR mới.</div>
         </div>
       </div>
 
@@ -80,9 +80,10 @@
       <div class="panel" id="exceptionBox" style="display: none">
         <div class="list-head">
           <span class="section-title">Giao dịch cần xử lý <span class="count-badge" id="exceptionCount">0</span></span>
-          <button class="btn btn-sm" id="btnReload">↻ Tải lại</button>
+          <button class="btn btn-sm" id="btnReload"><i class="bi bi-arrow-clockwise"></i> Tải lại</button>
         </div>
-        <table class="table">
+        <div class="cfg-empty" id="exceptionEmpty" hidden><i class="bi bi-check-circle"></i> Không có giao dịch cần xử lý</div>
+        <table class="table" id="exceptionTable">
           <thead>
             <tr>
               <th>Đơn</th>
@@ -97,7 +98,7 @@
       </div>
     </div>
 
-    <script src="../../assets/js/shared.js?v=20261205c"></script>
-    <script src="../../assets/js/longdtta00178/cau-hinh-ban-hang.js?v=20261208e"></script>
+    <script src="../../assets/js/shared.js?v=20261208i"></script>
+    <script src="../../assets/js/longdtta00178/cau-hinh-ban-hang.js?v=20261208i"></script>
   </body>
 </html>

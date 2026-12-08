@@ -394,14 +394,14 @@
                 params: { keyword: state.keyword, status: state.productStatus },
             });
         } catch (e) {
-            list.innerHTML = `<div class="empty error">⚠ ${esc(e.message)}
+            list.innerHTML = `<div class="empty error"><i class="bi bi-exclamation-triangle"></i> ${esc(e.message)}
                 <div style="margin-top:10px"><button type="button" class="btn btn-sm" id="btnRetryProducts">Thử lại</button></div></div>`;
             $("#btnRetryProducts").onclick = () => loadProducts();
             return;
         }
         $("#productCount").textContent = `${state.products.length} sản phẩm`;
         if (!state.products.length) {
-            list.innerHTML = `<div class="empty"><div class="big">☕</div>Không có sản phẩm phù hợp</div>`;
+            list.innerHTML = `<div class="empty"><div class="big"><i class="bi bi-cup-hot"></i></div>Không có sản phẩm phù hợp</div>`;
             return;
         }
         list.innerHTML = state.products.map((p) => `
@@ -720,7 +720,7 @@
         const warn = () => {
             const name = nameInput.value;
             const ok = !(varietyOf(v) || processOf(v)) || isAutoName(name, varietyOf(v), processOf(v));
-            $("#nameWarn", form).innerHTML = ok ? "" : `<div class="callout" style="margin-top:6px">⚠ Tên không còn khớp giống / sơ chế
+            $("#nameWarn", form).innerHTML = ok ? "" : `<div class="callout" style="margin-top:6px"><i class="bi bi-exclamation-triangle"></i> Tên không còn khớp giống / sơ chế
                 (${esc([varietyOf(v), processOf(v)].filter(Boolean).join(" "))}).
                 <button type="button" class="btn btn-sm" id="regenName">Sinh lại tên</button></div>`;
             const btn = $("#regenName", form);
@@ -1009,7 +1009,7 @@
     function renderMain() {
         const main = $("#mainPanel");
         if (!state.product) {
-            main.innerHTML = `<div class="panel empty"><div class="big">☕</div>
+            main.innerHTML = `<div class="panel empty"><div class="big"><i class="bi bi-cup-hot"></i></div>
                 Chọn một sản phẩm bên trái để xem biến thể, lô và giá bán,<br>hoặc bấm <b>+ Thêm sản phẩm</b>.</div>`;
             return;
         }
@@ -1026,7 +1026,7 @@
               <div class="meta"><span class="chip-code">${esc(p.productCode)}</span>
                 ${p.speciesName || p.regionName ? `<span>${esc([p.speciesName, p.regionName].filter(Boolean).join(" · "))}</span>` : ""}
                 <span>Tạo lúc ${dateTime(p.createdAt)}</span>
-                <a class="link" href="../../qr.html" title="Xem / in mã QR của sản phẩm">🔳 Xem QR</a></div>
+                <a class="link" href="../../qr.html" title="Xem / in mã QR của sản phẩm"><i class="bi bi-qr-code"></i> Xem QR</a></div>
               ${p.description ? `<div class="desc">${esc(p.description)}</div>` : ""}
               <div class="stats">
                 <div class="stat"><b>${p.variantCount}</b><span>biến thể</span></div>
@@ -1054,7 +1054,7 @@
             <tr class="clickable ${v.variantId === state.variantId ? "selected" : ""}" data-variant="${v.variantId}">
               <td><b>${esc(fullName(v))}</b>
                 <div class="muted small">${sub ? esc(sub) : "Chưa đủ thông tin rang / độ xay"}</div>
-                ${nameMismatch(v) ? '<div class="small" style="color:#b26a00">⚠ tên không khớp giống / sơ chế</div>' : ""}</td>
+                ${nameMismatch(v) ? '<div class="small" style="color:#b26a00"><i class="bi bi-exclamation-triangle"></i> tên không khớp giống / sơ chế</div>' : ""}</td>
               <td class="nowrap"><span class="chip-code">${esc(v.variantCode)}</span></td>
               <td class="num nowrap">${stockBadge(v)}<b>${esc(v.quantityOnHand ?? 0)}</b></td>
               <td class="num nowrap">${v.currentPrice != null ? money(v.currentPrice) : '<span class="muted">—</span>'}</td>
@@ -1086,7 +1086,7 @@
         ].map(([key, label, count]) => `<button type="button" data-tab="${key}" class="${state.tab === key ? "active" : ""}">${label}${count !== undefined ? `<span class="count">${count}</span>` : ""}</button>`).join("");
 
         const required = ATTRS.concat(PACK_ATTRS);
-        const missing = required.map((a) => `<span class="${v[a.key] ? "ok" : "no"}">${v[a.key] ? "✓" : "✗"} ${a.label}</span>`).join("");
+        const missing = required.map((a) => `<span class="${v[a.key] ? "ok" : "no"}">${v[a.key] ? '<i class="bi bi-check-lg"></i>' : '<i class="bi bi-x-lg"></i>'} ${a.label}</span>`).join("");
         const complete = required.every((a) => v[a.key]);
         return `
           <div class="panel" id="variantPanel">
@@ -1136,7 +1136,7 @@
         const lockLabel = (a) => (a.key === "regionId" ? "theo sản phẩm" : lockOf(a) ? "đã khóa" : "chọn để gán");
         return `
           ${v.traded ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
-          ${nameMismatch(v) ? `<div class="callout">⚠ Tên biến thể <b>${esc(v.variantName)}</b> không còn khớp giống / sơ chế
+          ${nameMismatch(v) ? `<div class="callout"><i class="bi bi-exclamation-triangle"></i> Tên biến thể <b>${esc(v.variantName)}</b> không còn khớp giống / sơ chế
               (${esc([varietyOf(v), processOf(v)].filter(Boolean).join(" "))}) vì đã được đặt tay.
               <button type="button" class="btn btn-sm" data-act="regen-name">Sinh lại tên: ${esc(regenPreview(v))}</button></div>` : ""}
           <div class="attr-grid">
@@ -1275,7 +1275,7 @@
               <td class="nowrap">${shortDate(l.expiryDate)}</td>
               <td class="num"><b>${esc(l.quantityOnHand)}</b></td>
               <td class="num">${l.salePrice != null ? `<b>${money(l.salePrice)}</b>` : '<span class="missing">chưa có giá</span>'}
-                ${l.pendingPrice != null ? `<div class="muted small" title="Giá hẹn giờ">⏰ ${money(l.pendingPrice)} từ ${dateTime(l.pendingAt)}</div>` : ""}</td>
+                ${l.pendingPrice != null ? `<div class="muted small" title="Giá hẹn giờ"><i class="bi bi-alarm"></i> ${money(l.pendingPrice)} từ ${dateTime(l.pendingAt)}</div>` : ""}</td>
               <td><div class="row-actions">
                 <button class="btn-link" data-lot="price" data-id="${l.lotId}">Đổi giá</button>
                 <button class="btn-link" data-lot="history" data-id="${l.lotId}">Lịch sử</button>
@@ -1293,7 +1293,7 @@
               <td class="num"><b>${esc(w.quantityOnHand)}</b></td>
               <td class="num nowrap"><input class="min-input" type="number" min="0" data-wmin="${w.weightG}" value="${esc(w.minStockLevel)}" style="width:70px;text-align:right">
                 <div class="muted small">${w.isAutoMin ? "tự động"
-                    : `đã sửa · <a href="#" data-wreset="${w.weightG}">↺ tự động (${esc(w.autoMin)})</a>`}</div></td>
+                    : `đã sửa · <a href="#" data-wreset="${w.weightG}"><i class="bi bi-arrow-counterclockwise"></i> tự động (${esc(w.autoMin)})</a>`}</div></td>
               <td>${status}</td>
             </tr>`;
         }).join("");

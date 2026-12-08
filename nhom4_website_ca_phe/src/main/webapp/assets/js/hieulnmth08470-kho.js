@@ -1627,11 +1627,11 @@
             const wrap = document.createElement("div");
             wrap.className = "staff-pager";
             wrap.innerHTML = `
-                <button type="button" data-go="1" ${result.page <= 1 ? "disabled" : ""} title="Trang đầu">⏮</button>
+                <button type="button" data-go="1" ${result.page <= 1 ? "disabled" : ""} title="Trang đầu"><i class="bi bi-chevron-double-left"></i></button>
                 <button type="button" data-go="${result.page - 1}" ${result.page <= 1 ? "disabled" : ""} title="Trang trước">◀</button>
                 <span class="cur">${result.page}</span>
                 <button type="button" data-go="${result.page + 1}" ${result.page >= pages ? "disabled" : ""} title="Trang sau">▶</button>
-                <button type="button" data-go="${pages}" ${result.page >= pages ? "disabled" : ""} title="Trang cuối">⏭</button>
+                <button type="button" data-go="${pages}" ${result.page >= pages ? "disabled" : ""} title="Trang cuối"><i class="bi bi-chevron-double-right"></i></button>
                 <select>${[10, 20, 50, 100].map((n) => `<option ${n === result.size ? "selected" : ""}>${n}</option>`).join("")}</select>
                 <span>dòng mỗi trang</span>
                 <span class="info">${from} - ${to} / ${result.total} dòng</span>`;

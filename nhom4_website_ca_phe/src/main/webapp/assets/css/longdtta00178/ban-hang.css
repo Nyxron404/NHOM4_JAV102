@@ -3359,3 +3359,40 @@ button.shot-sq:hover { border-color: #D97706; color: #D97706; background: #FFF9F
 #tabRefund tr.rq-wait > td { background: #FFF4E5; }
 #tabRefund tr.rq-wait > td:first-child { box-shadow: inset 3px 0 0 #D97706; }
 .rt-page .req, .modal .req { color: #DC2626; font-weight: 700; }
+
+/* =====================================================================
+   08/12: trang Cấu hình - hóa đơn + xem trước chung thẻ, phương thức có icon,
+   tham số có đơn vị trong ô, bảng trống thành khung thông báo
+   ===================================================================== */
+#configBox > .panel, #systemBox { padding: 18px; margin-bottom: 16px; }
+.sys-readonly { font-family: inherit; letter-spacing: 0; }
+.cfg-invoice-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: 24px; align-items: start; }
+.cfg-preview { position: sticky; top: calc(var(--cms-top, 0px) + 12px); }
+.cfg-preview-title { font-size: 14px; font-weight: 600; color: #6B5B4E; margin-bottom: 8px; }
+.cfg-textarea { width: 100%; resize: vertical; min-height: 84px; font-family: inherit; font-size: 16px; line-height: 1.45;
+                padding: 8px 10px; border: 1px solid #D6CFC4; border-radius: 4px; }
+.cfg-textarea:focus { border-color: #D97706; outline: 0; box-shadow: 0 0 0 2px rgba(217, 119, 6, .15); }
+
+.method-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+.method-main { display: flex; align-items: center; gap: 12px; }
+.method-icon { width: 40px; height: 40px; flex: 0 0 40px; display: flex; align-items: center; justify-content: center;
+               background: #F5EFE6; border: 1px solid #EAE2D6; border-radius: 6px; color: #8B5A2B; font-size: 20px; }
+.method-lock { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 3px; font-size: 13px; font-weight: 600;
+               background: #DCFCE7; color: #166534; white-space: nowrap; }
+.method-lock.sys { background: #F3EEEA; color: #5C4A3D; }
+
+.sys-title .bi { color: #8B5A2B; margin-right: 4px; }
+.unit-input { position: relative; max-width: 200px; }
+.sys-field .unit-input input { max-width: none; width: 100%; text-align: left; padding-right: 52px; }
+.unit-input .unit { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: #A1907F; font-size: 14px; pointer-events: none; }
+.sys-ro-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 3px; background: #F3EEEA; color: #6B5B4E; font-size: 12px; font-weight: 600; }
+
+.cfg-empty { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 18px; margin-top: 8px;
+             background: #F0FDF4; border: 1px dashed #86EFAC; border-radius: 6px; color: #166534; font-weight: 600; }
+.cfg-empty[hidden] { display: none; }
+.cfg-empty .bi { font-size: 20px; }
+
+@media (max-width: 900px) {
+    .cfg-invoice-grid, .method-grid { grid-template-columns: 1fr; }
+    .cfg-preview { position: static; }
+}

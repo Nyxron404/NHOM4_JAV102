@@ -14,9 +14,16 @@ const EXCEPTION_TEXT = {
     PAID_BUT_CLOSED: "Tiền đã về tài khoản, nhưng giao dịch đã bị hủy (khách quét QR cũ)"
 };
 
-// Phương thức luôn bật (dùng để thu / hoàn tiền)
-const LOCKED_METHODS = ["CASH", "BANK_TRANSFER_MANUAL"];
-const METHOD_ICON = { CASH: "💵", SEPAY: "🏦", BANK_TRANSFER_MANUAL: "🔁" };
+// Phương thức không cho tắt: tiền mặt (thu / hoàn tại quầy), chuyển khoản thủ công (chủ hoàn tiền),
+// cấn trừ đổi hàng (hệ thống tự ghi khi xác nhận đơn đổi, không chọn khi bán)
+const LOCKED_METHODS = { CASH: "Luôn bật", BANK_TRANSFER_MANUAL: "Luôn bật", EXCHANGE_CREDIT: "Hệ thống" };
+const METHOD_ICON = { CASH: "cash-stack", SEPAY: "qr-code", BANK_TRANSFER_MANUAL: "bank", EXCHANGE_CREDIT: "arrow-left-right" };
+const METHOD_SUB = {
+    CASH: "Thu và hoàn tiền tại quầy",
+    SEPAY: "Khách quét QR, tự xác nhận khi tiền về",
+    BANK_TRANSFER_MANUAL: "Chủ chuyển khoản hoàn tiền cho khách",
+    EXCHANGE_CREDIT: "Tự ghi khi xác nhận đơn đổi hàng"
+};
 
 /* ---------- Tiện ích ---------- */
 function money(value) {
@@ -87,7 +94,7 @@ function renderSettings() {
         <div class="field">
           <label for="set_${s.key}">${esc(s.label)}${s.key === "store_name" ? " *" : ""}</label>
           ${s.key === "footer_note"          // dòng cuối hóa đơn: ô nhiều dòng, viết dài không bị cắt chữ
-            ? `<textarea id="set_${s.key}" data-key="${s.key}" rows="3" maxlength="200" style="width: 100%; resize: vertical">${esc(s.value)}</textarea>`
+            ? `<textarea id="set_${s.key}" data-key="${s.key}" rows="3" maxlength="200" class="cfg-textarea">${esc(s.value)}</textarea>`
             : `<input type="text" id="set_${s.key}" data-key="${s.key}" value="${esc(s.value)}" maxlength="200" />`}
         </div>`).join("");
 
@@ -139,10 +146,20 @@ async function saveSettings() {
    Chỉ gửi khóa đã đổi; server kiểm tra lại khoảng giá trị và ghi nhật ký UPDATE_SETTING.
    ===================================================================== */
 const SYSTEM_GROUPS = [
-    { title: "Đổi / trả hàng", keys: ["return.counter_minutes", "return.max_days"] },
-    { title: "Màn khóa và phiên đăng nhập", keys: ["pos.lock_idle_minutes", "session.owner_timeout_minutes", "session.counter_timeout_hours"] },
-    { title: "Mã PIN nhân viên", keys: ["pin.max_failed", "pin.length", "pin.charset", "pin.lock_seconds"] }
+    { title: "Màn bán hàng và phiên đăng nhập", icon: "display",
+      keys: ["pos.lock_idle_minutes", "pos.draft_expire_minutes", "session.owner_timeout_minutes", "session.counter_timeout_hours"] },
+    { title: "Đổi / trả hàng", icon: "arrow-left-right", keys: ["return.counter_minutes", "return.max_days", "return.pickup_days"] },
+    { title: "Mã PIN nhân viên", icon: "key", keys: ["pin.max_failed", "pin.length", "pin.charset", "pin.lock_seconds"] }
 ];
+
+// Đơn vị hiện mờ trong ô nhập (theo đuôi khóa), nhãn bỏ phần đơn vị trong ngoặc
+function unitOf(key) {
+    return /_minutes$/.test(key) ? "phút" : /_days$/.test(key) ? "ngày" : /_hours$/.test(key) ? "giờ"
+        : key === "pin.max_failed" ? "lần" : "";
+}
+function cleanLabel(label) {
+    return String(label).replace(/\s*\((phút|ngày|giờ)\)\s*$/, "");
+}
 
 function renderSystem() {
     if (!config.system) return;
@@ -150,7 +167,7 @@ function renderSystem() {
     config.system.forEach(s => { byKey[s.key] = s; });
     document.getElementById("systemFields").innerHTML = SYSTEM_GROUPS.map(g => `
         <div class="sys-group">
-          <div class="sys-title">${esc(g.title)}</div>
+          <div class="sys-title"><i class="bi bi-${g.icon}"></i> ${esc(g.title)}</div>
           ${g.keys.filter(k => byKey[k]).map(k => systemField(byKey[k])).join("")}
         </div>`).join("");
 
@@ -165,21 +182,31 @@ function renderSystem() {
 function systemField(s) {
     if (!s.editable) {
         const value = s.key === "pin.lock_seconds"
-            ? String(s.value).split(",").map(x => x.trim() + "s").join(" → ")
+            ? String(s.value).split(",").map(x => secondsText(Number(x.trim()))).join(" → ")
+            : s.key === "pin.charset" ? "Chữ hoa, chữ thường, số và ký tự đặc biệt"
+            : s.key === "pin.length" ? s.value + " ký tự"
             : s.value;
         return `
         <div class="field sys-field">
-          <label>${esc(s.label)} <span class="muted">(chỉ xem)</span></label>
+          <label>${esc(cleanLabel(s.label))} <span class="sys-ro-badge">Chỉ xem</span></label>
           <div class="sys-readonly">${esc(value)}</div>
         </div>`;
     }
+    const unit = unitOf(s.key);
     return `
         <div class="field sys-field">
-          <label for="sys_${s.key}">${esc(s.label)}</label>
-          <input type="number" id="sys_${s.key}" data-sys="${s.key}" data-old="${esc(s.value)}"
-                 min="${s.min}" max="${s.max}" step="1" inputmode="numeric" value="${esc(s.value)}" />
-          <div class="sub">Từ ${s.min} đến ${s.max}${s.updatedByName ? " · sửa bởi " + esc(s.updatedByName) : ""}</div>
+          <label for="sys_${s.key}">${esc(cleanLabel(s.label))}</label>
+          <div class="unit-input">
+            <input type="number" id="sys_${s.key}" data-sys="${s.key}" data-old="${esc(s.value)}"
+                   min="${s.min}" max="${s.max}" step="1" inputmode="numeric" value="${esc(s.value)}" />
+            ${unit ? `<span class="unit">${unit}</span>` : ""}
+          </div>
+          <div class="sub">Từ ${s.min} đến ${s.max} ${unit}${s.updatedByName ? " · sửa bởi " + esc(s.updatedByName) : ""}</div>
         </div>`;
+}
+
+function secondsText(sec) {
+    return sec >= 60 && sec % 60 === 0 ? sec / 60 + " phút" : sec + " giây";
 }
 
 /** Đánh dấu ô đã đổi / sai khoảng; trả về {changed:{key:value}, errors:[]} */
@@ -222,19 +249,20 @@ async function saveSystem() {
    ===================================================================== */
 function renderMethods() {
     document.getElementById("methodList").innerHTML = config.methods.map(m => {
-        const locked = LOCKED_METHODS.includes(m.code);
-        const sub = m.code === "BANK_TRANSFER_MANUAL" ? "Chỉ dùng để hoàn tiền"
-            : m.online ? "Chuyển khoản tự xác nhận" : "Tại quầy";
+        const locked = LOCKED_METHODS[m.code];
+        const sub = METHOD_SUB[m.code] || (m.online ? "Chuyển khoản tự xác nhận" : "Tại quầy");
         return `
         <div class="method-row">
-          <div>
-            <b>${METHOD_ICON[m.code] || "💳"} ${esc(m.name)}</b>
-            <div class="sub">${sub} · ${esc(m.code)}</div>
+          <div class="method-main">
+            <span class="method-icon"><i class="bi bi-${METHOD_ICON[m.code] || "credit-card"}"></i></span>
+            <div><b>${esc(m.name)}</b><div class="sub">${sub}</div></div>
           </div>
-          <label class="switch" title="${locked ? "Luôn bật (dùng để thu / hoàn tiền)" : "Bật / tắt"}">
-            <input type="checkbox" data-method-id="${m.id}" ${m.active ? "checked" : ""} ${locked ? "disabled" : ""} />
-            <span>${m.active ? "Đang bật" : "Đang tắt"}</span>
-          </label>
+          ${locked
+            ? `<span class="method-lock ${m.code === "EXCHANGE_CREDIT" ? "sys" : ""}"><i class="bi bi-lock"></i> ${locked}</span>`
+            : `<label class="switch" title="Bật / tắt">
+                 <input type="checkbox" data-method-id="${m.id}" ${m.active ? "checked" : ""} />
+                 <span>${m.active ? "Đang bật" : "Đang tắt"}</span>
+               </label>`}
         </div>`;
     }).join("");
 }
@@ -263,9 +291,10 @@ async function toggleMethod(input) {
 function renderExceptions() {
     const list = config.exceptions;
     document.getElementById("exceptionCount").textContent = list.length;
-    document.getElementById("exceptionRows").innerHTML = list.length === 0
-        ? '<tr><td colspan="5" class="muted">Không có giao dịch cần xử lý.</td></tr>'
-        : list.map(exceptionRow).join("");
+    // Không có gì cần xử lý: thay bảng bằng khung thông báo nhỏ
+    document.getElementById("exceptionEmpty").hidden = list.length > 0;
+    document.getElementById("exceptionTable").style.display = list.length ? "" : "none";
+    document.getElementById("exceptionRows").innerHTML = list.map(exceptionRow).join("");
 }
 
 function exceptionRow(e) {

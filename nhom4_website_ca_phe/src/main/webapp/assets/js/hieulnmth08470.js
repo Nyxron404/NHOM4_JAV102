@@ -269,11 +269,13 @@ const CATALOGS = {
             { title: "Thời gian", html: r => dash(r.brewTime) },
             // Cột độ xay đã gán; ★ là độ xay khuyến nghị
             {
-                title: `Độ xay phù hợp <span class="hl-muted">(★ khuyến nghị)</span>`, raw: true,
+                title: `Độ xay phù hợp <span class="hl-muted"><i class="bi bi-star-fill"></i> khuyến nghị</span>`, raw: true,
                 html: (r, c) => {
                     const names = (c.data.grindNames || {})[r.brewMethodId] || [];
                     if (!names.length) return muted("Chưa gán");
-                    return names.map(n => `<span class="hl-badge ${n.startsWith("★") ? "hl-badge-rec" : ""}">${esc(n)}</span>`).join("");
+                    return names.map(n => n.startsWith("★")
+                        ? `<span class="hl-badge hl-badge-rec"><i class="bi bi-star-fill"></i> ${esc(n.replace(/^★\s*/, ""))}</span>`
+                        : `<span class="hl-badge">${esc(n)}</span>`).join("");
                 }
             },
             { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
@@ -737,8 +739,8 @@ $("#grind-form").addEventListener("submit", async (e) => {
 // Độ xay chỉ hiện khi NCC có giao "Xay sẵn". Giống chỉ hiện của các loài đã chọn.
 
 // Tên, biểu tượng và thứ tự các phần trên màn hình
-const CAP_PARTS = [["REGION", "Vùng trồng", "⛰️"], ["SPECIES", "Loài cà phê", "🌱"], ["VARIETY", "Giống cà phê", "🌿"],
-    ["PROCESS", "Phương pháp sơ chế", "💧"], ["ROAST", "Mức rang", "🔥"], ["GRIND", "Độ xay", "⚙️"]];
+const CAP_PARTS = [["REGION", "Vùng trồng", '<i class="bi bi-geo-alt"></i>'], ["SPECIES", "Loài cà phê", '<i class="bi bi-flower1"></i>'], ["VARIETY", "Giống cà phê", '<i class="bi bi-tree"></i>'],
+    ["PROCESS", "Phương pháp sơ chế", '<i class="bi bi-droplet"></i>'], ["ROAST", "Mức rang", '<i class="bi bi-fire"></i>'], ["GRIND", "Độ xay", '<i class="bi bi-gear"></i>']];
 
 /** Ô tóm tắt ở danh sách NCC: dạng hàng + số mục từng phần; còn trống thì nhắc "Chưa khai báo". */
 function capSummary(s) {
@@ -787,10 +789,10 @@ function renderCaps() {
     const formCard = (key, icon, title, hint, on) => `<button type="button" class="cap-form ${on ? "on" : ""}"
             data-part="FORM" data-id="${key}" aria-pressed="${on}">
             <span class="cap-form-icon">${icon}</span><span><b>${title}</b><small>${hint}</small></span>
-            <span class="cap-check">${on ? "✓" : ""}</span></button>`;
-    html += `<section class="cap-card cap-wide"><header><h3>📦 Dạng hàng giao</h3><span class="cap-hint">Chọn 1 hoặc cả 2</span></header>
-        <div class="cap-forms">${formCard("WHOLE", "🫘", "Nguyên hạt", "Cửa hàng bán nguyên hạt hoặc tự xay", f.WHOLE)}
-        ${formCard("GROUND", "☕", "Xay sẵn", "NCC xay sẵn - khai báo thêm độ xay", f.GROUND)}</div></section>`;
+            <span class="cap-check">${on ? '<i class="bi bi-check-lg"></i>' : ""}</span></button>`;
+    html += `<section class="cap-card cap-wide"><header><h3><i class="bi bi-box-seam"></i> Dạng hàng giao</h3><span class="cap-hint">Chọn 1 hoặc cả 2</span></header>
+        <div class="cap-forms">${formCard("WHOLE", '<i class="bi bi-circle-half"></i>', "Nguyên hạt", "Cửa hàng bán nguyên hạt hoặc tự xay", f.WHOLE)}
+        ${formCard("GROUND", '<i class="bi bi-cup-hot"></i>', "Xay sẵn", "NCC xay sẵn - khai báo thêm độ xay", f.GROUND)}</div></section>`;
 
     // Mỗi phần 1 thẻ trong lưới 2 cột: tiêu đề + số đã chọn + các chip
     html += `<div class="cap-grid">`;

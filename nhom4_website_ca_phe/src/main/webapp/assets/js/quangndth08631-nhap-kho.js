@@ -156,7 +156,7 @@ async function autoMatchLine() {
     const data = await res.json();
     if (data.matched) {
         document.getElementById('linePackageId').value = data.packageId;
-        cmsToast(`✅ Đã khớp tự động với SKU: ${data.sku} (${data.variantName})`);
+        cmsToast(`Đã khớp tự động với SKU: ${data.sku} (${data.variantName})`);
     } else {
         cmsToast('Chưa có ánh xạ cho mã này. Bạn có thể chọn SKU thủ công hoặc bấm "Tạo sản phẩm nháp".', 'warn');
     }
@@ -174,7 +174,7 @@ async function createDraftVariant() {
     if (data.success) {
         await loadLookups();
         document.getElementById('linePackageId').value = data.packageId;
-        cmsToast('✅ Đã tạo sản phẩm nháp (DRAFT) và chọn sẵn!');
+        cmsToast('Đã tạo sản phẩm nháp (DRAFT) và chọn sẵn!');
     } else {
         cmsToast('Lỗi: ' + data.error, 'error');
     }
@@ -294,7 +294,7 @@ async function openLotDetail(lotId) {
     document.getElementById('lotModalCode').textContent = d.lotCode;
     document.getElementById('lotImageBox').innerHTML = d.imageUrl
         ? `<a href="${escHtml(d.imageUrl)}" target="_blank" rel="noopener"><img src="${escHtml(d.imageUrl)}" alt="Ảnh hóa đơn ${escHtml(d.invoiceNo)}"></a>`
-        : '<div class="empty">🧾<br>Phiếu nhập này không có ảnh hóa đơn<br>(chỉ phiếu tạo bằng Quét ảnh AI mới lưu ảnh)</div>';
+        : '<div class="empty"><i class="bi bi-receipt"></i><br>Phiếu nhập này không có ảnh hóa đơn<br>(chỉ phiếu tạo bằng Quét ảnh AI mới lưu ảnh)</div>';
     const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
     document.getElementById('lotInfoBox').innerHTML = `
         <div class="info-section">Thông tin lô</div>
@@ -334,7 +334,7 @@ async function saveLotDates(lotId) {
     await fetch(`${API_BASE}/lots/update-roast`, { method: 'POST', body: new URLSearchParams({ lotId, roastDate }) });
     const res = await fetch(`${API_BASE}/lots/update-expiry`, { method: 'POST', body: new URLSearchParams({ lotId, expiryDate }) });
     const data = await res.json();
-    if (data.success) cmsToast('✅ Đã cập nhật ngày rang & hạn sử dụng lô!');
+    if (data.success) cmsToast('Đã cập nhật ngày rang & hạn sử dụng lô!');
     else cmsToast('Lỗi: ' + data.error, 'error');
 }
 
