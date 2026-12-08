@@ -17,7 +17,7 @@ import dao.longdtta00178.InvoiceDetailDAO;
 /**
  * API trang hóa đơn (longdtta001782).
  *
- *   GET  /api/hoa-don?action=list&keyword=&from=&to=&methodId=&status=&page=1   -> [148–152]
+ *   GET  /api/hoa-don?action=list&keyword=&from=&to=&methodId=&status=&page=1&size=15   -> [148–152]
  *        status: DRAFT | COMPLETED | CANCELLED (order_status)
  *              | PARTIALLY_PAID | OVERPAID (payment_status)
  *              | RETURNED | EXCHANGED | REFUNDED | DEFECT | REJECTED (đổi / trả, hoàn tiền, cờ)
@@ -103,6 +103,7 @@ public class SalesInvoiceController extends HttpServlet {
     /* [148–152] */
     private void writeList(HttpServletRequest req, HttpServletResponse resp) throws Exception {
         String page = req.getParameter("page");
+        String size = req.getParameter("size");
         String methodId = blankToNull(req.getParameter("methodId"));
         Map<String, Object> result = dao.search(
                 blankToNull(req.getParameter("keyword")),
@@ -111,6 +112,7 @@ public class SalesInvoiceController extends HttpServlet {
                 methodId == null ? null : Integer.valueOf(methodId),
                 status(req.getParameter("status")),
                 page == null || page.isBlank() ? 1 : Math.max(1, Integer.parseInt(page)),
+                size == null || size.isBlank() ? SalesInvoiceDAO.PAGE_SIZE : Integer.parseInt(size),
                 SalesAccess.viewAll(AuthSession.current(req)));
 
         @SuppressWarnings("unchecked")

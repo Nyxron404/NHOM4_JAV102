@@ -20,6 +20,10 @@ let quickStatus = "";     // tab lọc nhanh đang chọn ("" = tất cả)
 
 let page = 1;
 let totalPages = 1;
+// Số đơn mỗi trang: tự tính theo phần cửa sổ còn lại dưới đầu bảng để vừa màn hình, không thừa khoảng trống.
+// Chỉ tính lại lúc có dòng lần đầu và khi đổi cỡ cửa sổ, bấm trang thì giữ nguyên.
+let pageSize = 15;
+let invRowH = 0;          // chiều cao dòng cao nhất đo được
 let selectedId = null;
 let rowIds = [];          // thứ tự hóa đơn trên trang hiện tại -> nút ‹ › trong hộp thoại chi tiết
 let detail = null;        // {order:{invoice,lines,payments,allocations}, extra:{...}, canCancel}
@@ -132,6 +136,39 @@ async function loadMethods() {
     }
 }
 
+/** Khoảng đệm dưới thanh trang tới đáy trang: lề / viền / đệm dưới của thanh trang và các khung bọc ngoài */
+function spaceBelow(el) {
+    let sum = 0;
+    for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        sum += parseFloat(cs.marginBottom) || 0;
+        if (n !== el) sum += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    }
+    return sum;
+}
+
+function fitPageSize() {
+    const body = document.getElementById("invRows");
+    if (!body.offsetParent) return pageSize;                 // bảng đang ẩn: giữ nguyên
+    const rows = body.querySelectorAll("tr[data-id]");
+    if (rows.length) invRowH = Math.max(...Array.from(rows, r => r.getBoundingClientRect().height));
+    const pager = document.querySelector(".inv-list .pager");
+    const top = body.getBoundingClientRect().top + window.scrollY;
+    const pagerH = pager ? pager.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + spaceBelow(pager) : 64;
+    const avail = window.innerHeight - top - pagerH;
+    return Math.min(50, Math.max(5, Math.floor(avail / (invRowH || 44))));
+}
+
+/** Tính lại số đơn / trang, giữ đơn đầu trang đang xem rồi tải lại */
+function refitPage() {
+    const size = fitPageSize();
+    if (size === pageSize) return;
+    const first = (page - 1) * pageSize;
+    pageSize = size;
+    page = Math.floor(first / pageSize) + 1;
+    loadList();
+}
+
 async function loadList() {
     const from = document.getElementById("fFrom").value;
     const to = document.getElementById("fTo").value;
@@ -146,7 +183,8 @@ async function loadList() {
         to: to,
         methodId: document.getElementById("fMethod").value,
         status: document.getElementById("fStatus").value || quickStatus,
-        page: page
+        page: page,
+        size: pageSize
     });
 
     let data;
@@ -177,6 +215,7 @@ async function loadList() {
     document.getElementById("invRows").innerHTML = data.rows.length === 0
         ? `<tr><td colspan="6" class="muted">Không có hóa đơn phù hợp.</td></tr>`
         : data.rows.map(rowHtml).join("");
+    if (!invRowH && data.rows.length) refitPage();          // lần đầu: đo dòng thật rồi tải lại cho vừa
 }
 
 let rowById = {};
@@ -760,6 +799,8 @@ function bindEvents() {
         if (e.key === "Escape") location.hash = "#hoa-don";
     });
     document.getElementById("btnDoPrint").addEventListener("click", printReprint);
+    let fitTimer = null;
+    window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(refitPage, 200); });
 }
 
 
@@ -770,6 +811,7 @@ document.addEventListener("DOMContentLoaded", () => {
     bindEvents();
     loadMethods();
     loadStoreInfo();
+    pageSize = fitPageSize();                                // ước lượng trước lần tải đầu
     loadList();
     // Mở thẳng 1 hóa đơn (?id=...), ví dụ từ trang Đổi / trả
     const openId = new URLSearchParams(location.search).get("id");

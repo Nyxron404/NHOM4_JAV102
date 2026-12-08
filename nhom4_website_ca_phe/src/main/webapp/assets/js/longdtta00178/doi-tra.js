@@ -823,6 +823,45 @@ async function submit(action) {
    ===================================================================== */
 let listRows = [];
 let listStatus = "";
+// Phân trang danh sách phiếu: số phiếu / trang tự tính theo phần cửa sổ còn lại dưới đầu bảng.
+// Chỉ tính lại lúc có dòng lần đầu và khi đổi cỡ cửa sổ, bấm trang thì giữ nguyên.
+let listPage = 1;
+let listPageSize = 10;
+let listRowH = 0;
+
+/** Khoảng đệm dưới thanh trang tới đáy trang: lề / viền / đệm dưới của thanh trang và các khung bọc ngoài */
+function spaceBelow(el) {
+    let sum = 0;
+    for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        sum += parseFloat(cs.marginBottom) || 0;
+        if (n !== el) sum += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    }
+    return sum;
+}
+
+function fitListSize() {
+    const body = document.getElementById("listRows");
+    if (!body.offsetParent) return listPageSize;             // tab đang ẩn: giữ nguyên
+    const rows = body.querySelectorAll("tr[data-open]");
+    if (rows.length) listRowH = Math.max(...Array.from(rows, r => r.getBoundingClientRect().height));
+    if (!listRowH) return listPageSize;
+    const pager = document.getElementById("lPager");
+    const top = body.getBoundingClientRect().top + window.scrollY;
+    const pagerH = pager ? pager.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + spaceBelow(pager) : 64;
+    const avail = window.innerHeight - top - pagerH;
+    return Math.min(50, Math.max(5, Math.floor(avail / listRowH)));
+}
+
+/** Tính lại số phiếu / trang, giữ phiếu đầu trang đang xem */
+function refitList() {
+    const size = fitListSize();
+    if (size === listPageSize) return;
+    const first = (listPage - 1) * listPageSize;
+    listPageSize = size;
+    listPage = Math.floor(first / listPageSize) + 1;
+    renderList();
+}
 
 async function loadList() {
     try {
@@ -850,7 +889,13 @@ function renderList() {
     byType.forEach(r => { counts[r.status]++; });
     document.querySelectorAll("#lQuick [data-count]").forEach(el => { el.textContent = counts[el.dataset.count]; });
     document.querySelectorAll("#lQuick button").forEach(b => b.classList.toggle("active", b.dataset.status === listStatus));
-    const rows = byType.filter(r => !listStatus || r.status === listStatus);
+    const all = byType.filter(r => !listStatus || r.status === listStatus);
+    const pages = Math.max(1, Math.ceil(all.length / listPageSize));
+    listPage = Math.min(Math.max(listPage, 1), pages);
+    const rows = all.slice((listPage - 1) * listPageSize, listPage * listPageSize);
+    document.getElementById("lPageInfo").textContent = "Trang " + listPage + " / " + pages;
+    document.getElementById("lPrev").disabled = listPage <= 1;
+    document.getElementById("lNext").disabled = listPage >= pages;
 
     document.getElementById("listRows").innerHTML = rows.length === 0
         ? '<tr><td colspan="8" class="muted rt-empty">Không có phiếu.</td></tr>'
@@ -873,6 +918,7 @@ function renderList() {
               ${r.defectHoldLines > 0 ? '<div class="sub">Hàng lỗi chờ xử lý</div>' : ""}</td>
         </tr>`;
         }).join("");
+    if (!listRowH && rows.length) refitList();               // lần đầu thấy dòng: đo rồi vẽ lại cho vừa
 }
 
 /** Cột Tiền của danh sách: đã hoàn bao nhiêu, bằng gì, còn chờ hoàn, cấn trừ, khách bù; thiếu chứng từ thì báo */
@@ -1960,16 +2006,22 @@ function bindEvents() {
     });
     document.getElementById("btnRejectOk").addEventListener("click", () => submit("reject"));
 
-    document.getElementById("btnList").addEventListener("click", loadList);
-    document.getElementById("lKeyword").addEventListener("keydown", e => { if (e.key === "Enter") loadList(); });
-    document.getElementById("lChannel").addEventListener("change", loadList);
-    document.getElementById("lType").addEventListener("change", renderList);
+    // Đổi bộ lọc: về trang đầu. Tải lại sau thao tác (duyệt, hoàn tiền...) thì giữ trang đang xem
+    document.getElementById("btnList").addEventListener("click", () => { listPage = 1; loadList(); });
+    document.getElementById("lKeyword").addEventListener("keydown", e => { if (e.key === "Enter") { listPage = 1; loadList(); } });
+    document.getElementById("lChannel").addEventListener("change", () => { listPage = 1; loadList(); });
+    document.getElementById("lType").addEventListener("change", () => { listPage = 1; renderList(); });
     document.getElementById("lQuick").addEventListener("click", e => {
         const b = e.target.closest("button[data-status]");
         if (!b) return;
         listStatus = b.dataset.status;
+        listPage = 1;
         renderList();
     });
+    document.getElementById("lPrev").addEventListener("click", () => { listPage--; renderList(); });
+    document.getElementById("lNext").addEventListener("click", () => { listPage++; renderList(); });
+    let fitTimer = null;
+    window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(refitList, 200); });
     document.getElementById("dBody").addEventListener("click", e => {
         const im = e.target.closest("img[data-lb]");
         if (im) openLightbox(Number(im.dataset.lb));

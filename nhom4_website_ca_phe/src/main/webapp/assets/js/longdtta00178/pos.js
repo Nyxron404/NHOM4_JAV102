@@ -101,8 +101,32 @@ async function loadProducts(silent) {
 
 /* ---------- Vẽ bảng hàng: mỗi hàng 1 biến thể (độ xay + khối lượng), chọn lô ở cột Lô ---------- */
 const LOW_STOCK = 3;           // còn bán ≤ 3 túi: tô đỏ
-const PAGE_SIZE = 6;           // mỗi trang 6 sản phẩm
+// Số sản phẩm mỗi trang: tự tính theo chiều cao khung bảng để luôn đầy trang, không thừa khoảng trống
+// (bỏ ảnh làm hàng thấp đi, màn to / nhỏ khác nhau). Chỉ ảnh hưởng hiển thị, không đổi dữ liệu.
+let pageSize = 6;
 let productPage = 1;
+let rowHeight = 0;             // chiều cao 1 hàng đo được lần vẽ trước
+
+function fitPageSize() {
+    const wrap = document.getElementById("productGrid");
+    if (!wrap) return pageSize;
+    const head = wrap.querySelector("thead");
+    const avail = wrap.clientHeight - (head ? head.getBoundingClientRect().height : 44);
+    return avail > 0 ? Math.min(30, Math.max(4, Math.floor(avail / (rowHeight || 84)))) : pageSize;
+}
+
+/** Đo lại chiều cao hàng rồi tính số sản phẩm / trang. Chỉ gọi lúc có hàng lần đầu và khi đổi cỡ cửa sổ,
+ *  không gọi khi bấm trang, để số sản phẩm / trang không đổi giữa các trang. */
+function refitPage() {
+    const rows = document.querySelectorAll("#productRows tr[data-card-key]");
+    if (rows.length) rowHeight = Math.max(...Array.from(rows, r => r.getBoundingClientRect().height));
+    const size = fitPageSize();
+    if (size === pageSize) return;
+    const first = (productPage - 1) * pageSize;          // giữ sản phẩm đầu trang
+    pageSize = size;
+    productPage = Math.floor(first / pageSize) + 1;
+    renderRows();
+}
 let keptLots = {};             // {"biến thể-khối lượng": lotId} lô đang chọn trước khi tải lại ngầm
 
 // Hạn của lô cận hạn sớm nhất còn bán được (null = không có lô cận hạn)
@@ -124,12 +148,14 @@ function renderRows() {
             return a.i - b.i;
         });
     // Phân trang: tải lại ngầm giữ trang đang xem, trang vượt quá thì lùi về trang cuối
-    const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    const pages = Math.max(1, Math.ceil(list.length / pageSize));
     productPage = Math.min(Math.max(productPage, 1), pages);
-    const rows = list.slice((productPage - 1) * PAGE_SIZE, productPage * PAGE_SIZE).map(x => rowHtml(x.v));
+    const rows = list.slice((productPage - 1) * pageSize, productPage * pageSize).map(x => rowHtml(x.v));
     body.innerHTML = rows.length ? rows.join("")
         : '<tr><td colspan="8" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
     renderPager(list.length, pages);
+    // Lần đầu có hàng: đo chiều cao hàng thật rồi vẽ lại cho vừa khung
+    if (!rowHeight && rows.length) refitPage();
 }
 
 /** Thanh trang: ‹ 1 2 3 › · x sản phẩm. Nhiều trang thì hiện trang đầu, cuối và 2 trang quanh trang đang xem */
@@ -293,6 +319,12 @@ function bindFilters() {
         filterChanged();
     });
 
+    // Đổi cỡ cửa sổ: tính lại số sản phẩm / trang
+    let fitTimer = null;
+    window.addEventListener("resize", () => {
+        clearTimeout(fitTimer);
+        fitTimer = setTimeout(refitPage, 200);
+    });
     document.getElementById("productPager").addEventListener("click", e => {
         const btn = e.target.closest("[data-page]");
         if (!btn || btn.disabled) return;

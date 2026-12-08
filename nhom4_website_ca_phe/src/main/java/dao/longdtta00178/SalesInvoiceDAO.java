@@ -54,6 +54,13 @@ public class SalesInvoiceDAO {
        ========================================================= */
     public Map<String, Object> search(String keyword, String fromDate, String toDate,
                                       Integer methodId, String status, int page, boolean viewAll) throws SQLException {
+        return search(keyword, fromDate, toDate, methodId, status, page, PAGE_SIZE, viewAll);
+    }
+
+    /** size = số đơn / trang do màn hình tính theo chiều cao cửa sổ, giới hạn 5–50 */
+    public Map<String, Object> search(String keyword, String fromDate, String toDate,
+                                      Integer methodId, String status, int page, int size, boolean viewAll) throws SQLException {
+        int pageSize = Math.min(50, Math.max(5, size));
         String sql = """
                 SELECT si.sales_invoice_id, si.invoice_no, si.created_at, si.order_status, si.payment_status,
                        si.return_status, si.refund_status, si.has_exchange, si.has_defect,
@@ -95,8 +102,8 @@ public class SalesInvoiceDAO {
                 int i = setBaseFilter(ps, keyword, fromDate, toDate, method, viewAll);
                 ps.setString(i++, status);
                 ps.setString(i++, status);
-                ps.setInt(i++, PAGE_SIZE);
-                ps.setInt(i, (page - 1) * PAGE_SIZE);
+                ps.setInt(i++, pageSize);
+                ps.setInt(i, (page - 1) * pageSize);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         total = rs.getInt("total_rows");
@@ -145,7 +152,7 @@ public class SalesInvoiceDAO {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("total", total);
         result.put("page", page);
-        result.put("pageSize", PAGE_SIZE);
+        result.put("pageSize", pageSize);
         result.put("counts", counts);
         result.put("rows", rows);
         return result;
