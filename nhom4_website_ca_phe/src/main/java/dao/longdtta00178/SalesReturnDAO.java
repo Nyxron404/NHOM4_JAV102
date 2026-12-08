@@ -154,6 +154,9 @@ public class SalesReturnDAO {
                                AS minutes_since,
                            FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(si.confirmed_at, si.created_at)))::bigint
                                AS seconds_since,
+                           fn_return_root_at(si.sales_invoice_id) AS root_at,
+                           FLOOR(EXTRACT(EPOCH FROM now() - fn_return_root_at(si.sales_invoice_id)) / 60)::int
+                               AS root_minutes,
                            t.total_amount
                     FROM sales_invoices si
                     JOIN v_sales_invoice_totals t ON t.sales_invoice_id = si.sales_invoice_id
@@ -175,7 +178,10 @@ public class SalesReturnDAO {
             long left = Math.max(0, counterMinutes * 60L - seconds);
             invoice.put("counterAllowed", paid && left > 0);
             invoice.put("counterSecondsLeft", paid ? left : 0);
-            invoice.put("afterLeaveAllowed", paid && minutes <= maxDays * 24 * 60);
+            // Hạn 7 ngày tính từ đơn gốc đầu tiên: đơn đổi không được hạn mới (chặn đổi nối tiếp để kéo dài hạn)
+            int rootMinutes = ((Number) invoice.get("rootMinutes")).intValue();
+            invoice.put("afterLeaveAllowed", paid && rootMinutes <= maxDays * 24 * 60);
+            invoice.put("fromExchange", rootMinutes != minutes);
             invoice.put("paidAmount", paidAmount(con, id));
             // Tiền của đơn để so sánh: đã thu ban đầu, đã cấn trừ sang đơn đổi, đã hoàn tiền (net = paidAmount)
             invoice.putAll(one(con, """
@@ -256,7 +262,9 @@ public class SalesReturnDAO {
                                FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(confirmed_at, created_at)) / 60)::int
                                    AS minutes_since,
                                FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(confirmed_at, created_at)))::bigint
-                                   AS seconds_since
+                                   AS seconds_since,
+                               FLOOR(EXTRACT(EPOCH FROM now() - fn_return_root_at(sales_invoice_id)) / 60)::int
+                                   AS root_minutes
                         FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE
                         """, r.invoiceId);
                 if (inv == null) throw new IllegalArgumentException("Không tìm thấy hóa đơn");
@@ -282,7 +290,8 @@ public class SalesReturnDAO {
                 }
                 if (!r.reject && "AFTER_LEAVE".equals(r.channel)) {
                     int days = setting(con, "return.max_days", 7);
-                    if (minutes > days * 24 * 60) {
+                    // tính từ đơn gốc đầu tiên (đơn đổi kế thừa hạn)
+                    if (((Number) inv.get("rootMinutes")).intValue() > days * 24 * 60) {
                         throw new IllegalArgumentException("Đơn đã quá " + days + " ngày, không nhận đổi / trả");
                     }
                 }
@@ -393,6 +402,15 @@ public class SalesReturnDAO {
                         : defectiveBags > 0 ? "túi xì hơi" : typedNeedOwner ? "gõ tay mã lô" : null;
                 String status = r.reject ? "REJECTED" : counterNow || autoApprove ? "APPROVED" : "PENDING";
                 boolean reviewedNow = !"PENDING".equals(status);
+                if ("COUNTER".equals(r.channel)) {
+                    // Duyệt ngay: khách đang đứng chờ, hoàn tiền mặt. Chờ chủ duyệt: khách có thể không chờ được
+                    // -> phải chọn Chờ tại quầy / Quay lại lấy tiền mặt / Nhận chuyển khoản (08/12)
+                    if (!"PENDING".equals(status)) r.refundPref = null;
+                    else if ("RETURN".equals(r.requestType) && r.refundPref == null) {
+                        throw new IllegalArgumentException("Phiếu phải chờ chủ duyệt (" + pendingNote
+                                + "): chọn cách khách nhận tiền");
+                    }
+                }
                 String returnNo = nextReturnNo(con);
                 String summary = "{\"version\":3,\"channel\":\"" + r.channel + "\",\"bags\":" + r.bags.size()
                         + ",\"defective\":" + defectiveBags + ",\"typed\":" + typedBags
@@ -475,8 +493,8 @@ public class SalesReturnDAO {
                     applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
                 } else if ("PENDING".equals(status)) {
                     // [189] báo chủ có yêu cầu mới
-                    notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref) || "COUNTER".equals(r.channel)
-                                    ? "Khách đang chờ tại quầy: " : "")
+                    notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref)
+                                    || ("COUNTER".equals(r.channel) && r.refundPref == null) ? "Khách đang chờ tại quầy: " : "")
                             + ("COUNTER".equals(r.channel) && pendingNote != null ? pendingNote + ", " : "")
                             + "Yêu cầu " + ("EXCHANGE".equals(r.requestType) ? "đổi" : "trả")
                             + " hàng " + returnNo + " · đơn " + invoiceNo + " đang chờ duyệt");
@@ -526,7 +544,14 @@ public class SalesReturnDAO {
 
         // Chỉ phiếu TRẢ hàng rời quầy mới hỏi cách nhận tiền. Đổi hàng: phần dư hoàn theo khách có mặt
         // lúc xác nhận đơn đổi (tiền mặt) hay đã về (chuyển khoản) - xem refundMode()
-        if (r.reject || "COUNTER".equals(r.channel) || "EXCHANGE".equals(r.requestType)) r.refundPref = null;
+        // Đổi trả nhanh: chỉ hỏi khi phiếu phải chờ chủ duyệt (túi xì hơi / gõ tay mã lô) - kiểm tiếp ở create()
+        if (r.reject || "EXCHANGE".equals(r.requestType)) r.refundPref = null;
+        if ("COUNTER".equals(r.channel) && r.refundPref != null) {
+            r.refundPref = trimToNull(r.refundPref);
+            if (r.refundPref != null && !REFUND_PREFS.contains(r.refundPref)) {
+                throw new IllegalArgumentException("Cách khách nhận tiền không hợp lệ");
+            }
+        }
         if (r.reject) {
             if (r.customerPhone != null && !PHONE.matcher(r.customerPhone).matches()) {
                 throw new IllegalArgumentException("Số điện thoại không hợp lệ");
@@ -827,7 +852,8 @@ public class SalesReturnDAO {
      * Cần các khóa: channel, requestType, refundPref, hasCredit, newStatus | newInvoiceStatus
      */
     public static String refundMode(Map<String, Object> r) {
-        if ("COUNTER".equals(r.get("channel"))) return "CASH";
+        // Đổi trả nhanh duyệt ngay: khách đang ở quầy -> tiền mặt. Phiếu nhanh phải chờ duyệt thì theo cách khách chọn
+        if ("COUNTER".equals(r.get("channel")) && r.get("refundPref") == null) return "CASH";
         if ("RETURN".equals(r.get("requestType"))) {
             Object pref = r.get("refundPref");
             return "WAIT".equals(pref) ? "CASH" : "TRANSFER".equals(pref) ? "TRANSFER" : "CASH_OR_TRANSFER";

@@ -33,9 +33,9 @@ public class SalesConfigDAO {
     /** Chỉ hiển thị, không sửa qua API */
     public static final List<String> SYSTEM_READONLY = List.of("pin.length", "pin.charset", "pin.lock_seconds");
     static {
-        SYSTEM_KEYS.put("return.counter_minutes", new Object[]{"Đổi / trả tại quầy trong (phút)", 5, 120});
+        SYSTEM_KEYS.put("return.counter_minutes", new Object[]{"Số phút đổi trả nhanh, tính từ lúc xác nhận đơn", 5, 120});
         SYSTEM_KEYS.put("pos.draft_expire_minutes", new Object[]{"Đơn chờ tự hủy sau (phút)", 5, 60});
-        SYSTEM_KEYS.put("return.max_days", new Object[]{"Nhận đổi / trả tối đa (ngày)", 1, 30});
+        SYSTEM_KEYS.put("return.max_days", new Object[]{"Số ngày nhận đổi / trả, tính từ đơn gốc", 1, 30});
         SYSTEM_KEYS.put("return.pickup_days", new Object[]{"Giữ túi bị từ chối chờ khách lấy lại (ngày)", 1, 60});
         SYSTEM_KEYS.put("pos.lock_idle_minutes", new Object[]{"Khóa màn hình khi rảnh (phút)", 1, 120});
         SYSTEM_KEYS.put("session.owner_timeout_minutes", new Object[]{"Phiên chủ cửa hàng (phút)", 5, 480});
@@ -314,7 +314,7 @@ public class SalesConfigDAO {
        kind:
          PAID_NOT_CONFIRMED  đã nhận tiền nhưng đơn còn chờ (trả thiếu, hết tồn lúc tự xác nhận)
                              -> mở đơn ở màn bán hàng để thu thêm / chỉnh rồi xác nhận
-         EXPIRED_QR          QR quá 15 phút còn chờ -> đóng giao dịch (FAILED)
+         EXPIRED_QR          QR còn chờ quá pos.draft_expire_minutes (cùng hạn đơn chờ) -> đóng giao dịch (FAILED)
          PAID_BUT_CLOSED     SePay báo trả thành công nhưng giao dịch đã bị hủy (khách quét QR cũ)
                              -> đơn còn chờ: ghi nhận đã thu; đơn đã đóng: hoàn tiền cho khách
        ========================================================= */
@@ -325,7 +325,8 @@ public class SalesConfigDAO {
                        p.created_at, p.paid_at,
                                               CASE WHEN g.pay_date IS NOT NULL AND p.status <> 'SUCCESS' THEN 'PAID_BUT_CLOSED'
                             WHEN p.status = 'SUCCESS' THEN 'PAID_NOT_CONFIRMED'
-                            WHEN p.created_at >= now() - INTERVAL '15 minutes' THEN 'OPEN_QR'
+                            WHEN p.created_at >= now() - make_interval(mins => COALESCE((SELECT setting_value::int
+                                     FROM system_settings WHERE setting_key = 'pos.draft_expire_minutes'), 10)) THEN 'OPEN_QR'
                             ELSE 'EXPIRED_QR' END AS kind
                 FROM payments p
                 JOIN sales_invoices si  ON si.sales_invoice_id = p.sales_invoice_id

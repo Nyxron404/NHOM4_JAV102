@@ -35,7 +35,8 @@ public class InvoiceDetailDAO {
                    t.total_amount,
                    COALESCE(p.paid, 0) AS paid_amount, COALESCE(p.refunded, 0) AS refunded_amount,
                    COALESCE(p.paid, 0) - COALESCE(p.refunded, 0) AS net_revenue,
-                   si.confirmed_at + make_interval(days => s.max_days) AS return_deadline,
+                   -- hạn đổi / trả tính từ đơn gốc đầu tiên: đơn đổi kế thừa hạn của đơn đã đổi (08/12)
+                   fn_return_root_at(si.sales_invoice_id) + make_interval(days => s.max_days) AS return_deadline,
                    (SELECT o.invoice_no FROM sales_returns r JOIN sales_invoices o ON o.sales_invoice_id = r.sales_invoice_id
                      WHERE r.new_invoice_id = si.sales_invoice_id LIMIT 1) AS parent_invoice_no,
                    (SELECT r.return_no FROM sales_returns r WHERE r.new_invoice_id = si.sales_invoice_id LIMIT 1) AS parent_return_no,

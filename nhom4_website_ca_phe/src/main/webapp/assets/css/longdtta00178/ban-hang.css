@@ -3550,3 +3550,9 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .rt-mode span { color: var(--c-muted); font-variant-numeric: tabular-nums; }
 .rt-mode.fast { background: var(--c-ok-bg); border-color: var(--c-ok-line); color: var(--c-ok); }
 .rt-mode.approval { background: var(--c-warn-bg); border-color: var(--c-warn-line); color: var(--c-warn); }
+/* Đối chiếu tiền mặt cuối ngày (trang Hóa đơn) */
+.modal-box.modal-cash { width: 1000px; }
+.cash-bar { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; }
+.cash-bar input { height: 36px; padding: 0 8px; border: 1px solid var(--c-line-strong); border-radius: 2px; }
+.cash-table td, .cash-table th { white-space: nowrap; }
+.cash-foot { margin-top: 10px; }

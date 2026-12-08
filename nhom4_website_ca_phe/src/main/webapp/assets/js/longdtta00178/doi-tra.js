@@ -67,6 +67,8 @@ function msg(id, text, ok) {
     box.classList.toggle("msg-ok", !!ok);
 }
 function criteria() { return !current ? [] : isCounter() ? current.counterCriteria || [] : current.criteria; }
+/** Ô "Khách nhận tiền" đang hiện (phiếu có duyệt, hoặc phiếu nhanh phải chờ chủ duyệt) */
+function askRefundPref() { return document.getElementById("refundPrefField").style.display !== "none"; }
 function rejectMode() { return document.getElementById("rejectBox").style.display !== "none"; }
 /** Tại quầy (còn trong thời hạn, khách chưa rời quầy): không kiểm bao bì */
 function isCounter() { return !!current && document.getElementById("fChannel").value === "COUNTER"; }
@@ -130,12 +132,13 @@ function renderInvoice() {
         : Math.floor(minutes / 1440) + " ngày";
     document.getElementById("iNo").innerHTML = `<a class="link" href="hoa-don.html?id=${inv.salesInvoiceId}" target="_blank" title="Mở chi tiết hóa đơn">${esc(inv.invoiceNo)} <i class="bi bi-box-arrow-up-right"></i></a>`;
     // Thông tin đơn: thời điểm + hạn đổi/trả, rồi tiền theo thứ tự tổng tiền -> đã thu -> trừ cấn trừ / hoàn -> còn giữ
-    const deadline = new Date(new Date(inv.confirmedAt).getTime() + inv.maxDays * 86400000);
+    // Hạn 7 ngày tính từ đơn gốc đầu tiên: đơn đổi kế thừa hạn của đơn đã đổi
+    const deadline = new Date(new Date(inv.rootAt || inv.confirmedAt).getTime() + inv.maxDays * 86400000);
     const credited = Number(inv.creditedAmount || 0), refunded = Number(inv.refundedAmount || 0);
     const cell = (label, value, cls) => `<div class="rt-inv-cell ${cls || ""}"><small>${label}</small><b>${value}</b></div>`;
     document.getElementById("iInfo").innerHTML = `
         <div class="rt-inv-time">Xác nhận lúc <b>${dt(inv.confirmedAt)}</b> · ${since} trước
-            <span class="sep">|</span> Hạn đổi / trả <b>${dt(deadline.toISOString())}</b></div>
+            <span class="sep">|</span> Hạn đổi / trả <b>${dt(deadline.toISOString())}</b>${inv.fromExchange ? " · theo đơn gốc" : ""}</div>
         <div class="rt-inv-money">
           ${cell("Tổng tiền hàng", money(inv.totalAmount))}
           ${cell("Đã thu", money(inv.chargedAmount))}
@@ -795,7 +798,7 @@ function updateForm(e) {
         : creditNow ? "Lập phiếu và đơn đổi, mở màn bán hàng chọn hàng mới. Tiền hàng trả cấn trừ vào đơn đổi."
         : "Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, chủ duyệt xong hoàn tiền hàng trả riêng.";
     // Đổi hàng không hỏi cách nhận tiền: phần dư hoàn tiền mặt nếu khách có mặt lúc xác nhận đơn đổi, chuyển khoản nếu đã về
-    document.getElementById("refundPrefField").style.display = afterLeave && !exchange ? "" : "none";
+    // (hiện / ẩn ô "Khách nhận tiền" đặt sau khi biết phiếu nhanh có phải chờ duyệt không, xem askRefundPref)
     const custOk = !!document.getElementById("fCustomerName").value.trim()
         && PHONE_RE.test(document.getElementById("fCustomerPhone").value.trim());
     document.getElementById("btnReject").style.display = me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
@@ -812,6 +815,9 @@ function updateForm(e) {
     const counterWait = !afterLeave && (s.defective > 0 || typedWait);   // tại quầy: túi xì hơi / gõ tay -> chờ chủ duyệt
     document.getElementById("manualReasonBox").hidden = s.typed === 0;
     const manualOk = s.typed === 0 || !!document.getElementById("fManualReason").value.trim();
+    // Hỏi cách khách nhận tiền: phiếu có duyệt (trả hàng), hoặc phiếu nhanh phải chờ chủ duyệt (khách có thể không chờ được)
+    const askPref = !exchange && (afterLeave || counterWait);
+    document.getElementById("refundPrefField").style.display = askPref ? "" : "none";
     const moneyState = counterWait ? "Chờ chủ duyệt, " + (s.defective ? "có túi xì hơi" : "có túi gõ tay mã lô")
         : exchange ? (creditNow ? "Cấn trừ ngay" : "Chờ chủ duyệt")
         : !afterLeave ? "Hoàn ngay tại quầy" : me.canApprove ? "Chủ duyệt luôn" : "Chờ chủ duyệt";
@@ -846,7 +852,7 @@ function updateForm(e) {
         if (left > 0) need.push("Còn " + left + " túi chưa kiểm xong");
         if (s.blocked) need.push("Bỏ túi đã mở ở bước 2");
         if (s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
-        if (afterLeave && !exchange && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
+        if (askRefundPref() && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
         if (!custOk) need.push("Chưa nhập đủ họ tên, SĐT khách");
         if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do");
     }
@@ -971,9 +977,7 @@ function buildForm(action, reason) {
         });
         return q.toString();
     }).join("\n"));
-    if (channel === "AFTER_LEAVE" && document.getElementById("fType").value !== "EXCHANGE") {
-        form.append("refundPref", document.getElementById("fRefundPref").value);
-    }
+    if (askRefundPref()) form.append("refundPref", document.getElementById("fRefundPref").value);
     form.append("manualReason", document.getElementById("fManualReason").value.trim());
     form.append("customerName", document.getElementById("fCustomerName").value.trim());
     form.append("customerPhone", document.getElementById("fCustomerPhone").value.trim());
@@ -1000,8 +1004,7 @@ async function submit(action) {
             document.getElementById("fCustomerPhone").focus();
             return;
         }
-        if (channel === "AFTER_LEAVE" && document.getElementById("fType").value !== "EXCHANGE"
-            && !document.getElementById("fRefundPref").value) {
+        if (askRefundPref() && !document.getElementById("fRefundPref").value) {
             msg("submitMsg", "Chọn cách khách nhận tiền");
             document.getElementById("fRefundPref").focus();
             return;

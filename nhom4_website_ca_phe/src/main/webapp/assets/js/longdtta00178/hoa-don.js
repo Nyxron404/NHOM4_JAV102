@@ -801,8 +801,47 @@ function bindEvents() {
     document.getElementById("btnDoPrint").addEventListener("click", printReprint);
     let fitTimer = null;
     window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(refitPage, 200); });
+    window.addEventListener("hashchange", () => { if (location.hash === "#modal-cash") loadCash(); });
+    document.getElementById("cashDate").addEventListener("change", loadCash);
 }
 
+
+/* ---------- Đối chiếu tiền mặt cuối ngày (08/12): chủ chọn ngày, nhân viên chỉ xem hôm nay ---------- */
+async function loadCash() {
+    const input = document.getElementById("cashDate");
+    const body = document.getElementById("cashBody");
+    body.innerHTML = '<div class="muted">Đang tải…</div>';
+    let data;
+    try {
+        data = await getJson(API_INVOICE + "?action=cashDay&date=" + encodeURIComponent(input.value || ""));
+    } catch (error) {
+        body.innerHTML = `<div class="muted">Lỗi: ${esc(error.message)}</div>`;
+        return;
+    }
+    input.value = data.date;
+    input.disabled = !data.canPickDate;
+    input.max = todayIso();
+    document.getElementById("cashNote").textContent = data.canPickDate ? "" : "Nhân viên chỉ xem được hôm nay";
+    const rows = data.rows || [];
+    if (!rows.length) { body.innerHTML = '<div class="muted">Không có giao dịch trong ngày.</div>'; return; }
+    const sum = k => rows.reduce((n, r) => n + Number(r[k] || 0), 0);
+    const tr = (r, total) => `<tr class="${total ? "row-total" : ""}">
+        <td>${total ? "Tổng" : esc(r.staffName)}</td>
+        <td class="num">${money(r.cashIn)}<div class="sub">${r.cashInCount} lần</div></td>
+        <td class="num">${Number(r.cashRefund) ? "−" + money(r.cashRefund) : "—"}<div class="sub">${r.cashRefundCount} lần</div></td>
+        <td class="num">${Number(r.cashBack) ? "−" + money(r.cashBack) : "—"}</td>
+        <td class="num"><b>${money(r.cashNet)}</b></td>
+        <td class="num">${money(r.transferIn)}</td>
+        <td class="num">${Number(r.transferRefund) ? "−" + money(r.transferRefund) : "—"}</td></tr>`;
+    const total = { cashIn: sum("cashIn"), cashInCount: sum("cashInCount"), cashRefund: sum("cashRefund"),
+        cashRefundCount: sum("cashRefundCount"), cashBack: sum("cashBack"), cashNet: sum("cashNet"),
+        transferIn: sum("transferIn"), transferRefund: sum("transferRefund") };
+    body.innerHTML = `<table class="table cash-table">
+        <thead><tr><th>Nhân viên</th><th class="num">Thu tiền mặt</th><th class="num">Hoàn tiền mặt</th>
+          <th class="num">Thối CK dư</th><th class="num">Tiền mặt phải có</th><th class="num">Thu chuyển khoản</th>
+          <th class="num">Hoàn chuyển khoản</th></tr></thead>
+        <tbody>${rows.map(r => tr(r)).join("")}${rows.length > 1 ? tr(total, true) : ""}</tbody></table>`;
+}
 
 /* ---------- Khởi động: mặc định xem hóa đơn hôm nay ---------- */
 document.addEventListener("DOMContentLoaded", () => {

@@ -30,7 +30,7 @@
     const COUNT_STATUS = { DRAFT: "Nháp", PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
     const COUNT_TYPE = { COUNT: "Kiểm kê", ADJUSTMENT: "Điều chỉnh lô" };
     // Nhãn loại thông báo (UC127)
-    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", OUT_OF_STOCK: "Hết hàng", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả", QR_REPORT: "Báo cáo QR không hợp lệ" };
+    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", OUT_OF_STOCK: "Hết hàng", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả", QR_REPORT: "Báo cáo QR không hợp lệ", LATE_PAYMENT: "Tiền về QR đã đóng" };
 
     // Các biểu tượng SVG dùng trên nút
     const ICON = {
@@ -1596,6 +1596,10 @@
                     ["Người báo", esc(d.qrReporterName || "Khách hàng")],
                     ["Trạng thái", badge(d.qrReportStatus, QR_STATUS)], ["Ghi chú", esc(d.qrReportNote || "—")]);
                 link = `<a class="btn-big primary" href="../../qr.html?report=${encodeURIComponent(d.qrReportId)}">${ICON.box} Mở báo cáo QR</a>`;
+            // Tiền SePay về cho QR đã đóng (bán hàng, 08/12): mở trang Cấu hình bán hàng để xử lý
+            } else if (d.paymentId) {
+                items.push(["Đơn", esc(d.paymentInvoiceNo || "")], ["Số tiền", `<b>${num(d.paymentAmount)}đ</b>`]);
+                link = `<a class="btn-big primary" href="../longdtta00178/cau-hinh-ban-hang.html">${ICON.box} Xử lý thanh toán ngoại lệ</a>`;
             // Thông báo đổi/trả (RETURN_REQ, DEFECT_ITEM): mã phiếu, trạng thái, nút mở phiếu đổi/trả
             } else if (d.salesReturnId) {
                 const RETURN_STATUS = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };

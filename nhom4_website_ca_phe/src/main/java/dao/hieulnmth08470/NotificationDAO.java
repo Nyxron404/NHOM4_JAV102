@@ -24,7 +24,8 @@ public class NotificationDAO {
 
     // Các loại hợp lệ của UC127, gồm báo cáo QR do phần sản phẩm tạo ra.
     private static final List<String> TYPES = List.of(
-            "NEAR_EXPIRY", "EXPIRED", "LOW_STOCK", "OUT_OF_STOCK", "RETURN_REQ", "DEFECT_ITEM", "QR_REPORT");   // [Tồn theo khối lượng] + OUT_OF_STOCK
+            "NEAR_EXPIRY", "EXPIRED", "LOW_STOCK", "OUT_OF_STOCK", "RETURN_REQ", "DEFECT_ITEM", "QR_REPORT",
+            "LATE_PAYMENT");   // 08/12 bán hàng: tiền SePay về cho QR đã đóng   // [Tồn theo khối lượng] + OUT_OF_STOCK
 
     // ================================================================== UC113, UC125, UC126
 
@@ -199,8 +200,11 @@ public class NotificationDAO {
                            qr.reason AS qr_report_reason, qr.note AS qr_report_note,
                            qr.status AS qr_report_status, qr_product.product_name AS qr_product_name,
                            reporter.full_name AS qr_reporter_name,
+                           n.payment_id, lp_si.invoice_no AS payment_invoice_no, lp.amount AS payment_amount,
                            r.read_at
                     FROM notifications n
+                    LEFT JOIN payments lp          ON lp.payment_id = n.payment_id          -- LATE_PAYMENT (bán hàng)
+                    LEFT JOIN sales_invoices lp_si ON lp_si.sales_invoice_id = lp.sales_invoice_id
                     LEFT JOIN sales_returns sr ON sr.sales_return_id = n.sales_return_id
                     LEFT JOIN qr_invalid_reports qr ON qr.report_id = n.qr_report_id
                     LEFT JOIN products qr_product ON qr_product.product_id = qr.product_id

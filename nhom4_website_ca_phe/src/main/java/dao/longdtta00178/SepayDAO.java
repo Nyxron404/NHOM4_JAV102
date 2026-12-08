@@ -223,6 +223,18 @@ public class SepayDAO {
                         ps.executeUpdate();
                     }
                     result = "PAID_BUT_CLOSED";
+                    // Báo chủ: tiền về cho QR đã đóng, xử lý ở Cấu hình bán hàng > Thanh toán ngoại lệ (08/12)
+                    try (PreparedStatement ps = con.prepareStatement("""
+                            INSERT INTO notifications (notification_type, payment_id, message)
+                            SELECT 'LATE_PAYMENT', ?, 'Tiền SePay về cho QR đã đóng: đơn ' || si.invoice_no || ' · '
+                                   || to_char(?::numeric, 'FM999G999G999') || 'đ. Xử lý ở Cấu hình bán hàng, mục Thanh toán ngoại lệ'
+                            FROM sales_invoices si WHERE si.sales_invoice_id = ?
+                            """)) {
+                        ps.setLong(1, paymentId);
+                        ps.setBigDecimal(2, received);
+                        ps.setLong(3, invoiceId);
+                        ps.executeUpdate();
+                    }
                 }
 
                 con.commit();
