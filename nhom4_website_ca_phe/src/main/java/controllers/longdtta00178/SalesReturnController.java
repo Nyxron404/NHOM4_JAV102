@@ -53,6 +53,7 @@ import jakarta.servlet.http.Part;
  *   POST action=refund         id, methodCode=CASH|BANK_TRANSFER_MANUAL + chứng từ -> [187]
  *        chứng từ (08/12): receiverName, receiverPhone, receiverNote (người nhận khác khách trên phiếu),
  *        bankName, accountLast4, accountHolder, txnRef (chuyển khoản), proofToken (ảnh từ uploadProof), proofNote
+ *   POST action=reopenExchange id -> đơn đổi của phiếu đã hủy: lập đơn chờ mới, gắn lại phiếu -> {newInvoiceId}
  *   POST action=uploadProof    image -> {token, url}: ảnh phiếu chi có chữ ký / ảnh giao dịch chuyển khoản
  *   POST action=attachProof    paymentId + chứng từ -> chủ bổ sung chứng từ cho khoản hoàn cũ
  *   GET  ?action=refundHistory&keyword=   -> tra khoản đã hoàn theo SĐT / mã giao dịch / số đơn / mã phiếu
@@ -290,6 +291,17 @@ public class SalesReturnController extends HttpServlet {
                     proofDao.attach(Long.parseLong(req.getParameter("paymentId")), readProof(req, session), userId);
                     forgetProof(session, blank(req.getParameter("proofToken")));
                     result.put("message", "Đã bổ sung chứng từ hoàn tiền");
+                }
+                case "reopenExchange" -> {
+                    // Đơn đổi bị hủy (quá 10 phút chưa xác nhận...): khách vẫn ở quầy -> lập đơn đổi mới cho phiếu
+                    if (!AuthSession.can(session, PERM_COUNTER) && !AuthSession.can(session, PERM_APPROVE)) {
+                        fail(resp, 403, "Không có quyền đổi / trả hàng");
+                        return;
+                    }
+                    SalesReturnDAO.Created re = dao.reopenExchange(Long.parseLong(req.getParameter("id")), userId);
+                    result.put("newInvoiceId", re.newInvoiceId());
+                    result.put("newInvoiceNo", re.newInvoiceNo());
+                    result.put("message", "Đã lập lại đơn đổi " + re.newInvoiceNo());
                 }
                 case "pickedUp" -> {
                     if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }

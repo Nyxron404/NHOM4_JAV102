@@ -277,7 +277,7 @@ const LABEL = {
     EXPORT_INVOICE: "In hóa đơn", REPRINT_INVOICE: "In lại hóa đơn",
     CANCEL_PENDING_INVOICE: "Hủy đơn chờ", AUTO_CANCEL_DRAFT: "Tự hủy đơn chờ quá hạn",
     EXCHANGE_CREDIT: "Cấn trừ tiền hàng hoàn", DISPOSE: "Xuất hủy hàng",
-    ATTACH_REFUND_PROOF: "Bổ sung chứng từ hoàn tiền",
+    ATTACH_REFUND_PROOF: "Bổ sung chứng từ hoàn tiền", REOPEN_EXCHANGE: "Lập lại đơn đổi",
     REFUND_PAID: "Chi hoàn tiền", REFUND_AUTO: "Thối tiền mặt tại quầy", CREDIT_TO_EXCHANGE: "Cấn trừ sang đơn đổi",
     ENABLE_PAYMENT_METHOD: "Bật phương thức thanh toán", DISABLE_PAYMENT_METHOD: "Tắt phương thức thanh toán", CANCEL_PAID_INVOICE: "Hủy đơn đã xác nhận (cũ)", EDIT_PAID_INVOICE: "Sửa đơn (cũ)",
     CLOSE_PAYMENT: "Đóng giao dịch", ACCEPT_LATE_PAYMENT: "Nhận tiền chuyển trễ", REFUND_OVERPAID: "Hoàn tiền trả dư",

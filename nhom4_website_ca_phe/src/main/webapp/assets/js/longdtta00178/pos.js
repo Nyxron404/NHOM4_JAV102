@@ -172,9 +172,6 @@ function defaultLot(p) {
 function rowHtml(p) {
     const lots = p.lots || [];
     const lot = defaultLot(p);
-    const image = p.imageUrl
-        ? `<img class="prod-img" src="${esc(p.imageUrl)}" alt="" loading="lazy" onerror="imgFallback(this)" />`
-        : '<span class="prod-img prod-img-empty"><i class="bi bi-cup-hot"></i></span>';
     const formBadge = p.wholeBean
         ? '<span class="badge badge-wb">Nguyên hạt</span>'
         : `<span class="badge badge-ground">${esc(p.grindName || "Xay sẵn")}</span>`;
@@ -195,13 +192,9 @@ function rowHtml(p) {
     return `
       <tr data-card-key="${esc(p.cardKey)}" class="${lots.length ? "" : "row-off"} ${lot && lot.nearExpiry ? "row-near" : ""}">
         <td class="col-prod">
-          <div class="prod">
-            ${image}
-            <div class="min-w-0">
-              <div class="prod-name" title="${esc(itemName(p.variantName, p.weightG))}">${esc(itemName(p.variantName, p.weightG))}</div>
-              <div class="prod-meta">${formBadge}</div>
-            </div>
-          </div>
+          <!-- 08/12: bỏ ảnh sản phẩm cho thoáng, tên không bị chèn -->
+          <div class="prod-name" title="${esc(itemName(p.variantName, p.weightG))}">${esc(itemName(p.variantName, p.weightG))}</div>
+          <div class="prod-meta">${formBadge}</div>
         </td>
         <td class="col-lot">${lotCell}</td>
         ${lotCellsHtml(p, lot)}
@@ -232,14 +225,6 @@ function lotCellsHtml(p, lot) {
 
 function findCard(cardKey) {
     return lastCards.find(v => v.cardKey === cardKey) || null;
-}
-
-// Ảnh lỗi: thay bằng ô biểu tượng
-function imgFallback(img) {
-    const box = document.createElement("span");
-    box.className = "prod-img prod-img-empty";
-    box.innerHTML = '<i class="bi bi-cup-hot"></i>';
-    img.replaceWith(box);
 }
 
 // "2027-11-08" -> 08/11/27

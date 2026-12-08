@@ -1123,11 +1123,17 @@ async function openDetail(id) {
                          Khách bỏ đổi thì hủy đơn đổi ở màn bán hàng rồi hoàn tiền tại đây.</div>`;
         } else if ((me.canApprove && (cashOk || transferOk)) || staffCash) {
             const label = exchange ? "Hoàn tiền phần chưa đổi" : "Hoàn tiền";
+            // Đơn đổi bị hủy, chưa cấn trừ / hoàn đồng nào: khách vẫn muốn đổi -> lập lại đơn đổi
+            const reopen = exchange && h.newInvoiceStatus === "CANCELLED" && Number(h.refundedAmount) === 0
+                && (me.canApprove || me.canCounter);
             actions = `
               <div class="hint">${exchange ? "Phần giá trị hàng trả chưa cấn trừ hết vào đơn đổi." : "Đã duyệt nhưng chưa hoàn đủ tiền."}
                 ${h.customerName ? " Liên hệ khách " + esc(h.customerName) + " " + esc(h.customerPhone || "") + "." : ""}</div>
+              ${reopen ? `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn đổi ${esc(h.newInvoiceNo)} đã bị hủy.
+                  Khách vẫn đổi thì lập lại đơn đổi, khách không đổi nữa thì hoàn tiền.</span></div>` : ""}
               <div class="modal-actions">
-                ${cashOk ? `<button class="btn btn-primary" data-act="refund" data-method="CASH" data-id="${h.salesReturnId}"><i class="bi bi-cash"></i> ${label}: tiền mặt</button>` : ""}
+                ${reopen ? `<button class="btn btn-primary" data-act="reopenExchange" data-id="${h.salesReturnId}"><i class="bi bi-arrow-repeat"></i> Lập lại đơn đổi</button>` : ""}
+                ${cashOk ? `<button class="btn ${reopen ? "" : "btn-primary"}" data-act="refund" data-method="CASH" data-id="${h.salesReturnId}"><i class="bi bi-cash"></i> ${label}: tiền mặt</button>` : ""}
                 ${transferOk ? `<button class="btn ${cashOk ? "" : "btn-primary"}" data-act="refund" data-method="BANK_TRANSFER_MANUAL" data-id="${h.salesReturnId}"><i class="bi bi-bank"></i> ${label}: chuyển khoản</button>` : ""}
               </div>`;
         }
@@ -1146,6 +1152,22 @@ async function detailAction(button) {
     const act = button.dataset.act;
     const id = button.dataset.id;
     if (act === "refund") { openRefundForReturn(Number(id), button.dataset.method); return; }
+    if (act === "reopenExchange") {
+        if (!(await cmsConfirm("Lập đơn đổi mới cho phiếu này? Đơn đổi cũ đã hủy giữ nguyên."))) return;
+        const f = new FormData();
+        f.append("action", "reopenExchange");
+        f.append("id", id);
+        button.disabled = true;
+        try {
+            const res = await postForm(f);
+            cmsToast(res.message, "ok");
+            location.href = "pos.html?open=" + res.newInvoiceId;
+        } catch (e) {
+            cmsToast(e.message, "error");
+            button.disabled = false;
+        }
+        return;
+    }
     if (act === "attachProof") { openAttachProof(button.dataset.payment); return; }
     const noteBox = document.getElementById(act === "rejectRequest" ? "dRejectNote" : "dNote");
     const note = noteBox ? noteBox.value.trim() : "";

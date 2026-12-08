@@ -3507,3 +3507,16 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .pay-paid .kv-back { color: var(--c-warn); font-weight: 600; }
 .pay-paid .kv-back .money { color: var(--c-warn); }
 #confirmBackNote { margin: 8px 0; }
+
+/* 08/12: POS bỏ ảnh sản phẩm - chia lại cột cho tên và mã lô hiện đủ, không cuộn ngang */
+.pos-page .pos-table { min-width: 0; }
+.pos-page .pos-table .col-prod { width: 31%; }
+.pos-page .pos-table .col-lot { width: 20%; }
+.pos-page .pos-table .col-exp { width: 10%; }
+.pos-page .pos-table .col-onhand { width: 6%; }
+.pos-page .pos-table .col-stock { width: 9%; }
+.pos-page .pos-table .col-held { width: 6%; }
+.pos-page .pos-table .col-price { width: 11%; }
+.pos-page .pos-table .col-act { width: 7%; }
+.pos-page .pos-table .col-prod .prod-meta { margin-top: 4px; }
+.pos-page .pos-table .lot-select { text-overflow: clip; padding-right: 28px; font-size: 15px; }

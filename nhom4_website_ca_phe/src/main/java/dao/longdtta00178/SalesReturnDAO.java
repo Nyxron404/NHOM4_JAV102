@@ -695,6 +695,58 @@ public class SalesReturnDAO {
         return "COMPLETED".equals(ns) ? "TRANSFER" : "CASH_OR_TRANSFER";
     }
 
+    /**
+     * LẬP LẠI ĐƠN ĐỔI (08/12): đơn đổi của phiếu đã bị hủy (tự hủy quá hạn / hủy tay) mà tiền hàng trả chưa cấn trừ,
+     * chưa hoàn -> tạo đơn chờ mới, gắn lại vào phiếu để khách chọn hàng đổi tiếp. Đơn cũ giữ nguyên trạng thái hủy.
+     */
+    public Created reopenExchange(long returnId, int userId) throws SQLException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                Map<String, Object> r = one(con, """
+                        SELECT r.return_no, r.status, r.request_type, r.sales_invoice_id, r.new_invoice_id,
+                               ni.order_status AS new_status, ni.invoice_no AS old_new_no,
+                               (SELECT COUNT(*) FROM payments p WHERE p.sales_return_id = r.sales_return_id
+                                  AND p.status = 'SUCCESS' AND p.payment_kind = 'REFUND')::int AS refunds
+                        FROM sales_returns r
+                        LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
+                        WHERE r.sales_return_id = ? FOR UPDATE OF r
+                        """, returnId);
+                if (r == null) throw new IllegalArgumentException("Không tìm thấy phiếu đổi / trả");
+                if (!"EXCHANGE".equals(r.get("requestType"))) throw new IllegalArgumentException("Phiếu này không phải đổi hàng");
+                if (!"APPROVED".equals(r.get("status"))) throw new IllegalArgumentException("Phiếu chưa được duyệt");
+                if (!"CANCELLED".equals(r.get("newStatus"))) {
+                    throw new IllegalArgumentException("DRAFT".equals(r.get("newStatus"))
+                            ? "Đơn đổi " + r.get("oldNewNo") + " vẫn đang lập, mở ở màn bán hàng"
+                            : "Đơn đổi đã xác nhận, không lập lại được");
+                }
+                if (((Number) r.get("refunds")).intValue() > 0) {
+                    throw new IllegalArgumentException("Phiếu đã cấn trừ / hoàn tiền một phần, không lập lại đơn đổi được");
+                }
+                long invoiceId = ((Number) r.get("salesInvoiceId")).longValue();
+                if (refundable(con, returnId, invoiceId).signum() <= 0) {
+                    throw new IllegalArgumentException("Phiếu không còn tiền hàng trả để cấn trừ");
+                }
+                long newId = SalesOrderDAO.insertDraft(con, userId);
+                try (PreparedStatement ps = con.prepareStatement(
+                        "UPDATE sales_returns SET new_invoice_id = ? WHERE sales_return_id = ?")) {
+                    ps.setLong(1, newId);
+                    ps.setLong(2, returnId);
+                    ps.executeUpdate();
+                }
+                String newNo = (String) one(con, "SELECT invoice_no FROM sales_invoices WHERE sales_invoice_id = ?",
+                        newId).get("invoiceNo");
+                audit(con, userId, "REOPEN_EXCHANGE", returnId,
+                        "{\"oldInvoiceNo\":\"" + r.get("oldNewNo") + "\",\"newInvoiceNo\":\"" + newNo + "\"}");
+                con.commit();
+                return new Created(returnId, newId, newNo);
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
     /* =========================================================
        [187] CHỦ HOÀN TIỀN YÊU CẦU ĐÃ DUYỆT (CASH | BANK_TRANSFER_MANUAL), mỗi phiếu hoàn 1 lần
        ========================================================= */
