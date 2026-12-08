@@ -326,7 +326,7 @@ async function refreshNotifyCount() {
 window.refreshNotifyCount = refreshNotifyCount;
 if (document.getElementById("header")) {
     refreshNotifyCount();
-    setInterval(refreshNotifyCount, 60000);
+    setInterval(function () { if (!document.hidden) refreshNotifyCount(); }, 60000);   // tab ẩn thì thôi hỏi
 }
 
 // Đăng xuất (UC2): đóng phiên trên server rồi về trang đăng nhập

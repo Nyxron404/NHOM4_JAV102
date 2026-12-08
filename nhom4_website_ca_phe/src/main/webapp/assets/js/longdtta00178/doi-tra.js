@@ -148,11 +148,7 @@ function renderInvoice() {
         warn += `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn này đã từng bị từ chối đổi / trả ${current.rejectedCount} lần. Xem lịch sử bên dưới trước khi xử lý.</span></div>`;
     }
     const prior = current.priorRefunds || [];
-    if (prior.length) {
-        const sum = prior.reduce((n, p) => n + Number(p.amount), 0);
-        warn += `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>Đơn này đã hoàn ${money(sum)} qua ${prior.length} lần.
-                 Đối chiếu chứng từ trước khi nhận đổi / trả tiếp.</span></div>` + priorList(prior);
-    }
+    if (prior.length) warn += priorInfo(prior);
     document.getElementById("iWarn").innerHTML = warn;
     document.getElementById("phoneWarn").innerHTML = "";
 
@@ -1543,17 +1539,13 @@ let storeInfo = null;       // thông tin in đầu phiếu chi (giống hóa đ
 function normName(t) { return String(t || "").trim().toLowerCase().replace(/\s+/g, " "); }
 function methodText(code) { return code === "CASH" ? "Tiền mặt" : "Chuyển khoản"; }
 
-/** Danh sách khoản đã hoàn (cảnh báo đòi hoàn lại): thời gian · số tiền · phương thức · người nhận · chứng từ */
-function priorList(rows) {
-    return `<div class="rf-prior-list">` + rows.map(p => `
-        <div class="rf-prior-row">
-          <span>${dt(p.paidAt)}</span>
-          <b>${money(p.amount)}</b>
-          <span>${esc(p.methodName)}${p.bankTxnRef ? " · GD " + esc(p.bankTxnRef) : ""}</span>
-          <span>${esc(p.invoiceNo)}${p.returnNo ? ` · <span class="link rt-clickable" data-open="${p.salesReturnId}">${esc(p.returnNo)}</span>` : ""}</span>
-          <span>${p.hasProof ? esc(p.receiverName) + " · " + esc(p.receiverPhone) : '<span class="text-danger">Chưa có chứng từ</span>'}</span>
-          <span>${p.imageUrl ? `<a class="link" href="${esc(p.imageUrl)}" target="_blank"><i class="bi bi-image"></i> Xem ảnh</a>` : ""}</span>
-        </div>`).join("") + `</div>`;
+/** Khoản đã hoàn của CHÍNH đơn này: 1 dòng thông tin xám (không cảnh báo) - giải thích vì sao số còn hoàn nhỏ hơn.
+    Tra theo SĐT khách chỉ ở ô "Tra cứu khoản đã hoàn" (tab Chờ hoàn tiền). */
+function priorInfo(rows) {
+    const sum = rows.reduce((n, p) => n + Number(p.amount), 0);
+    return `<div class="rf-prior-info"><i class="bi bi-info-circle"></i> Đơn này đã hoàn ${money(sum)}: `
+        + rows.map(p => `${esc(p.returnNo || "thu dư")} · ${esc(p.methodName).toLowerCase()} · ${money(p.amount)}`
+            + (p.hasProof ? "" : " · chưa có chứng từ")).join("; ") + `</div>`;
 }
 
 /** Ô "Người nhận, chứng từ" của 1 khoản hoàn trong chi tiết phiếu */
@@ -1570,21 +1562,6 @@ function proofCell(p, h) {
     return `<div class="rf-proof-cell"><div>${lines.join("<br>")}</div>`
         + (p.proofImage ? `<div class="rt-thumbs">${imgThumb({ imageUrl: p.proofImage }, "Chứng từ hoàn " + money(p.amount))}</div>` : "")
         + `</div>`;
-}
-
-/** Lập phiếu: SĐT khách đã từng được hoàn ở đơn khác -> cảnh báo */
-async function checkPhonePrior() {
-    const box = document.getElementById("phoneWarn");
-    const phone = document.getElementById("fCustomerPhone").value.trim();
-    box.innerHTML = "";
-    if (!current || !PHONE_RE.test(phone)) return;
-    try {
-        const rows = (await getJson({ action: "priorRefunds", phone: phone }))
-            .filter(p => p.salesInvoiceId !== current.invoice.salesInvoiceId);
-        if (!rows.length) return;
-        box.innerHTML = `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i><span>SĐT ${esc(phone)} đã được hoàn
-            ${money(rows.reduce((n, p) => n + Number(p.amount), 0))} ở ${rows.length} lần khác.</span></div>` + priorList(rows);
-    } catch (e) { /* tra cứu phụ, lỗi thì bỏ qua */ }
 }
 
 async function openRefundForReturn(returnId, method) {
@@ -1652,13 +1629,12 @@ async function showRefundBox() {
     document.getElementById("refundBox").style.display = "";
     document.getElementById(st.slipName ? (cash ? "rfPrint" : "rfBank") : "rfName").focus();
 
-    // Đơn / SĐT này đã từng được hoàn: hiện để đối chiếu, tránh hoàn 2 lần
+    // Khoản đã hoàn trước đó của chính đơn này (thông tin, không cảnh báo)
     try {
-        const rows = (await getJson({ action: "priorRefunds", invoiceId: st.invoiceId, phone: st.slipPhone }))
+        const rows = (await getJson({ action: "priorRefunds", invoiceId: st.invoiceId }))
             .filter(p => String(p.paymentId) !== String(st.paymentId));
         if (refundState !== st || !rows.length) return;
-        document.getElementById("rfPrior").innerHTML = `<div class="rt-warn"><i class="bi bi-exclamation-triangle"></i>
-            <span>Đơn hoặc SĐT này đã được hoàn ${rows.length} lần. Đối chiếu trước khi hoàn tiếp.</span></div>` + priorList(rows);
+        document.getElementById("rfPrior").innerHTML = priorInfo(rows);
     } catch (e) { /* bỏ qua */ }
 }
 
@@ -1907,7 +1883,6 @@ function bindEvents() {
     document.getElementById("fReasonCode").addEventListener("change", updateForm);
     document.getElementById("fRefundPref").addEventListener("change", updateForm);
     ["fCustomerName", "fCustomerPhone"].forEach(id => document.getElementById(id).addEventListener("input", updateForm));
-    document.getElementById("fCustomerPhone").addEventListener("change", checkPhonePrior);
 
     // Hộp hoàn tiền + chứng từ
     document.getElementById("rfOk").addEventListener("click", submitRefund);
@@ -2064,7 +2039,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     if (me.canResolveDefect) document.getElementById("tabDefectBtn").style.display = "";
     loadCounts();
-    setInterval(loadCounts, 30000);              // phiếu khách chờ được chủ duyệt từ xa: báo trong 30 giây
+    setInterval(() => { if (!document.hidden) loadCounts(); }, 30000);              // phiếu khách chờ được chủ duyệt từ xa: báo trong 30 giây
     renderSteps();
     watchSticky();
 

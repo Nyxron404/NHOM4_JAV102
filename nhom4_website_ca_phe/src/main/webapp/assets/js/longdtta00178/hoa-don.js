@@ -581,25 +581,51 @@ function stepsHtml(g) {
         g.orderStatus === "CANCELLED"
             ? { title: "Đã hủy", state: "cancel", at: g.cancelledAt }
             : { title: "Xác nhận", state: g.orderStatus === "COMPLETED" ? "done" : "idle", at: g.confirmedAt },
-        { title: "Hậu mãi", state: hasAfterSale ? "after" : "idle", at: hasAfterSale ? firstReturn : null }
+        hasAfterSale ? afterSaleStep(firstReturn) : { title: "Hậu mãi", state: "idle", at: null }
     ];
 
     // Vạch nối sang chặng sau: xanh khi chặng sau đã xong, vàng khi chờ thanh toán / thu thiếu / chưa thu,
     // đỏ khi chặng sau là hủy, còn lại xám
     const lineOf = next => !next ? "" : next.state === "cancel" ? "line-cancel"
-        : next.state === "warn" || next.state === "unpaid" || next.state === "current" ? "line-warn"
+        : next.state === "warn" || next.state === "unpaid" || next.state === "current" || next.state === "pending" ? "line-warn"
         : next.state === "done" || next.state === "after" ? "line-done" : "line-plain";
     return steps.map((s, i) => `
         <li class="inv-step is-${s.state} ${lineOf(steps[i + 1])}">
           <span class="inv-step-dot">${s.state === "cancel" ? '<i class="bi bi-x-lg"></i>'
               : s.state === "done" || s.state === "after" ? '<i class="bi bi-check-lg"></i>'
               : s.state === "warn" ? '<i class="bi bi-exclamation-lg"></i>'
+              : s.state === "pending" ? '<i class="bi bi-hourglass-split"></i>'
               : s.state === "unpaid" ? '<i class="bi bi-dash-lg"></i>' : i + 1}</span>
           <div class="inv-step-title">${s.title}</div>
-          <div class="inv-step-text">${s.at ? shortDateTime(s.at) : NO_TIME}</div>
+          <div class="inv-step-text">${s.note ? esc(s.note) : s.at ? shortDateTime(s.at) : NO_TIME}</div>
         </li>`).join("");
 }
 
+
+/* Chặng Hậu mãi: chỉ tích xanh khi MỌI yêu cầu đổi / trả đã xử lý xong (duyệt, cấn trừ, hoàn đủ tiền, khách lấy lại túi).
+   Còn việc dở -> đồng hồ cát vàng "Đang xử lý", dưới ghi việc còn lại. Xong hết -> giờ của thao tác cuối. */
+function afterSaleStep(firstReturn) {
+    const slips = [];
+    detail.returns.forEach(r => { if (!slips.some(x => x.returnNo === r.returnNo)) slips.push(r); });
+    const todo = [];
+    slips.forEach(s => {
+        const exchange = s.requestType === "EXCHANGE";
+        if (s.status === "PENDING") { todo.push("Chờ duyệt " + s.returnNo); return; }
+        if (s.status === "REJECTED") { if (s.pickupStatus === "WAITING") todo.push("Chờ khách lấy lại túi"); return; }
+        if (exchange && s.newInvoiceStatus === "DRAFT") { todo.push("Đơn đổi đang lập"); return; }
+        const left = Number(s.returnValue) - Number(s.creditAmount) - Number(s.cashBackAmount);
+        const coveredByExchange = exchange && s.newInvoiceStatus === "COMPLETED" && Number(s.newInvoiceTotal) >= Number(s.returnValue);
+        if (left > 0 && !coveredByExchange) todo.push("Chờ hoàn " + money(left));
+    });
+    if (todo.length) {
+        return { title: "Hậu mãi · đang xử lý", state: "pending", at: firstReturn,
+                 note: todo[0] + (todo.length > 1 ? " · +" + (todo.length - 1) : "") };
+    }
+    const times = [firstReturn];
+    slips.forEach(s => times.push(s.reviewedAt));
+    detail.payments.filter(p => p.paymentKind === "REFUND" && p.status === "SUCCESS").forEach(p => times.push(p.paidAt));
+    return { title: "Hậu mãi", state: "done", at: times.filter(Boolean).sort().pop() };
+}
 
 /* =====================================================================
    [147] IN LẠI HÓA ĐƠN (không có thuế)

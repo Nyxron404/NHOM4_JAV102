@@ -504,7 +504,13 @@ function stepLotQty(lineId, lotId, delta) {
         if (!a) return;
         w = wantedQty[key] = { lineId: lineId, lotId: lotId, quantity: a.quantity, timer: null, sending: 0 };
     }
-    w.quantity = Math.max(0, w.quantity + delta);
+    const a0 = currentOrder.allocations.find(x => x.salesLineId === lineId && x.lotId === lotId);
+    const max = maxOf(a0);
+    if (delta > 0 && w.quantity >= max) {
+        showOrderMessage("Lô " + (a0 ? a0.lotCode : "") + " chỉ còn bán được " + max + " túi. Quét QR trên túi nếu có hàng thật.", true);
+        return;
+    }
+    w.quantity = Math.max(0, Math.min(max, w.quantity + delta));
     clearTimeout(w.timer);
     w.timer = setTimeout(() => sendWantedQty(key), QTY_DEBOUNCE_MS);
     applyWantedQty();
@@ -557,6 +563,12 @@ function applyWantedQty() {
         if (input && document.activeElement !== input) input.value = w.quantity;
         const minus = document.querySelector('#orderLines button[data-action="lot-minus"]' + sel);
         if (minus) minus.disabled = w.quantity <= 0;
+        const plus = document.querySelector('#orderLines button[data-action="lot-plus"]' + sel);
+        const a = currentOrder.allocations.find(x => x.salesLineId === w.lineId && x.lotId === w.lotId);
+        if (plus) {
+            plus.disabled = w.quantity >= maxOf(a);
+            plus.title = plus.disabled ? "Tối đa " + maxOf(a) + " túi" : "";
+        }
         const line = currentOrder.lines.find(l => l.salesLineId === w.lineId);
         const amount = document.querySelector("#orderLines .oline" + sel + " .oline-amount");
         if (line && amount) amount.textContent = money(w.quantity * line.unitPrice);
@@ -757,6 +769,11 @@ function orderRows() {
 }
 
 // Dòng hàng cũ chưa gắn lô (đơn tạo trước khi bán theo lô)
+/** Số túi tối đa của lô trong đơn này = còn bán (tồn - đơn chờ khác giữ) + số túi đã quét. Không có số: không giới hạn */
+function maxOf(a) {
+    return a && a.maxQty != null ? Math.max(Number(a.maxQty), 0) : Infinity;
+}
+
 function missingLotLines() {
     return currentOrder.lines.filter(l => {
         const n = (currentOrder.allocations || []).filter(a => a.salesLineId === l.salesLineId)
@@ -784,8 +801,9 @@ function rowHtmlOrder(r, i) {
         <div class="oline-side">
           <span class="qty">
             <button type="button" data-action="lot-minus" ${ids} aria-label="Bớt 1 túi"><i class="bi bi-dash"></i></button>
-            <input class="qty-input lot-qty-input" type="number" min="0" value="${a.quantity}" ${ids} aria-label="Số túi" />
-            <button type="button" data-action="lot-plus" ${ids} aria-label="Thêm 1 túi"><i class="bi bi-plus"></i></button>
+            <input class="qty-input lot-qty-input" type="number" min="0" ${a.maxQty != null ? `max="${a.maxQty}"` : ""} value="${a.quantity}" ${ids} aria-label="Số túi" />
+            <button type="button" data-action="lot-plus" ${ids} aria-label="Thêm 1 túi"
+                ${a.quantity >= maxOf(a) ? `disabled title="Tối đa ${a.maxQty} túi"` : ""}><i class="bi bi-plus"></i></button>
           </span>
           <span class="oline-amount money" title="${money(l.unitPrice)} / túi">${money(a.quantity * l.unitPrice)}</span>
         </div>
@@ -890,6 +908,15 @@ function bindOrderEvents() {
         const lineId = Number(e.target.dataset.lineId), lotId = Number(e.target.dataset.lotId);
         dropPendingQty(lineId + ":" + lotId);
         if (isNaN(quantity) || quantity < 0) { renderOrder(); return; }
+        const a = currentOrder.allocations.find(x => x.salesLineId === lineId && x.lotId === lotId);
+        const max = maxOf(a);
+        if (quantity > max) {
+            e.target.value = max;
+            showOrderMessage("Lô " + a.lotCode + " chỉ còn bán được " + max + " túi, đã đưa về " + max + ".", true);
+            if (max === a.quantity) return;
+            changeLotQty(lineId, lotId, max);
+            return;
+        }
         changeLotQty(lineId, lotId, quantity);
     });
 
@@ -1576,7 +1603,7 @@ function loadScript(url) {
    và đơn đang mở (bị máy khác sửa / xác nhận / hủy, hoặc tự hủy khi quá hạn không thao tác).
    Chỉ để HIỂN THỊ: chặn bán trùng là việc của server (khóa lô khi thêm hàng).
    ===================================================================== */
-const SYNC_MS = 3000;
+const SYNC_MS = 5000;            // 08/12: 3s -> 5s, giảm tải server
 let syncVersion = null;
 let syncBusy = false;
 let syncForce = false;
@@ -1590,6 +1617,7 @@ async function syncTick(force) {
     if (force) syncForce = true;
     if (syncBusy) return;                                    // lần đang chạy xong sẽ chạy bù
     if (!syncForce && document.hidden) return;               // tab ẩn: thôi hỏi
+    if (!syncForce && hasWantedQty()) return;                // đang bấm +/− chờ gửi: để lần sau
     syncBusy = true;
     try {
         const data = await getJson(API_PRODUCTS + "?action=version", true);

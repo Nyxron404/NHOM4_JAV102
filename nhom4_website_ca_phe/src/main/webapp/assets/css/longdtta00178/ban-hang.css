@@ -3520,3 +3520,10 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .pos-page .pos-table .col-act { width: 7%; }
 .pos-page .pos-table .col-prod .prod-meta { margin-top: 4px; }
 .pos-page .pos-table .lot-select { text-overflow: clip; padding-right: 28px; font-size: 15px; }
+
+/* 08/12: Hậu mãi còn việc chưa xong - đồng hồ cát, chữ vàng */
+.inv-step.is-pending .inv-step-dot   { background: #fff; color: var(--c-warn); box-shadow: 0 0 0 2px var(--c-accent); }
+.inv-step.is-pending .inv-step-title { color: var(--c-warn); }
+.inv-step.is-pending .inv-step-text  { color: var(--c-warn); font-weight: 600; }
+.rf-prior-info { margin: 0 0 12px; padding: 6px 10px; background: var(--c-surface); border: 1px solid var(--c-line); color: var(--c-ink-2); font-size: 14px; }
+.rf-prior-info .bi { color: var(--c-muted); }

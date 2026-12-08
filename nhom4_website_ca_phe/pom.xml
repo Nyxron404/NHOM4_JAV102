@@ -46,6 +46,13 @@
       <version>42.7.4</version>
     </dependency>
 
+    <!-- Pool kết nối DB (08/12): giữ sẵn kết nối tới Supabase, không mở mới mỗi lần gọi -->
+    <dependency>
+      <groupId>com.zaxxer</groupId>
+      <artifactId>HikariCP</artifactId>
+      <version>5.1.0</version>
+    </dependency>
+
     <dependency>
       <groupId>junit</groupId>
       <artifactId>junit</artifactId>

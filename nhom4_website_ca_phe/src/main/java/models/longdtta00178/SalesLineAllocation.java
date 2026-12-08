@@ -29,6 +29,7 @@ public class SalesLineAllocation {
     private Integer scannedQty;
     /** Tồn hiện tại của lô (đơn chờ: để cảnh báo vượt tồn) */
     private Integer lotStock;
+    private Integer maxQty;          // số túi tối đa của lô trong đơn đang lập (giới hạn nút + / ô nhập)
 
     public SalesLineAllocation() {}
 
@@ -58,6 +59,8 @@ public class SalesLineAllocation {
     public void setScannedQty(Integer scannedQty) { this.scannedQty = scannedQty; }
     public Integer getLotStock() { return lotStock; }
     public void setLotStock(Integer lotStock) { this.lotStock = lotStock; }
+    public Integer getMaxQty() { return maxQty; }
+    public void setMaxQty(Integer maxQty) { this.maxQty = maxQty; }
     public Boolean getNearExpiry() { return nearExpiry; }
     public void setNearExpiry(Boolean nearExpiry) { this.nearExpiry = nearExpiry; }
 

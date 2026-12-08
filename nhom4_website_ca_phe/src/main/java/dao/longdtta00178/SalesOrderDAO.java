@@ -417,6 +417,15 @@ public class SalesOrderDAO {
                                 SELECT a.allocation_id, a.sales_line_id, a.lot_id, a.quantity, a.scanned_qty,
                        (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                         WHERE m.lot_id = a.lot_id) AS lot_stock,
+                       -- Số túi tối đa của lô trong đơn này (nút +/ô nhập giới hạn theo đây, giống kiểm tra ở SalesLotDAO):
+                       -- còn bán cho đơn = tồn - đơn chờ KHÁC đang giữ; cộng thêm số túi đã quét (bán âm khi có hàng thật)
+                       GREATEST(0, (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m WHERE m.lot_id = a.lot_id)
+                                 - (SELECT COALESCE(SUM(o.quantity), 0) FROM sales_line_allocations o
+                                      JOIN sales_invoice_lines ol ON ol.sales_line_id = o.sales_line_id
+                                      JOIN sales_invoices os      ON os.sales_invoice_id = ol.sales_invoice_id
+                                     WHERE o.lot_id = a.lot_id AND os.order_status = 'DRAFT'
+                                       AND os.sales_invoice_id <> l.sales_invoice_id))
+                           + a.scanned_qty AS max_qty,
                        v.variant_name, lo.weight_g, g.is_whole_bean, g.grind_name,
                        lo.lot_code, lo.expiry_date,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
@@ -450,6 +459,7 @@ public class SalesOrderDAO {
                     a.setNearExpiry(rs.getBoolean("near_expiry"));
                                         a.setScannedQty(rs.getInt("scanned_qty"));
                     a.setLotStock(rs.getInt("lot_stock"));
+                    a.setMaxQty(Math.max(rs.getInt("max_qty"), rs.getInt("quantity")));
                     list.add(a);
                 }
             }
