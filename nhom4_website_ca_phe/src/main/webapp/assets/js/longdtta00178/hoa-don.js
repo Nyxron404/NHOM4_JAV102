@@ -275,13 +275,19 @@ const LABEL = {
     SUCCESS: "Thành công", FAILED: "Thất bại",
     CREATE_INVOICE: "Tạo đơn", PAYMENT_RECEIVED: "Nhận tiền", CONFIRM_INVOICE: "Xác nhận đơn",
     EXPORT_INVOICE: "In hóa đơn", REPRINT_INVOICE: "In lại hóa đơn",
-    CANCEL_PENDING_INVOICE: "Hủy đơn chờ", CANCEL_PAID_INVOICE: "Hủy đơn đã xác nhận (cũ)", EDIT_PAID_INVOICE: "Sửa đơn (cũ)",
+    CANCEL_PENDING_INVOICE: "Hủy đơn chờ", AUTO_CANCEL_DRAFT: "Tự hủy đơn chờ quá hạn",
+    EXCHANGE_CREDIT: "Cấn trừ tiền hàng hoàn", DISPOSE: "Xuất hủy hàng",
+    ENABLE_PAYMENT_METHOD: "Bật phương thức thanh toán", DISABLE_PAYMENT_METHOD: "Tắt phương thức thanh toán", CANCEL_PAID_INVOICE: "Hủy đơn đã xác nhận (cũ)", EDIT_PAID_INVOICE: "Sửa đơn (cũ)",
     CLOSE_PAYMENT: "Đóng giao dịch", ACCEPT_LATE_PAYMENT: "Nhận tiền chuyển trễ", REFUND_OVERPAID: "Hoàn tiền trả dư",
     CREATE_RETURN: "Tạo phiếu đổi/trả", APPROVE_RETURN: "Duyệt đổi/trả", REJECT_RETURN: "Từ chối đổi/trả tại quầy",
     REJECT_RETURN_REQUEST: "Chủ từ chối đổi/trả", REFUND_RETURN: "Hoàn tiền đổi/trả",
     DISPOSE_RETURN_DEFECT: "Xuất hủy hàng lỗi", RELEASE_RETURN_DEFECT: "Trả hàng lỗi về kho bán"
 };
 const label = code => LABEL[code] || code || "";
+
+// Thao tác do hệ thống tự chạy (job nền), không có người bấm
+const SYSTEM_ACTIONS = ["AUTO_CANCEL_DRAFT"];
+const autoCancelled = () => (detail.timeline || []).some(t => t.action === "AUTO_CANCEL_DRAFT");
 
 function kv(name, value) {
     return `<div class="kv"><span>${name}</span><span>${value}</span></div>`;
@@ -340,7 +346,8 @@ function renderDetail() {
         + refunderRow()
         + (g.orderStatus === "CANCELLED"
             ? kv("Hủy lúc", g.cancelledAt ? dateTimeText(g.cancelledAt) : "")
-              + kv("Người hủy", esc(g.cancelledOperatorName || detail.extra.cancelledByName || ""))
+              + kv("Người hủy", autoCancelled() ? "Hệ thống"
+                    : esc(g.cancelledOperatorName || detail.extra.cancelledByName || ""))
               + kv("Lý do hủy", esc(g.cancelReason))
             : "")
         + '<div style="border-top:1px dashed #EAE2D6;margin:6px 0"></div>'
@@ -458,8 +465,8 @@ function renderDetail() {
                 <tr>
                   <td class="nowrap">${t.at ? shortDateTime(t.at) : NO_TIME}</td>
                   <td><b>${esc(label(t.action))}</b></td>
-                  <td>${esc(t.operatorName || "—")}</td>
-                  <td>${esc(t.accountUsername || "—")}</td>
+                  <td>${SYSTEM_ACTIONS.includes(t.action) ? "Hệ thống" : esc(t.operatorName || "—")}</td>
+                  <td>${SYSTEM_ACTIONS.includes(t.action) ? "Tự động" : esc(t.accountUsername || "—")}</td>
                 </tr>`).join("")}</tbody>
           </table>`;
 
