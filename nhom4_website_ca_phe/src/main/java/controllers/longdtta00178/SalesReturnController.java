@@ -237,12 +237,15 @@ public class SalesReturnController extends HttpServlet {
                     result.put("newInvoiceId", created.newInvoiceId());   // đổi hàng: mở đơn này ở màn bán hàng
                     result.put("newInvoiceNo", created.newInvoiceNo());
                     result.put("autoApproved", ownerApprove && !exchange);   // true -> mở hộp thoại hoàn tiền
+                    // Khách đang ở quầy (trả tại quầy / chủ duyệt luôn mà khách chờ): mở ngay hộp hoàn tiền mặt
+                    result.put("cashNow", !r.reject && !exchange
+                            && ("COUNTER".equals(r.channel) || (ownerApprove && "WAIT".equals(r.refundPref))));
                     result.put("message", r.reject ? "Đã ghi nhận từ chối đổi / trả"
                             : exchange ? ("Đã lập đơn đổi " + created.newInvoiceNo()
                                     + ("COUNTER".equals(r.channel) || ownerApprove
                                         ? ". Tiền hàng trả được cấn trừ khi xác nhận đơn."
-                                        : ". Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, hoàn tiền sau khi duyệt."))
-                            : "COUNTER".equals(r.channel) ? "Đã hoàn hàng, trả tiền mặt cho khách"
+                                        : ". Phiếu chờ chủ duyệt: nếu khách trả đủ đơn đổi rồi về, chủ duyệt xong chuyển khoản hoàn tiền hàng trả."))
+                            : "COUNTER".equals(r.channel) ? "Đã nhận hàng. In phiếu chi, đưa tiền mặt cho khách ký nhận"
                             : ownerApprove ? "Đã duyệt, hàng đã hoàn về kho. Chọn cách hoàn tiền cho khách."
                             : "WAIT".equals(r.refundPref)
                                 ? "Đã gửi yêu cầu cho chủ duyệt. Khách chờ: duyệt xong phiếu hiện ở tab Chờ hoàn tiền để hoàn tiền mặt"

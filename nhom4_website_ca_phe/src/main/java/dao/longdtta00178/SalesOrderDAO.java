@@ -858,33 +858,9 @@ public class SalesOrderDAO {
         }
         writeAudit(con, by, "EXCHANGE_CREDIT", invoiceId, "Cấn trừ " + money(credit) + " từ phiếu đổi #" + returnId);
 
-        // Khách có mặt (tại quầy, hoặc rời quầy nhưng đang chờ) đổi sang hàng rẻ hơn:
-        // phần hàng hoàn chưa cấn trừ hết -> thối tiền mặt ngay. Khách đã về: hoàn ở tab Chờ hoàn tiền
-        if ("COUNTER".equals(channel) || "WAIT".equals(refundPref)) {
-            BigDecimal back = exchangeLeftover(con, returnId, oldInvoiceId);
-            if (back.signum() > 0) {
-                try (PreparedStatement ps = con.prepareStatement("""
-                        INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status, payment_kind,
-                                              confirmed_by, paid_at, sales_return_id)
-                        VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = 'CASH'),
-                                ?, 'SUCCESS', 'REFUND', ?, now(), ?)
-                        RETURNING payment_id
-                        """)) {
-                    ps.setLong(1, oldInvoiceId);
-                    ps.setBigDecimal(2, back);
-                    ps.setObject(3, by, Types.INTEGER);
-                    ps.setLong(4, returnId);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        rs.next();
-                        // Khách có mặt, hóa đơn đổi đã in số tiền thối: chứng từ = người nhận lấy từ phiếu (08/12)
-                        RefundProofDAO.insertAuto(con, rs.getLong(1), returnId, by,
-                                "Tự thối tiền mặt khi xác nhận đơn đổi tại quầy");
-                    }
-                }
-                writeAudit(con, by, "REFUND_RETURN", invoiceId,
-                        "Thối tiền mặt " + money(back) + " phần hàng hoàn chưa đổi, phiếu #" + returnId);
-            }
-        }
+        // Đổi sang hàng rẻ hơn: phần hàng hoàn chưa cấn trừ hết KHÔNG tự ghi hoàn nữa (08/12).
+        // Khách đang ở quầy -> màn bán hàng chuyển sang hộp hoàn tiền mặt: in phiếu chi, khách ký, chụp ảnh.
+        // Bỏ dở thì khoản dư nằm ở tab Chờ hoàn tiền.
     }
 
     /** Phần giá trị hàng hoàn của phiếu chưa hoàn / cấn trừ, không vượt số thực thu còn lại của đơn gốc */
@@ -912,10 +888,10 @@ public class SalesOrderDAO {
     }
 
     /**
-     * Tiền thối lại khách của đơn đổi tại quầy (màn POS hiện ở dòng "Tiền thối lại"):
+     * Tiền hàng hoàn dư phải trả lại khách của đơn đổi (màn POS: dòng "Hoàn lại khách"):
      *   đơn đang lập: dự kiến = phần hàng hoàn còn lại - số sẽ cấn trừ vào đơn này
-     *   đơn đã xác nhận: số tiền mặt đã hoàn ở phiếu
-     * Không phải đơn đổi tại quầy -> 0.
+     *   đơn đã xác nhận: phần hàng hoàn còn chưa hoàn (0 khi đã làm phiếu chi)
+     * Phiếu chưa duyệt / không phải đơn đổi -> 0.
      */
     public BigDecimal exchangeCashBack(long invoiceId) throws SQLException {
         try (Connection con = connect();
@@ -923,7 +899,6 @@ public class SalesOrderDAO {
                      SELECT r.sales_return_id, r.sales_invoice_id, r.status, si.order_status
                      FROM sales_returns r JOIN sales_invoices si ON si.sales_invoice_id = r.new_invoice_id
                      WHERE r.new_invoice_id = ? AND r.request_type = 'EXCHANGE'
-                       AND (r.channel = 'COUNTER' OR r.refund_pref = 'WAIT')
                      """)) {
             ps.setLong(1, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -933,18 +908,8 @@ public class SalesOrderDAO {
                     BigDecimal left = exchangeLeftover(con, returnId, oldInvoiceId).subtract(exchangeCredit(con, invoiceId));
                     return left.signum() > 0 ? left : BigDecimal.ZERO;
                 }
-                try (PreparedStatement ps2 = con.prepareStatement("""
-                        SELECT COALESCE(SUM(p.amount), 0) FROM payments p
-                        JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
-                        WHERE p.sales_return_id = ? AND p.status = 'SUCCESS' AND p.payment_kind = 'REFUND'
-                          AND pm.method_code = 'CASH'
-                        """)) {
-                    ps2.setLong(1, returnId);
-                    try (ResultSet rs2 = ps2.executeQuery()) {
-                        rs2.next();
-                        return rs2.getBigDecimal(1);
-                    }
-                }
+                // Đơn đổi đã xác nhận: phần hàng hoàn còn chưa hoàn (khách có mặt -> hộp hoàn tiền mặt)
+                return exchangeLeftover(con, returnId, oldInvoiceId);
             }
         }
     }

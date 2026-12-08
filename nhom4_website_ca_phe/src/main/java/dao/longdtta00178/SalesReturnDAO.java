@@ -377,13 +377,9 @@ public class SalesReturnDAO {
                     // [169] đổi tại quầy: hoàn kho ngay, tiền hàng trả cấn trừ khi xác nhận đơn đổi
                     applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
                 } else if ("APPROVED".equals(status)) {
-                    // [169] tại quầy: hoàn kho + hoàn tiền mặt ngay
+                    // [169] tại quầy: hoàn kho ngay. Tiền mặt hoàn ở bước kế tiếp qua hộp hoàn tiền
+                    // (in phiếu chi, khách ký, chụp ảnh) để có chứng từ - 08/12
                     applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
-                    Refunded rf = insertRefund(con, returnId, r.invoiceId, "CASH", userId);
-                    refunded = rf.amount();
-                    if (rf.paymentId() != null) {
-                        RefundProofDAO.insertAuto(con, rf.paymentId(), returnId, userId, "Hoàn tiền mặt tại quầy khi lập phiếu");
-                    }
                 } else if ("PENDING".equals(status)) {
                     // [189] báo chủ có yêu cầu mới
                     notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref) ? "Khách đang chờ tại quầy: " : "")
@@ -433,7 +429,9 @@ public class SalesReturnDAO {
         }
         if (!r.reject && r.reasonCode == null) throw new IllegalArgumentException("Chọn lý do khách đổi / trả");
 
-        if (r.reject || "COUNTER".equals(r.channel)) r.refundPref = null;     // chỉ phiếu rời quầy mới hỏi
+        // Chỉ phiếu TRẢ hàng rời quầy mới hỏi cách nhận tiền. Đổi hàng: phần dư hoàn theo khách có mặt
+        // lúc xác nhận đơn đổi (tiền mặt) hay đã về (chuyển khoản) - xem refundMode()
+        if (r.reject || "COUNTER".equals(r.channel) || "EXCHANGE".equals(r.requestType)) r.refundPref = null;
         if (r.reject) {
             if (!"AFTER_LEAVE".equals(r.channel)) throw new IllegalArgumentException("Chỉ ghi nhận từ chối với hàng khách mang lại");
             if (r.customerPhone != null && !PHONE.matcher(r.customerPhone).matches()) {
@@ -442,7 +440,7 @@ public class SalesReturnDAO {
             return;
         }
         if (r.bags.isEmpty()) throw new IllegalArgumentException("Chọn ít nhất 1 túi khách trả");
-        if ("AFTER_LEAVE".equals(r.channel)) {
+        if ("AFTER_LEAVE".equals(r.channel) && "RETURN".equals(r.requestType)) {
             r.refundPref = trimToNull(r.refundPref);
             if (r.refundPref == null || !REFUND_PREFS.contains(r.refundPref)) {
                 throw new IllegalArgumentException("Chọn cách khách nhận tiền");
@@ -550,6 +548,8 @@ public class SalesReturnDAO {
                     """, returnId).get("v"));
             head.put("refundableAmount", refundable(con, returnId,
                     ((Number) head.get("salesInvoiceId")).longValue()));
+            head.put("hasCredit", ((Number) head.get("creditAmount")).doubleValue() > 0);
+            head.put("refundMode", refundMode(head));
 
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("header", head);
@@ -675,6 +675,26 @@ public class SalesReturnDAO {
         }
     }
 
+    /**
+     * Cách hoàn tiền của phiếu (08/12): KHÁCH CÓ MẶT TẠI QUẦY -> TIỀN MẶT, KHÔNG QUAY LẠI -> CHUYỂN KHOẢN
+     *   CASH     : trả tại quầy; trả rời quầy khách chờ (WAIT); đổi hàng đã cấn trừ (khách vừa nhận hàng mới ở quầy)
+     *   TRANSFER : trả rời quầy khách chọn chuyển khoản; đổi hàng mà khách đã trả đủ đơn đổi rồi về
+     *              (phiếu chưa duyệt lúc xác nhận đơn đổi, không cấn trừ được)
+     *   CASH_OR_TRANSFER : khách hẹn quay lại lấy tiền mặt (CASH_LATER) nhưng có thể không quay lại;
+     *              đổi hàng mà đơn đổi bị hủy -> chủ chọn
+     * Cần các khóa: channel, requestType, refundPref, hasCredit, newStatus | newInvoiceStatus
+     */
+    public static String refundMode(Map<String, Object> r) {
+        if ("COUNTER".equals(r.get("channel"))) return "CASH";
+        if ("RETURN".equals(r.get("requestType"))) {
+            Object pref = r.get("refundPref");
+            return "WAIT".equals(pref) ? "CASH" : "TRANSFER".equals(pref) ? "TRANSFER" : "CASH_OR_TRANSFER";
+        }
+        if (Boolean.TRUE.equals(r.get("hasCredit"))) return "CASH";
+        Object ns = r.containsKey("newStatus") ? r.get("newStatus") : r.get("newInvoiceStatus");
+        return "COMPLETED".equals(ns) ? "TRANSFER" : "CASH_OR_TRANSFER";
+    }
+
     /* =========================================================
        [187] CHỦ HOÀN TIỀN YÊU CẦU ĐÃ DUYỆT (CASH | BANK_TRANSFER_MANUAL), mỗi phiếu hoàn 1 lần
        ========================================================= */
@@ -688,7 +708,10 @@ public class SalesReturnDAO {
             try {
                 Map<String, Object> r = one(con, """
                         SELECT r.sales_invoice_id, r.status, r.channel, r.request_type, r.refund_pref,
-                               ni.order_status AS new_status, ni.invoice_no AS new_no, r.customer_name, r.customer_phone
+                               ni.order_status AS new_status, ni.invoice_no AS new_no, r.customer_name, r.customer_phone,
+                               EXISTS (SELECT 1 FROM payments pc JOIN payment_methods mc ON mc.payment_method_id = pc.payment_method_id
+                                        WHERE pc.sales_return_id = r.sales_return_id AND pc.status = 'SUCCESS'
+                                          AND mc.method_code = 'EXCHANGE_CREDIT') AS has_credit
                         FROM sales_returns r
                         LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
                         WHERE r.sales_return_id = ? FOR UPDATE OF r
@@ -697,10 +720,15 @@ public class SalesReturnDAO {
                 if (!"APPROVED".equals(r.get("status"))) throw new IllegalArgumentException("Phiếu chưa được duyệt");
                 // Nhân viên: chỉ hoàn tiền mặt cho khách có mặt tại quầy
                 // (phiếu tại quầy, hoặc phiếu rời quầy khách chờ / quay lại lấy tiền mặt). Chuyển khoản chỉ chủ.
-                boolean cashAtCounter = "COUNTER".equals(r.get("channel"))
-                        || "WAIT".equals(r.get("refundPref")) || "CASH_LATER".equals(r.get("refundPref"));
-                if (!owner && (!cashAtCounter || !"CASH".equals(methodCode))) {
-                    throw new IllegalArgumentException("Chỉ chủ cửa hàng hoàn tiền phiếu này");
+                String mode = refundMode(r);
+                if ("CASH".equals(mode) && !"CASH".equals(methodCode)) {
+                    throw new IllegalArgumentException("Khách có mặt tại quầy: hoàn bằng tiền mặt");
+                }
+                if ("TRANSFER".equals(mode) && !"BANK_TRANSFER_MANUAL".equals(methodCode)) {
+                    throw new IllegalArgumentException("Khách không quay lại quầy: hoàn bằng chuyển khoản");
+                }
+                if (!owner && "BANK_TRANSFER_MANUAL".equals(methodCode)) {
+                    throw new IllegalArgumentException("Chỉ chủ cửa hàng hoàn tiền chuyển khoản");
                 }
                 if ("DRAFT".equals(r.get("newStatus"))) {
                     throw new IllegalArgumentException("Đơn đổi " + r.get("newNo")
@@ -733,7 +761,10 @@ public class SalesReturnDAO {
                     SELECT * FROM (
                       SELECT r.sales_return_id, r.return_no, r.channel, r.request_type, r.refund_pref,
                              r.customer_name, r.customer_phone, r.reviewed_at, si.invoice_no, r.sales_invoice_id,
-                             ni.invoice_no AS new_invoice_no,
+                             ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
+                             EXISTS (SELECT 1 FROM payments pc JOIN payment_methods mc ON mc.payment_method_id = pc.payment_method_id
+                                      WHERE pc.sales_return_id = r.sales_return_id AND pc.status = 'SUCCESS'
+                                        AND mc.method_code = 'EXCHANGE_CREDIT') AS has_credit,
                              GREATEST(0, LEAST(
                                (SELECT COALESCE(SUM(rl.quantity * l.unit_price), 0) FROM sales_return_lines rl
                                   JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
@@ -747,11 +778,13 @@ public class SalesReturnDAO {
                       JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
                       LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
                       WHERE r.status = 'APPROVED' AND COALESCE(ni.order_status, '') <> 'DRAFT'
-                        AND (NOT CAST(? AS BOOLEAN) OR r.channel = 'COUNTER' OR r.refund_pref IN ('WAIT', 'CASH_LATER'))
                     ) q
                     WHERE q.refundable_amount > 0
-                    ORDER BY (q.refund_pref = 'WAIT') DESC, q.reviewed_at
-                    """, staffOnly);
+                    ORDER BY (q.channel = 'COUNTER' OR q.refund_pref = 'WAIT' OR q.has_credit) DESC, q.reviewed_at
+                    """).stream()
+                    .peek(row -> row.put("refundMode", refundMode(row)))
+                    .filter(row -> !staffOnly || !"TRANSFER".equals(row.get("refundMode")))
+                    .collect(java.util.stream.Collectors.toList());
         }
     }
 

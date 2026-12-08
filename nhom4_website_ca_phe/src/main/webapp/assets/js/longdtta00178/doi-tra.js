@@ -578,7 +578,8 @@ function updateForm(e) {
     document.getElementById("typeHint").textContent = !exchange ? ""
         : creditNow ? "Lập phiếu và đơn đổi, mở màn bán hàng chọn hàng mới. Tiền hàng trả cấn trừ vào đơn đổi."
         : "Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, chủ duyệt xong hoàn tiền hàng trả riêng.";
-    document.getElementById("refundPrefField").style.display = afterLeave ? "" : "none";
+    // Đổi hàng không hỏi cách nhận tiền: phần dư hoàn tiền mặt nếu khách có mặt lúc xác nhận đơn đổi, chuyển khoản nếu đã về
+    document.getElementById("refundPrefField").style.display = afterLeave && !exchange ? "" : "none";
     const custOk = !!document.getElementById("fCustomerName").value.trim()
         && PHONE_RE.test(document.getElementById("fCustomerPhone").value.trim());
     document.getElementById("btnReject").style.display = afterLeave && me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
@@ -620,7 +621,7 @@ function updateForm(e) {
         if (afterLeave && left > 0) need.push("Còn " + left + " túi chưa kiểm xong");
         if (s.blocked) need.push("Bỏ túi đã mở ở bước 2");
         if (afterLeave && s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
-        if (afterLeave && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
+        if (afterLeave && !exchange && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
         if (!custOk) need.push("Chưa nhập đủ họ tên, SĐT khách");
         if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do");
     }
@@ -738,7 +739,9 @@ function buildForm(action, reason) {
         });
         return q.toString();
     }).join("\n"));
-    if (channel === "AFTER_LEAVE") form.append("refundPref", document.getElementById("fRefundPref").value);
+    if (channel === "AFTER_LEAVE" && document.getElementById("fType").value !== "EXCHANGE") {
+        form.append("refundPref", document.getElementById("fRefundPref").value);
+    }
     form.append("customerName", document.getElementById("fCustomerName").value.trim());
     form.append("customerPhone", document.getElementById("fCustomerPhone").value.trim());
     return form;
@@ -764,7 +767,8 @@ async function submit(action) {
             document.getElementById("fCustomerPhone").focus();
             return;
         }
-        if (channel === "AFTER_LEAVE" && !document.getElementById("fRefundPref").value) {
+        if (channel === "AFTER_LEAVE" && document.getElementById("fType").value !== "EXCHANGE"
+            && !document.getElementById("fRefundPref").value) {
             msg("submitMsg", "Chọn cách khách nhận tiền");
             document.getElementById("fRefundPref").focus();
             return;
@@ -806,7 +810,8 @@ async function submit(action) {
         }
         await findInvoice({ id: current.invoice.salesInvoiceId });
         loadCounts();
-        if (res.autoApproved) openDetail(res.id);      // chủ tự duyệt -> mở phiếu để chọn cách hoàn tiền
+        if (res.cashNow) openRefundForReturn(res.id, "CASH");   // khách đang ở quầy: in phiếu chi, hoàn tiền mặt ngay
+        else if (res.autoApproved) openDetail(res.id);          // chủ tự duyệt -> mở phiếu để hoàn tiền
     } catch (e) {
         msg("submitMsg", e.message);
         updateForm();
@@ -1109,20 +1114,21 @@ async function openDetail(id) {
             <button class="btn btn-primary" data-act="approve" data-id="${h.salesReturnId}" data-label="${esc(approveText)}"><i class="bi bi-check2-circle"></i> ${esc(approveText)}</button>
           </div>`;
     } else if (h.status === "APPROVED" && Number(h.refundableAmount) > 0) {
-        // Nhân viên hoàn tiền mặt khi khách có mặt: phiếu tại quầy, hoặc rời quầy mà khách chờ / quay lại lấy tiền mặt
-        const staffCash = !me.canApprove && (me.canCounter || me.canRequest)
-            && (h.channel === "COUNTER" || h.refundPref === "WAIT" || h.refundPref === "CASH_LATER");
+        // Khách có mặt -> tiền mặt (nhân viên làm được); khách không quay lại -> chuyển khoản (chỉ chủ)
+        const cashOk = h.refundMode !== "TRANSFER";
+        const transferOk = h.refundMode !== "CASH" && me.canApprove;
+        const staffCash = !me.canApprove && (me.canCounter || me.canRequest) && cashOk;
         if (exchange && h.newInvoiceStatus === "DRAFT") {
             actions = `<div class="hint">Đơn đổi ${esc(h.newInvoiceNo)} đang lập: tiền hàng trả sẽ cấn trừ khi xác nhận đơn.
                          Khách bỏ đổi thì hủy đơn đổi ở màn bán hàng rồi hoàn tiền tại đây.</div>`;
-        } else if (me.canApprove || staffCash) {
+        } else if ((me.canApprove && (cashOk || transferOk)) || staffCash) {
             const label = exchange ? "Hoàn tiền phần chưa đổi" : "Hoàn tiền";
             actions = `
               <div class="hint">${exchange ? "Phần giá trị hàng trả chưa cấn trừ hết vào đơn đổi." : "Đã duyệt nhưng chưa hoàn đủ tiền."}
                 ${h.customerName ? " Liên hệ khách " + esc(h.customerName) + " " + esc(h.customerPhone || "") + "." : ""}</div>
               <div class="modal-actions">
-                <button class="btn" data-act="refund" data-method="CASH" data-id="${h.salesReturnId}"><i class="bi bi-cash"></i> ${label}: tiền mặt</button>
-                ${me.canApprove ? `<button class="btn btn-primary" data-act="refund" data-method="BANK_TRANSFER_MANUAL" data-id="${h.salesReturnId}"><i class="bi bi-bank"></i> ${label}: chuyển khoản</button>` : ""}
+                ${cashOk ? `<button class="btn btn-primary" data-act="refund" data-method="CASH" data-id="${h.salesReturnId}"><i class="bi bi-cash"></i> ${label}: tiền mặt</button>` : ""}
+                ${transferOk ? `<button class="btn ${cashOk ? "" : "btn-primary"}" data-act="refund" data-method="BANK_TRANSFER_MANUAL" data-id="${h.salesReturnId}"><i class="bi bi-bank"></i> ${label}: chuyển khoản</button>` : ""}
               </div>`;
         }
     }
@@ -1442,17 +1448,22 @@ async function loadRefundQueue() {
     document.getElementById("rqRows").innerHTML = q.refunds.length === 0
         ? '<tr><td colspan="5" class="muted rt-empty">Không có phiếu chờ hoàn tiền.</td></tr>'
         : q.refunds.map((r, i) => {
-            const cashOk = me.canApprove || r.channel === "COUNTER" || r.refundPref === "WAIT" || r.refundPref === "CASH_LATER";
-            return `<tr class="${r.refundPref === "WAIT" ? "rq-wait" : ""}">
+            const cashOk = r.refundMode !== "TRANSFER";
+            const transferOk = r.refundMode !== "CASH" && me.canApprove;
+            const how = r.channel === "COUNTER" ? "Tại quầy"
+                : r.requestType === "EXCHANGE" ? (r.refundMode === "CASH" ? "Đổi hàng, khách tại quầy" : "Đổi hàng, khách đã về")
+                : REFUND_PREF_TEXT[r.refundPref] || "Chưa chọn";
+            return `<tr class="${r.refundMode === "CASH" ? "rq-wait" : ""}">
               <td class="nowrap"><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span>
                   <div class="sub">${TYPE_TEXT[r.requestType]} · đơn ${esc(r.invoiceNo)}${r.newInvoiceNo ? " · đổi sang " + esc(r.newInvoiceNo) : ""}</div></td>
               <td>${esc(r.customerName || "Khách tại quầy")}<div class="sub">${esc(r.customerPhone || "")}</div></td>
-              <td>${r.channel === "COUNTER" ? "Tại quầy" : REFUND_PREF_TEXT[r.refundPref] || "Chưa chọn"}
+              <td>${how}
                   <div class="sub">Duyệt ${dt(r.reviewedAt)}</div></td>
               <td class="num"><b>${money(r.refundableAmount)}</b></td>
               <td class="rt-df-act">
                 ${cashOk ? `<button class="btn btn-sm df-btn df-release" data-rq="${i}" data-method="CASH"><i class="bi bi-cash"></i> Hoàn tiền mặt</button>` : ""}
-                ${me.canApprove ? `<button class="btn btn-sm df-btn df-supplier" data-rq="${i}" data-method="BANK_TRANSFER_MANUAL"><i class="bi bi-bank"></i> Đã chuyển khoản</button>` : ""}
+                ${transferOk ? `<button class="btn btn-sm df-btn df-supplier" data-rq="${i}" data-method="BANK_TRANSFER_MANUAL"><i class="bi bi-bank"></i> Đã chuyển khoản</button>` : ""}
+                ${!cashOk && !me.canApprove ? '<span class="sub">Chủ cửa hàng chuyển khoản</span>' : ""}
               </td>
             </tr>`;
         }).join("");
@@ -1728,6 +1739,7 @@ async function submitRefund() {
         if (document.getElementById("tabList").style.display !== "none") loadList();
         if (location.hash === "#modal-phieu" && st.id) openDetail(st.id);
         if (current && current.invoice.salesInvoiceId === st.invoiceId) findInvoice({ id: st.invoiceId });
+        if (new URLSearchParams(location.search).get("from") === "pos") location.href = "pos.html";
     } catch (e) {
         msg("rfMsg", e.message);
     } finally {
@@ -2038,4 +2050,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const params = new URLSearchParams(location.search);
     if (params.get("invoice")) findInvoice({ id: params.get("invoice") });
     if (params.get("return")) { showTab("tabList"); openDetail(params.get("return")); }
+    // Màn bán hàng vừa xác nhận đơn đổi còn dư tiền hàng trả: làm phiếu chi hoàn tiền mặt ngay
+    if (params.get("refund")) {
+        showTab("tabRefund");
+        openRefundForReturn(Number(params.get("refund")), "CASH");
+    }
 });

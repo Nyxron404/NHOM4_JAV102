@@ -3503,3 +3503,7 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 @media (max-width: 1200px) {
     .inv-money th, .inv-money td, .inv-log th, .inv-log td { white-space: normal; }
 }
+
+.pay-paid .kv-back { color: var(--c-warn); font-weight: 600; }
+.pay-paid .kv-back .money { color: var(--c-warn); }
+#confirmBackNote { margin: 8px 0; }

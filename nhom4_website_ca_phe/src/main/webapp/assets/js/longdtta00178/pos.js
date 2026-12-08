@@ -822,11 +822,17 @@ function missingLotHtml(l) {
 
 function setSummary(rows, bags, total, paid, due, inv) {
     const credit = inv ? Number(inv.exchangeCredit || 0) : 0;
-    document.getElementById("paidRows").hidden = !(Number(paid) > 0 || credit > 0);
-    document.getElementById("creditRow").hidden = !(credit > 0);
+    // Đơn đổi: tiền hàng trả có thể cấn trừ = cấn trừ vào đơn này + phần dư hoàn lại khách
+    const back = inv && currentOrder ? Number(currentOrder.exchangeCashBack || 0) : 0;
+    document.getElementById("paidRows").hidden = !(Number(paid) > 0 || credit > 0 || back > 0);
+    document.getElementById("availRow").hidden = !(credit > 0 || back > 0);
+    document.getElementById("creditRow").hidden = !(credit > 0 || back > 0);
+    document.getElementById("backRow").hidden = !(back > 0);
     document.getElementById("paidRow").hidden = !(Number(paid) > 0);
-    document.getElementById("creditLabel").textContent = "Cấn trừ hàng trả" + (inv && inv.exchangeReturnNo ? " " + inv.exchangeReturnNo : "");
+    document.getElementById("availLabel").textContent = "Tiền hàng trả" + (inv && inv.exchangeReturnNo ? " " + inv.exchangeReturnNo : "");
+    document.getElementById("sumAvail").textContent = money(credit + back);
     document.getElementById("sumCredit").textContent = "−" + money(credit);
+    document.getElementById("sumBack").textContent = money(back);
     document.getElementById("sumRows").textContent = rows + " dòng";
     document.getElementById("sumBags").textContent = bags + " túi";
     document.getElementById("sumTotal").textContent = money(total);
@@ -1038,9 +1044,9 @@ async function confirmOrder() {
             invoiceId: currentOrder.invoice.salesInvoiceId,
             cashGiven: due > 0 ? given : ""
         });
-        // Đơn đổi rẻ hơn: tiền thối = phần hàng hoàn chưa cấn trừ hết (server đã ghi hoàn tiền mặt)
+        // Đơn đổi rẻ hơn: phần hàng trả chưa cấn trừ hết -> chưa ghi hoàn, đóng hộp thì sang làm phiếu chi tiền mặt
         const back = Number(order.exchangeCashBack || 0);
-        lastConfirmed = { order: order, cashGiven: due > 0 ? given : 0, change: due > 0 ? given - due : back };
+        lastConfirmed = { order: order, cashGiven: due > 0 ? given : 0, change: due > 0 ? given - due : 0, back: back };
 
         document.getElementById("cashGiven").value = "";
         document.getElementById("cashPanel").hidden = true;
@@ -1080,6 +1086,10 @@ function showConfirmModal() {
     backBtn.innerHTML = order.invoice.exchangeInvoiceId
         ? '<i class="bi bi-arrow-left-right"></i> Về đổi / trả' : '<i class="bi bi-plus-lg"></i> Đơn mới';
     document.getElementById("confirmChangeRow").style.display = cashGiven > 0 || change > 0 ? "" : "none";
+    const back = Number(lastConfirmed.back || 0);
+    document.getElementById("confirmBackNote").hidden = !(back > 0);
+    document.getElementById("confirmBack").textContent = money(back);
+    if (back > 0) backBtn.innerHTML = '<i class="bi bi-receipt"></i> Làm phiếu chi ' + money(back);
 
     const rows = order.allocations.map(a => `
         <tr>
@@ -1647,8 +1657,10 @@ function bindExchangeReturn() {
         if (!inv || !inv.exchangeInvoiceId) return;
         if (location.hash === "#modal-xac-nhan" || location.hash === "#modal-bill") return;
         const id = inv.exchangeInvoiceId;
+        const back = Number(lastConfirmed.back || 0);
         lastConfirmed = null;
-        location.href = "doi-tra.html?invoice=" + id;
+        // Còn tiền hàng trả dư: sang hộp hoàn tiền mặt (in phiếu chi, khách ký, chụp ảnh), xong quay lại bán hàng
+        location.href = back > 0 ? "doi-tra.html?refund=" + inv.exchangeReturnId + "&from=pos" : "doi-tra.html?invoice=" + id;
     });
 }
 
