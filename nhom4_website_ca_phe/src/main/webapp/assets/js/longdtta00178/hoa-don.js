@@ -307,7 +307,7 @@ const LABEL = {
     DRAFT: "Đơn chờ", COMPLETED: "Xác nhận", CANCELLED: "Đã hủy",
     UNPAID: "Chưa thanh toán", PARTIALLY_PAID: "Thanh toán thiếu", PAID: "Đã thanh toán", OVERPAID: "Khách trả dư",
     CHARGE: "THU VÀO", REFUND: "CHI HOÀN",
-    RETURN: "Hoàn hàng", EXCHANGE: "Đổi hàng", COUNTER: "Tại quầy", AFTER_LEAVE: "Sau khi rời quầy",
+    RETURN: "Hoàn hàng", EXCHANGE: "Đổi hàng", COUNTER: "Đổi trả nhanh", AFTER_LEAVE: "Đổi trả có duyệt",
     PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối",
     RESALABLE: "Cộng lại kho bán", DEFECTIVE: "Kho hàng lỗi",
     HOLD: "đang giữ", DISPOSED: "đã xuất hủy", RELEASED: "đã trả về kho bán",
@@ -506,7 +506,7 @@ function slipCard(slip) {
     if (slip.status === "PENDING") rows.push(row("bi-hourglass-split", "Duyệt", "Chờ chủ duyệt", "wait"));
     else if (slip.status === "REJECTED") rows.push(row("bi-x-circle", "Từ chối", esc(slip.reviewedOperatorName || "—")
         + (slip.reviewNote ? " · " + esc(slip.reviewNote) : ""), "bad"));
-    else rows.push(row("bi-check2-circle", slip.channel === "COUNTER" ? "Duyệt tại quầy" : "Duyệt",
+    else rows.push(row("bi-check2-circle", slip.channel === "COUNTER" ? "Duyệt ngay" : "Duyệt",
         esc(slip.reviewedOperatorName || slip.createdOperatorName || "—")));
     const proofs = [];
     pays.forEach(p => {
@@ -575,7 +575,7 @@ function slipOfPayment(p) {
     return p.returnNo ? esc(p.returnNo) : "Hoàn thu dư";
 }
 
-/* Thời điểm đổi/trả so với lúc mua: COUNTER = khách chưa rời quầy (≤ 30 phút), AFTER_LEAVE = khách quay lại sau */
+/* Thời điểm đổi/trả so với lúc xác nhận đơn: COUNTER = Đổi trả nhanh (trong 10 phút), AFTER_LEAVE = Đổi trả có duyệt */
 function returnTiming(slip) {
     const g = detail.general;
     let gap = "";
@@ -585,8 +585,8 @@ function returnTiming(slip) {
             : minutes < 24 * 60 ? Math.floor(minutes / 60) + " giờ"
             : Math.floor(minutes / (24 * 60)) + " ngày";
     }
-    if (slip.channel === "COUNTER") return "Ngay sau khi mua" + (gap ? " · " + gap : "");
-    if (slip.channel === "AFTER_LEAVE") return "Khách quay lại" + (gap ? " · " + gap + " sau" : "");
+    if (slip.channel === "COUNTER") return "Đổi trả nhanh" + (gap ? " · " + gap + " sau xác nhận" : "");
+    if (slip.channel === "AFTER_LEAVE") return "Đổi trả có duyệt" + (gap ? " · " + gap + " sau xác nhận" : "");
     return label(slip.channel);
 }
 

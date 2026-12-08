@@ -3544,3 +3544,9 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .rt-warn[hidden], .rt-lot-msg:empty { display: none; }
 .rt-lot-typed { color: var(--c-warn); }
 .rt-lot-or { color: var(--c-muted); font-size: 14px; }
+/* Hình thức đổi trả tự đặt theo thời gian (08/12) */
+.rt-mode { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: 2px; border: 1px solid var(--c-line); }
+.rt-mode b { font-weight: 600; }
+.rt-mode span { color: var(--c-muted); font-variant-numeric: tabular-nums; }
+.rt-mode.fast { background: var(--c-ok-bg); border-color: var(--c-ok-line); color: var(--c-ok); }
+.rt-mode.approval { background: var(--c-warn-bg); border-color: var(--c-warn-line); color: var(--c-warn); }

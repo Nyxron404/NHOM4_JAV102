@@ -20,7 +20,7 @@ let camTarget = null;     // {bag, key}
 let openKey = null;       // túi đang mở ở bước 3 ("allocationId-n"); các túi khác thu gọn
 let lotEntries = {};      // allocationId -> [{entry: "SCAN" | "TYPED", qr}, ...] cách nhận mã lô từng túi (túi n = phần tử n-1)
 
-const CHANNEL_TEXT = { COUNTER: "Tại quầy", AFTER_LEAVE: "Sau khi rời cửa hàng" };
+const CHANNEL_TEXT = { COUNTER: "Đổi trả nhanh", AFTER_LEAVE: "Đổi trả có duyệt" };
 const TYPE_TEXT = { RETURN: "Trả hàng", EXCHANGE: "Đổi hàng" };
 const STATUS_TEXT = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
 const REFUND_PREF_TEXT = { WAIT: "Chờ tại quầy", CASH_LATER: "Quay lại lấy tiền mặt", TRANSFER: "Nhận chuyển khoản" };
@@ -83,7 +83,7 @@ async function postForm(form, silent) {
     // multipart, trình duyệt tự đặt header; silent = không hiện "Đang tải..." (upload ảnh)
     const res = await fetch(API_RETURN, { method: "POST", body: form, cmsSilent: !!silent });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || ("Lỗi " + res.status));
+    if (!res.ok) { const err = new Error(data.error || ("Lỗi " + res.status)); err.data = data; throw err; }
     return data;
 }
 
@@ -163,14 +163,9 @@ function renderInvoice() {
               ${r.reviewNote ? " · Ghi chú: " + esc(r.reviewNote) : ""}
             </div>`).join("");
 
-    // Kênh được phép
-    const channel = document.getElementById("fChannel");
-    channel.options[0].disabled = !(inv.counterAllowed && me.canCounter);
-    channel.options[1].disabled = !(inv.afterLeaveAllowed && me.canRequest);
-    channel.value = !channel.options[0].disabled ? "COUNTER" : "AFTER_LEAVE";
-    document.getElementById("channelHint").textContent = inv.counterAllowed
-        ? "Còn trong " + inv.counterMinutes + " phút sau xác nhận: nhân viên hoàn ngay tại quầy."
-        : "Quá " + inv.counterMinutes + " phút: chỉ tạo yêu cầu gửi chủ cửa hàng duyệt.";
+    // Kênh tự đặt theo thời gian (08/12): còn trong hạn = Đổi trả nhanh, hết hạn = Đổi trả có duyệt
+    document.getElementById("fChannel").value = inv.counterAllowed ? "COUNTER" : "AFTER_LEAVE";
+    startChannelClock(inv.counterAllowed ? Number(inv.counterSecondsLeft || 0) : 0);
 
     document.getElementById("itemRows").innerHTML = current.items.map((it, i) => `
         <tr>
@@ -193,6 +188,69 @@ function renderInvoice() {
     lotMsg("");
     rebuildBags();
     updateForm();
+}
+
+/* =====================================================================
+   HÌNH THỨC ĐỔI TRẢ THEO THỜI GIAN (08/12)
+   Không hỏi "khách đang ở đâu" (chủ không kiểm chứng được). Trong return.counter_minutes kể từ lúc xác nhận đơn:
+   Đổi trả nhanh (COUNTER, kiểm nhanh 4 mục, hoàn ngay). Hết giờ: Đổi trả có duyệt (AFTER_LEAVE, kiểm đủ 9 mục,
+   gửi chủ duyệt). Đồng hồ về 0 khi đang lập phiếu thì tự chuyển, giữ túi đã quét và kết quả kiểm trùng mục.
+   ===================================================================== */
+let channelTimer = null;
+let channelDeadline = 0;
+
+function startChannelClock(secondsLeft) {
+    clearInterval(channelTimer);
+    channelTimer = null;
+    channelDeadline = secondsLeft > 0 ? Date.now() + secondsLeft * 1000 : 0;
+    if (channelDeadline) channelTimer = setInterval(tickChannel, 1000);
+    renderChannelState();
+}
+
+function tickChannel() {
+    if (!current || isCounter() && Date.now() >= channelDeadline) {
+        clearInterval(channelTimer);
+        channelTimer = null;
+        if (current && isCounter()) switchChannel("AFTER_LEAVE",
+            "Đã quá " + current.invoice.counterMinutes + " phút sau khi xác nhận đơn: chuyển sang đổi trả có duyệt, kiểm đủ "
+            + (current.criteria || []).length + " mục");
+        return;
+    }
+    renderChannelState();
+}
+
+function renderChannelState() {
+    const box = document.getElementById("channelState");
+    const hint = document.getElementById("channelHint");
+    if (!current) { box.innerHTML = ""; hint.textContent = ""; return; }
+    const inv = current.invoice;
+    if (isCounter()) {
+        const left = Math.max(0, Math.ceil((channelDeadline - Date.now()) / 1000));
+        const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, "0");
+        box.className = "rt-mode fast";
+        box.innerHTML = `<i class="bi bi-lightning-charge"></i><b>Đổi trả nhanh</b><span>còn ${mm}:${ss}</span>`;
+        hint.textContent = "Trong " + inv.counterMinutes + " phút sau khi xác nhận đơn: kiểm nhanh 4 mục, hoàn ngay.";
+    } else {
+        box.className = "rt-mode approval";
+        box.innerHTML = `<i class="bi bi-shield-check"></i><b>Đổi trả có duyệt</b><span>đơn xác nhận quá ${inv.counterMinutes} phút</span>`;
+        hint.textContent = me.canApprove ? "Kiểm đủ " + (current.criteria || []).length + " mục, chủ lập phiếu thì duyệt luôn."
+            : "Kiểm đủ " + (current.criteria || []).length + " mục, gửi chủ cửa hàng duyệt.";
+    }
+}
+
+/** Đổi kênh giữa chừng (hết giờ / server báo): giữ túi và kết quả các mục trùng, vẽ lại bước 3 theo bộ tiêu chí mới */
+function switchChannel(channel, message) {
+    document.getElementById("fChannel").value = channel;
+    if (channel !== "COUNTER") { clearInterval(channelTimer); channelTimer = null; channelDeadline = 0; }
+    else if (current) {                              // server báo còn trong hạn (lệch giờ máy): chạy lại đồng hồ ngắn
+        current.invoice.counterAllowed = true;
+        startChannelClock(30);
+    }
+    openKey = firstOpenKey();
+    renderBags();
+    renderChannelState();
+    updateForm();
+    if (message) { cmsToast(message, "warn"); msg("submitMsg", message); }
 }
 
 /* =====================================================================
@@ -874,6 +932,8 @@ function resetForm() {
     bags = [];
     lotEntries = {};
     openKey = null;
+    clearInterval(channelTimer);
+    channelTimer = null;
     stopQrScan(true);
     ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode", "fRefundPref", "fManualReason"].forEach(id => { document.getElementById(id).value = ""; });
     document.getElementById("phoneWarn").innerHTML = "";
@@ -990,6 +1050,10 @@ async function submit(action) {
         if (res.cashNow) openRefundForReturn(res.id, "CASH");   // khách đang ở quầy: in phiếu chi, hoàn tiền mặt ngay
         else if (res.autoApproved) openDetail(res.id);          // chủ tự duyệt -> mở phiếu để hoàn tiền
     } catch (e) {
+        if (e.data && e.data.channel) {            // vừa hết 10 phút: server trả kênh đúng, chuyển rồi kiểm tiếp
+            switchChannel(e.data.channel, e.message);
+            return;
+        }
         msg("submitMsg", e.message);
         updateForm();
     } finally {
@@ -2122,7 +2186,7 @@ function bindEvents() {
     document.getElementById("invNo").addEventListener("keydown", e => {
         if (e.key === "Enter") document.getElementById("btnFind").click();
     });
-    ["fChannel", "fType"].forEach(id => document.getElementById(id).addEventListener("change", updateForm));
+    document.getElementById("fType").addEventListener("change", updateForm);
     document.getElementById("itemRows").addEventListener("input", updateForm);
     document.getElementById("itemRows").addEventListener("change", updateForm);   // rời ô: chỉnh về 0..tối đa
     document.getElementById("itemRows").addEventListener("click", e => {

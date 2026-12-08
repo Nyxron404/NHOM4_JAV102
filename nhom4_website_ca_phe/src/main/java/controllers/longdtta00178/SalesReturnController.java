@@ -357,6 +357,12 @@ public class SalesReturnController extends HttpServlet {
             write(resp, result);
         } catch (NumberFormatException e) {
             fail(resp, 400, "Tham số không hợp lệ");
+        } catch (SalesReturnDAO.ChannelChanged e) {      // vừa hết 10 phút: giao diện chuyển kênh rồi gửi lại
+            resp.setStatus(409);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("error", e.getMessage());
+            m.put("channel", e.channel);
+            write(resp, m);
         } catch (IllegalArgumentException e) {
             fail(resp, 400, e.getMessage());
         } catch (IllegalStateException e) {               // vượt maxFileSize / maxRequestSize

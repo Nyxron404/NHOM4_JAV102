@@ -116,6 +116,15 @@ public class SalesReturnDAO {
         public Map<String, Image> image = new LinkedHashMap<>();
     }
 
+    /** Kênh theo thời gian khác kênh phiếu gửi lên (vừa hết 10 phút): controller trả 409 kèm kênh đúng */
+    public static class ChannelChanged extends IllegalArgumentException {
+        public final String channel;
+        public ChannelChanged(String channel, String message) {
+            super(message);
+            this.channel = channel;
+        }
+    }
+
     /** Dữ liệu tạo phiếu */
     public static class CreateRequest {
         public long invoiceId;
@@ -143,6 +152,8 @@ public class SalesReturnDAO {
                            COALESCE(si.confirmed_at, si.created_at) AS confirmed_at,
                            FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(si.confirmed_at, si.created_at)) / 60)::int
                                AS minutes_since,
+                           FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(si.confirmed_at, si.created_at)))::bigint
+                               AS seconds_since,
                            t.total_amount
                     FROM sales_invoices si
                     JOIN v_sales_invoice_totals t ON t.sales_invoice_id = si.sales_invoice_id
@@ -158,7 +169,12 @@ public class SalesReturnDAO {
             boolean paid = "COMPLETED".equals(invoice.get("orderStatus"));
             invoice.put("counterMinutes", counterMinutes);
             invoice.put("maxDays", maxDays);
-            invoice.put("counterAllowed", paid && minutes <= counterMinutes);
+            // 08/12: kênh do thời gian quyết định, không hỏi "khách đang ở đâu":
+            // < return.counter_minutes kể từ xác nhận đơn = Đổi trả nhanh (COUNTER), quá = Đổi trả có duyệt (AFTER_LEAVE)
+            long seconds = ((Number) invoice.get("secondsSince")).longValue();
+            long left = Math.max(0, counterMinutes * 60L - seconds);
+            invoice.put("counterAllowed", paid && left > 0);
+            invoice.put("counterSecondsLeft", paid ? left : 0);
             invoice.put("afterLeaveAllowed", paid && minutes <= maxDays * 24 * 60);
             invoice.put("paidAmount", paidAmount(con, id));
             // Tiền của đơn để so sánh: đã thu ban đầu, đã cấn trừ sang đơn đổi, đã hoàn tiền (net = paidAmount)
@@ -238,7 +254,9 @@ public class SalesReturnDAO {
                 Map<String, Object> inv = one(con, """
                         SELECT invoice_no, order_status,
                                FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(confirmed_at, created_at)) / 60)::int
-                                   AS minutes_since
+                                   AS minutes_since,
+                               FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(confirmed_at, created_at)))::bigint
+                                   AS seconds_since
                         FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE
                         """, r.invoiceId);
                 if (inv == null) throw new IllegalArgumentException("Không tìm thấy hóa đơn");
@@ -247,15 +265,22 @@ public class SalesReturnDAO {
                 }
                 String invoiceNo = (String) inv.get("invoiceNo");
 
-                // 2. Thời hạn
+                // 2. Thời hạn. Kênh do server tính theo thời gian (08/12), không tin giá trị trình duyệt gửi:
+                // còn trong return.counter_minutes = Đổi trả nhanh, quá = Đổi trả có duyệt. Hai kênh khác bộ tiêu chí
+                // nên phiếu lập theo kênh cũ (vừa hết giờ) bị trả lại để giao diện chuyển kênh, giữ phần đã làm
                 int minutes = ((Number) inv.get("minutesSince")).intValue();
-                if ("COUNTER".equals(r.channel)) {
-                    int limit = setting(con, "return.counter_minutes", 10);
-                    if (minutes > limit) {
-                        throw new IllegalArgumentException("Đơn đã xác nhận quá " + limit
-                                + " phút: chuyển sang tạo yêu cầu đổi / trả sau khi rời cửa hàng");
-                    }
-                } else if (!r.reject) {
+                long seconds = ((Number) inv.get("secondsSince")).longValue();
+                int limit = setting(con, "return.counter_minutes", 10);
+                String byTime = seconds < limit * 60L ? "COUNTER" : "AFTER_LEAVE";
+                if (r.reject) {
+                    r.channel = byTime;
+                } else if (!byTime.equals(r.channel)) {
+                    throw new ChannelChanged(byTime, "COUNTER".equals(byTime)
+                            ? "Đơn còn trong " + limit + " phút: chuyển sang đổi trả nhanh"
+                            : "Đã quá " + limit + " phút sau khi xác nhận đơn: chuyển sang đổi trả có duyệt, kiểm đủ "
+                              + CRITERIA.size() + " mục");
+                }
+                if (!r.reject && "AFTER_LEAVE".equals(r.channel)) {
                     int days = setting(con, "return.max_days", 7);
                     if (minutes > days * 24 * 60) {
                         throw new IllegalArgumentException("Đơn đã quá " + days + " ngày, không nhận đổi / trả");
