@@ -17,6 +17,18 @@
     <welcome-file>index.html</welcome-file>
   </welcome-file-list>
 
+  <!-- Chặn truy cập vòng qua Cloudflare: chỉ nhận request có header X-Origin-Secret = ORIGIN_SECRET.
+       Khai báo đầu tiên để chạy trước mọi filter (filter @WebFilter chạy sau filter khai báo trong web.xml).
+       Chưa đặt ORIGIN_SECRET (máy local) thì không chặn. -->
+  <filter>
+    <filter-name>OriginGuard</filter-name>
+    <filter-class>filters.longdtta00178.OriginGuardFilter</filter-class>
+  </filter>
+  <filter-mapping>
+    <filter-name>OriginGuard</filter-name>
+    <url-pattern>/*</url-pattern>
+  </filter-mapping>
+
   <filter>
     <filter-name>KhachCongVao</filter-name>
     <filter-class>filters.hieuttth08297.KhachCongVao</filter-class>
