@@ -3542,3 +3542,5 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .rt-stats td, .rt-stats th { white-space: nowrap; }
 .rt-stats tr.rt-stat-high td { background: var(--c-warn-bg); }
 .rt-warn[hidden], .rt-lot-msg:empty { display: none; }
+.rt-lot-typed { color: var(--c-warn); }
+.rt-lot-or { color: var(--c-muted); font-size: 14px; }

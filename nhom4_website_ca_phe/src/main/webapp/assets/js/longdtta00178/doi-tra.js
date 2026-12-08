@@ -18,7 +18,7 @@ let bags = [];            // danh sách túi theo thứ tự hiển thị (tham 
 let camStream = null;
 let camTarget = null;     // {bag, key}
 let openKey = null;       // túi đang mở ở bước 3 ("allocationId-n"); các túi khác thu gọn
-let lotEntries = {};      // allocationId -> ["SCAN" | "TYPED", ...] cách nhận mã lô của từng túi (túi n = phần tử n-1)
+let lotEntries = {};      // allocationId -> [{entry: "SCAN" | "TYPED", qr}, ...] cách nhận mã lô từng túi (túi n = phần tử n-1)
 
 const CHANNEL_TEXT = { COUNTER: "Tại quầy", AFTER_LEAVE: "Sau khi rời cửa hàng" };
 const TYPE_TEXT = { RETURN: "Trả hàng", EXCHANGE: "Đổi hàng" };
@@ -208,17 +208,23 @@ function lotMsg(text, ok) {
     el.className = "rt-lot-msg " + (text ? (ok ? "ok" : "bad") : "");
 }
 
-/** Lấy mã lô từ chuỗi quét / gõ: QR dạng URL ".../lo.html?code=..." hoặc chỉ mã; bỏ mọi khoảng trắng */
-function lotCodeOf(raw) {
-    let text = String(raw || "");
-    const m = text.match(/[?&]code=([^&#]+)/);
-    if (m) { try { text = decodeURIComponent(m[1].replace(/\+/g, " ")); } catch (e) { text = m[1]; } }
-    return text.replace(/\s+/g, "");
-}
-
+/**
+ * 08/12 (2): QR lô có CHỮ KÝ của cửa hàng. Quét: server kiểm chữ ký (checkQr) rồi mới lấy mã lô; QR thiếu / sai
+ * chữ ký bị từ chối. Gõ tay (tem hỏng): chỉ nhận mã lô, không nhận link; bỏ khoảng trắng, phân biệt hoa thường.
+ */
 async function addLotCode(raw, entry) {
     if (!current) return;
-    const code = lotCodeOf(raw);
+    let code;
+    if (entry === "SCAN") {
+        try { code = (await getJson({ action: "checkQr", qr: raw })).lotCode; }
+        catch (e) { lotMsg(esc(e.message)); return; }
+    } else {
+        if (/:\/\/|[?&]code=/.test(String(raw || ""))) {
+            lotMsg("Ô gõ tay chỉ nhận mã lô in trên túi. Tem QR thì bấm Quét QR trên túi");
+            return;
+        }
+        code = String(raw || "").replace(/\s+/g, "");
+    }
     if (!code) { lotMsg("Nhập mã lô in trên túi"); return; }
     const inv = current.invoice;
     const rows = current.items.map((it, i) => ({ it: it, i: i })).filter(x => x.it.lotCode === code);
@@ -243,7 +249,7 @@ async function addLotCode(raw, entry) {
     }
     const input = document.querySelector(`#itemRows input.rt-qty[data-i="${free.i}"]`);
     const id = free.it.allocationId;
-    (lotEntries[id] = lotEntries[id] || []).push(entry);
+    (lotEntries[id] = lotEntries[id] || []).push({ entry: entry, qr: entry === "SCAN" ? raw : null });
     input.value = qtyOf(free.i) + 1;
     rebuildBags();
     updateForm();
@@ -353,7 +359,9 @@ function rebuildBags() {
         for (let n = 1; n <= q; n++) {
             const key = it.allocationId + "-" + n;
             if (!bagState[key]) bagState[key] = { allocationId: it.allocationId, item: it, n: n, ok: {}, note: {}, img: {} };
-            bagState[key].entry = entries[n - 1] || null;          // null = chưa xác minh mã lô (chỉ phiếu từ chối)
+            const en = entries[n - 1] || null;                     // null = chưa xác minh mã lô (chỉ phiếu từ chối)
+            bagState[key].entry = en ? en.entry : null;
+            bagState[key].qr = en ? en.qr : null;
             keep[key] = true;
             bags.push(bagState[key]);
         }
@@ -505,7 +513,7 @@ function bagHtml(bag, b) {
             <div><span class="bag-name">Túi ${b + 1} · ${esc(itemName(it.variantName, it.weightG))}</span>
                <div class="sub">${esc(it.grindName)} · Lô ${esc(it.lotCode)} · HSD ${dateOnly(it.expiryDate)}
                  · ${bag.entry === "SCAN" ? '<span class="rt-lot-ok"><i class="bi bi-qr-code"></i> Đã quét mã lô</span>'
-                    : bag.entry === "TYPED" ? '<span class="rt-lot-ok"><i class="bi bi-keyboard"></i> Đã gõ mã lô</span>'
+                    : bag.entry === "TYPED" ? `<span class="rt-lot-typed"><i class="bi bi-keyboard"></i> Gõ tay mã lô${me.canApprove ? "" : " · cần chủ duyệt"}</span>`
                     : '<span class="text-danger"><i class="bi bi-exclamation-triangle"></i> Chưa xác minh mã lô</span>'}</div></div></div>
           <div class="bag-tools">
             <span class="bag-badge">${started ? badge : "Chưa kiểm"}</span>
@@ -742,8 +750,11 @@ function updateForm(e) {
     const left = s.bags - s.checked - s.blocked;
     const moneyLabel = exchange ? (creditNow ? "Cấn trừ vào đơn đổi tối đa" : "Tiền hàng trả")
         : afterLeave ? "Tiền hoàn dự kiến" : "Tiền mặt trả lại khách";
-    const counterWait = !afterLeave && s.defective > 0;          // tại quầy có túi xì hơi -> chờ chủ duyệt
-    const moneyState = counterWait ? "Chờ chủ duyệt, có túi xì hơi"
+    const typedWait = s.typed > 0 && !me.canApprove;            // nhân viên gõ tay mã lô -> chờ chủ duyệt
+    const counterWait = !afterLeave && (s.defective > 0 || typedWait);   // tại quầy: túi xì hơi / gõ tay -> chờ chủ duyệt
+    document.getElementById("manualReasonBox").hidden = s.typed === 0;
+    const manualOk = s.typed === 0 || !!document.getElementById("fManualReason").value.trim();
+    const moneyState = counterWait ? "Chờ chủ duyệt, " + (s.defective ? "có túi xì hơi" : "có túi gõ tay mã lô")
         : exchange ? (creditNow ? "Cấn trừ ngay" : "Chờ chủ duyệt")
         : !afterLeave ? "Hoàn ngay tại quầy" : me.canApprove ? "Chủ duyệt luôn" : "Chờ chủ duyệt";
     document.getElementById("rtSummary").innerHTML = `
@@ -761,8 +772,8 @@ function updateForm(e) {
     const submit = document.getElementById("btnSubmit");
     submit.innerHTML = exchange ? '<i class="bi bi-arrow-left-right"></i> Lập đơn đổi'
         : afterLeave ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
-        : counterWait ? "Gửi chủ duyệt túi xì hơi" : "Xác nhận hoàn tại quầy";
-    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || s.uploading > 0 || s.unverified > 0 || !custOk;
+        : counterWait ? "Gửi chủ duyệt" : "Xác nhận hoàn tại quầy";
+    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || s.uploading > 0 || s.unverified > 0 || !custOk || !manualOk;
     submit.title = s.unverified ? "Còn túi chưa quét / nhập mã lô ở bước 2"
         : s.blocked ? "Có túi đã mở: không nhận đổi / trả, bỏ túi đó hoặc ghi nhận từ chối"
         : s.uploading ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
@@ -773,6 +784,7 @@ function updateForm(e) {
     if (canAct) {
         if (s.bags === 0) need.push("Quét / nhập mã lô từng túi ở bước 2");
         if (s.unverified) need.push(s.unverified + " túi chưa quét / nhập mã lô");
+        if (!manualOk) need.push("Nhập lý do gõ tay mã lô");
         if (left > 0) need.push("Còn " + left + " túi chưa kiểm xong");
         if (s.blocked) need.push("Bỏ túi đã mở ở bước 2");
         if (s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
@@ -791,12 +803,13 @@ function updateForm(e) {
    ===================================================================== */
 function stepState() {
     const s = { step: 1, bags: bags.length, total: 0, checked: 0, resalable: 0, defective: 0, blocked: 0, toDispose: 0,
-                uploading: 0, photos: 0, unverified: 0 };
+                uploading: 0, photos: 0, unverified: 0, typed: 0 };
     if (!current) return s;
     const counter = isCounter();
     bags.forEach(bag => {
         s.total += Number(bag.item.unitPrice);
         if (!bag.entry) s.unverified++;
+        if (bag.entry === "TYPED") s.typed++;
         const p = bagProgress(bag);
         if (p.opened) s.blocked++;
         else if (p.done === p.total) {
@@ -862,7 +875,7 @@ function resetForm() {
     lotEntries = {};
     openKey = null;
     stopQrScan(true);
-    ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode", "fRefundPref"].forEach(id => { document.getElementById(id).value = ""; });
+    ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode", "fRefundPref", "fManualReason"].forEach(id => { document.getElementById(id).value = ""; });
     document.getElementById("phoneWarn").innerHTML = "";
     document.getElementById("fType").value = "RETURN";
     document.getElementById("rejectBox").style.display = "none";
@@ -884,7 +897,11 @@ function buildForm(action, reason) {
     form.append("reasonCode", action === "reject" ? "" : document.getElementById("fReasonCode").value);
     form.append("bags", bags.map(bag => {
         const q = new URLSearchParams({ a: bag.allocationId });
-        if (bag.entry) { q.append("lot", bag.item.lotCode); q.append("entry", bag.entry); }   // mã lô đã xác minh từ túi
+        if (bag.entry) {                           // mã lô đã xác minh từ túi; quét thì gửi nguyên QR để server kiểm chữ ký
+            q.append("lot", bag.item.lotCode);
+            q.append("entry", bag.entry);
+            if (bag.qr) q.append("qr", bag.qr);
+        }
         criteria().forEach(c => {
             if (c.mode === "AUTO") return;
             if (bag.ok[c.key] !== undefined) q.append(c.key, bag.ok[c.key] ? "1" : "0");
@@ -897,6 +914,7 @@ function buildForm(action, reason) {
     if (channel === "AFTER_LEAVE" && document.getElementById("fType").value !== "EXCHANGE") {
         form.append("refundPref", document.getElementById("fRefundPref").value);
     }
+    form.append("manualReason", document.getElementById("fManualReason").value.trim());
     form.append("customerName", document.getElementById("fCustomerName").value.trim());
     form.append("customerPhone", document.getElementById("fCustomerPhone").value.trim());
     return form;
@@ -945,8 +963,9 @@ async function submit(action) {
             ? "Lập phiếu đổi " + s.bags + " túi và mở đơn đổi ở màn bán hàng?"
               + (channel === "COUNTER" || me.canApprove ? " Hàng trả nhập lại kho ngay, tiền hàng trả cấn trừ vào đơn đổi."
                  : " Phiếu chờ chủ duyệt, khách trả đủ đơn đổi.")
-        : channel === "COUNTER" && s.defective
-            ? "Có " + s.defective + " túi xì hơi: không hoàn ngay, phiếu gửi chủ duyệt. Khách chờ tại quầy, duyệt xong mới hoàn tiền. Gửi?"
+        : channel === "COUNTER" && (s.defective || (s.typed && !me.canApprove))
+            ? (s.defective ? "Có " + s.defective + " túi xì hơi" : "Có " + s.typed + " túi gõ tay mã lô")
+              + ": không hoàn ngay, phiếu gửi chủ duyệt. Khách chờ tại quầy, duyệt xong mới hoàn tiền. Gửi?"
         : channel === "COUNTER"
             ? "Hoàn " + s.bags + " túi tại quầy và trả khách " + refund + " tiền mặt?"
               + (s.defective ? " " + s.defective + " túi lỗi sẽ được giữ riêng." : "")
@@ -2123,7 +2142,7 @@ function bindEvents() {
     document.getElementById("qrClose").addEventListener("click", () => stopQrScan(true));
     document.getElementById("fReasonCode").addEventListener("change", updateForm);
     document.getElementById("fRefundPref").addEventListener("change", updateForm);
-    ["fCustomerName", "fCustomerPhone"].forEach(id => document.getElementById(id).addEventListener("input", updateForm));
+    ["fCustomerName", "fCustomerPhone", "fManualReason"].forEach(id => document.getElementById(id).addEventListener("input", updateForm));
 
     // Hộp hoàn tiền + chứng từ
     document.getElementById("rfOk").addEventListener("click", submitRefund);

@@ -25,6 +25,9 @@
         .badge.EXPIRED { background: var(--bad); }
         .status-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
         .status-line .days { color: #6d5a49; font-size: 14px; }
+        .genuine { margin-top: 10px; font-size: 14px; font-weight: 700; }
+        .genuine.yes { color: var(--ok); }
+        .genuine.no { color: var(--warn); }
         dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 0; }
         dt { color: #8a7766; font-size: 14px; }
         dd { margin: 0; font-weight: 600; word-break: break-word; }
@@ -70,6 +73,7 @@
             <p class="variant" id="variantName"></p>
             <div>Mã lô: <span class="code" id="lotCode"></span></div>
             <div class="status-line"><span class="badge" id="expiryBadge"></span><span class="days" id="daysText"></span></div>
+            <div class="genuine" id="genuine"></div>
         </div>
 
         <div class="card">
@@ -139,7 +143,9 @@
         $("loading").hidden = false;
         if (!code) { showError("Thiếu mã lô trong đường dẫn. Hãy quét lại mã QR trên bao bì."); $("btnRetry").hidden = true; return; }
 
-        fetch(APP + "/api/lot-qr?info=1&code=" + encodeURIComponent(code), { credentials: "same-origin", cache: "no-store" })
+        // s = chữ ký trên tem QR: server kiểm để báo tem chính hãng
+        var sig = new URLSearchParams(location.search).get("s") || "";
+        fetch(APP + "/api/lot-qr?info=1&code=" + encodeURIComponent(code) + (sig ? "&s=" + encodeURIComponent(sig) : ""), { credentials: "same-origin", cache: "no-store" })
             .then(function (res) {
                 return res.json().catch(function () { return null; }).then(function (data) {
                     if (!res.ok) {
@@ -159,6 +165,10 @@
         $("productName").textContent = d.productName || "";
         $("variantName").textContent = d.variantName || "";
         $("lotCode").textContent = d.lotCode;
+        var g = $("genuine");
+        g.className = "genuine " + (d.genuine ? "yes" : "no");
+        g.innerHTML = d.genuine ? '<i class="bi bi-patch-check-fill"></i> Tem QR chính hãng của cửa hàng'
+            : '<i class="bi bi-exclamation-triangle"></i> Không xác minh được tem QR này. Hãy hỏi nhân viên cửa hàng';
         var badge = $("expiryBadge");
         badge.className = "badge " + d.expiryStatus;
         badge.textContent = STATUS_TEXT[d.expiryStatus] || d.expiryStatus;

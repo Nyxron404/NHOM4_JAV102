@@ -1,5 +1,7 @@
 package dao.longdtta00178;
 
+import service.LotQrService;
+
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -98,7 +100,7 @@ public class SalesReturnDAO {
     public static final List<String> REFUND_PREFS = List.of("WAIT", "CASH_LATER", "TRANSFER");
 
     /** Kết quả tạo phiếu: id phiếu + đơn đổi vừa lập (đổi hàng) */
-    public record Created(long returnId, Long newInvoiceId, String newInvoiceNo, String status) {}
+    public record Created(long returnId, Long newInvoiceId, String newInvoiceNo, String status, String pendingNote) {}
 
     /** Ảnh đã upload (Cloudinary / local) */
     public record Image(String url, String publicId) {}
@@ -107,7 +109,8 @@ public class SalesReturnDAO {
     public static class Bag {
         public long allocationId;
         public String lotCode;            // mã lô nhân viên quét / gõ từ túi (bỏ khoảng trắng, phân biệt hoa thường)
-        public String entry;              // SCAN (camera) | TYPED (gõ tay)
+        public String entry;              // SCAN (camera, QR có chữ ký) | TYPED (gõ tay -> phải chờ chủ duyệt)
+        public String qr;                 // nội dung QR quét được (SCAN): server kiểm lại chữ ký
         public Map<String, Boolean> ok = new LinkedHashMap<>();
         public Map<String, String> note = new LinkedHashMap<>();
         public Map<String, Image> image = new LinkedHashMap<>();
@@ -124,6 +127,8 @@ public class SalesReturnDAO {
         public String customerName;
         public String customerPhone;
         public String refundPref;         // rời quầy: WAIT | CASH_LATER | TRANSFER (khách nhận tiền thế nào)
+        public boolean owner;             // người lập có quyền duyệt (chủ): túi gõ tay mã lô không cần chờ duyệt
+        public String manualReason;       // lý do gõ tay mã lô (tem hỏng, camera không đọc được)
         public List<Bag> bags = new ArrayList<>();      // mỗi phần tử = 1 túi khách mang trả
     }
 
@@ -263,6 +268,7 @@ public class SalesReturnDAO {
                 // 4. Kiểm từng túi: thuộc đơn gốc, mã lô quét / gõ từ túi khớp lô đã bán, không vượt số còn trả được,
                 // đủ ảnh / ghi chú theo tiêu chí. 08/12: tại quầy cũng kiểm, theo bộ tiêu chí rút gọn COUNTER_CRITERIA
                 List<Criterion> crits = criteriaOf(r.channel);
+                int typedBags = 0;
                 Map<Long, Map<String, Object>> sold = new LinkedHashMap<>();
                 for (Map<String, Object> it : list(con, SQL_ITEMS, r.invoiceId)) {
                     sold.put(((Number) it.get("allocationId")).longValue(), it);
@@ -279,16 +285,27 @@ public class SalesReturnDAO {
                     if (it == null) throw new IllegalArgumentException("Có túi không thuộc đơn " + invoiceNo);
                     String who = "Túi " + (b + 1) + " (" + it.get("variantName") + ", lô " + it.get("lotCode") + "): ";
                     // Mã lô từ túi: bắt buộc khi nhận hàng (hàng / tiền đổi chủ), phiếu từ chối thì không bắt buộc
-                    // (nhãn rách không đọc được vẫn ghi nhận từ chối được). So khớp tuyệt đối, chỉ bỏ khoảng trắng
-                    String code = bag.lotCode == null ? null : bag.lotCode.replaceAll("\\s+", "");
-                    if (code == null || code.isEmpty()) {
+                    // (nhãn rách không đọc được vẫn ghi nhận từ chối được). SCAN: QR phải có chữ ký đúng của cửa hàng.
+                    // TYPED: so khớp tuyệt đối (chỉ bỏ khoảng trắng), phiếu phải chờ chủ duyệt nếu người lập không phải chủ
+                    String code;
+                    if ("SCAN".equals(bag.entry)) {
+                        code = LotQrService.verifiedCode(bag.qr);
+                    } else {
+                        code = bag.lotCode == null ? null : bag.lotCode.replaceAll("\\s+", "");
+                        if (code != null && (code.isEmpty() || LotQrService.isQrLink(code))) code = null;
+                    }
+                    if (code == null) {
                         if (!r.reject) throw new IllegalArgumentException(who + "chưa quét / nhập mã lô trên túi");
                         bag.lotCode = null;
+                        bag.entry = null;
                     } else if (!code.equals(it.get("lotCode"))) {
                         throw new IllegalArgumentException(who + "mã lô trên túi " + code + " không khớp lô đã bán");
                     } else {
                         bag.lotCode = code;
-                        bag.entry = "SCAN".equals(bag.entry) ? "SCAN" : "TYPED";
+                        if (!"SCAN".equals(bag.entry)) {
+                            bag.entry = "TYPED";
+                            if (!r.reject) typedBags++;
+                        }
                     }
                     for (Criterion c : crits) {
                         if (r.reject) break;
@@ -335,14 +352,26 @@ public class SalesReturnDAO {
                 for (Map.Entry<String, List<Bag>> g : groups.entrySet()) {
                     if (g.getKey().endsWith("|DEFECTIVE")) defectiveBags += g.getValue().size();
                 }
+                r.manualReason = trimToNull(r.manualReason);
+                if (typedBags > 0 && r.manualReason == null) {
+                    throw new IllegalArgumentException("Có " + typedBags + " túi gõ tay mã lô: nhập lý do không quét được QR");
+                }
+                if (r.manualReason != null && r.manualReason.length() > 200) {
+                    throw new IllegalArgumentException("Lý do gõ tay mã lô tối đa 200 ký tự");
+                }
+                // Gõ tay mã lô: nhân viên chỉ gửi phiếu chờ chủ duyệt (kể cả trong 10 phút tại quầy); chủ tự làm thì không
+                boolean typedNeedOwner = typedBags > 0 && !r.owner;
                 boolean autoApprove = ownerApprove && "AFTER_LEAVE".equals(r.channel) && !r.reject;
-                // Tại quầy: túi đạt hết -> duyệt ngay. Có túi xì hơi (lỗi sản phẩm) -> chờ chủ duyệt, chưa hoàn tiền
-                boolean counterNow = "COUNTER".equals(r.channel) && defectiveBags == 0;
+                // Tại quầy: túi đạt hết -> duyệt ngay. Có túi xì hơi (lỗi sản phẩm) hoặc túi gõ tay -> chờ chủ duyệt
+                boolean counterNow = "COUNTER".equals(r.channel) && defectiveBags == 0 && !typedNeedOwner;
+                String pendingNote = defectiveBags > 0 && typedNeedOwner ? "túi xì hơi, gõ tay mã lô"
+                        : defectiveBags > 0 ? "túi xì hơi" : typedNeedOwner ? "gõ tay mã lô" : null;
                 String status = r.reject ? "REJECTED" : counterNow || autoApprove ? "APPROVED" : "PENDING";
                 boolean reviewedNow = !"PENDING".equals(status);
                 String returnNo = nextReturnNo(con);
                 String summary = "{\"version\":3,\"channel\":\"" + r.channel + "\",\"bags\":" + r.bags.size()
-                        + ",\"defective\":" + defectiveBags + "}";
+                        + ",\"defective\":" + defectiveBags + ",\"typed\":" + typedBags
+                        + (r.manualReason != null ? ",\"manualReason\":" + jsonText(r.manualReason) : "") + "}";
                 long returnId;
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO sales_returns (return_no, sales_invoice_id, channel, request_type, status, reason,
@@ -423,7 +452,7 @@ public class SalesReturnDAO {
                     // [189] báo chủ có yêu cầu mới
                     notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref) || "COUNTER".equals(r.channel)
                                     ? "Khách đang chờ tại quầy: " : "")
-                            + ("COUNTER".equals(r.channel) ? "túi xì hơi, " : "")
+                            + ("COUNTER".equals(r.channel) && pendingNote != null ? pendingNote + ", " : "")
                             + "Yêu cầu " + ("EXCHANGE".equals(r.requestType) ? "đổi" : "trả")
                             + " hàng " + returnNo + " · đơn " + invoiceNo + " đang chờ duyệt");
                 }
@@ -442,7 +471,7 @@ public class SalesReturnDAO {
                             newInvoiceId).get("invoiceNo");
                 }
                 con.commit();
-                return new Created(returnId, newInvoiceId, newInvoiceNo, status);
+                return new Created(returnId, newInvoiceId, newInvoiceNo, status, "PENDING".equals(status) ? pendingNote : null);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -827,7 +856,7 @@ public class SalesReturnDAO {
                 audit(con, userId, "REOPEN_EXCHANGE", returnId,
                         "{\"oldInvoiceNo\":\"" + r.get("oldNewNo") + "\",\"newInvoiceNo\":\"" + newNo + "\"}");
                 con.commit();
-                return new Created(returnId, newId, newNo, "APPROVED");
+                return new Created(returnId, newId, newNo, "APPROVED", null);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;

@@ -78,11 +78,16 @@ public class SalesOrderController extends HttpServlet {
                                 if ("addLot".equals(action)) {
                     // Thêm 1 túi theo lô: lotId (chọn ở ô thả xuống) hoặc lotCode (quét / gõ mã lô)
                     String lotId = req.getParameter("lotId");
+                    // 08/12: chỉ link QR CÓ CHỮ KÝ đúng mới tính là "quét" (được bán vượt tồn). Link QR thiếu / sai
+                    // chữ ký -> từ chối. Gõ mã lô (không phải link) = gõ tay, không được vượt tồn
+                    String raw = req.getParameter("lotCode");
+                    boolean qrLink = service.LotQrService.isQrLink(raw);
+                    String code = qrLink ? service.LotQrService.verifiedCode(raw)
+                            : service.LotQrService.extractLotCode(raw);
                     SalesLotDAO.AddResult r = lotDao.addLot(invoiceId,
                             lotId == null || lotId.isBlank() ? null : Long.valueOf(lotId),
-                            // QR lô mới chứa link ".../lo.html?code=<mã lô>", QR cũ chỉ chứa mã lô -> tách lấy mã lô
-                            service.LotQrService.extractLotCode(req.getParameter("lotCode")),
-                            "true".equals(req.getParameter("scanned")),
+                            code,
+                            qrLink,
                             "true".equals(req.getParameter("overConfirmed")));
                     warning = r.warning();
                 } else if ("updateLotQty".equals(action)) {
