@@ -103,7 +103,7 @@ a {
   font-size: 11px;
   font-weight: bold;
   padding: 2px 6px;
-  border-radius: 10px;
+  border-radius: 2px;
 }
 
 /* Tài khoản */
@@ -117,7 +117,7 @@ a {
   gap: 8px;
   padding: 5px 14px 5px 6px;
   border: 1px solid var(--c-line);
-  border-radius: 24px;
+  border-radius: 2px;
   background-color: #ffffff;
   cursor: pointer;
   font-size: 15px;
@@ -149,7 +149,7 @@ a {
   width: 300px;
   background-color: #ffffff;
   border: 1px solid var(--c-line);
-  border-radius: 10px;
+  border-radius: 2px;
   box-shadow: 0 6px 20px rgba(44, 30, 22, 0.12);
   overflow: hidden;
   z-index: 10;
@@ -170,7 +170,7 @@ a {
 .dropdown-avatar {
   width: 56px;
   height: 56px;
-  border-radius: 8px;
+  border-radius: 2px;
   background-color: rgba(255, 255, 255, 0.2);
   color: #ffffff;
   font-size: 24px;
@@ -229,7 +229,7 @@ a {
   background-color: var(--c-bg);
   color: #d97706;
   font-weight: bold;
-  border-radius: 6px;
+  border-radius: 2px;
 }
 
 .logout-btn:hover {
@@ -255,7 +255,7 @@ a {
     padding: 8px 16px;
     background-color: #FFFFFF;
     border: 1px solid var(--c-line);
-    border-radius: 8px;
+    border-radius: 2px;
     font-size: 14px;
     font-weight: bold;
     color: var(--c-brand);
@@ -347,7 +347,7 @@ body.cms .logo img { height: 44px; width: 44px; }
 .header .cms-burger {
   width: 40px; height: 40px; flex: 0 0 40px;
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
-  background: transparent; border: 0; border-radius: 8px; padding: 0; margin: 0; cursor: pointer;
+  background: transparent; border: 0; border-radius: 2px; padding: 0; margin: 0; cursor: pointer;
 }
 .header .cms-burger:hover { background: rgba(255, 255, 255, .15); }
 .header .cms-burger span { display: block; width: 20px; height: 2px; border-radius: 2px; background: #fff; }
@@ -376,7 +376,7 @@ body.cms .logo img { height: 44px; width: 44px; }
 .cms-nav-item {
   display: flex; align-items: center; gap: 12px;
   padding: 9px 12px; margin: 1px 0;
-  border-radius: 8px; font-size: 14px; color: var(--c-ink);
+  border-radius: 2px; font-size: 14px; color: var(--c-ink);
   white-space: nowrap; overflow: hidden;
 }
 .cms-nav-item[hidden] { display: none; }
@@ -401,7 +401,7 @@ body.cms .logo img { height: 44px; width: 44px; }
   margin-left: 23px; border-left: 1px solid var(--cms-line); }
 .cms-nav-parent.open .cms-nav-sub { max-height: 400px; margin-bottom: 4px; }
 .cms-nav-subitem {
-  display: block; padding: 8px 12px 8px 22px; margin: 1px 0 1px -1px; border-radius: 0 8px 8px 0;
+  display: block; padding: 8px 12px 8px 22px; margin: 1px 0 1px -1px; border-radius: 0 2px 2px 0;
   font-size: 14px; color: var(--c-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   border-left: 2px solid transparent;
 }
@@ -456,7 +456,7 @@ body.perm-ready:not(.perm-PRODUCT_MANAGE) #btnAddProduct { display: none; }
 .cms-loading {
   position: fixed; top: 74px; left: 50%; transform: translateX(-50%); z-index: 90;
   display: flex; align-items: center; gap: 8px;
-  padding: 7px 16px; border-radius: 20px; font-size: 13px; font-weight: bold;
+  padding: 7px 16px; border-radius: 2px; font-size: 13px; font-weight: bold;
   background: #fff; color: var(--c-brand); border: 1px solid var(--c-line); box-shadow: 0 4px 14px rgba(44, 30, 22, .15);
 }
 .cms-spin {
@@ -466,27 +466,27 @@ body.perm-ready:not(.perm-PRODUCT_MANAGE) #btnAddProduct { display: none; }
 @keyframes cms-spin { to { transform: rotate(360deg); } }
 .cms-offline {
   position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 95;
-  max-width: calc(100% - 32px); padding: 12px 18px; border-radius: 10px;
+  max-width: calc(100% - 32px); padding: 12px 18px; border-radius: 2px;
   background: #b3261e; color: #fff; font-size: 14px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2);
 }
 .cms-offline button {
-  margin-left: 10px; padding: 5px 12px; border: 0; border-radius: 6px;
+  margin-left: 10px; padding: 5px 12px; border: 0; border-radius: 2px;
   background: #fff; color: var(--c-bad); font-weight: bold; cursor: pointer;
 }
 .cms-loading[hidden], .cms-offline[hidden] { display: none !important; }
 
 /* ===== Thông báo & xác nhận dùng chung (cmsToast / cmsConfirm) ===== */
 .cms-toast-root { position: fixed; top: 76px; right: 18px; z-index: 3000; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
-.cms-toast { background: #fff; border-left: 4px solid #2e7d32; border-radius: 10px; padding: 11px 14px; font-size: 14px;
+.cms-toast { background: #fff; border-left: 4px solid #2e7d32; border-radius: 2px; padding: 11px 14px; font-size: 14px;
   box-shadow: 0 8px 24px rgba(0,0,0,.14); color: #2b1d14; transition: opacity .35s, transform .35s; }
 .cms-toast-error { border-left-color: #c62828; }
 .cms-toast-warn { border-left-color: #ef8f00; }
 .cms-toast.out { opacity: 0; transform: translateX(16px); }
 .cms-confirm-backdrop { position: fixed; inset: 0; background: rgba(30,20,12,.45); z-index: 3100; display: flex; align-items: center; justify-content: center; padding: 16px; }
-.cms-confirm { background: #fff; border-radius: 14px; padding: 22px; width: min(420px, 100%); box-shadow: 0 18px 50px rgba(0,0,0,.25); }
+.cms-confirm { background: #fff; border-radius: 2px; padding: 22px; width: min(420px, 100%); box-shadow: 0 18px 50px rgba(0,0,0,.25); }
 .cms-confirm-msg { font-size: 15px; line-height: 1.5; color: #2b1d14; white-space: pre-line; }
 .cms-confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
-.cms-confirm-actions button { border: 0; border-radius: 9px; padding: 9px 18px; font-weight: 600; cursor: pointer; font-size: 14px; }
+.cms-confirm-actions button { border: 0; border-radius: 2px; padding: 9px 18px; font-weight: 600; cursor: pointer; font-size: 14px; }
 .cms-btn-cancel { background: #f1ebe6; color: #5d4037; }
 .cms-btn-ok { background: #6f4e37; color: #fff; }
 .cms-btn-ok.danger { background: #c62828; }

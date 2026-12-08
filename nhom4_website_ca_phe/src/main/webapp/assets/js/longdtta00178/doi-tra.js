@@ -969,7 +969,7 @@ async function openDetail(id) {
         ? (h.newInvoiceStatus === "DRAFT"
             ? `<a class="link" href="pos.html?open=${h.newInvoiceId}">${esc(h.newInvoiceNo)}</a> · Đang lập`
             : `<a class="link" href="hoa-don.html?id=${h.newInvoiceId}" target="_blank">${esc(h.newInvoiceNo)}</a> · `
-              + (h.newInvoiceStatus === "COMPLETED" ? "Hoàn thành" : "Đã hủy"))
+              + (h.newInvoiceStatus === "COMPLETED" ? "Xác nhận" : "Đã hủy"))
         : "";
     const rejectNote = h.status === "REJECTED" ? (h.reviewNote || h.reason) : "";
     let html = `<div class="rt-sec"><div class="rt-sec-title">Thông tin chung</div><div class="rt-cards">

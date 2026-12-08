@@ -160,10 +160,8 @@ public class InvoiceDetailDAO {
                      CASE WHEN p.payment_kind = 'CHARGE' THEN 'PAYMENT_RECEIVED'
                           WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN 'CREDIT_TO_EXCHANGE'
                           WHEN f.is_auto THEN 'REFUND_AUTO' ELSE 'REFUND_PAID' END,
-                     CASE WHEN p.payment_kind = 'REFUND'
-                          THEN concat_ws(' · ', sr.return_no, f.receiver_name,
-                                         CASE WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN 'sang ' || ni.invoice_no END)
-                     END,
+                     CASE WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN concat_ws(' → ', sr.return_no, ni.invoice_no)
+                          WHEN p.payment_kind = 'REFUND' THEN sr.return_no END,
                      p.amount, CASE WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN NULL ELSE pm.method_name END,
                      u.username, (o.operator_code || ' · ' || o.full_name)
               FROM payments p
@@ -188,7 +186,9 @@ public class InvoiceDetailDAO {
               UNION ALL
               SELECT a.created_at, 4, a.action,
                      CASE WHEN a.entity_type = 'sales_returns'
-                          THEN (SELECT r.return_no FROM sales_returns r WHERE r.sales_return_id = a.entity_id)
+                          THEN (SELECT concat_ws(' → ', r.return_no, n.invoice_no) FROM sales_returns r
+                                LEFT JOIN sales_invoices n ON n.sales_invoice_id = r.new_invoice_id
+                                WHERE r.sales_return_id = a.entity_id)
                           WHEN jsonb_typeof(a.detail) = 'object' THEN a.detail ->> 'reason' END,
                      NULL, NULL, u.username, (o.operator_code || ' · ' || o.full_name)
               FROM audit_logs a
