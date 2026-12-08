@@ -112,13 +112,24 @@ function settingValue(key) {
     return input ? input.value.trim() : "";
 }
 
-// Xem trước đầu hóa đơn theo nội dung đang gõ
-function renderPreview() {
+// Xem trước hóa đơn theo nội dung đang gõ; giống showBill() ở pos.js: dòng cuối trống thì không in gì
+const PREVIEW_OF = { store_name: "pvStore", address: "pvAddress", phone: "pvPhone", footer_note: "pvFooter" };
+
+function renderPreview(changedKey) {
     document.getElementById("pvStore").textContent = settingValue("store_name").toUpperCase();
     document.getElementById("pvAddress").textContent = settingValue("address");
     document.getElementById("pvPhone").textContent = settingValue("phone") ? "ĐT: " + settingValue("phone") : "";
-    document.getElementById("pvFooter").textContent = settingValue("footer_note") || "Cảm ơn quý khách!";
+    document.getElementById("pvFooter").textContent = settingValue("footer_note");
+    flashPreview(PREVIEW_OF[changedKey]);
+}
 
+// Viền vàng ~1 giây ở phần hóa đơn vừa đổi
+function flashPreview(id) {
+    const el = id && document.getElementById(id);
+    if (!el) return;
+    el.classList.remove("pv-flash");
+    void el.offsetWidth;
+    el.classList.add("pv-flash");
 }
 
 async function saveSettings() {
@@ -347,7 +358,7 @@ async function handleException(button) {
 
 /* ---------- Sự kiện ---------- */
 function bindEvents() {
-    document.getElementById("settingFields").addEventListener("input", renderPreview);
+    document.getElementById("settingFields").addEventListener("input", e => renderPreview(e.target.dataset.key));
     document.getElementById("btnSaveSettings").addEventListener("click", saveSettings);
     document.getElementById("btnResetSettings").addEventListener("click", () => {
         renderSettings();

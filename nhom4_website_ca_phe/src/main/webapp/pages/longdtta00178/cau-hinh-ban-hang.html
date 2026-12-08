@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261203c" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208i" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208j" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261205a" />
     <title>Cấu hình bán hàng</title>
       <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261203c">
@@ -35,18 +35,39 @@
               </div>
             </div>
             <div class="cfg-preview">
-              <div class="cfg-preview-title">Xem trước đầu hóa đơn</div>
+              <div class="cfg-preview-title">Xem trước hóa đơn</div>
+              <!-- Cùng class với hóa đơn in ở màn bán hàng (pos.html #bill); chữ xám là dữ liệu mẫu -->
               <div class="bill bill-preview">
-              <div class="bill-center">
-                <div class="bill-store" id="pvStore"></div>
-                <div id="pvAddress"></div>
-                <div id="pvPhone"></div>
-                <div class="bill-title">HÓA ĐƠN BÁN HÀNG</div>
-              </div>
-              <div class="bill-line"></div>
-              <div class="kv kv-total"><span>TỔNG CỘNG</span><span>108.000đ</span></div>
-              <div class="bill-line"></div>
-              <div class="bill-center" id="pvFooter" style="white-space: pre-line"></div>
+                <div class="bill-center">
+                  <div class="bill-store pv-live" id="pvStore"></div>
+                  <div class="bill-sub pv-live" id="pvAddress"></div>
+                  <div class="bill-sub pv-live" id="pvPhone"></div>
+                  <div class="bill-title">HÓA ĐƠN BÁN HÀNG</div>
+                </div>
+                <div class="bill-meta pv-demo">
+                  <div class="bill-kv"><span>Số HĐ</span><span>HD261208-0001</span></div>
+                  <div class="bill-kv"><span>Ngày</span><span>08/12/2026 09:30</span></div>
+                  <div class="bill-kv"><span>Thu ngân</span><span>NV01 · Nguyễn Văn A</span></div>
+                </div>
+                <table class="bill-items pv-demo">
+                  <thead><tr><th>Tên hàng</th><th class="r">SL</th><th class="r">Thành tiền</th></tr></thead>
+                  <tbody>
+                    <tr class="bill-item-name"><td colspan="3">Khe Sanh Robusta Honey 250g</td></tr>
+                    <tr class="bill-item-nums"><td>Nguyên hạt</td><td class="r">1</td><td class="r">70.000đ</td></tr>
+                    <tr class="bill-item-name"><td colspan="3">Tây Nguyên Robusta Natural 250g</td></tr>
+                    <tr class="bill-item-nums"><td>Xay sẵn</td><td class="r">1</td><td class="r">38.000đ</td></tr>
+                  </tbody>
+                </table>
+                <div class="bill-sums pv-demo">
+                  <div class="bill-kv"><span>Tổng số lượng</span><span>2</span></div>
+                  <div class="bill-kv bill-total"><span>TỔNG CỘNG</span><span>108.000đ</span></div>
+                  <div class="bill-kv"><span>SePay</span><span>108.000đ</span></div>
+                </div>
+                <div class="bill-foot">
+                  <div class="pv-live" id="pvFooter"></div>
+                  <div class="pv-demo">Quét mã QR trên túi để xem thông tin cà phê.</div>
+                  <div class="bill-thanks pv-demo">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>
+                </div>
               </div>
             </div>
           </div>
@@ -99,6 +120,6 @@
     </div>
 
     <script src="../../assets/js/shared.js?v=20261208i"></script>
-    <script src="../../assets/js/longdtta00178/cau-hinh-ban-hang.js?v=20261208i"></script>
+    <script src="../../assets/js/longdtta00178/cau-hinh-ban-hang.js?v=20261208j"></script>
   </body>
 </html>

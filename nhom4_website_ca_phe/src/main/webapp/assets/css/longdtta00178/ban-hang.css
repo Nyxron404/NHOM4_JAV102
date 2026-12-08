@@ -1280,11 +1280,11 @@ img.qr {
     color: #1E7B3C;
 }
 
+/* Khung xem trước dùng đúng kích thước hóa đơn in (.bill 302px), chỉ đổi viền */
 .bill-preview {
-    max-width: 320px;
     margin: 0 auto;
-    padding: 12px;
-    border: 1px dashed #EAE2D6;
+    border: 1px dashed #D6CFC4;
+    background: #FFFFFF;
 }
 
 @media (max-width: 900px) {
@@ -2701,6 +2701,7 @@ button.pay-method.active {
 .bill-sums .bill-total { font-size: 16px; font-weight: 700; margin: 3px 0; }
 .bill-foot { text-align: center; padding-top: 8px; font-size: 12px; }
 .bill-foot .bill-thanks { margin-top: 6px; font-size: 13px; font-weight: 700; }
+.bill-foot > div { white-space: pre-line; }   /* dòng cuối hóa đơn nhiều dòng: in đúng xuống dòng như đã nhập */
 
 @media print {
     @page { size: 80mm auto; margin: 0; }      /* lề 0: trình duyệt không in tiêu đề trang / ngày giờ / URL */
@@ -3396,3 +3397,10 @@ button.shot-sq:hover { border-color: #D97706; color: #D97706; background: #FFF9F
     .cfg-invoice-grid, .method-grid { grid-template-columns: 1fr; }
     .cfg-preview { position: static; }
 }
+
+/* Xem trước hóa đơn: chữ xám là dữ liệu mẫu, chữ đen là phần đang cấu hình */
+.bill-preview .pv-demo, .bill-preview .pv-demo td, .bill-preview .pv-demo th { color: #555; }
+.bill-preview .pv-live { color: #000; outline: 2px solid transparent; outline-offset: 1px; transition: outline-color .3s; }
+.bill-preview .pv-live:empty { display: none; }
+.bill-preview .pv-flash { animation: pvFlash 1s ease-out; }
+@keyframes pvFlash { 0%, 60% { outline-color: #F59E0B; background: #FEF3C7; } 100% { outline-color: transparent; background: transparent; } }
