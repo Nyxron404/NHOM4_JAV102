@@ -79,6 +79,7 @@ async function loadProducts(silent) {
             if (select && select.value) keptLots[tr.dataset.cardKey] = Number(select.value);
         });
     } else {
+        productPage = 1;                               // đổi bộ lọc / tìm kiếm: về trang đầu
         body.innerHTML = '<tr><td colspan="8" class="empty">Đang tải sản phẩm…</td></tr>';
     }
 
@@ -100,6 +101,8 @@ async function loadProducts(silent) {
 
 /* ---------- Vẽ bảng hàng: mỗi hàng 1 biến thể (độ xay + khối lượng), chọn lô ở cột Lô ---------- */
 const LOW_STOCK = 3;           // còn bán ≤ 3 túi: tô đỏ
+const PAGE_SIZE = 6;           // mỗi trang 6 sản phẩm
+let productPage = 1;
 let keptLots = {};             // {"biến thể-khối lượng": lotId} lô đang chọn trước khi tải lại ngầm
 
 // Hạn của lô cận hạn sớm nhất còn bán được (null = không có lô cận hạn)
@@ -120,9 +123,36 @@ function renderRows() {
             if (b.near) return 1;
             return a.i - b.i;
         });
-    const rows = list.map(x => rowHtml(x.v));
+    // Phân trang: tải lại ngầm giữ trang đang xem, trang vượt quá thì lùi về trang cuối
+    const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    productPage = Math.min(Math.max(productPage, 1), pages);
+    const rows = list.slice((productPage - 1) * PAGE_SIZE, productPage * PAGE_SIZE).map(x => rowHtml(x.v));
     body.innerHTML = rows.length ? rows.join("")
         : '<tr><td colspan="8" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
+    renderPager(list.length, pages);
+}
+
+/** Thanh trang: ‹ 1 2 3 › · x sản phẩm. Nhiều trang thì hiện trang đầu, cuối và 2 trang quanh trang đang xem */
+function renderPager(total, pages) {
+    const pager = document.getElementById("productPager");
+    pager.hidden = total === 0;
+    pager.querySelector('[data-page="prev"]').disabled = productPage <= 1;
+    pager.querySelector('[data-page="next"]').disabled = productPage >= pages;
+    const nums = [];
+    for (let n = 1; n <= pages; n++) {
+        if (n === 1 || n === pages || Math.abs(n - productPage) <= 1) nums.push(n);
+        else if (nums[nums.length - 1] !== "…") nums.push("…");
+    }
+    document.getElementById("pgNums").innerHTML = nums.map(n => n === "…"
+        ? '<span class="pg-gap">…</span>'
+        : `<button type="button" class="btn pg-btn ${n === productPage ? "active" : ""}" data-page="${n}">${n}</button>`).join("");
+    document.getElementById("pgInfo").textContent = total + " sản phẩm";
+}
+
+function goPage(page) {
+    productPage = page;
+    renderRows();
+    document.getElementById("productGrid").scrollTop = 0;
 }
 
 // Lô chọn sẵn: lô đang tìm theo mã > (lọc Cận hạn: lô cận hạn đầu tiên) > lô có giá, hạn gần nhất
@@ -169,7 +199,7 @@ function rowHtml(p) {
             ${image}
             <div class="min-w-0">
               <div class="prod-name" title="${esc(itemName(p.variantName, p.weightG))}">${esc(itemName(p.variantName, p.weightG))}</div>
-              <div class="prod-meta">${formBadge}<span class="prod-pname text-truncate">${esc(p.productName)}</span></div>
+              <div class="prod-meta">${formBadge}</div>
             </div>
           </div>
         </td>
@@ -246,7 +276,7 @@ function bindFilters() {
         const formChanged = filter.form !== (q === "NEAR" ? "" : q);
         filter.near = q === "NEAR";
         filter.form = q === "NEAR" ? "" : q;
-        if (formChanged) loadProducts(); else if (nearChanged) renderRows();
+        if (formChanged) loadProducts(); else if (nearChanged) { productPage = 1; renderRows(); }
     });
 
     // Menu Lọc: loài, vùng, mức rang, chỉ còn hàng
@@ -276,6 +306,13 @@ function bindFilters() {
         const all = document.querySelector('#speciesChips .chip[data-species=""]');
         if (all) setActiveChip(document.getElementById("speciesChips"), all);
         filterChanged();
+    });
+
+    document.getElementById("productPager").addEventListener("click", e => {
+        const btn = e.target.closest("[data-page]");
+        if (!btn || btn.disabled) return;
+        const v = btn.dataset.page;
+        goPage(v === "prev" ? productPage - 1 : v === "next" ? productPage + 1 : Number(v));
     });
 
     const rows = document.getElementById("productRows");

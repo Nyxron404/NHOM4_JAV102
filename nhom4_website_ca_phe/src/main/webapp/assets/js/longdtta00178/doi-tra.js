@@ -22,12 +22,15 @@ let openKey = null;       // túi đang mở ở bước 3 ("allocationId-n"); c
 const CHANNEL_TEXT = { COUNTER: "Tại quầy", AFTER_LEAVE: "Sau khi rời cửa hàng" };
 const TYPE_TEXT = { RETURN: "Trả hàng", EXCHANGE: "Đổi hàng" };
 const STATUS_TEXT = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
+const REFUND_PREF_TEXT = { WAIT: "Chờ tại quầy", CASH_LATER: "Quay lại lấy tiền mặt", TRANSFER: "Nhận chuyển khoản" };
+const PICKUP_TEXT = { WAITING: "Chờ khách lấy lại", PICKED_UP: "Khách đã lấy lại", ABANDONED: "Khách bỏ lại", DESTROYED: "Đã tiêu hủy" };
 const DEFECT_TEXT = { HOLD: "Đang giữ", DISPOSED: "Đã xuất hủy", RELEASED: "Đã trả về bán" };
 const CRITERIA_LABEL = {
     lotMatch: "Đúng mã lô", labelLegible: "Nhãn còn đọc rõ", shelfLife: "Còn hạn bán",
     tamperSeal: "Tem niêm phong", heatSeal: "Đường hàn miệng túi", zipClosed: "Khóa zip",
     bodyIntact: "Thân túi", valveIntact: "Van một chiều", noOdor: "Ẩm, bẩn, mùi lạ", weightOk: "Khối lượng"
 };
+const REMOVED_CRITERIA = ["shelfLife"];     // tiêu chí đã bỏ (06/12): phiếu cũ chỉ hiện tên, không kèm ghi chú
 const LEGACY_CHECK = { tearNotch: "Mép xé, zip", body: "Thân túi", seal: "Đường ép nhiệt", valve: "Van một chiều" };
 
 /* ---------- Tiện ích ---------- */
@@ -84,12 +87,13 @@ async function postForm(form, silent) {
    TAB
    ===================================================================== */
 function showTab(id) {
-    ["tabCreate", "tabList", "tabDefect"].forEach(t => {
+    ["tabCreate", "tabList", "tabRefund", "tabDefect"].forEach(t => {
         document.getElementById(t).style.display = t === id ? "" : "none";
     });
     document.querySelectorAll(".rt-tabs .btn").forEach(b => b.classList.toggle("active", b.dataset.tab === id));
     if (id === "tabList") loadList();
     if (id === "tabDefect") loadDefects();
+    if (id === "tabRefund") loadRefundQueue();
     if (id !== "tabCreate") closeCamera();
 }
 
@@ -592,6 +596,7 @@ function updateForm(e) {
         if (afterLeave && left > 0) need.push("Còn " + left + " túi chưa kiểm xong");
         if (s.blocked) need.push("Bỏ túi đã mở ở bước 2");
         if (afterLeave && s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
+        if (afterLeave && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
         if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do");
     }
     const needEl = document.getElementById("submitNeed");
@@ -675,7 +680,7 @@ function resetForm() {
     bagState = {};
     bags = [];
     openKey = null;
-    ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode"].forEach(id => { document.getElementById(id).value = ""; });
+    ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode", "fRefundPref"].forEach(id => { document.getElementById(id).value = ""; });
     document.getElementById("fType").value = "RETURN";
     document.getElementById("rejectBox").style.display = "none";
     msg("submitMsg", "");
@@ -708,6 +713,7 @@ function buildForm(action, reason) {
         return q.toString();
     }).join("\n"));
     if (channel === "AFTER_LEAVE") {
+        form.append("refundPref", document.getElementById("fRefundPref").value);
         form.append("customerName", document.getElementById("fCustomerName").value);
         form.append("customerPhone", document.getElementById("fCustomerPhone").value);
     }
@@ -724,6 +730,11 @@ async function submit(action) {
         if (!reason) { msg("submitMsg", "Nhập lý do từ chối"); document.getElementById("fRejectReason").focus(); return; }
         if (s.photos === 0) { msg("submitMsg", "Chụp ít nhất 1 ảnh bằng chứng ở bước 3"); goStep(3); return; }
     } else {
+        if (channel === "AFTER_LEAVE" && !document.getElementById("fRefundPref").value) {
+            msg("submitMsg", "Chọn cách khách nhận tiền");
+            document.getElementById("fRefundPref").focus();
+            return;
+        }
         const code = document.getElementById("fReasonCode").value;
         if (!code) { msg("submitMsg", "Chọn lý do khách đổi / trả"); document.getElementById("fReasonCode").focus(); return; }
         const note = document.getElementById("fReason").value.trim();
@@ -910,11 +921,14 @@ async function openDetail(id) {
         ${kvRow("Người lập", dt(h.createdAt) + " · " + esc(h.createdByName))}
         ${kvRow("Khách", h.customerName ? esc(h.customerName) + " · " + esc(h.customerPhone || "") : "")}
         ${kvRow("Lý do khách", h.status === "REJECTED" && !h.reviewNote ? "" : esc(h.reason))}
+        ${kvRow("Khách nhận tiền", h.refundPref ? REFUND_PREF_TEXT[h.refundPref] : "")}
       </div>
       <div class="rt-card"><div class="rt-card-title">Kết quả xử lý</div>
         ${kvRow("Đơn đổi", newInv)}
         ${kvRow(h.status === "REJECTED" ? "Người từ chối" : "Người duyệt", h.reviewedAt ? dt(h.reviewedAt) + " · " + esc(h.reviewedByName || "") : "Chưa duyệt")}
         ${kvRow("Lý do từ chối", rejectNote ? `<span class="text-danger">${esc(rejectNote)}</span>` : "")}
+        ${kvRow("Túi của khách", h.pickupStatus ? PICKUP_TEXT[h.pickupStatus]
+            + (h.pickupAt ? " · " + dt(h.pickupAt) : "") + (h.pickupNote ? " · " + esc(h.pickupNote) : "") : "")}
         ${kvRow("Ghi chú duyệt", h.status === "APPROVED" && h.reviewNote ? esc(h.reviewNote) : "")}
         ${legacy ? kvRow("Kiểm bao bì", Object.keys(LEGACY_CHECK).map(k =>
             `<i class="bi ${checklist[k] ? "bi-check-circle text-success" : "bi-x-circle text-danger"}"></i> ${LEGACY_CHECK[k]}`).join(" · ")) : ""}
@@ -1035,7 +1049,9 @@ async function openDetail(id) {
             <button class="btn btn-primary" data-act="approve" data-id="${h.salesReturnId}" data-label="${esc(approveText)}"><i class="bi bi-check2-circle"></i> ${esc(approveText)}</button>
           </div>`;
     } else if (h.status === "APPROVED" && Number(h.refundableAmount) > 0) {
-        const staffCash = !me.canApprove && me.canCounter && h.channel === "COUNTER";
+        // Nhân viên hoàn tiền mặt khi khách có mặt: phiếu tại quầy, hoặc rời quầy mà khách chờ / quay lại lấy tiền mặt
+        const staffCash = !me.canApprove && (me.canCounter || me.canRequest)
+            && (h.channel === "COUNTER" || h.refundPref === "WAIT" || h.refundPref === "CASH_LATER");
         if (exchange && h.newInvoiceStatus === "DRAFT") {
             actions = `<div class="hint">Đơn đổi ${esc(h.newInvoiceNo)} đang lập: tiền hàng trả sẽ cấn trừ khi xác nhận đơn.
                          Khách bỏ đổi thì hủy đơn đổi ở màn bán hàng rồi hoàn tiền tại đây.</div>`;
@@ -1050,6 +1066,11 @@ async function openDetail(id) {
               </div>`;
         }
     }
+    if (h.status === "REJECTED" && (h.pickupStatus === "WAITING" || h.pickupStatus === "ABANDONED")) {
+        actions += `<div class="modal-actions">
+            <button class="btn btn-success" data-act="pickedUp" data-id="${h.salesReturnId}"><i class="bi bi-bag-check"></i> Khách đã lấy lại hàng</button>
+          </div>`;
+    }
     document.getElementById("dActions").innerHTML = actions;
     msg("dMsg", "");
     location.hash = "#modal-phieu";
@@ -1060,7 +1081,8 @@ async function detailAction(button) {
     const id = button.dataset.id;
     const noteBox = document.getElementById(act === "rejectRequest" ? "dRejectNote" : "dNote");
     const note = noteBox ? noteBox.value.trim() : "";
-    const question = act === "approve" ? button.dataset.label + "?"
+    const question = act === "pickedUp" ? "Xác nhận đã trả túi cho khách?"
+        : act === "approve" ? button.dataset.label + "?"
         : act === "rejectRequest" ? "Từ chối yêu cầu này? Liên hệ khách đến lấy lại hàng."
         : "Xác nhận đã " + (button.dataset.method === "CASH" ? "đưa tiền mặt" : "chuyển khoản") + " hoàn "
           + (document.getElementById("dRefundable") ? document.getElementById("dRefundable").textContent : "") + " cho khách?";
@@ -1101,7 +1123,7 @@ function closeLightbox() { document.getElementById("lightbox").style.display = "
 /* =====================================================================
    [188] HÀNG LỖI ĐANG GIỮ
    ===================================================================== */
-let defectView = "hold";      // hold | history
+let defectView = "hold";      // hold | history | abandoned
 let defectRows = [];
 let resolving = null;          // {row, decision}
 
@@ -1112,7 +1134,9 @@ function failedText(row) {
         const out = [];
         bags.forEach(b => Object.keys(b.criteria).forEach(k => {
             const r = b.criteria[k];
-            if (r.ok === false) out.push((bags.length > 1 ? "Túi " + b.bag + ": " : "") + (CRITERIA_LABEL[k] || k) + (r.note ? " (" + r.note + ")" : ""));
+            if (r.ok !== false) return;
+            const note = r.note && !REMOVED_CRITERIA.includes(k) ? ": " + r.note : "";
+            out.push((bags.length > 1 ? "Túi " + b.bag + " · " : "") + (CRITERIA_LABEL[k] || k) + note);
         }));
         if (out.length) return out.join("; ");
     } catch (e) { /* phiếu cũ: dùng ghi chú lỗi */ }
@@ -1121,6 +1145,7 @@ function failedText(row) {
 
 async function loadDefects() {
     if (!me.canResolveDefect) return;
+    if (defectView === "abandoned") { loadAbandoned(); return; }
     try {
         defectRows = await getJson(defectView === "history" ? { action: "defects", view: "history" } : { action: "defects" });
     } catch (e) {
@@ -1140,15 +1165,15 @@ async function loadDefects() {
     if (defectView === "hold") {
         const oldest = defectRows.reduce((m, r) => Math.max(m, r.holdDays), 0);
         document.getElementById("dfSummary").innerHTML = `
-            <div><small>Đang giữ</small><b>${bags} túi</b></div>
-            <div><small>Giá nhập nếu xuất hủy hết</small><b class="money-big">${money(loss)}</b></div>
-            <div><small>Giữ lâu nhất</small><b>${oldest} ngày</b></div>`;
+            <div class="kpi kpi-wait"><small>Đang giữ</small><b>${bags} túi</b></div>
+            <div class="kpi kpi-defect"><small>Giá trị giá nhập đang giữ</small><b>${money(loss)}</b></div>
+            <div class="kpi ${oldest >= 7 ? "kpi-blocked" : ""}"><small>Giữ lâu nhất</small><b>${oldest} ngày</b></div>`;
         head.innerHTML = `<tr><th>Phiếu</th><th>Hàng</th><th>Lô · NCC</th><th class="num">Túi</th><th>Lỗi</th><th class="num">Giá nhập</th><th class="num">Đã giữ</th><th>Xử lý</th></tr>`;
         body.innerHTML = defectRows.length === 0
             ? '<tr><td colspan="8" class="muted rt-empty">Không có hàng lỗi đang giữ.</td></tr>'
             : defectRows.map((r, i) => `
             <tr>
-              <td><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
+              <td class="nowrap"><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
               <td>${esc(itemName(r.variantName, r.weightG))}<div class="sub">${esc(r.grindName)}</div></td>
               <td>${esc(r.lotCode)}<div class="sub">HSD ${dateOnly(r.expiryDate)}</div>
                   <div class="sub">${esc(r.supplierName || "Tồn đầu kỳ")}</div></td>
@@ -1157,18 +1182,18 @@ async function loadDefects() {
               <td class="num">${r.lossAmount != null ? money(r.lossAmount) : "--"}</td>
               <td class="num ${r.holdDays >= 7 ? "text-danger" : ""}">${r.holdDays} ngày<div class="sub">${dateOnly(r.reviewedAt)}</div></td>
               <td class="rt-df-act">
-                <button class="btn btn-sm btn-outline-danger" data-resolve="${i}" data-decision="DISPOSE"><i class="bi bi-trash3"></i> Xuất hủy</button>
-                <button class="btn btn-sm" data-resolve="${i}" data-decision="SUPPLIER" ${r.supplierId ? "" : 'disabled title="Lô tồn đầu kỳ, không có nhà cung cấp"'}><i class="bi bi-truck"></i> Trả NCC</button>
-                <button class="btn btn-sm" data-resolve="${i}" data-decision="RELEASE"><i class="bi bi-arrow-counterclockwise"></i> Trả về bán</button>
+                <button class="btn btn-sm df-btn df-dispose" data-resolve="${i}" data-decision="DISPOSE"><i class="bi bi-trash3"></i> Xuất hủy</button>
+                <button class="btn btn-sm df-btn df-supplier" data-resolve="${i}" data-decision="SUPPLIER" ${r.supplierId ? "" : 'disabled title="Lô tồn đầu kỳ, không có nhà cung cấp"'}><i class="bi bi-truck"></i> Trả NCC</button>
+                <button class="btn btn-sm df-btn df-release" data-resolve="${i}" data-decision="RELEASE"><i class="bi bi-arrow-counterclockwise"></i> Trả về bán</button>
               </td>
             </tr>`).join("");
     } else {
         const disposed = defectRows.filter(r => r.defectStatus === "DISPOSED");
         document.getElementById("dfSummary").innerHTML = `
-            <div><small>Đã xuất hủy</small><b>${disposed.reduce((n, r) => n + r.quantity, 0)} túi</b></div>
-            <div><small>Lỗ theo giá nhập</small><b class="money-big">${money(disposed.reduce((n, r) => n + Number(r.lossAmount || 0), 0))}</b></div>
-            <div><small>Trả nhà cung cấp</small><b>${defectRows.filter(r => r.defectStatus === "RETURNED").reduce((n, r) => n + r.quantity, 0)} túi</b></div>
-            <div><small>Trả về bán</small><b>${defectRows.filter(r => r.defectStatus === "RELEASED").reduce((n, r) => n + r.quantity, 0)} túi</b></div>`;
+            <div class="kpi kpi-blocked"><small>Đã xuất hủy</small><b>${disposed.reduce((n, r) => n + r.quantity, 0)} túi</b></div>
+            <div class="kpi kpi-blocked"><small>Lỗ theo giá nhập</small><b>${money(disposed.reduce((n, r) => n + Number(r.lossAmount || 0), 0))}</b></div>
+            <div class="kpi kpi-defect"><small>Trả nhà cung cấp</small><b>${defectRows.filter(r => r.defectStatus === "RETURNED").reduce((n, r) => n + r.quantity, 0)} túi</b></div>
+            <div class="kpi kpi-ok"><small>Trả về bán</small><b>${defectRows.filter(r => r.defectStatus === "RELEASED").reduce((n, r) => n + r.quantity, 0)} túi</b></div>`;
         head.innerHTML = `<tr><th>Phiếu</th><th>Hàng</th><th>Lô</th><th class="num">Túi</th><th>Cách xử lý</th><th>Ghi chú</th><th>Người xử lý</th></tr>`;
         body.innerHTML = defectRows.length === 0
             ? '<tr><td colspan="7" class="muted rt-empty">Chưa xử lý hàng lỗi nào.</td></tr>'
@@ -1190,12 +1215,72 @@ async function loadDefects() {
     }
 }
 
+/* ---------- Khách bỏ lại: túi của phiếu bị từ chối, khách không lấy lại sau thời hạn ----------
+   Không phải hàng của cửa hàng: không trả về bán, không trả NCC; tiêu hủy không trừ kho, không ghi lỗ */
+let abandonedRows = [];
+
+async function loadAbandoned() {
+    try {
+        abandonedRows = await getJson({ action: "defects", view: "abandoned" });
+    } catch (e) {
+        msg("pageMsg", e.message);
+        return;
+    }
+    document.querySelectorAll("#dfQuick button").forEach(b => b.classList.toggle("active", b.dataset.view === "abandoned"));
+    document.getElementById("dfAbCount").textContent = abandonedRows.length;
+    document.getElementById("dfSummary").innerHTML = `
+        <div class="kpi kpi-wait"><small>Phiếu khách bỏ lại</small><b>${abandonedRows.length} phiếu</b></div>
+        <div class="kpi"><small>Số túi</small><b>${abandonedRows.reduce((n, r) => n + r.bags, 0)} túi</b></div>`;
+    document.getElementById("defectHead").innerHTML =
+        `<tr><th>Phiếu</th><th>Khách</th><th>Hàng</th><th class="num">Túi</th><th>Bỏ lại từ</th><th>Xử lý</th></tr>`;
+    document.getElementById("defectRows").innerHTML = abandonedRows.length === 0
+        ? '<tr><td colspan="6" class="muted rt-empty">Không có túi khách bỏ lại.</td></tr>'
+        : abandonedRows.map((r, i) => `
+        <tr>
+          <td class="nowrap"><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span><div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
+          <td>${esc(r.customerName || "")}<div class="sub">${esc(r.customerPhone || "")}</div></td>
+          <td>${esc(r.items || "")}<div class="sub">Từ chối: ${esc(r.reviewNote || "")}</div></td>
+          <td class="num">${r.bags}</td>
+          <td>${dateOnly(r.abandonedAt)}</td>
+          <td class="rt-df-act">
+            <button class="btn btn-sm df-btn df-release" data-slip="${i}" data-decision="PICKUP" data-src="abandoned"><i class="bi bi-bag-check"></i> Khách đã lấy lại</button>
+            <button class="btn btn-sm df-btn df-dispose" data-slip="${i}" data-decision="DESTROY" data-src="abandoned"><i class="bi bi-trash3"></i> Tiêu hủy</button>
+          </td>
+        </tr>`).join("");
+}
+
+/* ---------- Hộp xác nhận cho túi của khách: lấy lại (ghi chú tùy chọn) / tiêu hủy (bắt buộc) ---------- */
+function openSlipAction(r, decision) {
+    const destroy = decision === "DESTROY";
+    resolving = { slip: r, decision: decision };
+    document.getElementById("rsTitle").textContent = (destroy ? "Tiêu hủy túi khách bỏ lại · " : "Khách lấy lại hàng · ") + r.returnNo;
+    document.getElementById("rsInfo").innerHTML = `
+        <div class="rt-kv"><span>Khách</span><span>${esc(r.customerName || "")} · ${esc(r.customerPhone || "")}</span></div>
+        <div class="rt-kv"><span>Hàng</span><span>${esc(r.items || "")}</span></div>
+        <div class="rt-kv"><span>Số túi</span><span>${r.bags}</span></div>
+        ${destroy ? `<div class="rt-kv"><span>Kho, tiền</span><span>Không trừ kho, không ghi lỗ</span></div>` : ""}`;
+    document.getElementById("rsNoteLabel").textContent = destroy ? "Ghi chú tiêu hủy" : "Ghi chú";
+    document.querySelector("#resolveBox .req").hidden = !destroy;
+    document.getElementById("rsNote").placeholder = destroy ? "VD: Quá hạn, đã gọi khách 2 lần không nghe máy" : "Không bắt buộc";
+    document.getElementById("rsNote").value = "";
+    document.getElementById("rsWarn").hidden = true;
+    document.getElementById("rsCheckBox").hidden = true;
+    const ok = document.getElementById("rsOk");
+    ok.className = "btn " + (destroy ? "btn-danger" : "btn-success");
+    ok.innerHTML = destroy ? '<i class="bi bi-trash3"></i> Tiêu hủy' : '<i class="bi bi-bag-check"></i> Khách đã lấy lại';
+    ok.disabled = false;
+    msg("rsMsg", "");
+    document.getElementById("resolveBox").style.display = "";
+    document.getElementById("rsNote").focus();
+}
+
 /* ---------- Hộp xác nhận xử lý: ghi chú bắt buộc ---------- */
 function openResolve(i, decision) {
     const r = defectRows[i];
     const dispose = decision === "DISPOSE";
     const supplier = decision === "SUPPLIER";
     resolving = { row: r, decision: decision };
+    document.querySelector("#resolveBox .req").hidden = false;
     document.getElementById("rsTitle").textContent = (dispose ? "Xuất hủy " : supplier ? "Trả nhà cung cấp " : "Trả về bán ")
         + r.quantity + " túi lô " + r.lotCode;
     document.getElementById("rsInfo").innerHTML = `
@@ -1213,10 +1298,14 @@ function openResolve(i, decision) {
         : "VD: Kiểm tra lại van và mép hàn kín, chỉ trầy nhãn ngoài";
     document.getElementById("rsNote").value = "";
     const ok = document.getElementById("rsOk");
-    ok.className = "btn " + (dispose ? "btn-danger" : "btn-primary");
+    const release = decision === "RELEASE";
+    document.getElementById("rsWarn").hidden = !release;            // trả về bán: nhắc + bắt tick đã kiểm lại
+    document.getElementById("rsCheckBox").hidden = !release;
+    document.getElementById("rsCheck").checked = false;
+    ok.className = "btn " + (dispose ? "btn-danger" : release ? "btn-success" : "btn-primary");
     ok.innerHTML = dispose ? '<i class="bi bi-trash3"></i> Xuất hủy'
         : supplier ? '<i class="bi bi-truck"></i> Lập phiếu trả NCC' : '<i class="bi bi-arrow-counterclockwise"></i> Trả về bán';
-    ok.disabled = false;
+    ok.disabled = release;
     msg("rsMsg", "");
     document.getElementById("resolveBox").style.display = "";
     document.getElementById("rsNote").focus();
@@ -1230,7 +1319,32 @@ function closeResolve() {
 async function resolveDefect() {
     if (!resolving) return;
     const note = document.getElementById("rsNote").value.trim();
+    if (resolving.slip) {                               // túi của khách: lấy lại / tiêu hủy
+        if (resolving.decision === "DESTROY" && !note) { msg("rsMsg", "Ghi chú tiêu hủy là bắt buộc"); return; }
+        const f = new FormData();
+        f.append("action", resolving.decision === "DESTROY" ? "destroyAbandoned" : "pickedUp");
+        f.append("id", resolving.slip.salesReturnId);
+        f.append("note", note);
+        const ok = document.getElementById("rsOk");
+        ok.disabled = true;
+        try {
+            const res = await postForm(f);
+            cmsToast(res.message, "ok");
+            closeResolve();
+            loadCounts();
+            if (defectView === "abandoned") loadAbandoned();
+            if (document.getElementById("tabRefund").style.display !== "none") loadRefundQueue();
+        } catch (e) {
+            msg("rsMsg", e.message);
+            ok.disabled = false;
+        }
+        return;
+    }
     if (!note) { msg("rsMsg", document.getElementById("rsNoteLabel").textContent + " là bắt buộc"); document.getElementById("rsNote").focus(); return; }
+    if (resolving.decision === "RELEASE" && !document.getElementById("rsCheck").checked) {
+        msg("rsMsg", "Tick Đã kiểm tra lại túi trước khi trả về bán");
+        return;
+    }
     const form = new FormData();
     form.append("action", resolving.decision === "SUPPLIER" ? "returnSupplier" : "resolveDefect");
     form.append("lineId", resolving.row.returnLineId);
@@ -1249,8 +1363,112 @@ async function resolveDefect() {
     }
 }
 
+/* =====================================================================
+   CHỜ HOÀN TIỀN: phiếu đã duyệt còn tiền phải hoàn · đơn thu dư (chủ) · túi chờ khách lấy lại
+   Nhân viên chỉ thấy và hoàn tiền mặt cho khách có mặt; chuyển khoản và đơn thu dư chỉ chủ.
+   ===================================================================== */
+let refundQueue = { refunds: [], pickups: [], overpaid: [] };
+
+async function loadRefundQueue() {
+    try {
+        refundQueue = await getJson({ action: "refundQueue" });
+    } catch (e) {
+        msg("pageMsg", e.message);
+        return;
+    }
+    const q = refundQueue;
+    document.getElementById("rqRows").innerHTML = q.refunds.length === 0
+        ? '<tr><td colspan="5" class="muted rt-empty">Không có phiếu chờ hoàn tiền.</td></tr>'
+        : q.refunds.map((r, i) => {
+            const cashOk = me.canApprove || r.channel === "COUNTER" || r.refundPref === "WAIT" || r.refundPref === "CASH_LATER";
+            return `<tr class="${r.refundPref === "WAIT" ? "rq-wait" : ""}">
+              <td class="nowrap"><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span>
+                  <div class="sub">${TYPE_TEXT[r.requestType]} · đơn ${esc(r.invoiceNo)}${r.newInvoiceNo ? " · đổi sang " + esc(r.newInvoiceNo) : ""}</div></td>
+              <td>${esc(r.customerName || "Khách tại quầy")}<div class="sub">${esc(r.customerPhone || "")}</div></td>
+              <td>${r.channel === "COUNTER" ? "Tại quầy" : REFUND_PREF_TEXT[r.refundPref] || "Chưa chọn"}
+                  <div class="sub">Duyệt ${dt(r.reviewedAt)}</div></td>
+              <td class="num"><b>${money(r.refundableAmount)}</b></td>
+              <td class="rt-df-act">
+                ${cashOk ? `<button class="btn btn-sm df-btn df-release" data-rq="${i}" data-method="CASH"><i class="bi bi-cash"></i> Hoàn tiền mặt</button>` : ""}
+                ${me.canApprove ? `<button class="btn btn-sm df-btn df-supplier" data-rq="${i}" data-method="BANK_TRANSFER_MANUAL"><i class="bi bi-bank"></i> Đã chuyển khoản</button>` : ""}
+              </td>
+            </tr>`;
+        }).join("");
+
+    document.getElementById("rqOverBox").style.display = me.canApprove ? "" : "none";
+    document.getElementById("rqOverRows").innerHTML = q.overpaid.length === 0
+        ? '<tr><td colspan="5" class="muted rt-empty">Không có đơn thu dư.</td></tr>'
+        : q.overpaid.map((o, i) => `<tr>
+              <td><a class="link" href="hoa-don.html?id=${o.salesInvoiceId}" target="_blank"><b>${esc(o.invoiceNo)}</b></a></td>
+              <td class="num">${money(o.totalAmount)}</td>
+              <td class="num">${money(o.paidAmount)}</td>
+              <td class="num"><b>${money(o.overAmount)}</b></td>
+              <td class="rt-df-act">
+                <button class="btn btn-sm df-btn df-release" data-over="${i}" data-method="CASH"><i class="bi bi-cash"></i> Hoàn tiền mặt</button>
+                <button class="btn btn-sm df-btn df-supplier" data-over="${i}" data-method="BANK_TRANSFER_MANUAL"><i class="bi bi-bank"></i> Đã chuyển khoản</button>
+              </td>
+            </tr>`).join("");
+
+    document.getElementById("rqPickRows").innerHTML = q.pickups.length === 0
+        ? '<tr><td colspan="6" class="muted rt-empty">Không có túi chờ khách lấy lại.</td></tr>'
+        : q.pickups.map((r, i) => `<tr>
+              <td class="nowrap"><span class="rt-clickable link" data-open="${r.salesReturnId}"><b>${esc(r.returnNo)}</b></span>
+                  <div class="sub">Đơn ${esc(r.invoiceNo)}</div></td>
+              <td>${esc(r.customerName || "")}<div class="sub">${esc(r.customerPhone || "")}</div></td>
+              <td>${esc(r.items || "")}<div class="sub">Từ chối: ${esc(r.reviewNote || "")}</div></td>
+              <td class="num">${r.bags}</td>
+              <td class="num ${r.daysLeft <= 2 ? "text-danger" : ""}">${Math.max(r.daysLeft, 0)} ngày</td>
+              <td class="rt-df-act"><button class="btn btn-sm df-btn df-release" data-slip="${i}" data-decision="PICKUP" data-src="pickups"><i class="bi bi-bag-check"></i> Khách đã lấy lại</button></td>
+            </tr>`).join("");
+    setRefundBadge();
+}
+
+function setRefundBadge() {
+    const q = refundQueue;
+    document.getElementById("refundBadge").textContent = q.refunds.length + q.overpaid.length + q.pickups.length;
+}
+
+async function refundFromQueue(button) {
+    const cash = button.dataset.method === "CASH";
+    const over = button.dataset.over !== undefined;
+    const item = over ? refundQueue.overpaid[Number(button.dataset.over)] : refundQueue.refunds[Number(button.dataset.rq)];
+    const amount = money(over ? item.overAmount : item.refundableAmount);
+    const who = over ? "đơn " + item.invoiceNo : (item.customerName || "khách") + " · phiếu " + item.returnNo;
+    if (!(await cmsConfirm("Xác nhận đã " + (cash ? "đưa tiền mặt" : "chuyển khoản") + " hoàn " + amount + " cho " + who + "?"))) return;
+    const form = new FormData();
+    form.append("action", over ? "refundOverpaid" : "refund");
+    form.append(over ? "invoiceId" : "id", over ? item.salesInvoiceId : item.salesReturnId);
+    form.append("methodCode", button.dataset.method);
+    button.disabled = true;
+    try {
+        const res = await postForm(form);
+        cmsToast(res.message, "ok");
+        loadRefundQueue();
+    } catch (e) {
+        cmsToast(e.message, "error");
+        button.disabled = false;
+    }
+}
+
 /* ---------- Số đếm trên tab ---------- */
+let knownWaitIds = null;       // phiếu "khách chờ tại quầy" đã biết: có phiếu mới được duyệt thì báo
+
 async function loadCounts() {
+    try {
+        refundQueue = await getJson({ action: "refundQueue" });
+        setRefundBadge();
+        const waits = refundQueue.refunds.filter(r => r.refundPref === "WAIT").map(r => r.salesReturnId);
+        if (knownWaitIds && waits.some(id => !knownWaitIds.includes(id))) {
+            cmsToast("Có phiếu khách chờ tại quầy vừa được duyệt: hoàn tiền ở tab Chờ hoàn tiền", "ok");
+        }
+        knownWaitIds = waits;
+    } catch (e) { /* bỏ qua */ }
+    if (me.canResolveDefect) {
+        try {
+            const ab = await getJson({ action: "defects", view: "abandoned" });
+            document.getElementById("dfAbCount").textContent = ab.length;
+        } catch (e) { /* bỏ qua */ }
+    }
     try {
         const pending = await getJson({ action: "list", status: "PENDING" });
         document.getElementById("pendingBadge").textContent = pending.length;
@@ -1286,6 +1504,7 @@ function bindEvents() {
         updateForm({ target: input, type: "change" });
     });
     document.getElementById("fReasonCode").addEventListener("change", updateForm);
+    document.getElementById("fRefundPref").addEventListener("change", updateForm);
 
     // Bước 3: đánh giá, ghi chú, chụp ảnh
     const bagList = document.getElementById("bagList");
@@ -1371,6 +1590,17 @@ function bindEvents() {
         loadDefects();
     });
     document.getElementById("rsOk").addEventListener("click", resolveDefect);
+    document.getElementById("tabRefund").addEventListener("click", e => {
+        const pay = e.target.closest("[data-rq], [data-over]");
+        if (pay) { refundFromQueue(pay); return; }
+        const slip = e.target.closest("[data-slip]");
+        if (slip) openSlipAction(refundQueue.pickups[Number(slip.dataset.slip)], slip.dataset.decision);
+    });
+    document.getElementById("defectRows").addEventListener("click", e => {
+        const slip = e.target.closest("[data-slip]");
+        if (slip) openSlipAction(abandonedRows[Number(slip.dataset.slip)], slip.dataset.decision);
+    });
+    document.getElementById("rsCheck").addEventListener("change", e => { document.getElementById("rsOk").disabled = !e.target.checked; });
     document.getElementById("rsCancel").addEventListener("click", closeResolve);
     document.getElementById("rsClose").addEventListener("click", closeResolve);
     document.getElementById("rsNote").addEventListener("keydown", e => {
@@ -1415,6 +1645,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     if (me.canResolveDefect) document.getElementById("tabDefectBtn").style.display = "";
     loadCounts();
+    setInterval(loadCounts, 30000);              // phiếu khách chờ được chủ duyệt từ xa: báo trong 30 giây
     renderSteps();
     watchSticky();
 

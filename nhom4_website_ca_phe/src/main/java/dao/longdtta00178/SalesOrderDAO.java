@@ -816,9 +816,9 @@ public class SalesOrderDAO {
     private void applyExchangeCredit(Connection con, long invoiceId, Integer userId) throws SQLException {
         Long returnId = null, oldInvoiceId = null;
         Integer reviewer = null;
-        String channel = null;
+        String channel = null, refundPref = null;
         try (PreparedStatement ps = con.prepareStatement("""
-                SELECT sales_return_id, sales_invoice_id, reviewed_by, channel FROM sales_returns
+                SELECT sales_return_id, sales_invoice_id, reviewed_by, channel, refund_pref FROM sales_returns
                 WHERE new_invoice_id = ? AND request_type = 'EXCHANGE' AND status = 'APPROVED'
                 FOR UPDATE
                 """)) {
@@ -829,6 +829,7 @@ public class SalesOrderDAO {
                 oldInvoiceId = rs.getLong(2);
                 reviewer = (Integer) rs.getObject(3);
                 channel = rs.getString(4);
+                refundPref = rs.getString(5);
             }
         }
         BigDecimal credit = exchangeCredit(con, invoiceId);
@@ -857,9 +858,9 @@ public class SalesOrderDAO {
         }
         writeAudit(con, by, "EXCHANGE_CREDIT", invoiceId, "Cấn trừ " + money(credit) + " từ phiếu đổi #" + returnId);
 
-        // Đổi tại quầy sang hàng rẻ hơn: phần hàng hoàn chưa cấn trừ hết -> thối tiền mặt cho khách ngay
-        // (kênh đã rời cửa hàng: chủ hoàn ở phiếu như cũ)
-        if ("COUNTER".equals(channel)) {
+        // Khách có mặt (tại quầy, hoặc rời quầy nhưng đang chờ) đổi sang hàng rẻ hơn:
+        // phần hàng hoàn chưa cấn trừ hết -> thối tiền mặt ngay. Khách đã về: hoàn ở tab Chờ hoàn tiền
+        if ("COUNTER".equals(channel) || "WAIT".equals(refundPref)) {
             BigDecimal back = exchangeLeftover(con, returnId, oldInvoiceId);
             if (back.signum() > 0) {
                 try (PreparedStatement ps = con.prepareStatement("""
@@ -915,7 +916,8 @@ public class SalesOrderDAO {
              PreparedStatement ps = con.prepareStatement("""
                      SELECT r.sales_return_id, r.sales_invoice_id, r.status, si.order_status
                      FROM sales_returns r JOIN sales_invoices si ON si.sales_invoice_id = r.new_invoice_id
-                     WHERE r.new_invoice_id = ? AND r.request_type = 'EXCHANGE' AND r.channel = 'COUNTER'
+                     WHERE r.new_invoice_id = ? AND r.request_type = 'EXCHANGE'
+                       AND (r.channel = 'COUNTER' OR r.refund_pref = 'WAIT')
                      """)) {
             ps.setLong(1, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {

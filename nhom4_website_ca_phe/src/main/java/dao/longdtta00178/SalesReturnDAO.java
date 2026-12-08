@@ -65,6 +65,8 @@ public class SalesReturnDAO {
             new Criterion("weightOk", "Lỗi sản phẩm", "Đúng khối lượng", "Đặt túi lên cân, chụp màn hình cân", "PHOTO", "PRODUCT"));
 
     public static final List<String> REASON_CODES = List.of("CHANGE_MIND", "EXPIRED", "DEFECT", "OTHER");
+    /** Khách nhận tiền: WAIT chờ tại quầy | CASH_LATER về, quay lại lấy tiền mặt | TRANSFER về, nhận chuyển khoản */
+    public static final List<String> REFUND_PREFS = List.of("WAIT", "CASH_LATER", "TRANSFER");
 
     /** Kết quả tạo phiếu: id phiếu + đơn đổi vừa lập (đổi hàng) */
     public record Created(long returnId, Long newInvoiceId, String newInvoiceNo) {}
@@ -90,6 +92,7 @@ public class SalesReturnDAO {
         public String reasonCode;         // CHANGE_MIND | EXPIRED | DEFECT | OTHER (thống kê)
         public String customerName;
         public String customerPhone;
+        public String refundPref;         // rời quầy: WAIT | CASH_LATER | TRANSFER (khách nhận tiền thế nào)
         public List<Bag> bags = new ArrayList<>();      // mỗi phần tử = 1 túi khách mang trả
     }
 
@@ -305,8 +308,8 @@ public class SalesReturnDAO {
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO sales_returns (return_no, sales_invoice_id, channel, request_type, status, reason,
                                                    checklist, customer_name, customer_phone, new_invoice_id,
-                                                   created_by, reviewed_by, reviewed_at, reason_code)
-                        VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSONB), ?, ?, ?, ?, ?, CASE WHEN ? THEN now() END, ?)
+                                                   created_by, reviewed_by, reviewed_at, reason_code, refund_pref)
+                        VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSONB), ?, ?, ?, ?, ?, CASE WHEN ? THEN now() END, ?, ?)
                         RETURNING sales_return_id
                         """)) {
                     ps.setString(1, returnNo);
@@ -323,6 +326,7 @@ public class SalesReturnDAO {
                     ps.setObject(12, reviewedNow ? userId : null, Types.INTEGER);
                     ps.setBoolean(13, reviewedNow);
                     ps.setString(14, r.reasonCode);
+                    ps.setString(15, r.refundPref);
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         returnId = rs.getLong(1);
@@ -378,8 +382,9 @@ public class SalesReturnDAO {
                     refunded = insertRefund(con, returnId, r.invoiceId, "CASH", userId);
                 } else if ("PENDING".equals(status)) {
                     // [189] báo chủ có yêu cầu mới
-                    notify(con, "RETURN_REQ", returnId, "Yêu cầu " + ("EXCHANGE".equals(r.requestType) ? "đổi" : "trả")
-                            + " hàng " + returnNo + " (đơn " + invoiceNo + ") đang chờ duyệt");
+                    notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref) ? "Khách đang chờ tại quầy: " : "")
+                            + "Yêu cầu " + ("EXCHANGE".equals(r.requestType) ? "đổi" : "trả")
+                            + " hàng " + returnNo + " · đơn " + invoiceNo + " đang chờ duyệt");
                 }
 
                 // 9. Nhật ký
@@ -424,6 +429,7 @@ public class SalesReturnDAO {
         }
         if (!r.reject && r.reasonCode == null) throw new IllegalArgumentException("Chọn lý do khách đổi / trả");
 
+        if (r.reject || "COUNTER".equals(r.channel)) r.refundPref = null;     // chỉ phiếu rời quầy mới hỏi
         if (r.reject) {
             if (!"AFTER_LEAVE".equals(r.channel)) throw new IllegalArgumentException("Chỉ ghi nhận từ chối với hàng khách mang lại");
             if (r.customerPhone != null && !PHONE.matcher(r.customerPhone).matches()) {
@@ -433,6 +439,10 @@ public class SalesReturnDAO {
         }
         if (r.bags.isEmpty()) throw new IllegalArgumentException("Chọn ít nhất 1 túi khách trả");
         if ("AFTER_LEAVE".equals(r.channel)) {
+            r.refundPref = trimToNull(r.refundPref);
+            if (r.refundPref == null || !REFUND_PREFS.contains(r.refundPref)) {
+                throw new IllegalArgumentException("Chọn cách khách nhận tiền");
+            }
             if (r.customerName == null) throw new IllegalArgumentException("Nhập họ tên khách");
             if (r.customerPhone == null || !PHONE.matcher(r.customerPhone).matches()) {
                 throw new IllegalArgumentException("Số điện thoại khách không hợp lệ (VD 0912345678)");
@@ -624,7 +634,8 @@ public class SalesReturnDAO {
             try {
                 lockPending(con, returnId);
                 try (PreparedStatement ps = con.prepareStatement("""
-                        UPDATE sales_returns SET status = 'REJECTED', reviewed_by = ?, reviewed_at = now(), review_note = ?
+                        UPDATE sales_returns SET status = 'REJECTED', reviewed_by = ?, reviewed_at = now(), review_note = ?,
+                               pickup_status = 'WAITING'      -- túi vẫn của khách, giữ chờ khách lấy lại
                         WHERE sales_return_id = ?
                         """)) {
                     ps.setInt(1, userId);
@@ -653,15 +664,19 @@ public class SalesReturnDAO {
             con.setAutoCommit(false);
             try {
                 Map<String, Object> r = one(con, """
-                        SELECT r.sales_invoice_id, r.status, r.channel, r.request_type, ni.order_status AS new_status,
-                               ni.invoice_no AS new_no
+                        SELECT r.sales_invoice_id, r.status, r.channel, r.request_type, r.refund_pref,
+                               ni.order_status AS new_status, ni.invoice_no AS new_no
                         FROM sales_returns r
                         LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
                         WHERE r.sales_return_id = ? FOR UPDATE OF r
                         """, returnId);
                 if (r == null) throw new IllegalArgumentException("Không tìm thấy phiếu đổi / trả");
                 if (!"APPROVED".equals(r.get("status"))) throw new IllegalArgumentException("Phiếu chưa được duyệt");
-                if (!owner && (!"COUNTER".equals(r.get("channel")) || !"CASH".equals(methodCode))) {
+                // Nhân viên: chỉ hoàn tiền mặt cho khách có mặt tại quầy
+                // (phiếu tại quầy, hoặc phiếu rời quầy khách chờ / quay lại lấy tiền mặt). Chuyển khoản chỉ chủ.
+                boolean cashAtCounter = "COUNTER".equals(r.get("channel"))
+                        || "WAIT".equals(r.get("refundPref")) || "CASH_LATER".equals(r.get("refundPref"));
+                if (!owner && (!cashAtCounter || !"CASH".equals(methodCode))) {
                     throw new IllegalArgumentException("Chỉ chủ cửa hàng hoàn tiền phiếu này");
                 }
                 if ("DRAFT".equals(r.get("newStatus"))) {
@@ -675,6 +690,145 @@ public class SalesReturnDAO {
                         "{\"method\":\"" + methodCode + "\",\"amount\":" + amount.toPlainString() + "}");
                 con.commit();
                 return amount;
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /* =========================================================
+       CHỜ HOÀN TIỀN: phiếu đã duyệt còn tiền phải hoàn (đơn đổi đang lập thì chưa tính)
+       staffOnly = true: chỉ phiếu nhân viên được hoàn tiền mặt (khách tại quầy / chờ / quay lại lấy tiền mặt)
+       ========================================================= */
+    public List<Map<String, Object>> findRefundQueue(boolean staffOnly) throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, """
+                    SELECT * FROM (
+                      SELECT r.sales_return_id, r.return_no, r.channel, r.request_type, r.refund_pref,
+                             r.customer_name, r.customer_phone, r.reviewed_at, si.invoice_no, r.sales_invoice_id,
+                             ni.invoice_no AS new_invoice_no,
+                             GREATEST(0, LEAST(
+                               (SELECT COALESCE(SUM(rl.quantity * l.unit_price), 0) FROM sales_return_lines rl
+                                  JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                                  JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
+                                 WHERE rl.sales_return_id = r.sales_return_id)
+                               - (SELECT COALESCE(SUM(amount), 0) FROM payments
+                                   WHERE sales_return_id = r.sales_return_id AND status = 'SUCCESS' AND payment_kind = 'REFUND'),
+                               (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
+                                  FROM payments WHERE sales_invoice_id = r.sales_invoice_id AND status = 'SUCCESS'))) AS refundable_amount
+                      FROM sales_returns r
+                      JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
+                      LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
+                      WHERE r.status = 'APPROVED' AND COALESCE(ni.order_status, '') <> 'DRAFT'
+                        AND (NOT CAST(? AS BOOLEAN) OR r.channel = 'COUNTER' OR r.refund_pref IN ('WAIT', 'CASH_LATER'))
+                    ) q
+                    WHERE q.refundable_amount > 0
+                    ORDER BY (q.refund_pref = 'WAIT') DESC, q.reviewed_at
+                    """, staffOnly);
+        }
+    }
+
+    /* =========================================================
+       TÚI CỦA PHIẾU BỊ CHỦ TỪ CHỐI: vẫn là của khách, chờ khách lấy lại trong return.pickup_days ngày
+       ========================================================= */
+    private static final String SQL_PICKUP = """
+            SELECT r.sales_return_id, r.return_no, r.request_type, r.customer_name, r.customer_phone,
+                   r.review_note, r.reviewed_at, r.abandoned_at, r.pickup_status, si.invoice_no,
+                   COALESCE((SELECT SUM(quantity) FROM sales_return_lines WHERE sales_return_id = r.sales_return_id), 0)::int AS bags,
+                   (SELECT string_agg(v.variant_name || ' · lô ' || lo.lot_code || ' x' || rl.quantity, '; ' ORDER BY rl.return_line_id)
+                      FROM sales_return_lines rl
+                      JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                      JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
+                      JOIN product_variants v       ON v.variant_id = l.variant_id
+                      JOIN lots lo                  ON lo.lot_id = a.lot_id
+                     WHERE rl.sales_return_id = r.sales_return_id) AS items,
+                   (COALESCE((SELECT setting_value::int FROM system_settings WHERE setting_key = 'return.pickup_days'), 7)
+                     - (now()::date - r.reviewed_at::date))::int AS days_left
+            FROM sales_returns r
+            JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
+            """;
+
+    /** Túi chờ khách lấy lại (còn trong hạn), sắp hết hạn lên đầu */
+    public List<Map<String, Object>> findPickupQueue() throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, SQL_PICKUP + " WHERE r.pickup_status = 'WAITING' ORDER BY r.reviewed_at");
+        }
+    }
+
+    /** Túi khách bỏ lại (quá hạn), hiện ở tab Hàng lỗi */
+    public List<Map<String, Object>> findAbandoned() throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, SQL_PICKUP + " WHERE r.pickup_status = 'ABANDONED' ORDER BY r.abandoned_at");
+        }
+    }
+
+    /**
+     * Khách đã lấy lại túi bị từ chối (còn hạn hoặc đến muộn khi đã chuyển Khách bỏ lại).
+     * Không đụng kho, không đụng tiền: túi chưa từng vào kho của cửa hàng.
+     */
+    public void markPickedUp(long returnId, int userId, String note) throws SQLException {
+        updatePickup(returnId, userId, trimToNull(note), "PICKED_UP", List.of("WAITING", "ABANDONED"), "RETURN_PICKED_UP");
+    }
+
+    /** Tiêu hủy túi khách bỏ lại: không trừ kho, không ghi lỗ (không phải vốn của cửa hàng), ghi chú bắt buộc */
+    public void destroyAbandoned(long returnId, int userId, String note) throws SQLException {
+        note = trimToNull(note);
+        if (note == null) throw new IllegalArgumentException("Nhập ghi chú tiêu hủy");
+        updatePickup(returnId, userId, note, "DESTROYED", List.of("ABANDONED"), "RETURN_ABANDONED_DESTROYED");
+    }
+
+    private void updatePickup(long returnId, int userId, String note, String to, List<String> from, String auditAction)
+            throws SQLException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                Map<String, Object> r = one(con, "SELECT pickup_status FROM sales_returns WHERE sales_return_id = ? FOR UPDATE",
+                        returnId);
+                if (r == null) throw new IllegalArgumentException("Không tìm thấy phiếu đổi / trả");
+                if (!from.contains(String.valueOf(r.get("pickupStatus")))) {
+                    throw new IllegalArgumentException("Túi của phiếu này không còn chờ xử lý");
+                }
+                try (PreparedStatement ps = con.prepareStatement("""
+                        UPDATE sales_returns SET pickup_status = ?, pickup_at = now(), pickup_by = ?,
+                               pickup_operator_id = fn_current_operator(), pickup_note = ?
+                        WHERE sales_return_id = ?
+                        """)) {
+                    ps.setString(1, to);
+                    ps.setInt(2, userId);
+                    ps.setString(3, note == null ? null : note.length() > 500 ? note.substring(0, 500) : note);
+                    ps.setLong(4, returnId);
+                    ps.executeUpdate();
+                }
+                markNotificationsRead(con, returnId, "DEFECT_ITEM", userId);
+                audit(con, userId, auditAction, returnId, null);
+                con.commit();
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /** Job nền: túi chờ quá return.pickup_days ngày -> Khách bỏ lại + báo chủ. Trả về số phiếu đã chuyển */
+    public int expireRejectedPickups() throws SQLException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                List<Map<String, Object>> rows = list(con, """
+                        UPDATE sales_returns SET pickup_status = 'ABANDONED', abandoned_at = now()
+                        WHERE pickup_status = 'WAITING'
+                          AND reviewed_at + make_interval(days => COALESCE((SELECT setting_value::int FROM system_settings
+                                                                            WHERE setting_key = 'return.pickup_days'), 7)) < now()
+                        RETURNING sales_return_id, return_no
+                        """);
+                for (Map<String, Object> m : rows) {
+                    notify(con, "DEFECT_ITEM", ((Number) m.get("salesReturnId")).longValue(),
+                            "Khách không lấy lại túi của phiếu " + m.get("returnNo")
+                            + " sau thời hạn: đã chuyển sang Khách bỏ lại ở tab Hàng lỗi");
+                }
+                con.commit();
+                return rows.size();
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;

@@ -28,7 +28,11 @@ import jakarta.servlet.http.Part;
  *   GET  ?action=invoice&id=5 | &no=HD261202-0001          -> [184] đơn + lô đã bán + lịch sử đổi/trả
  *   GET  ?action=list&status=&channel=&keyword=            -> [185] danh sách phiếu
  *   GET  ?action=detail&id=3                               -> [184][186] chi tiết phiếu
- *   GET  ?action=defects[&view=history]                    -> [188] hàng lỗi đang giữ | đã xử lý
+ *   GET  ?action=defects[&view=history|abandoned]          -> [188] hàng lỗi đang giữ | đã xử lý | khách bỏ lại
+ *   GET  ?action=refundQueue                               -> {refunds, pickups, overpaid}: tab Chờ hoàn tiền
+ *   POST action=refundOverpaid invoiceId, methodCode      -> hoàn phần thu dư (chỉ chủ)
+ *   POST action=pickedUp       id, note                   -> khách đã lấy lại túi bị từ chối
+ *   POST action=destroyAbandoned id, note (bắt buộc)     -> tiêu hủy túi khách bỏ lại (chỉ chủ)
  *   POST action=uploadImage    image (1 file, chụp xong là gửi ngay)      -> {token, url}  [182]
  *   POST action=deleteImage    token                                      -> xóa ảnh chưa dùng
  *   POST action=create   invoiceId, channel=COUNTER|AFTER_LEAVE, requestType=RETURN|EXCHANGE, reason,
@@ -99,7 +103,18 @@ public class SalesReturnController extends HttpServlet {
                 }
                 case "defects" -> {
                     if (!AuthSession.can(session, PERM_DEFECT)) { fail(resp, 403, "Chỉ chủ cửa hàng xử lý hàng lỗi"); return; }
-                    write(resp, "history".equals(req.getParameter("view")) ? dao.findDefectHistory() : dao.findDefects());
+                    String view = String.valueOf(req.getParameter("view"));
+                    write(resp, "history".equals(view) ? dao.findDefectHistory()
+                            : "abandoned".equals(view) ? dao.findAbandoned() : dao.findDefects());
+                }
+                case "refundQueue" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền xem đổi / trả"); return; }
+                    boolean owner = AuthSession.can(session, PERM_APPROVE);
+                    Map<String, Object> q = new LinkedHashMap<>();
+                    q.put("refunds", dao.findRefundQueue(!owner));
+                    q.put("pickups", dao.findPickupQueue());
+                    q.put("overpaid", owner ? new dao.longdtta00178.SalesConfigDAO().findOverpaidInvoices() : List.of());
+                    write(resp, q);
                 }
                 default -> fail(resp, 400, "Thao tác không hợp lệ: " + action);
             }
@@ -181,6 +196,8 @@ public class SalesReturnController extends HttpServlet {
                                         : ". Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, hoàn tiền sau khi duyệt."))
                             : "COUNTER".equals(r.channel) ? "Đã hoàn hàng, trả tiền mặt cho khách"
                             : ownerApprove ? "Đã duyệt, hàng đã hoàn về kho. Chọn cách hoàn tiền cho khách."
+                            : "WAIT".equals(r.refundPref)
+                                ? "Đã gửi yêu cầu cho chủ duyệt. Khách chờ: duyệt xong phiếu hiện ở tab Chờ hoàn tiền để hoàn tiền mặt"
                             : "Đã gửi yêu cầu cho chủ cửa hàng duyệt");
                 }
                 case "approve" -> {
@@ -207,6 +224,22 @@ public class SalesReturnController extends HttpServlet {
                     result.put("id", id);
                     result.put("amount", amount);
                     result.put("message", "Đã ghi nhận hoàn " + amount.toPlainString() + "đ");
+                }
+                case "refundOverpaid" -> {
+                    if (!AuthSession.can(session, PERM_APPROVE)) { fail(resp, 403, "Chỉ chủ cửa hàng hoàn phần thu dư"); return; }
+                    new dao.longdtta00178.SalesConfigDAO().refundOverpaid(Long.parseLong(req.getParameter("invoiceId")),
+                            req.getParameter("methodCode"), userId);
+                    result.put("message", "Đã ghi nhận hoàn phần thu dư");
+                }
+                case "pickedUp" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    dao.markPickedUp(Long.parseLong(req.getParameter("id")), userId, req.getParameter("note"));
+                    result.put("message", "Đã ghi nhận khách lấy lại hàng");
+                }
+                case "destroyAbandoned" -> {
+                    if (!AuthSession.can(session, PERM_DEFECT)) { fail(resp, 403, "Chỉ chủ cửa hàng xử lý hàng khách bỏ lại"); return; }
+                    dao.destroyAbandoned(Long.parseLong(req.getParameter("id")), userId, req.getParameter("note"));
+                    result.put("message", "Đã tiêu hủy túi khách bỏ lại");
                 }
                 case "returnSupplier" -> {
                     if (!AuthSession.can(session, PERM_DEFECT)) { fail(resp, 403, "Chỉ chủ cửa hàng xử lý hàng lỗi"); return; }
@@ -264,6 +297,7 @@ public class SalesReturnController extends HttpServlet {
         r.reasonCode = req.getParameter("reasonCode");
         r.customerName = req.getParameter("customerName");
         r.customerPhone = req.getParameter("customerPhone");
+        r.refundPref = req.getParameter("refundPref");
         String bags = req.getParameter("bags");
         if (bags == null) return r;
         for (String line : bags.split("\n")) {

@@ -36,6 +36,7 @@ public class SalesConfigDAO {
         SYSTEM_KEYS.put("return.counter_minutes", new Object[]{"Đổi / trả tại quầy trong (phút)", 5, 120});
         SYSTEM_KEYS.put("pos.draft_expire_minutes", new Object[]{"Đơn chờ tự hủy sau (phút)", 5, 60});
         SYSTEM_KEYS.put("return.max_days", new Object[]{"Nhận đổi / trả tối đa (ngày)", 1, 30});
+        SYSTEM_KEYS.put("return.pickup_days", new Object[]{"Giữ túi bị từ chối chờ khách lấy lại (ngày)", 1, 60});
         SYSTEM_KEYS.put("pos.lock_idle_minutes", new Object[]{"Khóa màn hình khi rảnh (phút)", 1, 120});
         SYSTEM_KEYS.put("session.owner_timeout_minutes", new Object[]{"Phiên chủ cửa hàng (phút)", 5, 480});
         SYSTEM_KEYS.put("session.counter_timeout_hours", new Object[]{"Phiên tài khoản quầy (giờ)", 1, 72});

@@ -3232,3 +3232,130 @@ button.shot-sq:hover { border-color: #D97706; color: #D97706; background: #FFF9F
     .rt-crit { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .rt-calc-op { display: none; }
 }
+
+/* =====================================================================
+   08/12: tab Hàng lỗi + 3 hộp xử lý
+   ===================================================================== */
+#dfSummary { margin: 4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid #EFE8DD; }
+#dfSummary .kpi { flex: 0 1 220px; }
+#tabDefect .rt-list td.num, #tabDefect .rt-list th.num { text-align: right; }
+#tabDefect .rt-list .sub { font-size: 13px; color: #A1907F; }
+#tabDefect .nowrap { white-space: nowrap; }
+
+/* Nút xử lý theo mức rủi ro: hủy đỏ, trả NCC nâu cam, trả về bán xanh */
+.df-btn { background: #FFFFFF; }
+.df-dispose { border-color: #FCA5A5; color: #B91C1C; }
+.df-dispose:hover { background: #FEF2F2; border-color: #DC2626; color: #991B1B; }
+.df-supplier { border-color: #E8C9A0; color: #8B5A2B; }
+.df-supplier:hover { background: #FFF9F0; border-color: #D97706; color: #B45309; }
+.df-release { border-color: #86EFAC; color: #15803D; }
+.df-release:hover { background: #F0FDF4; border-color: #16A34A; color: #166534; }
+
+/* Hộp xử lý: ô nhập viền nhạt, dấu bắt buộc, cảnh báo + ô tick khi trả về bán */
+.rs-body textarea { border: 1px solid #D6CFC4; border-radius: 4px; padding: 8px 10px; }
+.rs-body textarea:focus { border-color: #D97706; outline: 0; box-shadow: 0 0 0 2px rgba(217, 119, 6, .15); }
+.rs-body .req { color: #DC2626; font-weight: 700; }
+.rs-warn { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; padding: 8px 12px; background: #FEF9C3; border: 1px solid #FDE68A; border-radius: 4px; color: #854D0E; font-size: 14px; }
+.rs-warn[hidden] { display: none; }
+.rs-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 600; color: #2C1E16; cursor: pointer; }
+.rs-check[hidden] { display: none; }
+.rs-check input { width: 18px; height: 18px; accent-color: #16A34A; }
+
+/* =====================================================================
+   08/12: màn POS chữ to, nút to dễ bấm, 6 sản phẩm mỗi trang
+   ===================================================================== */
+/* Thanh công cụ */
+.pos-page .pos-toolbar { gap: 8px; }
+.pos-page .pos-toolbar .btn { padding: 8px 14px; font-size: 16px; min-height: 44px; }
+.pos-page .pos-toolbar .pos-search .form-control,
+.pos-page .pos-toolbar .pos-search .input-group-text { font-size: 16px; min-height: 44px; }
+
+/* Bảng sản phẩm */
+.pos-page .pos-table { font-size: 16px; }
+.pos-page .pos-table thead th { font-size: 14px; padding: 10px 8px; }
+.pos-page .pos-table td { padding: 10px 8px; }
+.pos-page .prod-img { width: 56px; height: 56px; flex: 0 0 56px; }
+.pos-page .prod-name { font-size: 17px; }
+.pos-page .prod-meta .badge { font-size: 13px; padding: 4px 8px; }
+.pos-page .pos-table .lot-select { font-size: 16px; min-height: 42px; }
+.pos-page .pos-table .money { font-size: 17px; }
+.pos-page .pos-table .btn-add { width: 48px; height: 44px; padding: 0; font-size: 22px; }
+
+/* Thanh trang */
+.pos-pager { display: flex; align-items: center; gap: 6px; padding: 10px 0 0; flex: 0 0 auto; }
+.pos-pager[hidden] { display: none; }
+.pos-pager .pg-nums { display: flex; gap: 6px; }
+.pos-pager .pg-btn { min-width: 46px; height: 46px; padding: 0 12px; font-size: 17px; font-weight: 600;
+                     background: #FFFFFF; color: #3E2723; border: 1px solid #D6CFC4; border-radius: 4px; }
+.pos-pager .pg-btn:hover:not(:disabled) { border-color: #D97706; color: #B45309; }
+.pos-pager .pg-btn.active { background: #3E2723; border-color: #3E2723; color: #FFFFFF; }
+.pos-pager .pg-btn:disabled { opacity: .4; }
+.pos-pager .pg-gap { align-self: center; color: #8A7B6E; padding: 0 2px; }
+.pos-pager .pg-info { margin-left: auto; color: #6B5B4E; font-size: 15px; }
+
+/* Đơn đang lập: tên, số lượng, nút -/+ và xóa to hơn */
+.pos-page .oline-name { font-size: 17px; }
+.pos-page .oline-meta { font-size: 14px; }
+.pos-page .oline-amount { font-size: 17px; }
+.pos-page .qty button { width: 40px; height: 40px; font-size: 20px; }
+.pos-page .qty .qty-input { width: 54px; height: 40px; font-size: 17px; }
+.pos-page .oline-remove { width: 38px; height: 38px; font-size: 18px; }
+.pos-page .order-tabs .btn, .pos-page #btnNewOrder { min-height: 40px; font-size: 15px; }
+
+/* =====================================================================
+   08/12: CHUẨN CHỮ CHUNG cho 4 trang Bán hàng · Hóa đơn · Đổi/trả · Cấu hình
+   (body.sales-ui). Cùng 1 thang cỡ chữ và 1 bộ màu chữ:
+     chữ chính 16px #2C1E16 · chữ phụ 14px #8A7B6E · nhãn ô 14px #6B5B4E
+     tiêu đề khối 15px #8B5A2B · tiêu đề bảng 14px #6B5B4E · ô nhập / nút cao 42px
+   ===================================================================== */
+.sales-ui {
+    --ui-text: #2C1E16;
+    --ui-sub: #8A7B6E;
+    --ui-label: #6B5B4E;
+    --ui-title: #8B5A2B;
+    --ui-line: #D6CFC4;
+}
+.sales-ui :is(.page, .modal, .cam-box) { font-size: 16px; color: var(--ui-text); }
+
+/* Chữ phụ / ghi chú */
+.sales-ui :is(.page, .modal, .cam-box) :is(.sub, .muted, .hint, .hero-sub):not(.text-danger):not(.text-success) { font-size: 14px; color: var(--ui-sub); }
+
+/* Nhãn ô nhập */
+.sales-ui :is(.page, .modal, .cam-box) .field > label,
+.sales-ui :is(.page, .modal, .cam-box) .form-label { font-size: 14px; font-weight: 600; color: var(--ui-label); }
+
+/* Tiêu đề khối */
+.sales-ui :is(.page, .modal, .cam-box) :is(.section-title, .rt-sec-title, .rt-card-title, .filter-label) {
+    font-size: 15px; font-weight: 700; color: var(--ui-title); text-transform: uppercase; letter-spacing: .03em;
+}
+.sales-ui .page :is(.hero-title, .rt-title) { font-size: 22px; color: var(--ui-text); }
+
+/* Bảng */
+.sales-ui :is(.page, .modal) .table > thead > tr > th { font-size: 14px; font-weight: 600; color: var(--ui-label); }
+.sales-ui :is(.page, .modal) .table > tbody > tr > td { font-size: 16px; color: var(--ui-text); }
+.sales-ui :is(.page, .modal) :is(.num, .money, .text-end) { font-variant-numeric: tabular-nums; }
+
+/* Dòng nhãn - giá trị */
+.sales-ui :is(.page, .modal) :is(.kv, .rt-kv) { font-size: 16px; }
+.sales-ui :is(.page, .modal) :is(.kv, .rt-kv) > span:first-child { color: var(--ui-sub); }
+
+/* Ô nhập, ô chọn */
+.sales-ui :is(.page, .modal, .cam-box) :is(input[type="text"], input[type="search"], input[type="date"], input[type="number"], input[type="tel"], select, textarea, .form-control, .form-select) {
+    font-size: 16px; color: var(--ui-text);
+}
+.sales-ui :is(.page, .modal, .cam-box) :is(input[type="text"], input[type="search"], input[type="date"], input[type="tel"], select, .form-control, .form-select):not(textarea) {
+    min-height: 42px;
+}
+
+/* Nút */
+.sales-ui :is(.page, .modal, .cam-box) .btn { font-size: 16px; min-height: 42px; }
+.sales-ui :is(.page, .modal, .cam-box) .btn.btn-sm { font-size: 15px; min-height: 38px; }
+
+/* Nhãn trạng thái nhỏ */
+.sales-ui :is(.page, .modal) :is(.badge, .st-badge, .st-sub, .rt-badge, .rt-chip, .rt-cond, .bag-badge) { font-size: 13px; }
+
+/* 08/12: tab Chờ hoàn tiền, khách chờ tại quầy tô nổi */
+#tabRefund .panel .section-title { margin-bottom: 8px; }
+#tabRefund tr.rq-wait > td { background: #FFF4E5; }
+#tabRefund tr.rq-wait > td:first-child { box-shadow: inset 3px 0 0 #D97706; }
+.rt-page .req, .modal .req { color: #DC2626; font-weight: 700; }

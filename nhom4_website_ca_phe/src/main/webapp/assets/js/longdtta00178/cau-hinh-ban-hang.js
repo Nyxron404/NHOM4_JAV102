@@ -72,13 +72,11 @@ async function reload() {
     showMessage("pageMsg", "");
     document.getElementById("configBox").style.display = "";
     document.getElementById("exceptionBox").style.display = "";
-    document.getElementById("overpaidBox").style.display = "";
     document.getElementById("systemBox").style.display = config.system ? "" : "none";
     renderSettings();
     renderSystem();
     renderMethods();
     renderExceptions();
-    renderOverpaid();
 }
 
 /* =====================================================================
@@ -88,7 +86,9 @@ function renderSettings() {
     document.getElementById("settingFields").innerHTML = config.settings.map(s => `
         <div class="field">
           <label for="set_${s.key}">${esc(s.label)}${s.key === "store_name" ? " *" : ""}</label>
-          <input type="text" id="set_${s.key}" data-key="${s.key}" value="${esc(s.value)}" maxlength="200" />
+          ${s.key === "footer_note"          // dòng cuối hóa đơn: ô nhiều dòng, viết dài không bị cắt chữ
+            ? `<textarea id="set_${s.key}" data-key="${s.key}" rows="3" maxlength="200" style="width: 100%; resize: vertical">${esc(s.value)}</textarea>`
+            : `<input type="text" id="set_${s.key}" data-key="${s.key}" value="${esc(s.value)}" maxlength="200" />`}
         </div>`).join("");
 
     // Lần sửa gần nhất
@@ -314,49 +314,7 @@ async function handleException(button) {
     }
 }
 
-/* =====================================================================
-   [177.4] ĐƠN THU DƯ · [177.5] HOÀN PHẦN DƯ
-   ===================================================================== */
-function renderOverpaid() {
-    const list = config.overpaid || [];
-    document.getElementById("overpaidCount").textContent = list.length;
-    document.getElementById("overpaidRows").innerHTML = list.length === 0
-        ? '<tr><td colspan="5" class="muted">Không có đơn thu dư.</td></tr>'
-        : list.map(o => `
-        <tr>
-          <td><b>${esc(o.invoiceNo)}</b></td>
-          <td class="num">${money(o.totalAmount)}</td>
-          <td class="num">${money(o.paidAmount)}</td>
-          <td class="num"><b>${money(o.overAmount)}</b></td>
-          <td>
-            <button class="btn btn-sm" data-refund="${o.salesInvoiceId}" data-method="CASH">Hoàn tiền mặt</button>
-            <button class="btn btn-sm btn-primary" data-refund="${o.salesInvoiceId}" data-method="BANK_TRANSFER_MANUAL">Đã chuyển khoản hoàn</button>
-          </td>
-        </tr>`).join("");
-}
-
-async function refundOverpaid(button) {
-    const item = config.overpaid.find(o => o.salesInvoiceId === Number(button.dataset.refund));
-    const cash = button.dataset.method === "CASH";
-    const question = cash
-        ? "Đưa lại khách " + money(item.overAmount) + " tiền mặt cho đơn " + item.invoiceNo + "?"
-        : "Đã tự chuyển khoản lại " + money(item.overAmount) + " cho khách (đơn " + item.invoiceNo + ")?";
-    if (!confirm(question)) return;
-    button.disabled = true;
-    try {
-        config = await postConfig({
-            action: "refundOverpaid",
-            invoiceId: item.salesInvoiceId,
-            methodCode: button.dataset.method
-        });
-        renderOverpaid();
-        renderExceptions();
-        alert(config.message);
-    } catch (error) {
-        alert(error.message);
-        button.disabled = false;
-    }
-}
+// [177.4] [177.5] Đơn thu dư cần hoàn: đã chuyển sang trang Đổi / trả, tab Chờ hoàn tiền (08/12)
 
 /* ---------- Sự kiện ---------- */
 function bindEvents() {
@@ -372,10 +330,6 @@ function bindEvents() {
     document.getElementById("exceptionRows").addEventListener("click", e => {
         const button = e.target.closest("button[data-close], button[data-accept]");
         if (button) handleException(button);
-    });
-        document.getElementById("overpaidRows").addEventListener("click", e => {
-        const button = e.target.closest("button[data-refund]");
-        if (button) refundOverpaid(button);
     });
     document.getElementById("btnReload").addEventListener("click", reload);
     document.getElementById("systemFields").addEventListener("input", () => {

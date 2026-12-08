@@ -4,12 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261203c" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261207y1" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208d" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261205a" />
     <title>Cấu hình bán hàng</title>
       <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261203c">
 </head>
-  <body>
+  <body class="sales-ui">
     <div id="header"></div>
 
     <!--
@@ -18,14 +18,6 @@
       Dữ liệu: ../../api/cau-hinh-ban-hang (assets/js/longdtta00178/cau-hinh-ban-hang.js)
     -->
     <div class="page">
-      <div class="page-hero">
-        <div class="hero-icon">⚙️</div>
-        <div class="hero-text">
-          <div class="hero-title">Cấu hình bán hàng</div>
-          <div class="hero-sub">Thông tin in trên hóa đơn, phương thức thanh toán và giao dịch cần xử lý</div>
-        </div>
-      </div>
-
       <div class="order-msg" id="pageMsg"></div>
 
       <div class="config-layout" id="configBox" style="display: none">
@@ -49,26 +41,6 @@
             <div class="hint">Tắt SePay: màn bán hàng không tạo được QR mới. Tiền mặt luôn bật để thu và hoàn tiền.</div>
           </div>
 
-      <!-- [177.4] [177.5] Đơn thu dư: khách chuyển khoản dư / chuyển trùng -->
-      <div class="panel" id="overpaidBox" style="display: none">
-        <div class="list-head">
-          <span class="section-title">Đơn thu dư cần hoàn <span class="count-badge" id="overpaidCount">0</span></span>
-        </div>
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Đơn</th>
-              <th class="num">Tổng đơn</th>
-              <th class="num">Đã thu</th>
-              <th class="num">Thu dư</th>
-              <th>Hoàn cho khách</th>
-            </tr>
-          </thead>
-          <tbody id="overpaidRows"></tbody>
-        </table>
-        <div class="hint">Hoàn xong phần dư (đưa tiền mặt hoặc tự chuyển khoản lại cho khách) thì bấm nút tương ứng để ghi nhận. Tiền hoàn trừ vào thu của ngày hoàn.</div>
-      </div>
-
           <!-- Xem trước đầu hóa đơn -->
           <div class="panel">
             <div class="section-title">Xem trước đầu hóa đơn</div>
@@ -82,7 +54,7 @@
               <div class="bill-line"></div>
               <div class="kv kv-total"><span>TỔNG CỘNG</span><span>108.000đ</span></div>
               <div class="bill-line"></div>
-              <div class="bill-center" id="pvFooter"></div>
+              <div class="bill-center" id="pvFooter" style="white-space: pre-line"></div>
             </div>
           </div>
         </div>
@@ -126,6 +98,6 @@
     </div>
 
     <script src="../../assets/js/shared.js?v=20261205c"></script>
-    <script src="../../assets/js/longdtta00178/cau-hinh-ban-hang.js?v=20261203e"></script>
+    <script src="../../assets/js/longdtta00178/cau-hinh-ban-hang.js?v=20261208e"></script>
   </body>
 </html>
