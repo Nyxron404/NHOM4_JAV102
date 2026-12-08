@@ -41,7 +41,7 @@ import jakarta.servlet.http.Part;
  *                        customerName, customerPhone,
  *                        EXCHANGE: lập luôn đơn đổi DRAFT gắn phiếu, trả newInvoiceId để mở ở màn bán hàng
  *                        bags = mỗi túi 1 dòng dạng query string:
- *                          a=<allocationId>&<tiêu chí>=1|0&<tiêu chí>_note=...&<tiêu chí>_img=<token>
+ *                          a=<allocationId>&lot=<mã lô trên túi>&entry=SCAN|TYPED&<tiêu chí>=1|0&<tiêu chí>_note=...&<tiêu chí>_img=<token>
  *                                                                          -> [169][181][182]
  *                        Chủ cửa hàng (SALES_RETURN_APPROVE) tạo AFTER_LEAVE -> duyệt luôn, trả "autoApproved":true
  *   POST action=reject   giống create, bắt buộc ít nhất 1 ảnh, không lưu dòng hàng -> [183]
@@ -108,6 +108,17 @@ public class SalesReturnController extends HttpServlet {
                     write(resp, dao.list(oneOf(req.getParameter("status"), "PENDING", "APPROVED", "REJECTED"),
                             oneOf(req.getParameter("channel"), "COUNTER", "AFTER_LEAVE"),
                             blank(req.getParameter("keyword"))));
+                }
+                case "lotInfo" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    Map<String, Object> lot = dao.lotInfo(blank(req.getParameter("code")));
+                    if (lot == null) lot = new LinkedHashMap<>();
+                    lot.put("found", !lot.isEmpty());
+                    write(resp, lot);
+                }
+                case "counterStats" -> {
+                    if (!AuthSession.can(session, PERM_APPROVE)) { fail(resp, 403, "Chỉ chủ cửa hàng xem thống kê"); return; }
+                    write(resp, dao.counterStats(7));
                 }
                 case "detail" -> {
                     if (!canView(session)) { fail(resp, 403, "Không có quyền xem đổi / trả"); return; }
@@ -239,13 +250,16 @@ public class SalesReturnController extends HttpServlet {
                     result.put("newInvoiceNo", created.newInvoiceNo());
                     result.put("autoApproved", ownerApprove && !exchange);   // true -> mở hộp thoại hoàn tiền
                     // Khách đang ở quầy (trả tại quầy / chủ duyệt luôn mà khách chờ): mở ngay hộp hoàn tiền mặt
-                    result.put("cashNow", !r.reject && !exchange
+                    boolean counterPending = "COUNTER".equals(r.channel) && "PENDING".equals(created.status());
+                    result.put("pending", "PENDING".equals(created.status()));
+                    result.put("cashNow", !r.reject && !exchange && !counterPending
                             && ("COUNTER".equals(r.channel) || (ownerApprove && "WAIT".equals(r.refundPref))));
                     result.put("message", r.reject ? "Đã ghi nhận từ chối đổi / trả"
                             : exchange ? ("Đã lập đơn đổi " + created.newInvoiceNo()
                                     + ("COUNTER".equals(r.channel) || ownerApprove
                                         ? ". Tiền hàng trả được cấn trừ khi xác nhận đơn."
                                         : ". Phiếu chờ chủ duyệt: nếu khách trả đủ đơn đổi rồi về, chủ duyệt xong chuyển khoản hoàn tiền hàng trả."))
+                            : counterPending ? "Có túi xì hơi: đã gửi chủ duyệt. Khách chờ, duyệt xong phiếu hiện ở tab Chờ hoàn tiền"
                             : "COUNTER".equals(r.channel) ? "Đã nhận hàng. In phiếu chi, đưa tiền mặt cho khách ký nhận"
                             : ownerApprove ? "Đã duyệt, hàng đã hoàn về kho. Chọn cách hoàn tiền cho khách."
                             : "WAIT".equals(r.refundPref)
@@ -431,7 +445,9 @@ public class SalesReturnController extends HttpServlet {
             }
             SalesReturnDAO.Bag bag = new SalesReturnDAO.Bag();
             bag.allocationId = Long.parseLong(f.get("a"));
-            for (SalesReturnDAO.Criterion c : SalesReturnDAO.CRITERIA) {
+            bag.lotCode = f.get("lot");
+            bag.entry = f.get("entry");
+            for (SalesReturnDAO.Criterion c : SalesReturnDAO.ALL_CRITERIA) {
                 String v = f.get(c.key());
                 if (v != null) bag.ok.put(c.key(), "1".equals(v));
                 String note = f.get(c.key() + "_note");

@@ -3527,3 +3527,18 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .inv-step.is-pending .inv-step-text  { color: var(--c-warn); font-weight: 600; }
 .rf-prior-info { margin: 0 0 12px; padding: 6px 10px; background: var(--c-surface); border: 1px solid var(--c-line); color: var(--c-ink-2); font-size: 14px; }
 .rf-prior-info .bi { color: var(--c-muted); }
+
+/* 08/12: bước 2 nhận túi bằng mã lô (quét QR / gõ tay) */
+.rt-lot-scan { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; }
+.rt-lot-scan input { flex: 0 1 340px; min-width: 220px; height: 38px; padding: 0 10px; border: 1px solid var(--c-line-strong); border-radius: 2px; font-family: ui-monospace, Consolas, monospace; }
+.rt-lot-scan input:focus { outline: none; border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accent-soft); }
+.rt-lot-scan .btn { height: 38px; border-radius: 2px; }
+.rt-lot-msg { min-height: 22px; margin-bottom: 8px; font-size: 14px; }
+.rt-lot-msg.ok { color: var(--c-ok); }
+.rt-lot-msg.bad { color: var(--c-bad); }
+.rt-lot-ok { color: var(--c-ok); }
+.rt-items .rt-qty[readonly] { background: #FFFFFF; cursor: default; }
+/* Thống kê đổi / trả tại quầy theo nhân viên (chủ) */
+.rt-stats td, .rt-stats th { white-space: nowrap; }
+.rt-stats tr.rt-stat-high td { background: var(--c-warn-bg); }
+.rt-warn[hidden], .rt-lot-msg:empty { display: none; }

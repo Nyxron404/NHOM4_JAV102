@@ -54,7 +54,8 @@ public class SalesReturnDAO {
     public record Criterion(String key, String group, String label, String hint, String mode, String fault) {}
 
     public static final List<Criterion> CRITERIA = List.of(
-            new Criterion("lotMatch", "Dấu hiệu đã mở", "Đúng mã lô", "Chụp vùng in số lô và HSD trên túi", "PHOTO", "CUSTOMER"),
+            new Criterion("lotMatch", "Dấu hiệu đã mở", "Mã lô in trên túi trùng mã vừa quét",
+                    "Chụp vùng in mã lô, HSD trên túi cùng miếng tem QR", "PHOTO", "CUSTOMER"),
             new Criterion("labelLegible", "Dấu hiệu đã mở", "Nhãn còn nguyên, đọc rõ", "Chụp mặt nhãn chính, nhãn phụ", "PHOTO", "CUSTOMER"),
             new Criterion("tamperSeal", "Dấu hiệu đã mở", "Tem niêm phong nguyên vẹn", "Chụp cận tem niêm phong", "PHOTO", "CUSTOMER"),
             new Criterion("heatSeal", "Dấu hiệu đã mở", "Đường hàn miệng túi nguyên vẹn", "Chụp mép hàn và khía xé", "PHOTO", "CUSTOMER"),
@@ -64,12 +65,40 @@ public class SalesReturnDAO {
             new Criterion("noOdor", "Lỗi sản phẩm", "Không ẩm, mốc, mùi lạ", "Không chụp được: không đạt thì ghi điểm khác lạ", "TEXT", "PRODUCT"),
             new Criterion("weightOk", "Lỗi sản phẩm", "Đúng khối lượng", "Đặt túi lên cân, chụp màn hình cân", "PHOTO", "PRODUCT"));
 
+    /**
+     * 08/12: kiểm nhanh khi đổi / trả TẠI QUẦY (khách còn đứng chờ). Chỉ 1 ảnh bắt buộc / túi (mã lô in trên túi
+     * cùng tem QR, chống tráo tem giữa gói đắt và gói rẻ). Mode CHECK: chỉ bấm Đạt / Không đạt, KHÔNG ĐẠT thì
+     * bắt buộc chụp ảnh. Túi xì hơi (PRODUCT) không hoàn ngay: phiếu chờ chủ duyệt vì không phân biệt được
+     * van lỗi hay bị châm kim.
+     */
+    public static final List<Criterion> COUNTER_CRITERIA = List.of(
+            CRITERIA.get(0),
+            new Criterion("sealIntact", "Dấu hiệu đã mở", "Niêm phong, đường hàn, khóa zip còn nguyên",
+                    "Không đạt: chụp chỗ bị mở", "CHECK", "CUSTOMER"),
+            new Criterion("bodyIntact", "Dấu hiệu đã mở", "Thân túi không rách, thủng, móp",
+                    "Không đạt: chụp chỗ rách, thủng", "CHECK", "CUSTOMER"),
+            new Criterion("airTight", "Lỗi sản phẩm", "Túi căng, ép nhẹ chỉ xì ở van",
+                    "Không đạt: chụp túi bị xì, phiếu chờ chủ duyệt", "CHECK", "PRODUCT"));
+
+    /** Tiêu chí theo kênh */
+    public static List<Criterion> criteriaOf(String channel) {
+        return "COUNTER".equals(channel) ? COUNTER_CRITERIA : CRITERIA;
+    }
+
+    /** Mọi khóa tiêu chí (2 kênh) để controller đọc dữ liệu túi */
+    public static final List<Criterion> ALL_CRITERIA;
+    static {
+        List<Criterion> all = new ArrayList<>(CRITERIA);
+        for (Criterion c : COUNTER_CRITERIA) if (all.stream().noneMatch(x -> x.key().equals(c.key()))) all.add(c);
+        ALL_CRITERIA = List.copyOf(all);
+    }
+
     public static final List<String> REASON_CODES = List.of("CHANGE_MIND", "EXPIRED", "DEFECT", "OTHER");
     /** Khách nhận tiền: WAIT chờ tại quầy | CASH_LATER về, quay lại lấy tiền mặt | TRANSFER về, nhận chuyển khoản */
     public static final List<String> REFUND_PREFS = List.of("WAIT", "CASH_LATER", "TRANSFER");
 
     /** Kết quả tạo phiếu: id phiếu + đơn đổi vừa lập (đổi hàng) */
-    public record Created(long returnId, Long newInvoiceId, String newInvoiceNo) {}
+    public record Created(long returnId, Long newInvoiceId, String newInvoiceNo, String status) {}
 
     /** Ảnh đã upload (Cloudinary / local) */
     public record Image(String url, String publicId) {}
@@ -77,6 +106,8 @@ public class SalesReturnDAO {
     /** Kết quả kiểm 1 túi: đạt / không đạt, ghi chú, ảnh theo từng tiêu chí */
     public static class Bag {
         public long allocationId;
+        public String lotCode;            // mã lô nhân viên quét / gõ từ túi (bỏ khoảng trắng, phân biệt hoa thường)
+        public String entry;              // SCAN (camera) | TYPED (gõ tay)
         public Map<String, Boolean> ok = new LinkedHashMap<>();
         public Map<String, String> note = new LinkedHashMap<>();
         public Map<String, Image> image = new LinkedHashMap<>();
@@ -154,7 +185,8 @@ public class SalesReturnDAO {
                     SELECT COUNT(*) AS n FROM sales_returns WHERE sales_invoice_id = ? AND status = 'REJECTED'
                     """, id);
             result.put("rejectedCount", ((Number) rejected.get("n")).intValue());
-            result.put("criteria", criteriaList());
+            result.put("criteria", criteriaList(CRITERIA));
+            result.put("counterCriteria", criteriaList(COUNTER_CRITERIA));
             return result;
         }
     }
@@ -228,10 +260,9 @@ public class SalesReturnDAO {
                 // 3. Đổi hàng: lập đơn đổi (DRAFT) gắn với phiếu, nhân viên mở ở màn bán hàng để chọn hàng mới
                 Long newInvoiceId = exchange ? SalesOrderDAO.insertDraft(con, userId) : null;
 
-                // 4. Kiểm từng túi: thuộc đơn gốc, không vượt số còn trả được, đủ ảnh / ghi chú theo tiêu chí
-                // Tại quầy (còn trong return.counter_minutes, khách chưa rời quầy): hàng chưa rời tay cửa hàng,
-                // không kiểm bao bì, không ảnh, mọi túi nhập lại là bán lại được
-                boolean inspect = !"COUNTER".equals(r.channel);
+                // 4. Kiểm từng túi: thuộc đơn gốc, mã lô quét / gõ từ túi khớp lô đã bán, không vượt số còn trả được,
+                // đủ ảnh / ghi chú theo tiêu chí. 08/12: tại quầy cũng kiểm, theo bộ tiêu chí rút gọn COUNTER_CRITERIA
+                List<Criterion> crits = criteriaOf(r.channel);
                 Map<Long, Map<String, Object>> sold = new LinkedHashMap<>();
                 for (Map<String, Object> it : list(con, SQL_ITEMS, r.invoiceId)) {
                     sold.put(((Number) it.get("allocationId")).longValue(), it);
@@ -247,21 +278,28 @@ public class SalesReturnDAO {
                     Map<String, Object> it = sold.get(bag.allocationId);
                     if (it == null) throw new IllegalArgumentException("Có túi không thuộc đơn " + invoiceNo);
                     String who = "Túi " + (b + 1) + " (" + it.get("variantName") + ", lô " + it.get("lotCode") + "): ";
-                    if (!inspect) {
-                        bag.ok.clear();
-                        bag.note.clear();
-                        bag.image.clear();
-                        wanted.merge(bag.allocationId, 1, Integer::sum);
-                        groups.computeIfAbsent(bag.allocationId + "|RESALABLE", k -> new ArrayList<>()).add(bag);
-                        continue;
+                    // Mã lô từ túi: bắt buộc khi nhận hàng (hàng / tiền đổi chủ), phiếu từ chối thì không bắt buộc
+                    // (nhãn rách không đọc được vẫn ghi nhận từ chối được). So khớp tuyệt đối, chỉ bỏ khoảng trắng
+                    String code = bag.lotCode == null ? null : bag.lotCode.replaceAll("\\s+", "");
+                    if (code == null || code.isEmpty()) {
+                        if (!r.reject) throw new IllegalArgumentException(who + "chưa quét / nhập mã lô trên túi");
+                        bag.lotCode = null;
+                    } else if (!code.equals(it.get("lotCode"))) {
+                        throw new IllegalArgumentException(who + "mã lô trên túi " + code + " không khớp lô đã bán");
+                    } else {
+                        bag.lotCode = code;
+                        bag.entry = "SCAN".equals(bag.entry) ? "SCAN" : "TYPED";
                     }
-                    for (Criterion c : CRITERIA) {
+                    for (Criterion c : crits) {
                         if (r.reject) break;
                         if ("PHOTO".equals(c.mode()) && bag.image.get(c.key()) == null) {
                             throw new IllegalArgumentException(who + "chưa chụp ảnh " + c.label());
                         }
                         if (!bag.ok.containsKey(c.key())) {
                             throw new IllegalArgumentException(who + "chưa đánh giá " + c.label());
+                        }
+                        if ("CHECK".equals(c.mode()) && !bag.ok.get(c.key()) && bag.image.get(c.key()) == null) {
+                            throw new IllegalArgumentException(who + c.label() + " không đạt: chụp ảnh chỗ lỗi");
                         }
                         if ("TEXT".equals(c.mode()) && !bag.ok.get(c.key()) && trimToNull(bag.note.get(c.key())) == null) {
                             throw new IllegalArgumentException(who + "ghi điểm khác lạ của " + c.label());
@@ -280,7 +318,7 @@ public class SalesReturnDAO {
                         continue;
                     }
                     wanted.merge(bag.allocationId, 1, Integer::sum);
-                    String cond = defective(bag) ? "DEFECTIVE" : "RESALABLE";
+                    String cond = defective(bag, crits) ? "DEFECTIVE" : "RESALABLE";
                     groups.computeIfAbsent(bag.allocationId + "|" + cond, k -> new ArrayList<>()).add(bag);
                 }
                 for (Map.Entry<Long, Integer> w : wanted.entrySet()) {
@@ -293,17 +331,18 @@ public class SalesReturnDAO {
                 if (r.reject && looseImages.isEmpty()) throw new IllegalArgumentException("Chụp ít nhất 1 ảnh bằng chứng");
 
                 // 5. Phiếu
-                boolean autoApprove = ownerApprove && "AFTER_LEAVE".equals(r.channel) && !r.reject;
-                String status = r.reject ? "REJECTED"
-                        : "COUNTER".equals(r.channel) || autoApprove ? "APPROVED" : "PENDING";
-                boolean reviewedNow = !"PENDING".equals(status);
-                String returnNo = nextReturnNo(con);
                 int defectiveBags = 0;
                 for (Map.Entry<String, List<Bag>> g : groups.entrySet()) {
                     if (g.getKey().endsWith("|DEFECTIVE")) defectiveBags += g.getValue().size();
                 }
-                String summary = inspect
-                        ? "{\"version\":2,\"bags\":" + r.bags.size() + ",\"defective\":" + defectiveBags + "}" : null;
+                boolean autoApprove = ownerApprove && "AFTER_LEAVE".equals(r.channel) && !r.reject;
+                // Tại quầy: túi đạt hết -> duyệt ngay. Có túi xì hơi (lỗi sản phẩm) -> chờ chủ duyệt, chưa hoàn tiền
+                boolean counterNow = "COUNTER".equals(r.channel) && defectiveBags == 0;
+                String status = r.reject ? "REJECTED" : counterNow || autoApprove ? "APPROVED" : "PENDING";
+                boolean reviewedNow = !"PENDING".equals(status);
+                String returnNo = nextReturnNo(con);
+                String summary = "{\"version\":3,\"channel\":\"" + r.channel + "\",\"bags\":" + r.bags.size()
+                        + ",\"defective\":" + defectiveBags + "}";
                 long returnId;
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO sales_returns (return_no, sales_invoice_id, channel, request_type, status, reason,
@@ -348,9 +387,9 @@ public class SalesReturnDAO {
                         ps.setLong(2, bags.get(0).allocationId);
                         ps.setInt(3, bags.size());
                         ps.setString(4, defect ? "DEFECTIVE" : "RESALABLE");
-                        ps.setString(5, defect ? defectNote(bags) : null);
+                        ps.setString(5, defect ? defectNote(bags, crits) : null);
                         ps.setString(6, defect ? "HOLD" : null);
-                        ps.setString(7, inspect ? bagsJson(bags) : null);
+                        ps.setString(7, bagsJson(bags, crits));
                         try (ResultSet rs = ps.executeQuery()) {
                             rs.next();
                             lineId = rs.getLong(1);
@@ -382,7 +421,9 @@ public class SalesReturnDAO {
                     applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
                 } else if ("PENDING".equals(status)) {
                     // [189] báo chủ có yêu cầu mới
-                    notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref) ? "Khách đang chờ tại quầy: " : "")
+                    notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref) || "COUNTER".equals(r.channel)
+                                    ? "Khách đang chờ tại quầy: " : "")
+                            + ("COUNTER".equals(r.channel) ? "túi xì hơi, " : "")
                             + "Yêu cầu " + ("EXCHANGE".equals(r.requestType) ? "đổi" : "trả")
                             + " hàng " + returnNo + " · đơn " + invoiceNo + " đang chờ duyệt");
                 }
@@ -401,7 +442,7 @@ public class SalesReturnDAO {
                             newInvoiceId).get("invoiceNo");
                 }
                 con.commit();
-                return new Created(returnId, newInvoiceId, newInvoiceNo);
+                return new Created(returnId, newInvoiceId, newInvoiceNo, status);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -433,7 +474,6 @@ public class SalesReturnDAO {
         // lúc xác nhận đơn đổi (tiền mặt) hay đã về (chuyển khoản) - xem refundMode()
         if (r.reject || "COUNTER".equals(r.channel) || "EXCHANGE".equals(r.requestType)) r.refundPref = null;
         if (r.reject) {
-            if (!"AFTER_LEAVE".equals(r.channel)) throw new IllegalArgumentException("Chỉ ghi nhận từ chối với hàng khách mang lại");
             if (r.customerPhone != null && !PHONE.matcher(r.customerPhone).matches()) {
                 throw new IllegalArgumentException("Số điện thoại không hợp lệ");
             }
@@ -451,6 +491,54 @@ public class SalesReturnDAO {
         if (r.customerName.length() > 100) throw new IllegalArgumentException("Họ tên khách tối đa 100 ký tự");
         if (r.customerPhone == null || !PHONE.matcher(r.customerPhone).matches()) {
             throw new IllegalArgumentException("Số điện thoại khách không hợp lệ (VD 0912345678)");
+        }
+    }
+
+    /**
+     * Tra 1 mã lô (so khớp tuyệt đối) để báo rõ khi túi khách đưa không thuộc đơn:
+     * {lotCode, variantName, weightG, grindName} hoặc null nếu không có lô này.
+     */
+    public Map<String, Object> lotInfo(String code) throws SQLException {
+        if (code == null || code.isBlank()) return null;
+        try (Connection con = connect()) {
+            return one(con, """
+                    SELECT lo.lot_code, v.variant_name, lo.weight_g, g.grind_name
+                    FROM lots lo
+                    JOIN purchase_invoice_lines pl ON pl.purchase_line_id = lo.purchase_line_id
+                    JOIN product_variants v        ON v.variant_id = pl.variant_id
+                    JOIN grind_sizes g             ON g.grind_size_id = v.grind_size_id
+                    WHERE lo.lot_code = ?
+                    """, code);
+        }
+    }
+
+    /**
+     * Thống kê đổi / trả TẠI QUẦY theo người lập phiếu trong {@code days} ngày gần nhất (chỉ chủ xem):
+     * số phiếu nhận hàng, số phiếu từ chối, số túi, túi lỗi, tiền đã hoàn (không tính cấn trừ đơn đổi).
+     */
+    public List<Map<String, Object>> counterStats(int days) throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, """
+                    SELECT COALESCE(oc.operator_code || ' · ' || oc.full_name, u.full_name) AS staff_name,
+                           COUNT(*) FILTER (WHERE r.status <> 'REJECTED')::int AS slips,
+                           COUNT(*) FILTER (WHERE r.status = 'REJECTED')::int  AS rejected,
+                           COALESCE(SUM((SELECT SUM(rl.quantity) FROM sales_return_lines rl
+                                         WHERE rl.sales_return_id = r.sales_return_id)), 0)::int AS bags,
+                           COALESCE(SUM((SELECT SUM(rl.quantity) FROM sales_return_lines rl
+                                         WHERE rl.sales_return_id = r.sales_return_id
+                                           AND rl.item_condition = 'DEFECTIVE')), 0)::int AS defective,
+                           COALESCE(SUM((SELECT SUM(p.amount) FROM payments p
+                                         JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                                         WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
+                                           AND p.payment_kind = 'REFUND' AND pm.method_code <> 'EXCHANGE_CREDIT')), 0)
+                               AS refunded
+                    FROM sales_returns r
+                    JOIN users u           ON u.user_id = r.created_by
+                    LEFT JOIN operators oc ON oc.operator_id = r.created_operator_id
+                    WHERE r.channel = 'COUNTER' AND r.created_at >= now() - make_interval(days => ?)
+                    GROUP BY 1
+                    ORDER BY refunded DESC, slips DESC
+                    """, days);
         }
     }
 
@@ -608,7 +696,7 @@ public class SalesReturnDAO {
                     WHERE r.sales_return_id = ?
                     ORDER BY l.sales_line_id, lo.expiry_date
                     """, returnId));
-            result.put("criteria", criteriaList());
+            result.put("criteria", criteriaList(criteriaOf((String) head.get("channel"))));
             return result;
         }
     }
@@ -739,7 +827,7 @@ public class SalesReturnDAO {
                 audit(con, userId, "REOPEN_EXCHANGE", returnId,
                         "{\"oldInvoiceNo\":\"" + r.get("oldNewNo") + "\",\"newInvoiceNo\":\"" + newNo + "\"}");
                 con.commit();
-                return new Created(returnId, newId, newNo);
+                return new Created(returnId, newId, newNo, "APPROVED");
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -1349,9 +1437,9 @@ public class SalesReturnDAO {
         }
     }
 
-    private static List<Map<String, Object>> criteriaList() {
+    private static List<Map<String, Object>> criteriaList(List<Criterion> list) {
         List<Map<String, Object>> criteria = new ArrayList<>();
-        for (Criterion c : CRITERIA) {
+        for (Criterion c : list) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("key", c.key());
             m.put("group", c.group());
@@ -1365,17 +1453,17 @@ public class SalesReturnDAO {
     }
 
     /** Túi có tiêu chí không đạt = hàng lỗi */
-    private static boolean defective(Bag bag) {
-        for (Criterion c : CRITERIA) if (!Boolean.TRUE.equals(bag.ok.get(c.key()))) return true;
+    private static boolean defective(Bag bag, List<Criterion> crits) {
+        for (Criterion c : crits) if (!Boolean.TRUE.equals(bag.ok.get(c.key()))) return true;
         return false;
     }
 
     /** Ghi chú lỗi của dòng: "Túi 1: Van một chiều...; Không ẩm...: ẩm mốc" (tối đa 500 ký tự) */
-    private static String defectNote(List<Bag> bags) {
+    private static String defectNote(List<Bag> bags, List<Criterion> crits) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < bags.size(); i++) {
             StringBuilder one = new StringBuilder();
-            for (Criterion c : CRITERIA) {
+            for (Criterion c : crits) {
                 if (Boolean.TRUE.equals(bags.get(i).ok.get(c.key()))) continue;
                 if (one.length() > 0) one.append("; ");
                 one.append(c.label());
@@ -1390,13 +1478,18 @@ public class SalesReturnDAO {
     }
 
     /** [{"bag":1,"criteria":{"lotMatch":{"ok":true},"noOdor":{"ok":false,"note":"..."}}}] */
-    private static String bagsJson(List<Bag> bags) {
+    private static String bagsJson(List<Bag> bags, List<Criterion> crits) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < bags.size(); i++) {
             if (i > 0) sb.append(',');
-            sb.append("{\"bag\":").append(i + 1).append(",\"criteria\":{");
+            sb.append("{\"bag\":").append(i + 1);
+            if (bags.get(i).lotCode != null) {        // mã lô đã xác minh từ túi + cách nhập (quét / gõ tay)
+                sb.append(",\"lot\":").append(jsonText(bags.get(i).lotCode))
+                  .append(",\"entry\":\"").append(bags.get(i).entry).append('"');
+            }
+            sb.append(",\"criteria\":{");
             boolean first = true;
-            for (Criterion c : CRITERIA) {
+            for (Criterion c : crits) {
                 if (!first) sb.append(',');
                 first = false;
                 sb.append('"').append(c.key()).append("\":{\"ok\":").append(Boolean.TRUE.equals(bags.get(i).ok.get(c.key())));
