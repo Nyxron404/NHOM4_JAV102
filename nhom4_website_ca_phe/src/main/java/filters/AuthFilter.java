@@ -34,6 +34,7 @@ public class AuthFilter implements Filter {
             chain.doFilter(req, res);
             return;
         }
+        
         HttpSession session = AuthSession.current(request);
         boolean api = path.startsWith("/api/");
         if (session == null) {
