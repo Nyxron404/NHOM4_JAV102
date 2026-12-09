@@ -417,6 +417,15 @@ public class SalesOrderDAO {
                                 SELECT a.allocation_id, a.sales_line_id, a.lot_id, a.quantity, a.scanned_qty,
                        (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                         WHERE m.lot_id = a.lot_id) AS lot_stock,
+                       -- Số túi tối đa của lô trong đơn này (nút +/ô nhập giới hạn theo đây, giống kiểm tra ở SalesLotDAO):
+                       -- còn bán cho đơn = tồn - đơn chờ KHÁC đang giữ; cộng thêm số túi đã quét (bán âm khi có hàng thật)
+                       GREATEST(0, (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m WHERE m.lot_id = a.lot_id)
+                                 - (SELECT COALESCE(SUM(o.quantity), 0) FROM sales_line_allocations o
+                                      JOIN sales_invoice_lines ol ON ol.sales_line_id = o.sales_line_id
+                                      JOIN sales_invoices os      ON os.sales_invoice_id = ol.sales_invoice_id
+                                     WHERE o.lot_id = a.lot_id AND os.order_status = 'DRAFT'
+                                       AND os.sales_invoice_id <> l.sales_invoice_id))
+                           + a.scanned_qty AS max_qty,
                        v.variant_name, lo.weight_g, g.is_whole_bean, g.grind_name,
                        lo.lot_code, lo.expiry_date,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
@@ -450,6 +459,7 @@ public class SalesOrderDAO {
                     a.setNearExpiry(rs.getBoolean("near_expiry"));
                                         a.setScannedQty(rs.getInt("scanned_qty"));
                     a.setLotStock(rs.getInt("lot_stock"));
+                    a.setMaxQty(Math.max(rs.getInt("max_qty"), rs.getInt("quantity")));
                     list.add(a);
                 }
             }
@@ -538,6 +548,9 @@ public class SalesOrderDAO {
                 ps.setBigDecimal(5, cashGiven.subtract(due));   // tiền thối
                 ps.executeUpdate();
             }
+        } else if (due.signum() < 0) {
+            // 3b. Khách chuyển khoản dư tại quầy: nhân viên thối tiền mặt phần dư ngay
+            settleTransferOverpay(con, invoiceId, due.negate());
         }
 
                 // 4. Trừ kho đúng các lô đã chọn / đã quét (142, bán theo mã lô)
@@ -555,6 +568,33 @@ public class SalesOrderDAO {
         try (PreparedStatement ps = con.prepareStatement(
                 "UPDATE payments SET status = 'CANCELLED' WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
             ps.setLong(1, invoiceId);
+            ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Khách chuyển khoản (SePay) dư tại quầy -> nhân viên thối tiền mặt phần dư ngay lúc xác nhận, không qua chủ.
+     * Ghi vào giao dịch chuyển khoản gần nhất giống cách ghi tiền mặt:
+     *   amount = phần tính vào đơn, cash_received = số khách chuyển, change_amount = số thối.
+     * (CHECK ck_payments_cash_calc: cash_received >= amount, change_amount = cash_received - amount)
+     * Giao dịch đó nhỏ hơn hoặc bằng phần dư (VD chuyển trùng nguyên khoản) -> giữ nguyên, đơn vẫn "Thu dư", chủ hoàn ở trang Cấu hình.
+     */
+    private void settleTransferOverpay(Connection con, long invoiceId, BigDecimal over) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("""
+                UPDATE payments SET cash_received = amount, change_amount = ?, amount = amount - ?
+                WHERE payment_id = (
+                    SELECT p.payment_id
+                    FROM payments p
+                    JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                    WHERE p.sales_invoice_id = ? AND p.status = 'SUCCESS' AND p.payment_kind = 'CHARGE'
+                      AND pm.is_online AND p.cash_received IS NULL AND p.amount > ?
+                    ORDER BY p.paid_at DESC, p.payment_id DESC
+                    LIMIT 1)
+                """)) {
+            ps.setBigDecimal(1, over);
+            ps.setBigDecimal(2, over);
+            ps.setLong(3, invoiceId);
+            ps.setBigDecimal(4, over);
             ps.executeUpdate();
         }
     }
@@ -824,6 +864,61 @@ public class SalesOrderDAO {
             ps.executeBatch();
         }
         writeAudit(con, by, "EXCHANGE_CREDIT", invoiceId, "Cấn trừ " + money(credit) + " từ phiếu đổi #" + returnId);
+
+        // Đổi sang hàng rẻ hơn: phần hàng hoàn chưa cấn trừ hết KHÔNG tự ghi hoàn nữa (08/12).
+        // Khách đang ở quầy -> màn bán hàng chuyển sang hộp hoàn tiền mặt: in phiếu chi, khách ký, chụp ảnh.
+        // Bỏ dở thì khoản dư nằm ở tab Chờ hoàn tiền.
+    }
+
+    /** Phần giá trị hàng hoàn của phiếu chưa hoàn / cấn trừ, không vượt số thực thu còn lại của đơn gốc */
+    private BigDecimal exchangeLeftover(Connection con, long returnId, long oldInvoiceId) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("""
+                SELECT GREATEST(0, LEAST(
+                    (SELECT COALESCE(SUM(rl.quantity * l.unit_price), 0)
+                       FROM sales_return_lines rl
+                       JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                       JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
+                      WHERE rl.sales_return_id = ?)
+                  - (SELECT COALESCE(SUM(amount), 0) FROM payments
+                      WHERE sales_return_id = ? AND status = 'SUCCESS' AND payment_kind = 'REFUND'),
+                    (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
+                       FROM payments WHERE sales_invoice_id = ? AND status = 'SUCCESS')))
+                """)) {
+            ps.setLong(1, returnId);
+            ps.setLong(2, returnId);
+            ps.setLong(3, oldInvoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getBigDecimal(1);
+            }
+        }
+    }
+
+    /**
+     * Tiền hàng hoàn dư phải trả lại khách của đơn đổi (màn POS: dòng "Hoàn lại khách"):
+     *   đơn đang lập: dự kiến = phần hàng hoàn còn lại - số sẽ cấn trừ vào đơn này
+     *   đơn đã xác nhận: phần hàng hoàn còn chưa hoàn (0 khi đã làm phiếu chi)
+     * Phiếu chưa duyệt / không phải đơn đổi -> 0.
+     */
+    public BigDecimal exchangeCashBack(long invoiceId) throws SQLException {
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement("""
+                     SELECT r.sales_return_id, r.sales_invoice_id, r.status, si.order_status
+                     FROM sales_returns r JOIN sales_invoices si ON si.sales_invoice_id = r.new_invoice_id
+                     WHERE r.new_invoice_id = ? AND r.request_type = 'EXCHANGE'
+                     """)) {
+            ps.setLong(1, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next() || !"APPROVED".equals(rs.getString(3))) return BigDecimal.ZERO;
+                long returnId = rs.getLong(1), oldInvoiceId = rs.getLong(2);
+                if ("DRAFT".equals(rs.getString(4))) {
+                    BigDecimal left = exchangeLeftover(con, returnId, oldInvoiceId).subtract(exchangeCredit(con, invoiceId));
+                    return left.signum() > 0 ? left : BigDecimal.ZERO;
+                }
+                // Đơn đổi đã xác nhận: phần hàng hoàn còn chưa hoàn (khách có mặt -> hộp hoàn tiền mặt)
+                return exchangeLeftover(con, returnId, oldInvoiceId);
+            }
+        }
     }
 
     private void writeAudit(Connection con, Integer userId, String action, long invoiceId, String reason) throws SQLException {

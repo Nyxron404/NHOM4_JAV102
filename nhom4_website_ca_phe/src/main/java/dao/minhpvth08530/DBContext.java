@@ -36,16 +36,18 @@ public final class DBContext {
     private DBContext() {}
 
     public static Connection getConnection() throws SQLException {
-        String url = setting("DB_URL", null);
-        if (url == null && SHARED_METHOD != null) {
+        // 08/12: có lớp kết nối chung thì LUÔN đi qua nó để dùng chung pool kết nối (trước đây đặt DB_URL
+        // là tự mở kết nối riêng mỗi lần, rất chậm với Supabase)
+        if (SHARED_METHOD != null) {
             return shared();
         }
+        String url = setting("DB_URL", null);
         Connection connection = DriverManager.getConnection(
                 url == null ? DEFAULT_URL : url,
                 setting("DB_USER", "postgres"),
                 setting("DB_PASSWORD", ""));
                 connection.setAutoCommit(true);
-        util.OperatorContext.applyTo(connection);   // người đang giữ quầy (app.operator_id)
+        util.longdtta00178.OperatorContext.applyTo(connection);   // người đang giữ quầy (app.operator_id)
         return connection;
     }
 

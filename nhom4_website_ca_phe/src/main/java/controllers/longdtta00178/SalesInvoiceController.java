@@ -17,10 +17,11 @@ import dao.longdtta00178.InvoiceDetailDAO;
 /**
  * API trang hóa đơn (longdtta001782).
  *
- *   GET  /api/hoa-don?action=list&keyword=&from=&to=&methodId=&status=&page=1   -> [148–152]
+ *   GET  /api/hoa-don?action=list&keyword=&from=&to=&methodId=&status=&page=1&size=15   -> [148–152]
  *        status: DRAFT | COMPLETED | CANCELLED (order_status)
  *              | PARTIALLY_PAID | OVERPAID (payment_status)
  *              | RETURNED | EXCHANGED | REFUNDED | DEFECT | REJECTED (đổi / trả, hoàn tiền, cờ)
+ *   GET  /api/hoa-don?action=cashDay&date=yyyy-MM-dd                            -> đối chiếu tiền mặt cuối ngày
  *   GET  /api/hoa-don?action=methods                                            -> ô lọc thanh toán
  *   GET  /api/hoa-don?id=5                                                      -> [153] chi tiết 4 khối
  *        trả {"order":{invoice,lines,payments,allocations},"extra":{...},
@@ -46,6 +47,15 @@ public class SalesInvoiceController extends HttpServlet {
                 writeList(req, resp);
             } else if ("methods".equals(action)) {
                 resp.getWriter().write(array(dao.findPaymentMethods()));
+            } else if ("cashDay".equals(action)) {
+                // Đối chiếu tiền mặt cuối ngày: chủ xem ngày bất kỳ, nhân viên chỉ xem hôm nay
+                boolean owner = SalesAccess.viewAll(AuthSession.current(req));
+                java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+                String d = req.getParameter("date");
+                java.time.LocalDate date = owner && d != null && !d.isBlank() ? java.time.LocalDate.parse(d) : today;
+                if (date.isAfter(today)) date = today;
+                resp.getWriter().write("{\"date\":\"" + date + "\",\"canPickDate\":" + owner
+                        + ",\"rows\":" + array(dao.cashDay(date)) + "}");
             } else {
                 long id = Long.parseLong(req.getParameter("id"));
                 if (!canSee(req, id)) {
@@ -103,6 +113,7 @@ public class SalesInvoiceController extends HttpServlet {
     /* [148–152] */
     private void writeList(HttpServletRequest req, HttpServletResponse resp) throws Exception {
         String page = req.getParameter("page");
+        String size = req.getParameter("size");
         String methodId = blankToNull(req.getParameter("methodId"));
         Map<String, Object> result = dao.search(
                 blankToNull(req.getParameter("keyword")),
@@ -111,6 +122,7 @@ public class SalesInvoiceController extends HttpServlet {
                 methodId == null ? null : Integer.valueOf(methodId),
                 status(req.getParameter("status")),
                 page == null || page.isBlank() ? 1 : Math.max(1, Integer.parseInt(page)),
+                size == null || size.isBlank() ? SalesInvoiceDAO.PAGE_SIZE : Integer.parseInt(size),
                 SalesAccess.viewAll(AuthSession.current(req)));
 
         @SuppressWarnings("unchecked")

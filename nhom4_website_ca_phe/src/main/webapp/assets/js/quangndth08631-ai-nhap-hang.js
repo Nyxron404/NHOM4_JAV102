@@ -64,7 +64,7 @@
 
     function renderSupplierSelect(selected) {
         const sel = $("#supplierId");
-        sel.innerHTML = `<option value="NEW">➕ NCC mới (tạo khi nhập kho)</option>` +
+        sel.innerHTML = `<option value="NEW">+ NCC mới, tạo khi nhập kho</option>` +
             state.suppliers.map((s) => `<option value="${s.id}">${esc(s.name)}${s.phone ? " · " + esc(s.phone) : ""}</option>`).join("");
         sel.value = selected != null ? String(selected) : "NEW";
         updateSupplierHint();
@@ -120,7 +120,7 @@
             <td><input class="inp" name="unitPrice" inputmode="numeric" value="${num(item.unitPrice)}"></td>
             <td class="num amount"></td>
             <td><button type="button" class="btn btn-sm btn-detail" title="Chỉnh sửa thông tin chi tiết"></button></td>
-            <td><button type="button" class="btn btn-sm del" title="Xóa dòng">✕</button></td>`;
+            <td><button type="button" class="btn btn-sm del" title="Xóa dòng"><i class="bi bi-x-lg"></i></button></td>`;
         const dt = document.createElement("tr");
         dt.className = "detail-row closed";
         dt.innerHTML = `
@@ -185,7 +185,8 @@
         const open = !detailOf(tr).classList.contains("closed");
         const miss = missingOf(tr);
         btn.className = "btn btn-sm btn-detail " + (miss.length ? "miss" : "ok");
-        btn.textContent = (miss.length ? "⚠ Thiếu" : "✓ Đủ") + (open ? " ▴" : " ▾");
+        btn.innerHTML = (miss.length ? '<i class="bi bi-exclamation-triangle"></i> Thiếu' : '<i class="bi bi-check-lg"></i> Đủ')
+            + (open ? ' <i class="bi bi-chevron-up"></i>' : ' <i class="bi bi-chevron-down"></i>');
         btn.title = miss.length ? "Còn thiếu: " + miss.join(", ") : "Chỉnh sửa thông tin chi tiết";
     }
 
@@ -219,7 +220,8 @@
         const ok = aiTotal === sum;
         $("#aiTotal").classList.toggle("warn", !ok);
         chk.className = "hint" + (ok ? "" : " warn");
-        chk.textContent = ok ? "✓ Khớp với tổng các dòng." : `⚠ Lệch ${money(Math.abs(aiTotal - sum))} so với tổng các dòng — kiểm tra lại.`;
+        chk.innerHTML = ok ? '<i class="bi bi-check-lg"></i> Khớp với tổng các dòng.'
+            : `<i class="bi bi-exclamation-triangle"></i> Lệch ${money(Math.abs(aiTotal - sum))} so với tổng các dòng — kiểm tra lại.`;
     }
 
     function markTag(tr, kind) {
@@ -267,21 +269,39 @@
         return /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) && !Number.isNaN(Date.parse(s)) ? s : "";
     }
 
+    /* % chỉ là ước lượng theo thời gian, dừng ở 95% cho tới khi AI trả kết quả */
+    let stopProgress = () => {};
+    function startProgress(expected = 90) {
+        const t0 = Date.now();
+        const tick = () => {
+            const s = Math.round((Date.now() - t0) / 1000);
+            const pct = Math.min(95, Math.round((s / expected) * 100));
+            setStatus(`Đang đọc ảnh... khoảng ${pct}% (${s} giây)`);
+        };
+        tick();
+        const timer = setInterval(tick, 500);
+        $("#scanBox").classList.add("scanning");
+        stopProgress = () => { clearInterval(timer); $("#scanBox").classList.remove("scanning"); };
+    }
+
     async function scan() {
         if (!state.file || state.busy) return;
         state.busy = true;
         $("#btnScan").disabled = true;
         setStatus("Đang đọc ảnh… (có thể mất 20–60 giây)");
         try {
+            startProgress();
             const fd = new FormData();
             fd.append("action", "scan");
             fd.append("image", state.file);
             const res = await fetch(AI_URL, { method: "POST", body: fd });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error((data.error || "Không đọc được ảnh") + (data.detail ? ` (${data.detail})` : ""));
+            stopProgress();
             fillForm(parseModel(data));
             setStatus("Đã điền form. Kiểm tra từng dòng (SL, giá, biến thể, hạn dùng) rồi bấm Xác nhận nhập kho.", "ok");
         } catch (e) {
+            stopProgress();
             setStatus("Lỗi: " + e.message + " — bạn có thể nhập/sửa tay trên form.", "err");
         } finally {
             state.busy = false;
@@ -335,7 +355,7 @@
         const sum = rows.reduce((s, tr) => s + num(field(tr, "quantity").value) * num(field(tr, "unitPrice").value), 0);
         const aiTotal = num($("#aiTotal").value);
         let msg = `Nhập kho ${rows.length} dòng, tổng ${money(sum)}? Mỗi dòng sẽ tạo 1 lô và cộng tồn ngay.`;
-        if (aiTotal && aiTotal !== sum) msg += `\n⚠ Tổng trên hóa đơn (${money(aiTotal)}) khác tổng các dòng.`;
+        if (aiTotal && aiTotal !== sum) msg += `\nLưu ý: tổng trên hóa đơn (${money(aiTotal)}) khác tổng các dòng.`;
         if (!state.file) msg += "\n(Không có ảnh hóa đơn đính kèm.)";
         const ok = window.cmsConfirm ? await window.cmsConfirm(msg) : confirm(msg);
         if (!ok) return;
@@ -363,7 +383,7 @@
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.success) throw new Error(data.error || "Không lưu được phiếu nhập");
             const box = $("#result");
-            box.innerHTML = `✅ ${esc(data.message)}. <a href="../pages/quangndth08631/nhap-kho.html#lots">Xem ở Quản lý lô hàng →</a>`;
+            box.innerHTML = `<i class="bi bi-check-circle"></i> ${esc(data.message)}. <a href="../pages/quangndth08631/nhap-kho.html#lots">Xem ở Quản lý lô hàng <i class="bi bi-arrow-right"></i></a>`;
             box.style.display = "block";
             toast("Đã nhập kho");
             resetForm(true);

@@ -2,19 +2,19 @@
 [hidden] { display: none !important; }
 
 :root {
-  --brown: #8b5a2b;
+  --brown: var(--c-brand);
   --brown-dark: #6f4520;
-  --orange: #d97706;
-  --bg: #faf7f2;
-  --line: #eae2d6;
-  --ink: #2c1e16;
-  --muted: #8a7a6c;
-  --green: #1f7a4d;
-  --green-bg: #e7f4ec;
-  --amber-bg: #fdf3e1;
-  --red: #b3261e;
-  --red-bg: #fdecea;
-  --gray-bg: #f1ece5;
+  --orange: var(--c-accent);
+  --bg: var(--c-bg);
+  --line: var(--c-line);
+  --ink: var(--c-ink);
+  --muted: var(--c-muted);
+  --green: var(--c-ok);
+  --green-bg: var(--c-ok-bg);
+  --amber-bg: var(--c-warn-bg);
+  --red: var(--c-bad);
+  --red-bg: var(--c-bad-bg);
+  --gray-bg: var(--c-neutral-bg);
 }
 
 /* ================================================================ ĐĂNG NHẬP */

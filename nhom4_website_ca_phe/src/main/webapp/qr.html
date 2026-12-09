@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QR sản phẩm - Quản lý bán hàng</title>
-<link rel="stylesheet" href="assets/css/shared.css?v=20261128d">
+<link rel="stylesheet" href="assets/css/shared.css?v=20261208r">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
   main{padding:0 0 32px}
@@ -66,7 +66,7 @@
     #printLabel small{display:block;font-size:6pt}
   }
 </style>
-<link rel="stylesheet" href="assets/css/cms-theme.css?v=20261128d">
+<link rel="stylesheet" href="assets/css/cms-theme.css?v=20261208r">
 </head>
 <body>
 
@@ -75,7 +75,7 @@
 
 <main>
   <div class="ui-hero">
-    <h1><span class="title-icon">🔳</span><span>QR sản phẩm<span class="ui-sub" style="display:block">Tạo QR, xem QR và mở trang thông tin sản phẩm cho khách</span></span></h1>
+    <h1><span class="title-icon"><i class="bi bi-qr-code"></i></span><span>QR sản phẩm<span class="ui-sub" style="display:block">Tạo QR, xem QR và mở trang thông tin sản phẩm cho khách</span></span></h1>
     <div class="title-actions"><button type="button" hidden data-perm="PRODUCT_MANAGE" onclick="openReports()">Ghi nhận QR lỗi</button></div>
   </div>
 
@@ -442,6 +442,6 @@ loadProducts();
 var initialReportId = new URLSearchParams(location.search).get('report');
 if (initialReportId && /^\d+$/.test(initialReportId)) openReports(initialReportId);
 </script>
-<script src="assets/js/shared.js?v=20261128d"></script>
+<script src="assets/js/shared.js?v=20261208y"></script>
 </body>
 </html>

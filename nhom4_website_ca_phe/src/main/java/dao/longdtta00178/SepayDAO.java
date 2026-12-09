@@ -125,6 +125,21 @@ public class SepayDAO {
                 result.put("bankPaidAt", rs.getObject("pay_date", OffsetDateTime.class));
                 result.put("amount", rs.getBigDecimal("amount"));
                 result.put("due", dueAmount(con, invoiceId));
+                // Khách chuyển dư tại quầy: số khách chuyển + số phải thối tiền mặt (ghi lúc tự xác nhận đơn)
+                try (PreparedStatement ps2 = con.prepareStatement("""
+                        SELECT COALESCE(SUM(p.cash_received), 0), COALESCE(SUM(p.change_amount), 0)
+                        FROM payments p
+                        JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                        WHERE p.sales_invoice_id = ? AND pm.is_online AND p.status = 'SUCCESS'
+                          AND p.change_amount IS NOT NULL
+                        """)) {
+                    ps2.setLong(1, invoiceId);
+                    try (ResultSet rs2 = ps2.executeQuery()) {
+                        rs2.next();
+                        result.put("transferred", rs2.getBigDecimal(1));
+                        result.put("changeAmount", rs2.getBigDecimal(2));
+                    }
+                }
                 return result;
             }
         }
@@ -208,6 +223,18 @@ public class SepayDAO {
                         ps.executeUpdate();
                     }
                     result = "PAID_BUT_CLOSED";
+                    // Báo chủ: tiền về cho QR đã đóng, xử lý ở Cấu hình bán hàng > Thanh toán ngoại lệ (08/12)
+                    try (PreparedStatement ps = con.prepareStatement("""
+                            INSERT INTO notifications (notification_type, payment_id, message)
+                            SELECT 'LATE_PAYMENT', ?, 'Tiền SePay về cho QR đã đóng: đơn ' || si.invoice_no || ' · '
+                                   || to_char(?::numeric, 'FM999G999G999') || 'đ. Xử lý ở Cấu hình bán hàng, mục Thanh toán ngoại lệ'
+                            FROM sales_invoices si WHERE si.sales_invoice_id = ?
+                            """)) {
+                        ps.setLong(1, paymentId);
+                        ps.setBigDecimal(2, received);
+                        ps.setLong(3, invoiceId);
+                        ps.executeUpdate();
+                    }
                 }
 
                 con.commit();

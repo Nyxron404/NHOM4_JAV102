@@ -1,0 +1,71 @@
+/* =====================================================================
+   THEME BÁN HÀNG (longdtta00178) · chuẩn giao diện Bootstrap 5 của nhóm · 05/12/2026
+   Nạp SAU bootstrap.min.css. Chỉ đặt biến màu + tiện ích; bố cục dùng class Bootstrap có sẵn
+   (card, badge, nav-pills, input-group, modal...).
+   ===================================================================== */
+:root {
+    /* Bảng màu dịu mắt cho ca trực 8–10 tiếng */
+    --cf-canvas: var(--c-bg);          /* nền tổng thể: kem ấm, không dùng trắng tinh */
+    --cf-espresso: var(--c-espresso);        /* màu chủ đạo: nav active, nút chính, tiêu đề */
+    --cf-espresso-dark: #2A1A17;
+    --cf-amber: var(--c-accent);           /* màu nhấn: xay sẵn, cận hạn, đang chờ */
+    --cf-line: var(--c-line);
+    --cf-muted: var(--c-muted);
+    --cf-sepay: var(--c-info);           /* riêng cổng chuyển khoản SePay VietQR */
+
+    /* Ánh xạ vào biến Bootstrap 5.3 */
+    --bs-body-bg: var(--cf-canvas);
+    --bs-primary: var(--cf-espresso);
+    --bs-primary-rgb: 62, 39, 35;
+    --bs-link-color: var(--cf-espresso);
+    --bs-link-color-rgb: 62, 39, 35;
+    --bs-link-hover-color: var(--cf-amber);
+    --bs-warning: var(--cf-amber);
+    --bs-warning-rgb: 217, 119, 6;
+    --bs-border-color: var(--cf-line);
+}
+
+body { background-color: var(--cf-canvas); }
+
+/* Nút chính & điều hướng: nâu Espresso */
+.btn-primary {
+    --bs-btn-bg: var(--cf-espresso);
+    --bs-btn-border-color: var(--cf-espresso);
+    --bs-btn-hover-bg: var(--cf-espresso-dark);
+    --bs-btn-hover-border-color: var(--cf-espresso-dark);
+    --bs-btn-active-bg: var(--cf-espresso-dark);
+    --bs-btn-active-border-color: var(--cf-espresso-dark);
+    --bs-btn-disabled-bg: var(--cf-espresso);
+    --bs-btn-disabled-border-color: var(--cf-espresso);
+}
+.btn-outline-primary {
+    --bs-btn-color: var(--cf-espresso);
+    --bs-btn-border-color: var(--cf-espresso);
+    --bs-btn-hover-bg: var(--cf-espresso);
+    --bs-btn-hover-border-color: var(--cf-espresso);
+    --bs-btn-active-bg: var(--cf-espresso);
+}
+.nav-pills { --bs-nav-pills-link-active-bg: var(--cf-espresso); --bs-nav-link-color: var(--cf-espresso); }
+.form-control:focus, .form-select:focus {
+    border-color: var(--cf-amber);
+    box-shadow: 0 0 0 .25rem rgba(217, 119, 6, .2);
+}
+
+/* Màu nhấn & trạng thái */
+.text-bg-accent { color: #fff !important; background-color: var(--cf-amber) !important; }
+.text-bg-sepay  { color: #fff !important; background-color: var(--cf-sepay) !important; }
+.text-espresso  { color: var(--cf-espresso) !important; }
+.bg-espresso    { background-color: var(--cf-espresso) !important; color: #fff; }
+.bg-canvas      { background-color: var(--cf-canvas) !important; }
+
+/* Con số (giá, tồn, tiền thối...): chữ số thẳng cột để liếc đối chiếu nhanh */
+.tabular, .num, .money,
+.pkg-price, .line-amount, .row-total, .rt-total, .pos-total, .qr-amount,
+.kv-total, .kv-due, .kv-change, td.num, th.num {
+    font-variant-numeric: tabular-nums;
+}
+.money, .pos-total, .kv-total, .kv-due, .kv-change, .qr-amount { font-weight: 700; }
+
+/* Khung màn hình cố định 100vh: khung ngoài không cuộn, chỉ vùng con có .cf-scroll tự cuộn */
+.cf-viewport { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+.cf-scroll   { flex: 1; min-height: 0; overflow-y: auto; }

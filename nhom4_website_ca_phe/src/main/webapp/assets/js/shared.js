@@ -1,3 +1,12 @@
+/* Bộ icon chung của hệ thống: Bootstrap Icons (08/12). Trang nào chưa nạp thì nạp ở đây */
+(function () {
+    if (document.querySelector('link[href*="bootstrap-icons"]')) return;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css";
+    document.head.appendChild(link);
+})();
+
 /* =====================================================================
    LAYOUT CMS DÙNG CHUNG CHO MỌI TRANG QUẢN TRỊ (cả nhóm)
    - Thanh trên (topbar): logo, nút mở menu (màn nhỏ), chuông thông báo, tài khoản
@@ -19,26 +28,26 @@ const NOTIFY_API = APP_ROOT + "api/thong-bao";
    Thêm trang mới: thêm 1 dòng vào đúng nhóm. */
 const CMS_MENU = [
     { group: "", items: [
-        { icon: "🏠", text: "Tổng quan", href: "index.html" },
+        { icon: '<i class="bi bi-house-door"></i>', text: "Tổng quan", href: "index.html" },
     ] },
     { group: "Bán hàng", items: [
-        { icon: "☕", text: "Bán hàng tại quầy", href: "pages/longdtta00178/longdtta00178.html", perm: "SALES_POS" },
-        { icon: "🧾", text: "Hóa đơn", href: "pages/longdtta00178/longdtta001782.html", perm: "SALES_INVOICE_VIEW" },
-        { icon: "↩️", text: "Đổi / trả hàng", href: "pages/longdtta00178/longdtta001785.html", perm: "SALES_RETURN_REQUEST" },
-        { icon: "⚙️", text: "Cấu hình bán hàng", href: "pages/longdtta00178/longdtta001784.html", perm: "SALES_CONFIG" },
+        { icon: '<i class="bi bi-cup-hot"></i>', text: "Bán hàng tại quầy", href: "pages/longdtta00178/pos.html", perm: "SALES_POS" },
+        { icon: '<i class="bi bi-receipt"></i>', text: "Hóa đơn", href: "pages/longdtta00178/hoa-don.html", perm: "SALES_INVOICE_VIEW" },
+        { icon: '<i class="bi bi-arrow-left-right"></i>', text: "Đổi / trả hàng", href: "pages/longdtta00178/doi-tra.html", perm: "SALES_RETURN_REQUEST" },
+        { icon: '<i class="bi bi-gear"></i>', text: "Cấu hình bán hàng", href: "pages/longdtta00178/cau-hinh-ban-hang.html", perm: "SALES_CONFIG" },
     ] },
     { group: "Kho hàng", items: [
-        { icon: "📥", text: "Nhập kho & lô hàng", href: "pages/quangndth08631/nhap-kho.html", perm: "INVENTORY_MANAGE" },
+        { icon: '<i class="bi bi-box-arrow-in-down"></i>', text: "Nhập kho & lô hàng", href: "pages/quangndth08631/nhap-kho.html", perm: "INVENTORY_MANAGE" },
         // [Quyền quầy - hieulnmth08470] perm "A|B" = có 1 trong các quyền là hiện
-        { icon: "📦", text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE|INVENTORY_VIEW" },
-        { icon: "📝", text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE|INVENTORY_COUNT" },
-        { icon: "🔔", text: "Thông báo kho", href: "pages/hieulnmth08470/thong-bao.html", perm: "INVENTORY_MANAGE" },
+        { icon: '<i class="bi bi-box-seam"></i>', text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE|INVENTORY_VIEW" },
+        { icon: '<i class="bi bi-clipboard-check"></i>', text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE|INVENTORY_COUNT" },
+        { icon: '<i class="bi bi-bell"></i>', text: "Thông báo kho", href: "pages/hieulnmth08470/thong-bao.html", perm: "INVENTORY_MANAGE" },
     ] },
     { group: "Sản phẩm", items: [
-        { icon: "📋", text: "Sản phẩm & giá bán", href: "pages/minhpvth08530/minhpvth08530.html", perm: "PRODUCT_MANAGE" },
-        { icon: "🔳", text: "QR sản phẩm", href: "qr.html", perm: "PRODUCT_MANAGE" },
+        { icon: '<i class="bi bi-card-checklist"></i>', text: "Sản phẩm & giá bán", href: "pages/minhpvth08530/minhpvth08530.html", perm: "PRODUCT_MANAGE" },
+        { icon: '<i class="bi bi-qr-code"></i>', text: "QR sản phẩm", href: "qr.html", perm: "PRODUCT_MANAGE" },
         // [Menu con - hieulnmth08470] mục có children: bấm vào thì trượt xuống các mục con (trang + #hash)
-{ icon: "🗂️", text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html", perm: "CATALOG_MANAGE",
+{ icon: '<i class="bi bi-folder2-open"></i>', text: "Danh mục & nhà cung cấp", href: "pages/hieulnmth08470/hieulnmth08470.html", perm: "CATALOG_MANAGE",
           children: [
             { text: "Vùng trồng", hash: "vung-trong" },
             { text: "Loài cà phê", hash: "loai-ca-phe" },
@@ -48,12 +57,12 @@ const CMS_MENU = [
           ] },
     ] },
     { group: "Báo cáo", items: [
-        { icon: "📊", text: "Thống kê & báo cáo", href: "pages/quangndth08631/bao-cao.html", perm: "REPORT_VIEW" },
+        { icon: '<i class="bi bi-bar-chart-line"></i>', text: "Thống kê & báo cáo", href: "pages/quangndth08631/bao-cao.html", perm: "REPORT_VIEW" },
     ] },
     { group: "Hệ thống", items: [
-        { icon: "👥", text: "Nhân viên & phân quyền", href: "pages/minhpvth08530/tai-khoan.html", perm: "USER_MANAGE" },
-                { icon: "🔑", text: "Nhân viên quầy & PIN", href: "pages/longdtta00178/nhan-vien-quay.html", perm: "OPERATOR_MANAGE" },
-        { icon: "👤", text: "Hồ sơ cá nhân", href: "pages/minhpvth08530/ho-so.html" },
+        { icon: '<i class="bi bi-people"></i>', text: "Nhân viên & phân quyền", href: "pages/minhpvth08530/tai-khoan.html", perm: "USER_MANAGE" },
+                { icon: '<i class="bi bi-key"></i>', text: "Nhân viên quầy & PIN", href: "pages/longdtta00178/nhan-vien-quay.html", perm: "OPERATOR_MANAGE" },
+        { icon: '<i class="bi bi-person"></i>', text: "Hồ sơ cá nhân", href: "pages/minhpvth08530/ho-so.html" },
     ] },
 ];
 
@@ -86,7 +95,7 @@ const CMS_MENU = [
     const loading = () => el("cmsLoading", '<span class="cms-spin"></span> Đang tải...', "cms-loading");
     const offline = () => {
         const node = el("cmsOffline",
-            '⚠ Không kết nối được máy chủ. Kiểm tra mạng hoặc server rồi thử lại. '
+            '<i class="bi bi-exclamation-triangle"></i> Không kết nối được máy chủ. Kiểm tra mạng hoặc server rồi thử lại. '
             + '<button type="button">Tải lại trang</button>', "cms-offline");
         node.querySelector("button").onclick = function () { location.reload(); };
         return node;
@@ -199,7 +208,7 @@ function renderHeader() {
         <div class="header-right">
             <!-- Thông báo (UC127): số chưa đọc lấy từ /api/thong-bao, chỉ hiện cho chủ cửa hàng -->
             <a href="${NOTIFY_URL}" class="notify" id="notifyBell" title="Thông báo" hidden>
-                🔔
+                <i class="bi bi-bell"></i>
                 <span class="notify-count" id="notifyCount" hidden>0</span>
             </a>
 
@@ -221,7 +230,7 @@ function renderHeader() {
 
                     <a href="${PROFILE_URL}" class="dropdown-item">
                         <div class="item-left">
-                            <div class="item-icon">👤</div>
+                            <div class="item-icon"><i class="bi bi-person"></i></div>
                             <div>
                                 <div class="item-title">Hồ sơ cá nhân</div>
                                 <div class="item-sub">Thông tin cá nhân</div>
@@ -317,7 +326,7 @@ async function refreshNotifyCount() {
 window.refreshNotifyCount = refreshNotifyCount;
 if (document.getElementById("header")) {
     refreshNotifyCount();
-    setInterval(refreshNotifyCount, 60000);
+    setInterval(function () { if (!document.hidden) refreshNotifyCount(); }, 60000);   // tab ẩn thì thôi hỏi
 }
 
 // Đăng xuất (UC2): đóng phiên trên server rồi về trang đăng nhập

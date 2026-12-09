@@ -156,6 +156,7 @@ public final class SalesJson {
                         field(sb, "lotId", a.getLotId()).append(',');
             field(sb, "scannedQty", a.getScannedQty()).append(',');
             field(sb, "lotStock", a.getLotStock()).append(',');
+            field(sb, "maxQty", a.getMaxQty()).append(',');
             field(sb, "variantName", a.getVariantName()).append(',');
             field(sb, "weightG", a.getWeightG()).append(',');
             field(sb, "wholeBean", a.getWholeBean()).append(',');

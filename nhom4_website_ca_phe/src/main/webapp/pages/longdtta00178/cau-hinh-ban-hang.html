@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208x" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208r" />
+    <title>Cấu hình bán hàng</title>
+      <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r">
+</head>
+  <body class="sales-ui">
+    <div id="header"></div>
+
+    <!--
+      TRANG CẤU HÌNH BÁN HÀNG (longdtta00178), chỉ chủ cửa hàng (quyền SALES_CONFIG)
+      UC 159 lưu + 164 xem thông tin hóa đơn · 163 bật/tắt phương thức thanh toán · 162 thanh toán ngoại lệ
+      Dữ liệu: ../../api/cau-hinh-ban-hang (assets/js/longdtta00178/cau-hinh-ban-hang.js)
+    -->
+    <div class="page">
+      <div class="order-msg" id="pageMsg"></div>
+
+      <div id="configBox" style="display: none">
+        <!-- [159] [164] Thông tin hóa đơn: form bên trái, xem trước bên phải, gõ đến đâu đổi đến đó -->
+        <div class="panel cfg-invoice">
+          <div class="section-title">Thông tin in trên hóa đơn</div>
+          <div class="cfg-invoice-grid">
+            <div>
+              <div id="settingFields"></div>
+              <div class="muted" id="settingUpdated"></div>
+              <div class="order-msg" id="settingMsg"></div>
+              <div class="modal-actions">
+                <button class="btn" id="btnResetSettings">Hoàn tác</button>
+                <button class="btn btn-primary" id="btnSaveSettings">Lưu thông tin</button>
+              </div>
+            </div>
+            <div class="cfg-preview">
+              <div class="cfg-preview-title">Xem trước hóa đơn</div>
+              <!-- Cùng class với hóa đơn in ở màn bán hàng (pos.html #bill); chữ xám là dữ liệu mẫu -->
+              <div class="bill bill-preview">
+                <div class="bill-center">
+                  <div class="bill-store pv-live" id="pvStore"></div>
+                  <div class="bill-sub pv-live" id="pvAddress"></div>
+                  <div class="bill-sub pv-live" id="pvPhone"></div>
+                  <div class="bill-title">HÓA ĐƠN BÁN HÀNG</div>
+                </div>
+                <div class="bill-meta pv-demo">
+                  <div class="bill-kv"><span>Số HĐ</span><span>HD261208-0001</span></div>
+                  <div class="bill-kv"><span>Ngày</span><span>08/12/2026 09:30</span></div>
+                  <div class="bill-kv"><span>Thu ngân</span><span>NV01 · Nguyễn Văn A</span></div>
+                </div>
+                <table class="bill-items pv-demo">
+                  <thead><tr><th>Tên hàng</th><th class="r">SL</th><th class="r">Thành tiền</th></tr></thead>
+                  <tbody>
+                    <tr class="bill-item-name"><td colspan="3">Khe Sanh Robusta Honey 250g</td></tr>
+                    <tr class="bill-item-nums"><td>Nguyên hạt</td><td class="r">1</td><td class="r">70.000đ</td></tr>
+                    <tr class="bill-item-name"><td colspan="3">Tây Nguyên Robusta Natural 250g</td></tr>
+                    <tr class="bill-item-nums"><td>Xay sẵn</td><td class="r">1</td><td class="r">38.000đ</td></tr>
+                  </tbody>
+                </table>
+                <div class="bill-sums pv-demo">
+                  <div class="bill-kv"><span>Tổng số lượng</span><span>2</span></div>
+                  <div class="bill-kv bill-total"><span>TỔNG CỘNG</span><span>108.000đ</span></div>
+                  <div class="bill-kv"><span>SePay</span><span>108.000đ</span></div>
+                </div>
+                <div class="bill-foot">
+                  <div class="pv-live" id="pvFooter"></div>
+                  <div class="pv-demo">Quét mã QR trên túi để xem thông tin cà phê.</div>
+                  <div class="bill-thanks pv-demo">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- [163] Phương thức thanh toán -->
+        <div class="panel">
+          <div class="section-title">Phương thức thanh toán</div>
+          <div class="method-grid" id="methodList"></div>
+          <div class="hint">Tắt SePay: màn bán hàng không tạo được QR mới.</div>
+        </div>
+      </div>
+
+      <!-- Tham số vận hành (system_settings): đổi/trả, màn khóa, phiên, PIN. 3 khóa PIN cuối chỉ xem -->
+      <div class="panel" id="systemBox" style="display: none">
+        <div class="list-head">
+          <span class="section-title">Tham số vận hành</span>
+          <span class="muted" id="systemUpdated"></span>
+        </div>
+        <div class="sys-groups" id="systemFields"></div>
+        <div class="hint">Lưu xong có hiệu lực ngay (đổi/trả, màn khóa, số lần nhập sai PIN).
+          Thời hạn phiên đăng nhập áp dụng từ lần đăng nhập sau. Độ dài, bộ ký tự PIN và thời gian khóa PIN cố định, chỉ xem.</div>
+        <div class="order-msg" id="systemMsg"></div>
+        <div class="modal-actions">
+          <button class="btn" id="btnResetSystem">Hoàn tác</button>
+          <button class="btn btn-primary" id="btnSaveSystem" disabled>Lưu tham số</button>
+        </div>
+      </div>
+
+      <!-- [162] Thanh toán ngoại lệ -->
+      <div class="panel" id="exceptionBox" style="display: none">
+        <div class="list-head">
+          <span class="section-title">Giao dịch cần xử lý <span class="count-badge" id="exceptionCount">0</span></span>
+          <button class="btn btn-sm" id="btnReload"><i class="bi bi-arrow-clockwise"></i> Tải lại</button>
+        </div>
+        <div class="cfg-empty" id="exceptionEmpty" hidden><i class="bi bi-check-circle"></i> Không có giao dịch cần xử lý</div>
+        <table class="table" id="exceptionTable">
+          <thead>
+            <tr>
+              <th>Đơn</th>
+              <th>Giao dịch</th>
+              <th class="num">Số tiền</th>
+              <th>Tình trạng</th>
+              <th>Xử lý</th>
+            </tr>
+          </thead>
+          <tbody id="exceptionRows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <script src="../../assets/js/shared.js?v=20261208y"></script>
+    <script src="../../assets/js/longdtta00178/cau-hinh-ban-hang.js?v=20261208j"></script>
+  </body>
+</html>

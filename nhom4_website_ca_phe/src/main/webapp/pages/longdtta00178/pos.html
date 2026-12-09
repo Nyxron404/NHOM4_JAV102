@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208x" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208r" />
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r" />
+    <title>Bán hàng tại quầy</title>
+  </head>
+  <body class="sales-ui">
+    <div id="header"></div>
+
+
+    <!--
+      TRANG BÁN HÀNG TẠI QUẦY (longdtta00178) — HTML TĨNH, dữ liệu mẫu khớp sql/seed_sales_test.sql
+      - Đang đổi màn bằng link #id + CSS :target;
+        khi viết JS có thể thay bằng thêm/bỏ class "show".
+      - Hộp thoại (modal) cũng mở bằng link #id. Đóng = link về #ban-hang hoặc #hoa-don.
+      - Không có khách hàng, giảm giá: hệ thống bán tại quầy, không quản lý khách, DB không có bảng/cột này.
+    -->
+        <div class="page pos-page">
+      <!-- Thanh tiêu đề 1 dòng (Hóa đơn / Cấu hình đã có ở menu trái, chỉ số doanh thu xem ở Tổng quan) -->
+            <!-- Banner trải ngang 2 cột: tiêu đề bên trái, thao tác nhanh bên phải (ngay trên cột hóa đơn) -->
+      <div class="pos">
+        <!-- ========== CỘT TRÁI: CHỌN HÀNG THEO LÔ (131, 136) ========== -->
+        <div class="products">
+          <!-- Thanh công cụ 1 hàng: tìm (tên / mã biến thể / mã lô) · lọc nhanh · menu lọc · quét camera -->
+          <div class="pos-toolbar">
+            <div class="input-group input-group-sm pos-search">
+              <span class="input-group-text"><i class="bi bi-search"></i></span>
+              <input type="search" class="form-control" id="searchInput" placeholder="Tên cà phê, mã lô" autocomplete="off" />
+            </div>
+            <div class="btn-group btn-group-sm" role="group" id="quickFilter">
+              <button type="button" class="btn btn-outline-primary active" data-quick="">Tất cả</button>
+              <button type="button" class="btn btn-outline-primary" data-quick="WB">Nguyên hạt</button>
+              <button type="button" class="btn btn-outline-primary" data-quick="GROUND">Xay sẵn</button>
+              <button type="button" class="btn btn-outline-primary" data-quick="NEAR">Cận hạn</button>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-sm btn-outline-primary" id="btnMoreFilter"
+                      data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                <i class="bi bi-funnel"></i> Lọc <span class="badge filter-count" id="filterCount" hidden></span>
+              </button>
+              <div class="dropdown-menu dropdown-menu-end pos-filter-menu">
+                <div class="filter-label">Loài</div>
+                <div class="d-flex flex-wrap gap-1 mb-2" id="speciesChips">
+                  <button type="button" class="chip active" data-species="">Tất cả</button>
+                </div>
+                <div class="filter-label">Vùng trồng</div>
+                <select id="regionSelect" class="form-select form-select-sm mb-2">
+                  <option value="">Mọi vùng trồng</option>
+                </select>
+                <div class="filter-label">Mức rang</div>
+                <select id="roastSelect" class="form-select form-select-sm mb-2">
+                  <option value="">Mọi mức rang</option>
+                </select>
+                <div class="form-check mb-2">
+                  <input class="form-check-input" type="checkbox" id="inStockCheck" />
+                  <label class="form-check-label small" for="inStockCheck">Chỉ còn hàng</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-link px-0" id="btnClearFilter">Bỏ lọc</button>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm btn-accent" id="btnCamera" title="Quét QR túi bằng camera">
+              <i class="bi bi-qr-code-scan"></i>
+            </button>
+          </div>
+
+          <!-- Bảng hàng: thân bảng tự cuộn, tiêu đề ghim -->
+          <div class="pos-table-wrap" id="productGrid">
+            <table class="table table-sm table-hover align-middle pos-table mb-0">
+              <thead>
+                <tr>
+                  <th class="col-prod">Sản phẩm</th>
+                  <th class="col-lot">Lô</th>
+                  <th class="col-exp">HSD</th>
+                  <th class="col-onhand text-center">Tồn</th>
+                  <th class="col-stock text-center">Còn bán</th>
+                  <th class="col-held text-center" title="Đơn chờ đang giữ">Giữ</th>
+                  <th class="col-price text-end">Đơn giá</th>
+                  <th class="col-act"></th>
+                </tr>
+              </thead>
+              <tbody id="productRows">
+                <tr><td colspan="8" class="empty">Đang tải sản phẩm…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <!-- Phân trang: 6 sản phẩm mỗi trang -->
+          <div class="pos-pager" id="productPager" hidden>
+            <button type="button" class="btn pg-btn" data-page="prev" aria-label="Trang trước"><i class="bi bi-chevron-left"></i></button>
+            <div class="pg-nums" id="pgNums"></div>
+            <button type="button" class="btn pg-btn" data-page="next" aria-label="Trang sau"><i class="bi bi-chevron-right"></i></button>
+            <span class="pg-info" id="pgInfo"></span>
+          </div>
+        </div>
+
+        <!-- ========== CỘT PHẢI: ĐƠN ĐANG LẬP (đầu đơn | danh sách cuộn | chân thanh toán ghim đáy) ========== -->
+        <div class="panel order d-flex flex-column p-0">
+
+          <!-- Đầu đơn dải 1: tab các đơn chờ (tối đa 5, cả cửa hàng) + đơn mới -->
+          <div class="order-tabs">
+            <div class="order-tab-list" id="draftTabs"></div>
+            <button type="button" class="btn btn-sm btn-primary" id="btnNewOrder"><i class="bi bi-plus-lg"></i> Đơn mới</button>
+          </div>
+          <!-- Đầu đơn dải 2: mã đơn · giờ tạo · người lập · bộ đếm tự hủy (sau 5 phút không thao tác) + hủy đơn chờ -->
+          <div class="order-info-bar">
+            <span class="order-info-text text-truncate" id="orderInfo">Đơn mới</span>
+            <span class="order-timer" id="orderTimer" title="Đơn chờ tự hủy khi không thao tác" hidden>
+              <i class="bi bi-hourglass-split"></i> <span id="orderTimerText"></span>
+            </span>
+            <button type="button" class="btn btn-sm order-trash" id="btnCancelOrder" title="Hủy đơn chờ" disabled>
+              <i class="bi bi-trash3"></i>
+            </button>
+          </div>
+
+          <!-- Đơn đổi hàng (lập từ trang Đổi / trả): phiếu gắn đơn, cấn trừ hoặc chờ chủ duyệt -->
+          <div class="exchange-note" id="exchangeNote" hidden></div>
+
+          <div class="order-msg" id="orderMsg"></div>
+
+          <!-- Dòng hàng (132, 134): mỗi lô 1 dòng gọn, phần duy nhất được cuộn -->
+          <div class="lines-wrap">
+            <div class="lines" id="orderLines">
+              <div class="order-empty">Chưa có hàng nào trong đơn</div>
+            </div>
+            <!-- Còn dòng bị khuất bên dưới: nhắc cuộn để kiểm đủ hàng -->
+            <button type="button" class="lines-more" id="linesMore" hidden>
+              <i class="bi bi-arrow-down"></i> <span id="linesMoreText"></span>
+            </button>
+          </div>
+
+          <!-- Chân đơn: luôn ghim ở đáy -->
+          <div class="order-foot">
+            <!-- Chống giao thiếu: số dòng và tổng số túi phải giao khách -->
+            <div class="order-count">
+              <span id="sumRows">0 dòng</span>
+              <span>Tổng: <b id="sumBags">0 túi</b></span>
+            </div>
+            <!-- Dòng tiền duy nhất; đơn đã có tiền (SePay thiếu...) thì hiện thêm Đã thu / Còn phải thu -->
+            <div class="pay-total">
+              <span>TỔNG THANH TOÁN</span>
+              <span class="pos-total money" id="sumTotal">0đ</span>
+            </div>
+            <div class="pay-paid" id="paidRows" hidden>
+              <!-- Đơn đổi: tiền hàng trả có thể cấn trừ -> cấn trừ vào đơn này -> còn phải thu / hoàn lại khách phần dư -->
+              <div class="kv" id="availRow" hidden><span id="availLabel">Tiền hàng trả</span><span class="money" id="sumAvail">0đ</span></div>
+              <div class="kv kv-credit" id="creditRow" hidden><span id="creditLabel">Cấn trừ vào đơn này</span><span class="money" id="sumCredit">0đ</span></div>
+              <div class="kv" id="paidRow"><span>Đã thu</span><span class="money" id="sumPaid">0đ</span></div>
+              <div class="kv kv-due"><span>Còn phải thu</span><span class="money" id="sumDue">0đ</span></div>
+              <div class="kv kv-back" id="backRow" hidden><span>Hoàn lại khách tiền mặt</span><span class="money" id="sumBack">0đ</span></div>
+            </div>
+
+            <!-- Tiền mặt (138): chỉ hiện khi bấm nút Tiền mặt; nhập tiền khách đưa, tự tính tiền thối -->
+            <div class="cash-panel" id="cashPanel" hidden>
+              <div class="input-group">
+                <span class="input-group-text">Khách đưa</span>
+                <input type="text" class="form-control text-end money" id="cashGiven" inputmode="numeric" autocomplete="off" />
+                <button type="button" class="btn btn-close-cash" id="btnCloseCash" title="Đóng"><i class="bi bi-x-lg"></i></button>
+              </div>
+              <div class="quick" id="quickCash"></div>
+              <div class="kv kv-change"><span>Tiền thối lại</span><span class="money" id="cashChange">0đ</span></div>
+            </div>
+
+            <!-- Tiền mặt / xác nhận (138 + 140) · QR SePay (133) -->
+            <div class="row g-2 pay-actions">
+              <div class="col-6">
+                <button type="button" class="btn btn-pay-cash w-100" id="btnConfirm" disabled>
+                  <i class="bi bi-cash-stack"></i> <span id="btnConfirmText">Tiền mặt</span>
+                </button>
+              </div>
+              <div class="col-6">
+                <button type="button" class="btn btn-pay-sepay w-100" id="btnSepay" disabled>
+                  <i class="bi bi-qr-code"></i> <span id="btnSepayText">Chuyển khoản</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+      <!-- ===================================================================
+           HỘP THOẠI
+           =================================================================== -->
+
+      <!-- QR SePay (133, 160): QR cho số còn phải thu; nhận đủ tiền thì tự xác nhận đơn (139) -->
+      <div id="modal-sepay" class="modal">
+        <div class="modal-box sepay-box">
+          <div class="modal-head">
+            <span><i class="bi bi-qr-code sepay-icon"></i> Chuyển khoản <span class="sepay-no" id="sepNo"></span></span>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
+          </div>
+          <div class="sepay-body">
+            <img class="sepay-qr" id="sepQr" alt="QR chuyển khoản" />
+            <div class="sepay-info">
+              <div class="sepay-label">Số tiền</div>
+              <div class="sepay-amount money" id="sepAmount">0đ</div>
+              <div class="sepay-label">Nội dung chuyển khoản</div>
+              <div class="sepay-txn" id="sepTxn"></div>
+              <div class="sepay-note">Khách giữ nguyên nội dung khi chuyển. Nhận đủ tiền đơn tự xác nhận.</div>
+            </div>
+          </div>
+          <div class="sepay-status" id="sepStatus"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-sepay-outline" id="btnsepRenew"><i class="bi bi-arrow-clockwise"></i> Tạo lại QR</button>
+            <a class="btn btn-sepay" id="sepOpen" href="#" target="_blank"><i class="bi bi-box-arrow-up-right"></i> Mở ảnh QR</a>
+          </div>
+        </div>
+      </div>
+
+            <!-- Quét QR lô bằng camera (giống máy quét) -->
+      <div id="modal-camera" class="modal">
+        <div class="modal-box modal-sm">
+          <div class="modal-head">
+            <span>Quét mã lô bằng camera</span>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
+          </div>
+          <video id="camVideo" class="cam-video" playsinline muted></video>
+          <canvas id="camCanvas" style="display: none"></canvas>
+          <div class="wait" id="camStatus">Đang mở camera…</div>
+          <div class="modal-actions">
+            <a href="#ban-hang" class="btn">Đóng</a>
+          </div>
+        </div>
+      </div>
+
+            <!-- Hủy đơn chưa xác nhận (135): chưa trừ kho, chưa thu tiền -> chỉ cần lý do -->
+      <!-- Quét QR lô vượt tồn hệ thống: hỏi lại trước khi bán âm (chỉ khi quét camera) -->
+      <div id="modal-over" class="modal">
+        <div class="modal-box over-box">
+          <div class="modal-head">
+            <span><i class="bi bi-exclamation-triangle-fill text-danger"></i> Lô vượt tồn</span>
+            <a href="#ban-hang" class="icon-btn"><i class="bi bi-x-lg"></i></a>
+          </div>
+          <p class="over-msg" id="overMsg"></p>
+          <div class="modal-actions">
+            <a href="#ban-hang" class="btn" id="btnOverNo">Không bán</a>
+            <button type="button" class="btn btn-over-yes" id="btnOverYes">Vẫn bán</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="modal-huy" class="modal">
+        <div class="modal-box modal-sm">
+          <div class="modal-head">
+            <span id="cancelTitle">Hủy đơn?</span>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
+          </div>
+          <div class="field">
+            <label>Lý do hủy</label>
+            <select id="cancelReason">
+              <option>Khách không mua nữa</option>
+              <option>Tạo nhầm đơn</option>
+              <option>Khác</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Ghi chú</label>
+            <input type="text" id="cancelNote" placeholder="Không bắt buộc" />
+          </div>
+          <div class="order-msg" id="cancelMsg"></div>
+          <div class="hint">Đơn chưa xác nhận nên kho và tiền thu không thay đổi. QR SePay đang chờ (nếu có) sẽ bị hủy.</div>
+          <div class="modal-actions">
+            <a href="#ban-hang" class="btn">Quay lại</a>
+            <button class="btn btn-danger" id="btnDoCancel">Hủy đơn</button>
+          </div>
+        </div>
+      </div>
+
+            <!-- Xác nhận thành công + thông báo lô đã trừ (140, 142, 143): JS điền -->
+      <div id="modal-xac-nhan" class="modal">
+        <div class="modal-box confirm-box">
+          <div class="modal-head">
+            <span id="confirmTitle">Đã xác nhận đơn</span>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
+          </div>
+          <div class="kv"><span>Tổng tiền</span><b id="confirmTotal">0đ</b></div>
+          <div class="kv" id="confirmCreditRow"><span>Cấn trừ hàng hoàn</span><span id="confirmCredit">0đ</span></div>
+          <div class="kv" id="confirmDueRow"><span>Khách phải trả</span><b id="confirmDue">0đ</b></div>
+                    <div class="kv"><span>Thanh toán</span><span id="confirmMethod"></span></div>
+          <div class="kv" id="confirmCashRow"><span>Khách đưa</span><span id="confirmCash">0đ</span></div>
+          <div class="kv kv-change" id="confirmChangeRow"><span>Tiền thối lại</span><span id="confirmChange">0đ</span></div>
+          <div class="rt-warn" id="confirmBackNote" hidden><i class="bi bi-exclamation-triangle"></i>
+            <span>Còn <b id="confirmBack">0đ</b> tiền hàng trả chưa cấn trừ hết. Đóng hộp này để in phiếu chi, khách ký nhận rồi đưa tiền mặt.</span></div>
+
+          <div class="section-title">Hệ thống đã trừ kho</div>
+          <div id="confirmLots"></div>
+          <div class="hint" id="confirmHint">Lấy đúng túi thuộc các lô trên giao cho khách.</div>
+          <div class="modal-actions">
+            <button class="btn" id="btnShowBill"><i class="bi bi-printer"></i> In hóa đơn</button>
+            <a href="#ban-hang" class="btn btn-primary"><i class="bi bi-plus-lg"></i> Đơn mới</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hóa đơn in (145, 146). Thông tin cửa hàng: system_settings invoice.*. JS điền -->
+      <div id="modal-bill" class="modal">
+        <div class="modal-box modal-bill">
+          <div class="modal-head">
+            <span>Xem trước hóa đơn</span>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
+          </div>
+          <div class="bill" id="bill">
+            <div class="bill-center">
+              <div class="bill-store" id="billStore"></div>
+              <div class="bill-sub" id="billAddress"></div>
+              <div class="bill-sub" id="billPhone"></div>
+              <div class="bill-title">HÓA ĐƠN BÁN HÀNG</div>
+            </div>
+            <div class="bill-meta" id="billMeta"></div>
+            <table class="bill-items">
+              <thead><tr><th>Tên hàng</th><th class="r">SL</th><th class="r">Thành tiền</th></tr></thead>
+              <tbody id="billItems"></tbody>
+            </table>
+            <div class="bill-sums" id="billSums"></div>
+            <div class="bill-foot" id="billFooter"></div>
+          </div>
+          <div class="modal-actions">
+            <a href="#ban-hang" class="btn">Đóng</a>
+            <button class="btn btn-primary" id="btnDoPrint"><i class="bi bi-printer"></i> In</button>
+          </div>
+        </div>
+      </div>
+
+        <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="../../assets/js/shared.js?v=20261208y"></script>
+    <script src="../../assets/js/longdtta00178/pos.js?v=20261208z2"></script>
+  </body>
+</html>

@@ -39,6 +39,13 @@ public class SalesDraftJob implements ServletContextListener {
         } catch (Exception exception) {
             LOG.log(Level.WARNING, "Tự hủy đơn chờ lỗi", exception);
         }
+        try {
+            // Túi bị từ chối quá hạn chờ khách lấy lại -> Khách bỏ lại, báo chủ
+            int abandoned = new dao.longdtta00178.SalesReturnDAO().expireRejectedPickups();
+            if (abandoned > 0) LOG.info("Chuyển " + abandoned + " phiếu sang Khách bỏ lại");
+        } catch (Exception exception) {
+            LOG.log(Level.WARNING, "Chuyển túi khách bỏ lại lỗi", exception);
+        }
     }
 
     @Override

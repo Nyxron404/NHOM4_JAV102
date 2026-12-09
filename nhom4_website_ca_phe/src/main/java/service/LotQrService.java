@@ -23,6 +23,8 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import javax.imageio.ImageIO;
 
 import com.cloudinary.Cloudinary;
@@ -44,6 +46,10 @@ import uri.DBConnect;
  *   APP_BASE_URL lấy từ biến môi trường / System property; chưa cấu hình thì lấy theo địa chỉ đang mở web
  *   (VD http://192.168.1.10:8080/nhom4_website_ca_phe), cuối cùng mới dùng http://localhost:8080/nhom4_website_ca_phe.
  * - Màn bán hàng đọc được cả QR cũ (chỉ chứa mã lô) lẫn QR mới (URL) nhờ {@link #extractLotCode(String)}.
+ * - 08/12: QR có CHỮ KÝ: URL thêm &amp;s=&lt;HMAC-SHA256(LOT_QR_SECRET, mã lô), 10 ký tự base32&gt;.
+ *   Bán hàng / đổi trả chỉ coi là "đã quét" khi chữ ký đúng ({@link #verifiedCode(String)}); QR không có chữ ký
+ *   hoặc sai chữ ký bị từ chối. LOT_QR_SECRET đặt trong biến môi trường, mọi máy và Render dùng CÙNG giá trị.
+ *   Chữ ký chặn QR tự in với mã bịa, KHÔNG chặn chụp lại / bóc tem thật dán sang túi khác.
  * - Ảnh lưu trên Cloudinary (thư mục coffee-shop/lot-qr, public_id = mã lô, overwrite + invalidate),
  *   link lưu ở lots.qr_url, lots.qr_public_id. Cần biến CLOUDINARY_URL; chưa cấu hình thì không upload,
  *   ảnh vẫn xem / tải được qua /api/lot-qr (tạo trực tiếp).
@@ -56,6 +62,8 @@ public final class LotQrService {
     /** Mã lô hợp lệ theo domain d_code. */
     private static final Pattern LOT_CODE = Pattern.compile("^[A-Z0-9][A-Z0-9_.-]*$");
     private static final Pattern CODE_PARAM = Pattern.compile("[?&]code=([^&#]+)");
+    private static final Pattern SIG_PARAM = Pattern.compile("[?&]s=([^&#]+)");
+    private static final char[] BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
 
     static {
         System.setProperty("java.awt.headless", "true");     // vẽ ảnh trên server không có màn hình
@@ -122,9 +130,11 @@ public final class LotQrService {
         return url;
     }
 
-    /** Nội dung mã QR của lô: {APP_BASE_URL}/lo.html?code=<lot_code>. */
+    /** Nội dung mã QR của lô: {APP_BASE_URL}/lo.html?code=<lot_code>&s=<chữ ký>. */
     public static String qrContent(String lotCode) {
-        return baseUrl() + "/lo.html?code=" + URLEncoder.encode(lotCode, StandardCharsets.UTF_8);
+        String sig = sign(lotCode);
+        return baseUrl() + "/lo.html?code=" + URLEncoder.encode(lotCode, StandardCharsets.UTF_8)
+                + (sig == null ? "" : "&s=" + sig);
     }
 
     /**
@@ -140,6 +150,71 @@ public final class LotQrService {
             text = URLDecoder.decode(m.group(1), StandardCharsets.UTF_8).strip();
         }
         return text.isEmpty() ? null : text;
+    }
+
+    // ================================================================== Chữ ký QR
+
+    /** Khóa ký QR (System property / biến môi trường LOT_QR_SECRET); null = chưa cấu hình. */
+    private static String secret() {
+        String s = System.getProperty("LOT_QR_SECRET");
+        if (s == null || s.isBlank()) s = System.getenv("LOT_QR_SECRET");
+        return s == null || s.isBlank() ? null : s.strip();
+    }
+
+    /** true = đã cấu hình LOT_QR_SECRET */
+    public static boolean signingConfigured() {
+        return secret() != null;
+    }
+
+    /** Chữ ký của mã lô: 6 byte đầu HMAC-SHA256 -> 10 ký tự base32. null nếu chưa cấu hình khóa. */
+    public static String sign(String lotCode) {
+        String key = secret();
+        if (key == null || lotCode == null) return null;
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] h = mac.doFinal(lotCode.getBytes(StandardCharsets.UTF_8));
+            long bits = 0;
+            for (int i = 0; i < 6; i++) bits = (bits << 8) | (h[i] & 0xFF);
+            char[] out = new char[10];
+            for (int i = 9; i >= 0; i--) { out[i] = BASE32[(int) (bits & 31)]; bits >>>= 5; }
+            return new String(out);
+        } catch (java.security.GeneralSecurityException e) {
+            throw new IllegalStateException("Không tạo được chữ ký QR", e);
+        }
+    }
+
+    /** true = chuỗi quét được là link QR lô có chữ ký đúng (so sánh thời gian hằng) */
+    public static boolean isSigned(String scanned) {
+        if (scanned == null) return false;
+        String code = extractLotCode(scanned);
+        Matcher m = SIG_PARAM.matcher(scanned.strip());
+        if (code == null || !m.find() || !CODE_PARAM.matcher(scanned).find()) return false;
+        String expect = sign(code);
+        return expect != null && java.security.MessageDigest.isEqual(
+                expect.getBytes(StandardCharsets.UTF_8), m.group(1).strip().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** true = chuỗi là link QR (có tham số code=), dù đúng hay sai chữ ký */
+    public static boolean isQrLink(String scanned) {
+        return scanned != null && CODE_PARAM.matcher(scanned).find();
+    }
+
+    /**
+     * Mã lô từ QR ĐÃ KÝ của cửa hàng; QR thiếu / sai chữ ký thì báo lỗi (IllegalArgumentException).
+     * Dùng cho bán hàng (quét = được bán vượt tồn) và đổi / trả (quét = đã xác minh túi).
+     */
+    public static String verifiedCode(String scanned) {
+        if (!signingConfigured()) {
+            throw new IllegalArgumentException("Chưa cấu hình LOT_QR_SECRET trên server: chưa kiểm được chữ ký QR lô");
+        }
+        String code = extractLotCode(scanned);
+        if (code == null) throw new IllegalArgumentException("Không đọc được mã QR");
+        if (!isQrLink(scanned)) throw new IllegalArgumentException("Đây không phải tem QR lô của cửa hàng");
+        if (!isSigned(scanned)) {
+            throw new IllegalArgumentException("QR lô " + code + " không phải của cửa hàng (thiếu hoặc sai chữ ký). In lại tem QR");
+        }
+        return code;
     }
 
     public static boolean isValidLotCode(String code) {

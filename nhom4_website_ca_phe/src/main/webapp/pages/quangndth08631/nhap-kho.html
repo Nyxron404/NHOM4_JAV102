@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Quản lý Nhập kho & Lô hàng</title>
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261128d">
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r">
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
     <style>
         .container { max-width: 1280px; margin: 20px auto; padding: 0 16px; }
@@ -18,14 +18,14 @@
         table { width: 100%; border-collapse: collapse; background: #fff; font-size: 14px; }
         th, td { padding: 10px; border-bottom: 1px solid #e5e7eb; text-align: left; }
         .badge { padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; }
-        .badge-DRAFT { background: #fef3c7; color: #92400e; }
+        .badge-DRAFT { background: var(--c-warn-bg); color: var(--c-warn); }
         .badge-CONFIRMED { background: #d1fae5; color: #065f46; }
-        .badge-CANCELLED { background: #fee2e2; color: #991b1b; }
+        .badge-CANCELLED { background: var(--c-bad-bg); color: var(--c-bad); }
         .btn { padding: 7px 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: 500; }
         .btn-primary { background: #6f4e37; color: #fff; }
         .btn-success { background: #059669; color: #fff; }
         .btn-danger { background: #dc2626; color: #fff; }
-        .btn-warn { background: #d97706; color: #fff; }
+        .btn-warn { background: var(--c-accent-btn); color: #fff; }
         .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 999; }
         .modal-content { background: #fff; padding: 20px; border-radius: 8px; width: 920px; max-width: 96%; max-height: 92vh; overflow-y: auto; }
         .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
@@ -42,14 +42,14 @@
         @media (max-width: 860px) { .lot-detail { grid-template-columns: 1fr; } }
         .form-grid input, .form-grid select { width: 100%; padding: 8px; border: 1px solid #d1d5db; border-radius: 4px; }
     </style>
-    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261128d">
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r">
 </head>
 <body>
 <!-- Header + menu CMS chung (shared.js vẽ vào đây) -->
 <div id="header"></div>
 <div class="container">
     <div class="ui-hero">
-        <h1><span class="title-icon">📥</span><span>Nhập kho &amp; lô hàng<span class="ui-sub" style="display:block">Phiếu nhập kho, quản lý lô (ngày rang / HSD) và ánh xạ mã hàng NCC</span></span></h1>
+        <h1><span class="title-icon"><i class="bi bi-box-arrow-in-down"></i></span><span>Nhập kho &amp; lô hàng<span class="ui-sub" style="display:block">Phiếu nhập kho, quản lý lô (ngày rang / HSD) và ánh xạ mã hàng NCC</span></span></h1>
     </div>
     <h2>Phân hệ Nhập kho & Quản lý Lô hàng</h2>
 
@@ -74,9 +74,9 @@
             <input type="date" id="filterTo" title="Đến ngày">
             <button class="btn btn-primary" onclick="loadInvoices()">Lọc</button>
             <div style="margin-left:auto; display:flex; gap:8px;">
-                <button class="btn btn-warn" onclick="openQrModal()">📷 Quét QR Hóa đơn</button>
+                <button class="btn btn-warn" onclick="openQrModal()"><i class="bi bi-qr-code-scan"></i> Quét QR Hóa đơn</button>
                 <button class="btn btn-success" onclick="openCreateModal()">+ Tạo phiếu nhập</button>
-                <a class="btn btn-warn" href="../../quangndth08631/ai-stock-in" style="text-decoration:none;">🤖 Quét ảnh AI</a>
+                <a class="btn btn-warn" href="../../quangndth08631/ai-stock-in" style="text-decoration:none;"><i class="bi bi-robot"></i> Quét ảnh AI</a>
             </div>
         </div>
 
@@ -250,7 +250,7 @@
     <div class="modal-content" style="width:1100px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
             <h3 style="margin:0;">Lô <span id="lotModalCode"></span></h3>
-            <button class="btn" onclick="closeModal('lotModal')">✕</button>
+            <button class="btn" onclick="closeModal('lotModal')"><i class="bi bi-x-lg"></i></button>
         </div>
         <div class="lot-detail">
             <div class="lot-image" id="lotImageBox"></div>
@@ -259,7 +259,7 @@
     </div>
 </div>
 
-<script src="../../assets/js/shared.js?v=20261128d"></script>
-<script src="../../assets/js/quangndth08631-nhap-kho.js?v=20261207a"></script>
+<script src="../../assets/js/shared.js?v=20261208y"></script>
+<script src="../../assets/js/quangndth08631-nhap-kho.js?v=20261208i"></script>
 </body>
 </html>

@@ -56,7 +56,7 @@ public class AuthController extends BaseController {
                 Map<String, Object> user = accountDAO.login(request.getParameter("username"),
                         request.getParameter("password"), clientIp(request), request.getHeader("User-Agent"));
                         AuthSession.start(request, user);
-                util.OperatorContext.onLogin(request.getSession(false));   // chủ: tự gán người thao tác; quầy: màn khóa PIN
+                util.longdtta00178.OperatorContext.onLogin(request.getSession(false));   // chủ: tự gán người thao tác; quầy: màn khóa PIN
                 Map<String, Object> body = ok("Đăng nhập thành công");
                 body.put("user", AuthSession.describe(request.getSession(false), AccountDAO.MANAGE_PERMISSION));
                 return body;

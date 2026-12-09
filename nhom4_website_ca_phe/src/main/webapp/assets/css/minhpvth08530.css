@@ -1,18 +1,18 @@
 /* ===== Quản lý sản phẩm (Phạm Văn Minh) — dùng chung bảng màu với shared.css ===== */
 :root {
-  --brown: #8b5a2b;
+  --brown: var(--c-brand);
   --brown-dark: #6f4520;
-  --orange: #d97706;
-  --bg: #faf7f2;
-  --line: #eae2d6;
-  --ink: #2c1e16;
-  --muted: #8a7a6c;
-  --green: #1f7a4d;
-  --green-bg: #e7f4ec;
-  --amber-bg: #fdf3e1;
-  --red: #b3261e;
-  --red-bg: #fdecea;
-  --gray-bg: #f1ece5;
+  --orange: var(--c-accent);
+  --bg: var(--c-bg);
+  --line: var(--c-line);
+  --ink: var(--c-ink);
+  --muted: var(--c-muted);
+  --green: var(--c-ok);
+  --green-bg: var(--c-ok-bg);
+  --amber-bg: var(--c-warn-bg);
+  --red: var(--c-bad);
+  --red-bg: var(--c-bad-bg);
+  --gray-bg: var(--c-neutral-bg);
 }
 
 .pm {
@@ -427,7 +427,7 @@ table.grid td.num, table.grid th.num { text-align: right; }
 .field .hint { font-size: 12px; color: var(--muted); }
 .form-error { background: var(--red-bg); color: var(--red); border-radius: 8px; padding: 9px 12px; font-size: 13px; margin-bottom: 14px; display: none; }
 .form-error.show { display: block; }
-.callout { background: var(--bg); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: #5a4636; margin-bottom: 14px; }
+.callout { background: var(--bg); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--c-ink-2); margin-bottom: 14px; }
 
 /* ---------- Toast ---------- */
 .toast-root { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 80; }

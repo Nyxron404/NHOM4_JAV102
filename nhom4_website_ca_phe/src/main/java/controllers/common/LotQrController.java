@@ -30,7 +30,7 @@ import service.LotQrService.LotLabel;
  * <pre>
  * GET  /api/lot-qr?lotId=5  | ?code=LOT01          -> ảnh PNG (QR = URL lo.html?code=..., chữ: mã lô, SKU, HSD)
  *                       &amp;download=1               -> tải file QR_&lt;mã lô&gt;.png
- * GET  /api/lot-qr?code=LOT01&amp;info=1               -> JSON thông tin lô (công khai; đăng nhập thì thêm tồn, giá nhập...)
+ * GET  /api/lot-qr?code=LOT01&amp;s=SIG&amp;info=1         -> JSON thông tin lô, genuine = chữ ký QR đúng (công khai; đăng nhập thì thêm tồn, giá nhập...)
  * GET  /api/lot-qr?lotIds=1,2,3&amp;download=zip        -> ZIP nhiều ảnh QR            (cần đăng nhập)
  * GET  /api/lot-qr?lotIds=1,2,3&amp;print=1             -> trang HTML in tem A4         (cần đăng nhập)
  * POST action=generateMissing [purchaseInvoiceId]  -> tạo QR cho lô chưa có        (INVENTORY_MANAGE)
@@ -89,7 +89,12 @@ public class LotQrController extends HttpServlet {
                     json(resp, 400, error("Thiếu mã lô (code)"));
                     return;
                 }
-                info(resp, session, code);
+                // Tem chính hãng: link QR có chữ ký đúng (lo.html gửi lại nguyên code + s)
+                String sig = req.getParameter("s");
+                boolean genuine = sig != null && LotQrService.isSigned(
+                        "lo.html?code=" + java.net.URLEncoder.encode(code, java.nio.charset.StandardCharsets.UTF_8)
+                        + "&s=" + java.net.URLEncoder.encode(sig, java.nio.charset.StandardCharsets.UTF_8));
+                info(resp, session, code, genuine);
                 return;
             }
 
@@ -126,7 +131,7 @@ public class LotQrController extends HttpServlet {
     }
 
     /** JSON thông tin lô. Chưa đăng nhập: chỉ thông tin cho khách; đã đăng nhập: thêm tồn, giá nhập, SKU, NCC, phiếu nhập. */
-    private void info(HttpServletResponse resp, HttpSession session, String code) throws Exception {
+    private void info(HttpServletResponse resp, HttpSession session, String code, boolean genuine) throws Exception {
         Map<String, Object> row = inventory.lotInfoByCode(code);
         if (row == null) {
             json(resp, 404, error("Không tìm thấy lô có mã " + code));
@@ -135,6 +140,7 @@ public class LotQrController extends HttpServlet {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
         body.put("lotCode", row.get("lotCode"));
+        body.put("genuine", genuine);                     // QR có chữ ký đúng của cửa hàng
         body.put("productName", row.get("productName"));
         body.put("variantName", row.get("variantName"));
         body.put("regionName", row.get("regionName"));

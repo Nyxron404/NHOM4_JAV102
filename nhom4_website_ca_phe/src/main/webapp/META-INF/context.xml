@@ -9,7 +9,9 @@
 -->
 <Context>
     <CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor" sameSiteCookies="lax" />
+    <!-- 08/12 sau Cloudflare: IP thật của khách lấy từ CF-Connecting-IP (Cloudflare luôn ghi đè, khách không giả được;
+         OriginGuardFilter bảo đảm request đã qua Cloudflare). Không có header này (local) thì giữ nguyên IP kết nối. -->
     <Valve className="org.apache.catalina.valves.RemoteIpValve"
-           remoteIpHeader="X-Forwarded-For"
+           remoteIpHeader="CF-Connecting-IP"
            protocolHeader="X-Forwarded-Proto" />
 </Context>

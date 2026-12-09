@@ -1,5 +1,7 @@
 package dao.longdtta00178;
 
+import service.LotQrService;
+
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -54,7 +56,8 @@ public class SalesReturnDAO {
     public record Criterion(String key, String group, String label, String hint, String mode, String fault) {}
 
     public static final List<Criterion> CRITERIA = List.of(
-            new Criterion("lotMatch", "Dấu hiệu đã mở", "Đúng mã lô", "Chụp vùng in số lô và HSD trên túi", "PHOTO", "CUSTOMER"),
+            new Criterion("lotMatch", "Dấu hiệu đã mở", "Mã lô in trên túi trùng mã vừa quét",
+                    "Chụp vùng in mã lô, HSD trên túi cùng miếng tem QR", "PHOTO", "CUSTOMER"),
             new Criterion("labelLegible", "Dấu hiệu đã mở", "Nhãn còn nguyên, đọc rõ", "Chụp mặt nhãn chính, nhãn phụ", "PHOTO", "CUSTOMER"),
             new Criterion("tamperSeal", "Dấu hiệu đã mở", "Tem niêm phong nguyên vẹn", "Chụp cận tem niêm phong", "PHOTO", "CUSTOMER"),
             new Criterion("heatSeal", "Dấu hiệu đã mở", "Đường hàn miệng túi nguyên vẹn", "Chụp mép hàn và khía xé", "PHOTO", "CUSTOMER"),
@@ -64,10 +67,40 @@ public class SalesReturnDAO {
             new Criterion("noOdor", "Lỗi sản phẩm", "Không ẩm, mốc, mùi lạ", "Không chụp được: không đạt thì ghi điểm khác lạ", "TEXT", "PRODUCT"),
             new Criterion("weightOk", "Lỗi sản phẩm", "Đúng khối lượng", "Đặt túi lên cân, chụp màn hình cân", "PHOTO", "PRODUCT"));
 
+    /**
+     * 08/12: kiểm nhanh khi đổi / trả TẠI QUẦY (khách còn đứng chờ). Chỉ 1 ảnh bắt buộc / túi (mã lô in trên túi
+     * cùng tem QR, chống tráo tem giữa gói đắt và gói rẻ). Mode CHECK: chỉ bấm Đạt / Không đạt, KHÔNG ĐẠT thì
+     * bắt buộc chụp ảnh. Túi xì hơi (PRODUCT) không hoàn ngay: phiếu chờ chủ duyệt vì không phân biệt được
+     * van lỗi hay bị châm kim.
+     */
+    public static final List<Criterion> COUNTER_CRITERIA = List.of(
+            CRITERIA.get(0),
+            new Criterion("sealIntact", "Dấu hiệu đã mở", "Niêm phong, đường hàn, khóa zip còn nguyên",
+                    "Không đạt: chụp chỗ bị mở", "CHECK", "CUSTOMER"),
+            new Criterion("bodyIntact", "Dấu hiệu đã mở", "Thân túi không rách, thủng, móp",
+                    "Không đạt: chụp chỗ rách, thủng", "CHECK", "CUSTOMER"),
+            new Criterion("airTight", "Lỗi sản phẩm", "Túi căng, ép nhẹ chỉ xì ở van",
+                    "Không đạt: chụp túi bị xì, phiếu chờ chủ duyệt", "CHECK", "PRODUCT"));
+
+    /** Tiêu chí theo kênh */
+    public static List<Criterion> criteriaOf(String channel) {
+        return "COUNTER".equals(channel) ? COUNTER_CRITERIA : CRITERIA;
+    }
+
+    /** Mọi khóa tiêu chí (2 kênh) để controller đọc dữ liệu túi */
+    public static final List<Criterion> ALL_CRITERIA;
+    static {
+        List<Criterion> all = new ArrayList<>(CRITERIA);
+        for (Criterion c : COUNTER_CRITERIA) if (all.stream().noneMatch(x -> x.key().equals(c.key()))) all.add(c);
+        ALL_CRITERIA = List.copyOf(all);
+    }
+
     public static final List<String> REASON_CODES = List.of("CHANGE_MIND", "EXPIRED", "DEFECT", "OTHER");
+    /** Khách nhận tiền: WAIT chờ tại quầy | CASH_LATER về, quay lại lấy tiền mặt | TRANSFER về, nhận chuyển khoản */
+    public static final List<String> REFUND_PREFS = List.of("WAIT", "CASH_LATER", "TRANSFER");
 
     /** Kết quả tạo phiếu: id phiếu + đơn đổi vừa lập (đổi hàng) */
-    public record Created(long returnId, Long newInvoiceId, String newInvoiceNo) {}
+    public record Created(long returnId, Long newInvoiceId, String newInvoiceNo, String status, String pendingNote) {}
 
     /** Ảnh đã upload (Cloudinary / local) */
     public record Image(String url, String publicId) {}
@@ -75,9 +108,21 @@ public class SalesReturnDAO {
     /** Kết quả kiểm 1 túi: đạt / không đạt, ghi chú, ảnh theo từng tiêu chí */
     public static class Bag {
         public long allocationId;
+        public String lotCode;            // mã lô nhân viên quét / gõ từ túi (bỏ khoảng trắng, phân biệt hoa thường)
+        public String entry;              // SCAN (camera, QR có chữ ký) | TYPED (gõ tay -> phải chờ chủ duyệt)
+        public String qr;                 // nội dung QR quét được (SCAN): server kiểm lại chữ ký
         public Map<String, Boolean> ok = new LinkedHashMap<>();
         public Map<String, String> note = new LinkedHashMap<>();
         public Map<String, Image> image = new LinkedHashMap<>();
+    }
+
+    /** Kênh theo thời gian khác kênh phiếu gửi lên (vừa hết 10 phút): controller trả 409 kèm kênh đúng */
+    public static class ChannelChanged extends IllegalArgumentException {
+        public final String channel;
+        public ChannelChanged(String channel, String message) {
+            super(message);
+            this.channel = channel;
+        }
     }
 
     /** Dữ liệu tạo phiếu */
@@ -90,6 +135,9 @@ public class SalesReturnDAO {
         public String reasonCode;         // CHANGE_MIND | EXPIRED | DEFECT | OTHER (thống kê)
         public String customerName;
         public String customerPhone;
+        public String refundPref;         // rời quầy: WAIT | CASH_LATER | TRANSFER (khách nhận tiền thế nào)
+        public boolean owner;             // người lập có quyền duyệt (chủ): túi gõ tay mã lô không cần chờ duyệt
+        public String manualReason;       // lý do gõ tay mã lô (tem hỏng, camera không đọc được)
         public List<Bag> bags = new ArrayList<>();      // mỗi phần tử = 1 túi khách mang trả
     }
 
@@ -104,6 +152,11 @@ public class SalesReturnDAO {
                            COALESCE(si.confirmed_at, si.created_at) AS confirmed_at,
                            FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(si.confirmed_at, si.created_at)) / 60)::int
                                AS minutes_since,
+                           FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(si.confirmed_at, si.created_at)))::bigint
+                               AS seconds_since,
+                           fn_return_root_at(si.sales_invoice_id) AS root_at,
+                           FLOOR(EXTRACT(EPOCH FROM now() - fn_return_root_at(si.sales_invoice_id)) / 60)::int
+                               AS root_minutes,
                            t.total_amount
                     FROM sales_invoices si
                     JOIN v_sales_invoice_totals t ON t.sales_invoice_id = si.sales_invoice_id
@@ -119,9 +172,28 @@ public class SalesReturnDAO {
             boolean paid = "COMPLETED".equals(invoice.get("orderStatus"));
             invoice.put("counterMinutes", counterMinutes);
             invoice.put("maxDays", maxDays);
-            invoice.put("counterAllowed", paid && minutes <= counterMinutes);
-            invoice.put("afterLeaveAllowed", paid && minutes <= maxDays * 24 * 60);
+            // 08/12: kênh do thời gian quyết định, không hỏi "khách đang ở đâu":
+            // < return.counter_minutes kể từ xác nhận đơn = Đổi trả nhanh (COUNTER), quá = Đổi trả có duyệt (AFTER_LEAVE)
+            long seconds = ((Number) invoice.get("secondsSince")).longValue();
+            long left = Math.max(0, counterMinutes * 60L - seconds);
+            invoice.put("counterAllowed", paid && left > 0);
+            invoice.put("counterSecondsLeft", paid ? left : 0);
+            // Hạn 7 ngày tính từ đơn gốc đầu tiên: đơn đổi không được hạn mới (chặn đổi nối tiếp để kéo dài hạn)
+            int rootMinutes = ((Number) invoice.get("rootMinutes")).intValue();
+            invoice.put("afterLeaveAllowed", paid && rootMinutes <= maxDays * 24 * 60);
+            invoice.put("fromExchange", rootMinutes != minutes);
             invoice.put("paidAmount", paidAmount(con, id));
+            // Tiền của đơn để so sánh: đã thu ban đầu, đã cấn trừ sang đơn đổi, đã hoàn tiền (net = paidAmount)
+            invoice.putAll(one(con, """
+                    SELECT COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'CHARGE'), 0) AS charged_amount,
+                           COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'REFUND'
+                                                            AND pm.method_code = 'EXCHANGE_CREDIT'), 0) AS credited_amount,
+                           COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'REFUND'
+                                                            AND pm.method_code <> 'EXCHANGE_CREDIT'), 0) AS refunded_amount
+                    FROM payments p
+                    JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                    WHERE p.sales_invoice_id = ? AND p.status = 'SUCCESS'
+                    """, id));
 
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("invoice", invoice);
@@ -140,7 +212,8 @@ public class SalesReturnDAO {
                     SELECT COUNT(*) AS n FROM sales_returns WHERE sales_invoice_id = ? AND status = 'REJECTED'
                     """, id);
             result.put("rejectedCount", ((Number) rejected.get("n")).intValue());
-            result.put("criteria", criteriaList());
+            result.put("criteria", criteriaList(CRITERIA));
+            result.put("counterCriteria", criteriaList(COUNTER_CRITERIA));
             return result;
         }
     }
@@ -187,7 +260,11 @@ public class SalesReturnDAO {
                 Map<String, Object> inv = one(con, """
                         SELECT invoice_no, order_status,
                                FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(confirmed_at, created_at)) / 60)::int
-                                   AS minutes_since
+                                   AS minutes_since,
+                               FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(confirmed_at, created_at)))::bigint
+                                   AS seconds_since,
+                               FLOOR(EXTRACT(EPOCH FROM now() - fn_return_root_at(sales_invoice_id)) / 60)::int
+                                   AS root_minutes
                         FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE
                         """, r.invoiceId);
                 if (inv == null) throw new IllegalArgumentException("Không tìm thấy hóa đơn");
@@ -196,17 +273,24 @@ public class SalesReturnDAO {
                 }
                 String invoiceNo = (String) inv.get("invoiceNo");
 
-                // 2. Thời hạn
-                int minutes = ((Number) inv.get("minutesSince")).intValue();
-                if ("COUNTER".equals(r.channel)) {
-                    int limit = setting(con, "return.counter_minutes", 10);
-                    if (minutes > limit) {
-                        throw new IllegalArgumentException("Đơn đã xác nhận quá " + limit
-                                + " phút: chuyển sang tạo yêu cầu đổi / trả sau khi rời cửa hàng");
-                    }
-                } else if (!r.reject) {
+                // 2. Thời hạn. Kênh do server tính theo thời gian (08/12), không tin giá trị trình duyệt gửi:
+                // còn trong return.counter_minutes = Đổi trả nhanh, quá = Đổi trả có duyệt. Hai kênh khác bộ tiêu chí
+                // nên phiếu lập theo kênh cũ (vừa hết giờ) bị trả lại để giao diện chuyển kênh, giữ phần đã làm
+                long seconds = ((Number) inv.get("secondsSince")).longValue();
+                int limit = setting(con, "return.counter_minutes", 10);
+                String byTime = seconds < limit * 60L ? "COUNTER" : "AFTER_LEAVE";
+                if (r.reject) {
+                    r.channel = byTime;
+                } else if (!byTime.equals(r.channel)) {
+                    throw new ChannelChanged(byTime, "COUNTER".equals(byTime)
+                            ? "Đơn còn trong " + limit + " phút: chuyển sang đổi trả nhanh"
+                            : "Đã quá " + limit + " phút sau khi xác nhận đơn: chuyển sang đổi trả có duyệt, kiểm đủ "
+                              + CRITERIA.size() + " mục");
+                }
+                if (!r.reject && "AFTER_LEAVE".equals(r.channel)) {
                     int days = setting(con, "return.max_days", 7);
-                    if (minutes > days * 24 * 60) {
+                    // tính từ đơn gốc đầu tiên (đơn đổi kế thừa hạn)
+                    if (((Number) inv.get("rootMinutes")).intValue() > days * 24 * 60) {
                         throw new IllegalArgumentException("Đơn đã quá " + days + " ngày, không nhận đổi / trả");
                     }
                 }
@@ -214,10 +298,10 @@ public class SalesReturnDAO {
                 // 3. Đổi hàng: lập đơn đổi (DRAFT) gắn với phiếu, nhân viên mở ở màn bán hàng để chọn hàng mới
                 Long newInvoiceId = exchange ? SalesOrderDAO.insertDraft(con, userId) : null;
 
-                // 4. Kiểm từng túi: thuộc đơn gốc, không vượt số còn trả được, đủ ảnh / ghi chú theo tiêu chí
-                // Tại quầy (còn trong return.counter_minutes, khách chưa rời quầy): hàng chưa rời tay cửa hàng,
-                // không kiểm bao bì, không ảnh, mọi túi nhập lại là bán lại được
-                boolean inspect = !"COUNTER".equals(r.channel);
+                // 4. Kiểm từng túi: thuộc đơn gốc, mã lô quét / gõ từ túi khớp lô đã bán, không vượt số còn trả được,
+                // đủ ảnh / ghi chú theo tiêu chí. 08/12: tại quầy cũng kiểm, theo bộ tiêu chí rút gọn COUNTER_CRITERIA
+                List<Criterion> crits = criteriaOf(r.channel);
+                int typedBags = 0;
                 Map<Long, Map<String, Object>> sold = new LinkedHashMap<>();
                 for (Map<String, Object> it : list(con, SQL_ITEMS, r.invoiceId)) {
                     sold.put(((Number) it.get("allocationId")).longValue(), it);
@@ -233,21 +317,39 @@ public class SalesReturnDAO {
                     Map<String, Object> it = sold.get(bag.allocationId);
                     if (it == null) throw new IllegalArgumentException("Có túi không thuộc đơn " + invoiceNo);
                     String who = "Túi " + (b + 1) + " (" + it.get("variantName") + ", lô " + it.get("lotCode") + "): ";
-                    if (!inspect) {
-                        bag.ok.clear();
-                        bag.note.clear();
-                        bag.image.clear();
-                        wanted.merge(bag.allocationId, 1, Integer::sum);
-                        groups.computeIfAbsent(bag.allocationId + "|RESALABLE", k -> new ArrayList<>()).add(bag);
-                        continue;
+                    // Mã lô từ túi: bắt buộc khi nhận hàng (hàng / tiền đổi chủ), phiếu từ chối thì không bắt buộc
+                    // (nhãn rách không đọc được vẫn ghi nhận từ chối được). SCAN: QR phải có chữ ký đúng của cửa hàng.
+                    // TYPED: so khớp tuyệt đối (chỉ bỏ khoảng trắng), phiếu phải chờ chủ duyệt nếu người lập không phải chủ
+                    String code;
+                    if ("SCAN".equals(bag.entry)) {
+                        code = LotQrService.verifiedCode(bag.qr);
+                    } else {
+                        code = bag.lotCode == null ? null : bag.lotCode.replaceAll("\\s+", "");
+                        if (code != null && (code.isEmpty() || LotQrService.isQrLink(code))) code = null;
                     }
-                    for (Criterion c : CRITERIA) {
+                    if (code == null) {
+                        if (!r.reject) throw new IllegalArgumentException(who + "chưa quét / nhập mã lô trên túi");
+                        bag.lotCode = null;
+                        bag.entry = null;
+                    } else if (!code.equals(it.get("lotCode"))) {
+                        throw new IllegalArgumentException(who + "mã lô trên túi " + code + " không khớp lô đã bán");
+                    } else {
+                        bag.lotCode = code;
+                        if (!"SCAN".equals(bag.entry)) {
+                            bag.entry = "TYPED";
+                            if (!r.reject) typedBags++;
+                        }
+                    }
+                    for (Criterion c : crits) {
                         if (r.reject) break;
                         if ("PHOTO".equals(c.mode()) && bag.image.get(c.key()) == null) {
                             throw new IllegalArgumentException(who + "chưa chụp ảnh " + c.label());
                         }
                         if (!bag.ok.containsKey(c.key())) {
                             throw new IllegalArgumentException(who + "chưa đánh giá " + c.label());
+                        }
+                        if ("CHECK".equals(c.mode()) && !bag.ok.get(c.key()) && bag.image.get(c.key()) == null) {
+                            throw new IllegalArgumentException(who + c.label() + " không đạt: chụp ảnh chỗ lỗi");
                         }
                         if ("TEXT".equals(c.mode()) && !bag.ok.get(c.key()) && trimToNull(bag.note.get(c.key())) == null) {
                             throw new IllegalArgumentException(who + "ghi điểm khác lạ của " + c.label());
@@ -266,7 +368,7 @@ public class SalesReturnDAO {
                         continue;
                     }
                     wanted.merge(bag.allocationId, 1, Integer::sum);
-                    String cond = defective(bag) ? "DEFECTIVE" : "RESALABLE";
+                    String cond = defective(bag, crits) ? "DEFECTIVE" : "RESALABLE";
                     groups.computeIfAbsent(bag.allocationId + "|" + cond, k -> new ArrayList<>()).add(bag);
                 }
                 for (Map.Entry<Long, Integer> w : wanted.entrySet()) {
@@ -279,23 +381,45 @@ public class SalesReturnDAO {
                 if (r.reject && looseImages.isEmpty()) throw new IllegalArgumentException("Chụp ít nhất 1 ảnh bằng chứng");
 
                 // 5. Phiếu
-                boolean autoApprove = ownerApprove && "AFTER_LEAVE".equals(r.channel) && !r.reject;
-                String status = r.reject ? "REJECTED"
-                        : "COUNTER".equals(r.channel) || autoApprove ? "APPROVED" : "PENDING";
-                boolean reviewedNow = !"PENDING".equals(status);
-                String returnNo = nextReturnNo(con);
                 int defectiveBags = 0;
                 for (Map.Entry<String, List<Bag>> g : groups.entrySet()) {
                     if (g.getKey().endsWith("|DEFECTIVE")) defectiveBags += g.getValue().size();
                 }
-                String summary = inspect
-                        ? "{\"version\":2,\"bags\":" + r.bags.size() + ",\"defective\":" + defectiveBags + "}" : null;
+                r.manualReason = trimToNull(r.manualReason);
+                if (typedBags > 0 && r.manualReason == null) {
+                    throw new IllegalArgumentException("Có " + typedBags + " túi gõ tay mã lô: nhập lý do không quét được QR");
+                }
+                if (r.manualReason != null && r.manualReason.length() > 200) {
+                    throw new IllegalArgumentException("Lý do gõ tay mã lô tối đa 200 ký tự");
+                }
+                // Gõ tay mã lô: nhân viên chỉ gửi phiếu chờ chủ duyệt (kể cả trong 10 phút tại quầy); chủ tự làm thì không
+                boolean typedNeedOwner = typedBags > 0 && !r.owner;
+                boolean autoApprove = ownerApprove && "AFTER_LEAVE".equals(r.channel) && !r.reject;
+                // Tại quầy: túi đạt hết -> duyệt ngay. Có túi xì hơi (lỗi sản phẩm) hoặc túi gõ tay -> chờ chủ duyệt
+                boolean counterNow = "COUNTER".equals(r.channel) && defectiveBags == 0 && !typedNeedOwner;
+                String pendingNote = defectiveBags > 0 && typedNeedOwner ? "túi xì hơi, gõ tay mã lô"
+                        : defectiveBags > 0 ? "túi xì hơi" : typedNeedOwner ? "gõ tay mã lô" : null;
+                String status = r.reject ? "REJECTED" : counterNow || autoApprove ? "APPROVED" : "PENDING";
+                boolean reviewedNow = !"PENDING".equals(status);
+                if ("COUNTER".equals(r.channel)) {
+                    // Duyệt ngay: khách đang đứng chờ, hoàn tiền mặt. Chờ chủ duyệt: khách có thể không chờ được
+                    // -> phải chọn Chờ tại quầy / Quay lại lấy tiền mặt / Nhận chuyển khoản (08/12)
+                    if (!"PENDING".equals(status)) r.refundPref = null;
+                    else if ("RETURN".equals(r.requestType) && r.refundPref == null) {
+                        throw new IllegalArgumentException("Phiếu phải chờ chủ duyệt (" + pendingNote
+                                + "): chọn cách khách nhận tiền");
+                    }
+                }
+                String returnNo = nextReturnNo(con);
+                String summary = "{\"version\":3,\"channel\":\"" + r.channel + "\",\"bags\":" + r.bags.size()
+                        + ",\"defective\":" + defectiveBags + ",\"typed\":" + typedBags
+                        + (r.manualReason != null ? ",\"manualReason\":" + jsonText(r.manualReason) : "") + "}";
                 long returnId;
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO sales_returns (return_no, sales_invoice_id, channel, request_type, status, reason,
                                                    checklist, customer_name, customer_phone, new_invoice_id,
-                                                   created_by, reviewed_by, reviewed_at, reason_code)
-                        VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSONB), ?, ?, ?, ?, ?, CASE WHEN ? THEN now() END, ?)
+                                                   created_by, reviewed_by, reviewed_at, reason_code, refund_pref)
+                        VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSONB), ?, ?, ?, ?, ?, CASE WHEN ? THEN now() END, ?, ?)
                         RETURNING sales_return_id
                         """)) {
                     ps.setString(1, returnNo);
@@ -312,6 +436,7 @@ public class SalesReturnDAO {
                     ps.setObject(12, reviewedNow ? userId : null, Types.INTEGER);
                     ps.setBoolean(13, reviewedNow);
                     ps.setString(14, r.reasonCode);
+                    ps.setString(15, r.refundPref);
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         returnId = rs.getLong(1);
@@ -333,9 +458,9 @@ public class SalesReturnDAO {
                         ps.setLong(2, bags.get(0).allocationId);
                         ps.setInt(3, bags.size());
                         ps.setString(4, defect ? "DEFECTIVE" : "RESALABLE");
-                        ps.setString(5, defect ? defectNote(bags) : null);
+                        ps.setString(5, defect ? defectNote(bags, crits) : null);
                         ps.setString(6, defect ? "HOLD" : null);
-                        ps.setString(7, inspect ? bagsJson(bags) : null);
+                        ps.setString(7, bagsJson(bags, crits));
                         try (ResultSet rs = ps.executeQuery()) {
                             rs.next();
                             lineId = rs.getLong(1);
@@ -362,13 +487,16 @@ public class SalesReturnDAO {
                     // [169] đổi tại quầy: hoàn kho ngay, tiền hàng trả cấn trừ khi xác nhận đơn đổi
                     applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
                 } else if ("APPROVED".equals(status)) {
-                    // [169] tại quầy: hoàn kho + hoàn tiền mặt ngay
+                    // [169] tại quầy: hoàn kho ngay. Tiền mặt hoàn ở bước kế tiếp qua hộp hoàn tiền
+                    // (in phiếu chi, khách ký, chụp ảnh) để có chứng từ - 08/12
                     applyStock(con, returnId, r.invoiceId, userId, returnNo, invoiceNo);
-                    refunded = insertRefund(con, returnId, r.invoiceId, "CASH", userId);
                 } else if ("PENDING".equals(status)) {
                     // [189] báo chủ có yêu cầu mới
-                    notify(con, "RETURN_REQ", returnId, "Yêu cầu " + ("EXCHANGE".equals(r.requestType) ? "đổi" : "trả")
-                            + " hàng " + returnNo + " (đơn " + invoiceNo + ") đang chờ duyệt");
+                    notify(con, "RETURN_REQ", returnId, ("WAIT".equals(r.refundPref)
+                                    || ("COUNTER".equals(r.channel) && r.refundPref == null) ? "Khách đang chờ tại quầy: " : "")
+                            + ("COUNTER".equals(r.channel) && pendingNote != null ? pendingNote + ", " : "")
+                            + "Yêu cầu " + ("EXCHANGE".equals(r.requestType) ? "đổi" : "trả")
+                            + " hàng " + returnNo + " · đơn " + invoiceNo + " đang chờ duyệt");
                 }
 
                 // 9. Nhật ký
@@ -385,7 +513,7 @@ public class SalesReturnDAO {
                             newInvoiceId).get("invoiceNo");
                 }
                 con.commit();
-                return new Created(returnId, newInvoiceId, newInvoiceNo);
+                return new Created(returnId, newInvoiceId, newInvoiceNo, status, "PENDING".equals(status) ? pendingNote : null);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -413,19 +541,82 @@ public class SalesReturnDAO {
         }
         if (!r.reject && r.reasonCode == null) throw new IllegalArgumentException("Chọn lý do khách đổi / trả");
 
+        // Chỉ phiếu TRẢ hàng rời quầy mới hỏi cách nhận tiền. Đổi hàng: phần dư hoàn theo khách có mặt
+        // lúc xác nhận đơn đổi (tiền mặt) hay đã về (chuyển khoản) - xem refundMode()
+        // Đổi trả nhanh: chỉ hỏi khi phiếu phải chờ chủ duyệt (túi xì hơi / gõ tay mã lô) - kiểm tiếp ở create()
+        if (r.reject || "EXCHANGE".equals(r.requestType)) r.refundPref = null;
+        if ("COUNTER".equals(r.channel) && r.refundPref != null) {
+            r.refundPref = trimToNull(r.refundPref);
+            if (r.refundPref != null && !REFUND_PREFS.contains(r.refundPref)) {
+                throw new IllegalArgumentException("Cách khách nhận tiền không hợp lệ");
+            }
+        }
         if (r.reject) {
-            if (!"AFTER_LEAVE".equals(r.channel)) throw new IllegalArgumentException("Chỉ ghi nhận từ chối với hàng khách mang lại");
             if (r.customerPhone != null && !PHONE.matcher(r.customerPhone).matches()) {
                 throw new IllegalArgumentException("Số điện thoại không hợp lệ");
             }
             return;
         }
         if (r.bags.isEmpty()) throw new IllegalArgumentException("Chọn ít nhất 1 túi khách trả");
-        if ("AFTER_LEAVE".equals(r.channel)) {
-            if (r.customerName == null) throw new IllegalArgumentException("Nhập họ tên khách");
-            if (r.customerPhone == null || !PHONE.matcher(r.customerPhone).matches()) {
-                throw new IllegalArgumentException("Số điện thoại khách không hợp lệ (VD 0912345678)");
+        if ("AFTER_LEAVE".equals(r.channel) && "RETURN".equals(r.requestType)) {
+            r.refundPref = trimToNull(r.refundPref);
+            if (r.refundPref == null || !REFUND_PREFS.contains(r.refundPref)) {
+                throw new IllegalArgumentException("Chọn cách khách nhận tiền");
             }
+        }
+        // 08/12: mọi phiếu nhận hàng (kể cả tại quầy) đều có thể phát sinh hoàn tiền -> bắt buộc tên, SĐT để truy vết
+        if (r.customerName == null) throw new IllegalArgumentException("Nhập họ tên khách");
+        if (r.customerName.length() > 100) throw new IllegalArgumentException("Họ tên khách tối đa 100 ký tự");
+        if (r.customerPhone == null || !PHONE.matcher(r.customerPhone).matches()) {
+            throw new IllegalArgumentException("Số điện thoại khách không hợp lệ (VD 0912345678)");
+        }
+    }
+
+    /**
+     * Tra 1 mã lô (so khớp tuyệt đối) để báo rõ khi túi khách đưa không thuộc đơn:
+     * {lotCode, variantName, weightG, grindName} hoặc null nếu không có lô này.
+     */
+    public Map<String, Object> lotInfo(String code) throws SQLException {
+        if (code == null || code.isBlank()) return null;
+        try (Connection con = connect()) {
+            return one(con, """
+                    SELECT lo.lot_code, v.variant_name, lo.weight_g, g.grind_name
+                    FROM lots lo
+                    JOIN purchase_invoice_lines pl ON pl.purchase_line_id = lo.purchase_line_id
+                    JOIN product_variants v        ON v.variant_id = pl.variant_id
+                    JOIN grind_sizes g             ON g.grind_size_id = v.grind_size_id
+                    WHERE lo.lot_code = ?
+                    """, code);
+        }
+    }
+
+    /**
+     * Thống kê đổi / trả TẠI QUẦY theo người lập phiếu trong {@code days} ngày gần nhất (chỉ chủ xem):
+     * số phiếu nhận hàng, số phiếu từ chối, số túi, túi lỗi, tiền đã hoàn (không tính cấn trừ đơn đổi).
+     */
+    public List<Map<String, Object>> counterStats(int days) throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, """
+                    SELECT COALESCE(oc.operator_code || ' · ' || oc.full_name, u.full_name) AS staff_name,
+                           COUNT(*) FILTER (WHERE r.status <> 'REJECTED')::int AS slips,
+                           COUNT(*) FILTER (WHERE r.status = 'REJECTED')::int  AS rejected,
+                           COALESCE(SUM((SELECT SUM(rl.quantity) FROM sales_return_lines rl
+                                         WHERE rl.sales_return_id = r.sales_return_id)), 0)::int AS bags,
+                           COALESCE(SUM((SELECT SUM(rl.quantity) FROM sales_return_lines rl
+                                         WHERE rl.sales_return_id = r.sales_return_id
+                                           AND rl.item_condition = 'DEFECTIVE')), 0)::int AS defective,
+                           COALESCE(SUM((SELECT SUM(p.amount) FROM payments p
+                                         JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                                         WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
+                                           AND p.payment_kind = 'REFUND' AND pm.method_code <> 'EXCHANGE_CREDIT')), 0)
+                               AS refunded
+                    FROM sales_returns r
+                    JOIN users u           ON u.user_id = r.created_by
+                    LEFT JOIN operators oc ON oc.operator_id = r.created_operator_id
+                    WHERE r.channel = 'COUNTER' AND r.created_at >= now() - make_interval(days => ?)
+                    GROUP BY 1
+                    ORDER BY refunded DESC, slips DESC
+                    """, days);
         }
     }
 
@@ -452,6 +643,18 @@ public class SalesReturnDAO {
                                      JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
                                      WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
                                        AND pm.method_code = 'EXCHANGE_CREDIT'), 0) AS credit_amount,
+                           (SELECT string_agg(DISTINCT pm.method_name, ', ') FROM payments p
+                              JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                             WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
+                               AND p.payment_kind = 'REFUND' AND pm.method_code <> 'EXCHANGE_CREDIT') AS refund_methods,
+                           (SELECT COUNT(*) FROM payments p
+                              JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                             WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
+                               AND p.payment_kind = 'REFUND' AND pm.method_code <> 'EXCHANGE_CREDIT'
+                               AND NOT EXISTS (SELECT 1 FROM refund_proofs f WHERE f.payment_id = p.payment_id))::int
+                               AS refunds_without_proof,
+                           (SELECT COALESCE(SUM(quantity * unit_price), 0) FROM sales_invoice_lines
+                             WHERE sales_invoice_id = r.new_invoice_id) AS new_invoice_total,
                            COALESCE((SELECT SUM(rl.quantity) FROM sales_return_lines rl
                                      WHERE rl.sales_return_id = r.sales_return_id AND rl.item_condition = 'RESALABLE'), 0)::int
                                AS resalable_qty,
@@ -511,6 +714,8 @@ public class SalesReturnDAO {
                     """, returnId).get("v"));
             head.put("refundableAmount", refundable(con, returnId,
                     ((Number) head.get("salesInvoiceId")).longValue()));
+            head.put("hasCredit", ((Number) head.get("creditAmount")).doubleValue() > 0);
+            head.put("refundMode", refundMode(head));
 
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("header", head);
@@ -543,15 +748,33 @@ public class SalesReturnDAO {
                     """, returnId));
             result.put("refunds", list(con, """
                     SELECT p.payment_id, p.amount, p.paid_at, pm.method_code, pm.method_name,
-                           COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS confirmed_by_name
+                           COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name) AS confirmed_by_name,
+                           f.receiver_name, f.receiver_phone, f.receiver_note, f.bank_name, f.account_last4,
+                           f.account_holder, f.bank_txn_ref, f.image_url AS proof_image, f.note AS proof_note,
+                           f.is_auto, (f.payment_id IS NOT NULL) AS has_proof
                     FROM payments p
                     JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
                     LEFT JOIN users u       ON u.user_id = p.confirmed_by
                     LEFT JOIN operators op  ON op.operator_id = p.operator_id
+                    LEFT JOIN refund_proofs f ON f.payment_id = p.payment_id
                     WHERE p.sales_return_id = ? AND p.status = 'SUCCESS'
                     ORDER BY p.payment_id
                     """, returnId));
-            result.put("criteria", criteriaList());
+            // Phiếu đổi: hàng khách lấy theo đơn đổi (xem ngay trong phiếu, không phải mở đơn đổi)
+            result.put("newLines", list(con, """
+                    SELECT v.variant_name, g.grind_name, COALESCE(lo.weight_g, l.weight_g) AS weight_g,
+                           lo.lot_code, lo.expiry_date, COALESCE(a.quantity, l.quantity) AS quantity, l.unit_price,
+                           COALESCE(a.quantity, l.quantity) * l.unit_price AS line_value
+                    FROM sales_returns r
+                    JOIN sales_invoice_lines l    ON l.sales_invoice_id = r.new_invoice_id
+                    JOIN product_variants v       ON v.variant_id = l.variant_id
+                    JOIN grind_sizes g            ON g.grind_size_id = v.grind_size_id
+                    LEFT JOIN sales_line_allocations a ON a.sales_line_id = l.sales_line_id
+                    LEFT JOIN lots lo             ON lo.lot_id = a.lot_id
+                    WHERE r.sales_return_id = ?
+                    ORDER BY l.sales_line_id, lo.expiry_date
+                    """, returnId));
+            result.put("criteria", criteriaList(criteriaOf((String) head.get("channel"))));
             return result;
         }
     }
@@ -599,7 +822,8 @@ public class SalesReturnDAO {
             try {
                 lockPending(con, returnId);
                 try (PreparedStatement ps = con.prepareStatement("""
-                        UPDATE sales_returns SET status = 'REJECTED', reviewed_by = ?, reviewed_at = now(), review_note = ?
+                        UPDATE sales_returns SET status = 'REJECTED', reviewed_by = ?, reviewed_at = now(), review_note = ?,
+                               pickup_status = 'WAITING'      -- túi vẫn của khách, giữ chờ khách lấy lại
                         WHERE sales_return_id = ?
                         """)) {
                     ps.setInt(1, userId);
@@ -617,10 +841,84 @@ public class SalesReturnDAO {
         }
     }
 
+    /**
+     * Cách hoàn tiền của phiếu (08/12): KHÁCH CÓ MẶT TẠI QUẦY -> TIỀN MẶT, KHÔNG QUAY LẠI -> CHUYỂN KHOẢN
+     *   CASH     : trả tại quầy; trả rời quầy khách chờ (WAIT); đổi hàng đã cấn trừ (khách vừa nhận hàng mới ở quầy)
+     *   TRANSFER : trả rời quầy khách chọn chuyển khoản; đổi hàng mà khách đã trả đủ đơn đổi rồi về
+     *              (phiếu chưa duyệt lúc xác nhận đơn đổi, không cấn trừ được)
+     *   CASH_OR_TRANSFER : khách hẹn quay lại lấy tiền mặt (CASH_LATER) nhưng có thể không quay lại;
+     *              đổi hàng mà đơn đổi bị hủy -> chủ chọn
+     * Cần các khóa: channel, requestType, refundPref, hasCredit, newStatus | newInvoiceStatus
+     */
+    public static String refundMode(Map<String, Object> r) {
+        // Đổi trả nhanh duyệt ngay: khách đang ở quầy -> tiền mặt. Phiếu nhanh phải chờ duyệt thì theo cách khách chọn
+        if ("COUNTER".equals(r.get("channel")) && r.get("refundPref") == null) return "CASH";
+        if ("RETURN".equals(r.get("requestType"))) {
+            Object pref = r.get("refundPref");
+            return "WAIT".equals(pref) ? "CASH" : "TRANSFER".equals(pref) ? "TRANSFER" : "CASH_OR_TRANSFER";
+        }
+        if (Boolean.TRUE.equals(r.get("hasCredit"))) return "CASH";
+        Object ns = r.containsKey("newStatus") ? r.get("newStatus") : r.get("newInvoiceStatus");
+        return "COMPLETED".equals(ns) ? "TRANSFER" : "CASH_OR_TRANSFER";
+    }
+
+    /**
+     * LẬP LẠI ĐƠN ĐỔI (08/12): đơn đổi của phiếu đã bị hủy (tự hủy quá hạn / hủy tay) mà tiền hàng trả chưa cấn trừ,
+     * chưa hoàn -> tạo đơn chờ mới, gắn lại vào phiếu để khách chọn hàng đổi tiếp. Đơn cũ giữ nguyên trạng thái hủy.
+     */
+    public Created reopenExchange(long returnId, int userId) throws SQLException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                Map<String, Object> r = one(con, """
+                        SELECT r.return_no, r.status, r.request_type, r.sales_invoice_id, r.new_invoice_id,
+                               ni.order_status AS new_status, ni.invoice_no AS old_new_no,
+                               (SELECT COUNT(*) FROM payments p WHERE p.sales_return_id = r.sales_return_id
+                                  AND p.status = 'SUCCESS' AND p.payment_kind = 'REFUND')::int AS refunds
+                        FROM sales_returns r
+                        LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
+                        WHERE r.sales_return_id = ? FOR UPDATE OF r
+                        """, returnId);
+                if (r == null) throw new IllegalArgumentException("Không tìm thấy phiếu đổi / trả");
+                if (!"EXCHANGE".equals(r.get("requestType"))) throw new IllegalArgumentException("Phiếu này không phải đổi hàng");
+                if (!"APPROVED".equals(r.get("status"))) throw new IllegalArgumentException("Phiếu chưa được duyệt");
+                if (!"CANCELLED".equals(r.get("newStatus"))) {
+                    throw new IllegalArgumentException("DRAFT".equals(r.get("newStatus"))
+                            ? "Đơn đổi " + r.get("oldNewNo") + " vẫn đang lập, mở ở màn bán hàng"
+                            : "Đơn đổi đã xác nhận, không lập lại được");
+                }
+                if (((Number) r.get("refunds")).intValue() > 0) {
+                    throw new IllegalArgumentException("Phiếu đã cấn trừ / hoàn tiền một phần, không lập lại đơn đổi được");
+                }
+                long invoiceId = ((Number) r.get("salesInvoiceId")).longValue();
+                if (refundable(con, returnId, invoiceId).signum() <= 0) {
+                    throw new IllegalArgumentException("Phiếu không còn tiền hàng trả để cấn trừ");
+                }
+                long newId = SalesOrderDAO.insertDraft(con, userId);
+                try (PreparedStatement ps = con.prepareStatement(
+                        "UPDATE sales_returns SET new_invoice_id = ? WHERE sales_return_id = ?")) {
+                    ps.setLong(1, newId);
+                    ps.setLong(2, returnId);
+                    ps.executeUpdate();
+                }
+                String newNo = (String) one(con, "SELECT invoice_no FROM sales_invoices WHERE sales_invoice_id = ?",
+                        newId).get("invoiceNo");
+                audit(con, userId, "REOPEN_EXCHANGE", returnId,
+                        "{\"oldInvoiceNo\":\"" + r.get("oldNewNo") + "\",\"newInvoiceNo\":\"" + newNo + "\"}");
+                con.commit();
+                return new Created(returnId, newId, newNo, "APPROVED", null);
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
     /* =========================================================
        [187] CHỦ HOÀN TIỀN YÊU CẦU ĐÃ DUYỆT (CASH | BANK_TRANSFER_MANUAL), mỗi phiếu hoàn 1 lần
        ========================================================= */
-    public BigDecimal refund(long returnId, String methodCode, int userId, boolean owner) throws SQLException {
+    public BigDecimal refund(long returnId, String methodCode, int userId, boolean owner,
+                             RefundProofDAO.Proof proof) throws SQLException {
         if (!"CASH".equals(methodCode) && !"BANK_TRANSFER_MANUAL".equals(methodCode)) {
             throw new IllegalArgumentException("Phương thức hoàn không hợp lệ");
         }
@@ -628,28 +926,187 @@ public class SalesReturnDAO {
             con.setAutoCommit(false);
             try {
                 Map<String, Object> r = one(con, """
-                        SELECT r.sales_invoice_id, r.status, r.channel, r.request_type, ni.order_status AS new_status,
-                               ni.invoice_no AS new_no
+                        SELECT r.sales_invoice_id, r.status, r.channel, r.request_type, r.refund_pref,
+                               ni.order_status AS new_status, ni.invoice_no AS new_no, r.customer_name, r.customer_phone,
+                               EXISTS (SELECT 1 FROM payments pc JOIN payment_methods mc ON mc.payment_method_id = pc.payment_method_id
+                                        WHERE pc.sales_return_id = r.sales_return_id AND pc.status = 'SUCCESS'
+                                          AND mc.method_code = 'EXCHANGE_CREDIT') AS has_credit
                         FROM sales_returns r
                         LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
                         WHERE r.sales_return_id = ? FOR UPDATE OF r
                         """, returnId);
                 if (r == null) throw new IllegalArgumentException("Không tìm thấy phiếu đổi / trả");
                 if (!"APPROVED".equals(r.get("status"))) throw new IllegalArgumentException("Phiếu chưa được duyệt");
-                if (!owner && (!"COUNTER".equals(r.get("channel")) || !"CASH".equals(methodCode))) {
-                    throw new IllegalArgumentException("Chỉ chủ cửa hàng hoàn tiền phiếu này");
+                // Nhân viên: chỉ hoàn tiền mặt cho khách có mặt tại quầy
+                // (phiếu tại quầy, hoặc phiếu rời quầy khách chờ / quay lại lấy tiền mặt). Chuyển khoản chỉ chủ.
+                String mode = refundMode(r);
+                if ("CASH".equals(mode) && !"CASH".equals(methodCode)) {
+                    throw new IllegalArgumentException("Khách có mặt tại quầy: hoàn bằng tiền mặt");
+                }
+                if ("TRANSFER".equals(mode) && !"BANK_TRANSFER_MANUAL".equals(methodCode)) {
+                    throw new IllegalArgumentException("Khách không quay lại quầy: hoàn bằng chuyển khoản");
+                }
+                if (!owner && "BANK_TRANSFER_MANUAL".equals(methodCode)) {
+                    throw new IllegalArgumentException("Chỉ chủ cửa hàng hoàn tiền chuyển khoản");
                 }
                 if ("DRAFT".equals(r.get("newStatus"))) {
                     throw new IllegalArgumentException("Đơn đổi " + r.get("newNo")
                             + " đang lập: xác nhận hoặc hủy đơn đổi trước khi hoàn phần chưa đổi");
                 }
+                RefundProofDAO.validate(proof, methodCode, (String) r.get("customerName"), (String) r.get("customerPhone"));
                 long invoiceId = ((Number) r.get("salesInvoiceId")).longValue();
-                BigDecimal amount = insertRefund(con, returnId, invoiceId, methodCode, userId);
+                Refunded rf = insertRefund(con, returnId, invoiceId, methodCode, userId);
+                BigDecimal amount = rf.amount();
                 if (amount.signum() <= 0) throw new IllegalArgumentException("Không còn tiền để hoàn cho phiếu này");
+                RefundProofDAO.insert(con, rf.paymentId(), proof, userId);
                 audit(con, userId, "REFUND_RETURN", returnId,
                         "{\"method\":\"" + methodCode + "\",\"amount\":" + amount.toPlainString() + "}");
                 con.commit();
                 return amount;
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /* =========================================================
+       CHỜ HOÀN TIỀN: phiếu đã duyệt còn tiền phải hoàn (đơn đổi đang lập thì chưa tính)
+       staffOnly = true: chỉ phiếu nhân viên được hoàn tiền mặt (khách tại quầy / chờ / quay lại lấy tiền mặt)
+       ========================================================= */
+    public List<Map<String, Object>> findRefundQueue(boolean staffOnly) throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, """
+                    SELECT * FROM (
+                      SELECT r.sales_return_id, r.return_no, r.channel, r.request_type, r.refund_pref,
+                             r.customer_name, r.customer_phone, r.reviewed_at, si.invoice_no, r.sales_invoice_id,
+                             ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
+                             EXISTS (SELECT 1 FROM payments pc JOIN payment_methods mc ON mc.payment_method_id = pc.payment_method_id
+                                      WHERE pc.sales_return_id = r.sales_return_id AND pc.status = 'SUCCESS'
+                                        AND mc.method_code = 'EXCHANGE_CREDIT') AS has_credit,
+                             GREATEST(0, LEAST(
+                               (SELECT COALESCE(SUM(rl.quantity * l.unit_price), 0) FROM sales_return_lines rl
+                                  JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                                  JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
+                                 WHERE rl.sales_return_id = r.sales_return_id)
+                               - (SELECT COALESCE(SUM(amount), 0) FROM payments
+                                   WHERE sales_return_id = r.sales_return_id AND status = 'SUCCESS' AND payment_kind = 'REFUND'),
+                               (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
+                                  FROM payments WHERE sales_invoice_id = r.sales_invoice_id AND status = 'SUCCESS'))) AS refundable_amount
+                      FROM sales_returns r
+                      JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
+                      LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
+                      WHERE r.status = 'APPROVED' AND COALESCE(ni.order_status, '') <> 'DRAFT'
+                    ) q
+                    WHERE q.refundable_amount > 0
+                    ORDER BY (q.channel = 'COUNTER' OR q.refund_pref = 'WAIT' OR q.has_credit) DESC, q.reviewed_at
+                    """).stream()
+                    .peek(row -> row.put("refundMode", refundMode(row)))
+                    .filter(row -> !staffOnly || !"TRANSFER".equals(row.get("refundMode")))
+                    .collect(java.util.stream.Collectors.toList());
+        }
+    }
+
+    /* =========================================================
+       TÚI CỦA PHIẾU BỊ CHỦ TỪ CHỐI: vẫn là của khách, chờ khách lấy lại trong return.pickup_days ngày
+       ========================================================= */
+    private static final String SQL_PICKUP = """
+            SELECT r.sales_return_id, r.return_no, r.request_type, r.customer_name, r.customer_phone,
+                   r.review_note, r.reviewed_at, r.abandoned_at, r.pickup_status, si.invoice_no,
+                   COALESCE((SELECT SUM(quantity) FROM sales_return_lines WHERE sales_return_id = r.sales_return_id), 0)::int AS bags,
+                   (SELECT string_agg(v.variant_name || ' · lô ' || lo.lot_code || ' x' || rl.quantity, '; ' ORDER BY rl.return_line_id)
+                      FROM sales_return_lines rl
+                      JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                      JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
+                      JOIN product_variants v       ON v.variant_id = l.variant_id
+                      JOIN lots lo                  ON lo.lot_id = a.lot_id
+                     WHERE rl.sales_return_id = r.sales_return_id) AS items,
+                   (COALESCE((SELECT setting_value::int FROM system_settings WHERE setting_key = 'return.pickup_days'), 7)
+                     - (now()::date - r.reviewed_at::date))::int AS days_left
+            FROM sales_returns r
+            JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
+            """;
+
+    /** Túi chờ khách lấy lại (còn trong hạn), sắp hết hạn lên đầu */
+    public List<Map<String, Object>> findPickupQueue() throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, SQL_PICKUP + " WHERE r.pickup_status = 'WAITING' ORDER BY r.reviewed_at");
+        }
+    }
+
+    /** Túi khách bỏ lại (quá hạn), hiện ở tab Hàng lỗi */
+    public List<Map<String, Object>> findAbandoned() throws SQLException {
+        try (Connection con = connect()) {
+            return list(con, SQL_PICKUP + " WHERE r.pickup_status = 'ABANDONED' ORDER BY r.abandoned_at");
+        }
+    }
+
+    /**
+     * Khách đã lấy lại túi bị từ chối (còn hạn hoặc đến muộn khi đã chuyển Khách bỏ lại).
+     * Không đụng kho, không đụng tiền: túi chưa từng vào kho của cửa hàng.
+     */
+    public void markPickedUp(long returnId, int userId, String note) throws SQLException {
+        updatePickup(returnId, userId, trimToNull(note), "PICKED_UP", List.of("WAITING", "ABANDONED"), "RETURN_PICKED_UP");
+    }
+
+    /** Tiêu hủy túi khách bỏ lại: không trừ kho, không ghi lỗ (không phải vốn của cửa hàng), ghi chú bắt buộc */
+    public void destroyAbandoned(long returnId, int userId, String note) throws SQLException {
+        note = trimToNull(note);
+        if (note == null) throw new IllegalArgumentException("Nhập ghi chú tiêu hủy");
+        updatePickup(returnId, userId, note, "DESTROYED", List.of("ABANDONED"), "RETURN_ABANDONED_DESTROYED");
+    }
+
+    private void updatePickup(long returnId, int userId, String note, String to, List<String> from, String auditAction)
+            throws SQLException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                Map<String, Object> r = one(con, "SELECT pickup_status FROM sales_returns WHERE sales_return_id = ? FOR UPDATE",
+                        returnId);
+                if (r == null) throw new IllegalArgumentException("Không tìm thấy phiếu đổi / trả");
+                if (!from.contains(String.valueOf(r.get("pickupStatus")))) {
+                    throw new IllegalArgumentException("Túi của phiếu này không còn chờ xử lý");
+                }
+                try (PreparedStatement ps = con.prepareStatement("""
+                        UPDATE sales_returns SET pickup_status = ?, pickup_at = now(), pickup_by = ?,
+                               pickup_operator_id = fn_current_operator(), pickup_note = ?
+                        WHERE sales_return_id = ?
+                        """)) {
+                    ps.setString(1, to);
+                    ps.setInt(2, userId);
+                    ps.setString(3, note == null ? null : note.length() > 500 ? note.substring(0, 500) : note);
+                    ps.setLong(4, returnId);
+                    ps.executeUpdate();
+                }
+                markNotificationsRead(con, returnId, "DEFECT_ITEM", userId);
+                audit(con, userId, auditAction, returnId, null);
+                con.commit();
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /** Job nền: túi chờ quá return.pickup_days ngày -> Khách bỏ lại + báo chủ. Trả về số phiếu đã chuyển */
+    public int expireRejectedPickups() throws SQLException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                List<Map<String, Object>> rows = list(con, """
+                        UPDATE sales_returns SET pickup_status = 'ABANDONED', abandoned_at = now()
+                        WHERE pickup_status = 'WAITING'
+                          AND reviewed_at + make_interval(days => COALESCE((SELECT setting_value::int FROM system_settings
+                                                                            WHERE setting_key = 'return.pickup_days'), 7)) < now()
+                        RETURNING sales_return_id, return_no
+                        """);
+                for (Map<String, Object> m : rows) {
+                    notify(con, "DEFECT_ITEM", ((Number) m.get("salesReturnId")).longValue(),
+                            "Khách không lấy lại túi của phiếu " + m.get("returnNo")
+                            + " sau thời hạn: đã chuyển sang Khách bỏ lại ở tab Hàng lỗi");
+                }
+                con.commit();
+                return rows.size();
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -888,25 +1345,31 @@ public class SalesReturnDAO {
         }
     }
 
-    /** Ghi 1 khoản REFUND = giá trị hàng trả (không vượt số còn đã thu của đơn). Trả về số đã ghi. */
-    private BigDecimal insertRefund(Connection con, long returnId, long invoiceId, String methodCode, int userId)
+    /** Khoản hoàn vừa ghi: số tiền + payment_id (null nếu không còn gì để hoàn) */
+    private record Refunded(BigDecimal amount, Long paymentId) {}
+
+    /** Ghi 1 khoản REFUND = giá trị hàng trả (không vượt số còn đã thu của đơn). */
+    private Refunded insertRefund(Connection con, long returnId, long invoiceId, String methodCode, int userId)
             throws SQLException {
         BigDecimal amount = refundable(con, returnId, invoiceId);
-        if (amount.signum() <= 0) return BigDecimal.ZERO;
+        if (amount.signum() <= 0) return new Refunded(BigDecimal.ZERO, null);
         try (PreparedStatement ps = con.prepareStatement("""
                 INSERT INTO payments (sales_invoice_id, payment_method_id, amount, status, payment_kind,
                                       confirmed_by, paid_at, sales_return_id)
                 VALUES (?, (SELECT payment_method_id FROM payment_methods WHERE method_code = ?),
                         ?, 'SUCCESS', 'REFUND', ?, now(), ?)
+                RETURNING payment_id
                 """)) {
             ps.setLong(1, invoiceId);
             ps.setString(2, methodCode);
             ps.setBigDecimal(3, amount);
             ps.setInt(4, userId);
             ps.setLong(5, returnId);
-            ps.executeUpdate();
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return new Refunded(amount, rs.getLong(1));
+            }
         }
-        return amount;
     }
 
     private void movement(Connection con, long lotId, String type, int qty, long invoiceId, long returnId, int userId)
@@ -1053,9 +1516,9 @@ public class SalesReturnDAO {
         }
     }
 
-    private static List<Map<String, Object>> criteriaList() {
+    private static List<Map<String, Object>> criteriaList(List<Criterion> list) {
         List<Map<String, Object>> criteria = new ArrayList<>();
-        for (Criterion c : CRITERIA) {
+        for (Criterion c : list) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("key", c.key());
             m.put("group", c.group());
@@ -1069,17 +1532,17 @@ public class SalesReturnDAO {
     }
 
     /** Túi có tiêu chí không đạt = hàng lỗi */
-    private static boolean defective(Bag bag) {
-        for (Criterion c : CRITERIA) if (!Boolean.TRUE.equals(bag.ok.get(c.key()))) return true;
+    private static boolean defective(Bag bag, List<Criterion> crits) {
+        for (Criterion c : crits) if (!Boolean.TRUE.equals(bag.ok.get(c.key()))) return true;
         return false;
     }
 
     /** Ghi chú lỗi của dòng: "Túi 1: Van một chiều...; Không ẩm...: ẩm mốc" (tối đa 500 ký tự) */
-    private static String defectNote(List<Bag> bags) {
+    private static String defectNote(List<Bag> bags, List<Criterion> crits) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < bags.size(); i++) {
             StringBuilder one = new StringBuilder();
-            for (Criterion c : CRITERIA) {
+            for (Criterion c : crits) {
                 if (Boolean.TRUE.equals(bags.get(i).ok.get(c.key()))) continue;
                 if (one.length() > 0) one.append("; ");
                 one.append(c.label());
@@ -1094,13 +1557,18 @@ public class SalesReturnDAO {
     }
 
     /** [{"bag":1,"criteria":{"lotMatch":{"ok":true},"noOdor":{"ok":false,"note":"..."}}}] */
-    private static String bagsJson(List<Bag> bags) {
+    private static String bagsJson(List<Bag> bags, List<Criterion> crits) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < bags.size(); i++) {
             if (i > 0) sb.append(',');
-            sb.append("{\"bag\":").append(i + 1).append(",\"criteria\":{");
+            sb.append("{\"bag\":").append(i + 1);
+            if (bags.get(i).lotCode != null) {        // mã lô đã xác minh từ túi + cách nhập (quét / gõ tay)
+                sb.append(",\"lot\":").append(jsonText(bags.get(i).lotCode))
+                  .append(",\"entry\":\"").append(bags.get(i).entry).append('"');
+            }
+            sb.append(",\"criteria\":{");
             boolean first = true;
-            for (Criterion c : CRITERIA) {
+            for (Criterion c : crits) {
                 if (!first) sb.append(',');
                 first = false;
                 sb.append('"').append(c.key()).append("\":{\"ok\":").append(Boolean.TRUE.equals(bags.get(i).ok.get(c.key())));

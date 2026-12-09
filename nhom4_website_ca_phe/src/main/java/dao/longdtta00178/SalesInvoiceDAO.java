@@ -54,6 +54,13 @@ public class SalesInvoiceDAO {
        ========================================================= */
     public Map<String, Object> search(String keyword, String fromDate, String toDate,
                                       Integer methodId, String status, int page, boolean viewAll) throws SQLException {
+        return search(keyword, fromDate, toDate, methodId, status, page, PAGE_SIZE, viewAll);
+    }
+
+    /** size = số đơn / trang do màn hình tính theo chiều cao cửa sổ, giới hạn 5–50 */
+    public Map<String, Object> search(String keyword, String fromDate, String toDate,
+                                      Integer methodId, String status, int page, int size, boolean viewAll) throws SQLException {
+        int pageSize = Math.min(50, Math.max(5, size));
         String sql = """
                 SELECT si.sales_invoice_id, si.invoice_no, si.created_at, si.order_status, si.payment_status,
                        si.return_status, si.refund_status, si.has_exchange, si.has_defect,
@@ -95,8 +102,8 @@ public class SalesInvoiceDAO {
                 int i = setBaseFilter(ps, keyword, fromDate, toDate, method, viewAll);
                 ps.setString(i++, status);
                 ps.setString(i++, status);
-                ps.setInt(i++, PAGE_SIZE);
-                ps.setInt(i, (page - 1) * PAGE_SIZE);
+                ps.setInt(i++, pageSize);
+                ps.setInt(i, (page - 1) * pageSize);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         total = rs.getInt("total_rows");
@@ -145,7 +152,7 @@ public class SalesInvoiceDAO {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("total", total);
         result.put("page", page);
-        result.put("pageSize", PAGE_SIZE);
+        result.put("pageSize", pageSize);
         result.put("counts", counts);
         result.put("rows", rows);
         return result;
@@ -199,6 +206,60 @@ public class SalesInvoiceDAO {
         ps.setString(8, method);
         ps.setBoolean(9, viewAll);                       // chủ: xem toàn bộ
         return 10;
+    }
+
+    /**
+     * ĐỐI CHIẾU TIỀN MẶT CUỐI NGÀY theo người thao tác (08/12, chỉ xem). Ngày theo giờ VN, theo paid_at:
+     *   cashIn      thu tiền mặt (amount = số phải thu, đã trừ tiền thối)
+     *   cashRefund  hoàn tiền mặt (đổi / trả, hoàn thu dư)
+     *   cashBack    thối tiền mặt khi khách chuyển khoản dư tại quầy (change_amount của giao dịch online)
+     *   cashNet     tiền mặt phải có trong két = cashIn - cashRefund - cashBack (chưa gồm tiền đầu ca)
+     *   transferIn / transferRefund  để tham khảo; cấn trừ đổi hàng (EXCHANGE_CREDIT) không tính
+     */
+    public List<Map<String, Object>> cashDay(java.time.LocalDate date) throws SQLException {
+        String sql = """
+                WITH d AS (SELECT (CAST(? AS date)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') AS s)
+                SELECT COALESCE(op.operator_code || ' · ' || op.full_name, u.full_name, 'Hệ thống') AS staff_name,
+                       COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'CHARGE' AND pm.method_code = 'CASH'), 0) AS cash_in,
+                       COUNT(*) FILTER (WHERE p.payment_kind = 'CHARGE' AND pm.method_code = 'CASH')::int AS cash_in_count,
+                       COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'REFUND' AND pm.method_code = 'CASH'), 0) AS cash_refund,
+                       COUNT(*) FILTER (WHERE p.payment_kind = 'REFUND' AND pm.method_code = 'CASH')::int AS cash_refund_count,
+                       COALESCE(SUM(p.change_amount) FILTER (WHERE p.payment_kind = 'CHARGE' AND pm.is_online
+                                                               AND p.cash_received IS NOT NULL), 0) AS cash_back,
+                       COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'CHARGE' AND pm.is_online), 0) AS transfer_in,
+                       COALESCE(SUM(p.amount) FILTER (WHERE p.payment_kind = 'REFUND'
+                                                        AND pm.method_code IN ('BANK_TRANSFER_MANUAL', 'SEPAY')), 0) AS transfer_refund
+                FROM payments p CROSS JOIN d
+                JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                LEFT JOIN operators op  ON op.operator_id = p.operator_id
+                LEFT JOIN users u       ON u.user_id = p.confirmed_by
+                WHERE p.status = 'SUCCESS' AND pm.method_code <> 'EXCHANGE_CREDIT'
+                  AND p.paid_at >= d.s AND p.paid_at < d.s + INTERVAL '1 day'
+                GROUP BY 1
+                ORDER BY 1
+                """;
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (Connection con = connect(); PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setObject(1, date);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    BigDecimal in = rs.getBigDecimal("cash_in"), refund = rs.getBigDecimal("cash_refund"),
+                            back = rs.getBigDecimal("cash_back");
+                    m.put("staffName", rs.getString("staff_name"));
+                    m.put("cashIn", in);
+                    m.put("cashInCount", rs.getInt("cash_in_count"));
+                    m.put("cashRefund", refund);
+                    m.put("cashRefundCount", rs.getInt("cash_refund_count"));
+                    m.put("cashBack", back);
+                    m.put("cashNet", in.subtract(refund).subtract(back));
+                    m.put("transferIn", rs.getBigDecimal("transfer_in"));
+                    m.put("transferRefund", rs.getBigDecimal("transfer_refund"));
+                    list.add(m);
+                }
+            }
+        }
+        return list;
     }
 
     /** Ô lọc "Thanh toán" (151) */
