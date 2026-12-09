@@ -155,7 +155,8 @@ public class AuthFilter implements Filter {
     }
 
     private static boolean isManagerOnly(String path) {
-        return path.equals("/pages/minhpvth08530/tai-khoan.html") || path.startsWith("/api/accounts");
+        return path.equals("/pages/minhpvth08530/tai-khoan.html") || path.startsWith("/api/accounts")
+                || path.equals("/actuator") || path.startsWith("/actuator/");   // số liệu hệ thống: chỉ chủ cửa hàng
     }
 
     private static void json(HttpServletResponse response, int status, String message) throws IOException {

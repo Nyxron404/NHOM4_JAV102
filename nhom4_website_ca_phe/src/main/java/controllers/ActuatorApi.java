@@ -120,13 +120,6 @@ public class ActuatorApi implements ServletContextListener {
         @Override
         public void destroy() {
         }
-
-        @Override
-        public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
-                        throws IOException, ServletException {
-                // TODO Auto-generated method stub
-                throw new UnsupportedOperationException("Unimplemented method 'doFilter'");
-        }
     }
 
     // =====================================================
@@ -528,8 +521,28 @@ public class ActuatorApi implements ServletContextListener {
                     bean.getPeakThreadCount()
             );
 
-            ThreadInfo[] threads =
-                    bean.dumpAllThreads(false, false);
+            // Gson không đọc được field private của ThreadInfo (Java 17+ chặn reflection
+            // vào module java.management) -> tự chuyển sang Map đơn giản.
+            java.util.List<Map<String, Object>> threads =
+                    new java.util.ArrayList<>();
+
+            for (ThreadInfo info : bean.dumpAllThreads(false, false)) {
+
+                if (info == null) {
+                    continue;
+                }
+
+                Map<String, Object> t = new LinkedHashMap<>();
+                t.put("id", info.getThreadId());
+                t.put("name", info.getThreadName());
+                t.put("state", String.valueOf(info.getThreadState()));
+                t.put("daemon", info.isDaemon());
+                t.put("priority", info.getPriority());
+                t.put("blockedCount", info.getBlockedCount());
+                t.put("waitedCount", info.getWaitedCount());
+                t.put("lockName", info.getLockName());
+                threads.add(t);
+            }
 
             result.put("threads", threads);
 
