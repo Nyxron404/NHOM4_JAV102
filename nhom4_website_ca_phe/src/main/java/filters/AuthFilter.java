@@ -140,7 +140,9 @@ public class AuthFilter implements Filter {
                 || path.equals("/api/auth")
                 || path.equals("/favicon.ico")
                 || path.equals("/api/sepay/webhook")
-                || path.equals("/lo.html");                 // trang thông tin lô khi quét QR bằng điện thoại
+                || path.equals("/lo.html")                  // trang thông tin lô khi quét QR bằng điện thoại
+                // Actuator cho thầy đo thời gian chạy / test web: mở toàn bộ, không cần đăng nhập (chỉ đọc số liệu).
+                || path.equals("/actuator") || path.startsWith("/actuator/");
     }
 
     /**
