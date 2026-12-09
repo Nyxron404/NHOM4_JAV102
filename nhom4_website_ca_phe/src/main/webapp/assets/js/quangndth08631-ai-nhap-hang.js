@@ -269,21 +269,39 @@
         return /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) && !Number.isNaN(Date.parse(s)) ? s : "";
     }
 
+    /* % chỉ là ước lượng theo thời gian, dừng ở 95% cho tới khi AI trả kết quả */
+    let stopProgress = () => {};
+    function startProgress(expected = 90) {
+        const t0 = Date.now();
+        const tick = () => {
+            const s = Math.round((Date.now() - t0) / 1000);
+            const pct = Math.min(95, Math.round((s / expected) * 100));
+            setStatus(`Đang đọc ảnh... khoảng ${pct}% (${s} giây)`);
+        };
+        tick();
+        const timer = setInterval(tick, 500);
+        $("#scanBox").classList.add("scanning");
+        stopProgress = () => { clearInterval(timer); $("#scanBox").classList.remove("scanning"); };
+    }
+
     async function scan() {
         if (!state.file || state.busy) return;
         state.busy = true;
         $("#btnScan").disabled = true;
         setStatus("Đang đọc ảnh… (có thể mất 20–60 giây)");
         try {
+            startProgress();
             const fd = new FormData();
             fd.append("action", "scan");
             fd.append("image", state.file);
             const res = await fetch(AI_URL, { method: "POST", body: fd });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error((data.error || "Không đọc được ảnh") + (data.detail ? ` (${data.detail})` : ""));
+            stopProgress();
             fillForm(parseModel(data));
             setStatus("Đã điền form. Kiểm tra từng dòng (SL, giá, biến thể, hạn dùng) rồi bấm Xác nhận nhập kho.", "ok");
         } catch (e) {
+            stopProgress();
             setStatus("Lỗi: " + e.message + " — bạn có thể nhập/sửa tay trên form.", "err");
         } finally {
             state.busy = false;
