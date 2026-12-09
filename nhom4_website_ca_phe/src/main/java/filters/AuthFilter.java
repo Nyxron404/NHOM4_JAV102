@@ -141,12 +141,8 @@ public class AuthFilter implements Filter {
                 || path.equals("/favicon.ico")
                 || path.equals("/api/sepay/webhook")
                 || path.equals("/lo.html")                  // trang thông tin lô khi quét QR bằng điện thoại
-                // Actuator cho thầy đo thời gian chạy / test web không cần đăng nhập (chỉ đọc số liệu).
-                // /actuator/threads và /actuator/env vẫn bắt đăng nhập chủ cửa hàng (isManagerOnly).
-                || path.equals("/actuator") || path.equals("/actuator/")
-                || path.equals("/actuator/health") || path.equals("/actuator/info")
-                || path.equals("/actuator/prometheus")
-                || path.equals("/actuator/metrics") || path.startsWith("/actuator/metrics/");
+                // Actuator cho thầy đo thời gian chạy / test web: mở toàn bộ, không cần đăng nhập (chỉ đọc số liệu).
+                || path.equals("/actuator") || path.startsWith("/actuator/");
     }
 
     /**
@@ -161,8 +157,7 @@ public class AuthFilter implements Filter {
     }
 
     private static boolean isManagerOnly(String path) {
-        return path.equals("/pages/minhpvth08530/tai-khoan.html") || path.startsWith("/api/accounts")
-                || path.equals("/actuator/threads") || path.equals("/actuator/env");   // chi tiết hệ thống: chỉ chủ cửa hàng
+        return path.equals("/pages/minhpvth08530/tai-khoan.html") || path.startsWith("/api/accounts");
     }
 
     private static void json(HttpServletResponse response, int status, String message) throws IOException {
