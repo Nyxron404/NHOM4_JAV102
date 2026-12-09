@@ -3556,3 +3556,61 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .cash-bar input { height: 36px; padding: 0 8px; border: 1px solid var(--c-line-strong); border-radius: 2px; }
 .cash-table td, .cash-table th { white-space: nowrap; }
 .cash-foot { margin-top: 10px; }
+
+/* =====================================================================
+   KHÁCH THÀNH VIÊN Ở QUẦY (pos-khach-hang.js) - 10/12
+   ===================================================================== */
+.customer-bar { padding: 6px 12px; border-bottom: 1px solid var(--c-line); background: var(--c-surface); font-size: 15px; }
+.customer-bar .cust-row, .customer-bar .cust-found { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 34px; }
+.customer-bar .cust-found { padding-top: 6px; }
+.customer-bar .bi-person, .customer-bar .bi-person-check-fill { font-size: 20px; color: var(--c-brand); }
+.customer-bar .cust-ok { color: var(--c-ok) !important; }
+.customer-bar .cust-input { flex: 1 1 150px; max-width: 220px; font-size: 16px; border-radius: 2px; }
+.customer-bar .cust-name { font-weight: bold; color: var(--c-ink); }
+.customer-bar .cust-phone { color: var(--c-muted); font-variant-numeric: tabular-nums; }
+.customer-bar .cust-note { color: var(--c-muted); }
+.customer-bar .cust-err { color: var(--c-bad); }
+.cust-tier { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; color: #fff; font-weight: bold; font-size: 13px; border-radius: 2px; }
+.customer-bar .cust-btn { background: #fff; border: 1px solid var(--c-line-strong); color: var(--c-ink); font-weight: bold; border-radius: 2px; }
+.customer-bar .cust-btn:hover { border-color: var(--c-accent); }
+.customer-bar .cust-btn-ok { background: var(--c-accent-btn); border: 1px solid var(--c-accent-btn); color: #fff; font-weight: bold; border-radius: 2px; }
+.customer-bar .cust-btn-ok:hover { background: var(--c-accent-hover); color: #fff; }
+.customer-bar .cust-btn-x { margin-left: auto; color: var(--c-bad); border: 1px solid var(--c-bad-line); background: #fff; border-radius: 2px; }
+#confirmCustomer { border: 1px solid var(--c-line); }
+
+/* QR nhận đơn trên hóa đơn 80mm */
+.bill-qr { margin-top: 8px; text-align: center; }
+.bill-qr img { width: 34mm; height: 34mm; image-rendering: pixelated; display: block; margin: 0 auto 2px; }
+.bill-qr div { font-size: 11px; }
+@media print {
+  .bill-qr img { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* =====================================================================
+   TRANG KHÁCH HÀNG THÀNH VIÊN (chủ) - khach-hang.html
+   ===================================================================== */
+.kh-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.kh-stat { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin: 0; }
+.kh-stat > .bi { font-size: 28px; color: var(--c-brand); }
+.kh-stat-num { font-size: 24px; font-weight: bold; font-variant-numeric: tabular-nums; }
+.kh-stat-small { font-size: 18px; }
+.kh-stat-label { color: var(--c-muted); font-size: 14px; }
+.kh-dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: middle; }
+.kh-page .inv-table tbody tr { cursor: pointer; }
+.kh-page .inv-table tbody tr:hover { background: var(--c-surface); }
+.kh-status { display: inline-block; padding: 2px 8px; font-weight: bold; font-size: 13px; border: 1px solid; border-radius: 2px; }
+.kh-status.ok { color: var(--c-ok); background: var(--c-ok-bg); border-color: var(--c-ok-line); }
+.kh-status.bad { color: var(--c-bad); background: var(--c-bad-bg); border-color: var(--c-bad-line); }
+.kh-modal { width: 1000px; max-width: 96vw; border-radius: 2px; }
+.kh-detail { display: grid; grid-template-columns: 340px 1fr; gap: 14px; }
+.kh-kv { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--c-line); font-size: 15px; }
+.kh-kv > span:first-child { color: var(--c-muted); }
+.kh-lock { margin-top: 14px; }
+.kh-label { display: block; font-weight: bold; margin-bottom: 4px; }
+.kh-input { width: 100%; padding: 8px 10px; border: 1px solid var(--c-line-strong); margin-bottom: 8px; font-size: 15px; }
+.kh-btn-bad { color: #fff; background: var(--c-bad); border-color: var(--c-bad); }
+.kh-btn-bad:hover { color: #fff; background: #991B1B; }
+@media (max-width: 900px) {
+  .kh-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kh-detail { grid-template-columns: 1fr; }
+}

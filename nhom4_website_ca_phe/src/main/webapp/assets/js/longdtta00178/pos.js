@@ -649,6 +649,7 @@ function renderOrder() {
         linesBox.innerHTML = '<div class="order-empty">Chưa có hàng nào trong đơn</div>';
         setSummary(0, 0, 0, 0, 0);
         renderExchangeNote(null);
+        posCustomer.render(document.getElementById("customerBar"), null);       // khách thành viên
         updateLinesMore();
             return;
     }
@@ -673,6 +674,11 @@ function renderOrder() {
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
     setSummary(rows.length + missing.length, totalQty, inv.totalAmount, inv.paidAmount, inv.dueAmount, inv);
     renderExchangeNote(inv);
+    // Khách thành viên: chỉ tải lại khi đổi sang đơn khác (không gọi API mỗi lần sửa số lượng)
+    const custBar = document.getElementById("customerBar");
+    if (custBar.dataset.invoice !== String(inv.salesInvoiceId) || custBar.hidden) {
+        posCustomer.render(custBar, inv.salesInvoiceId);
+    }
     applyWantedQty();
     updateLinesMore();
 }
@@ -1149,6 +1155,9 @@ function showConfirmModal() {
           <tbody>${rows}</tbody>
         </table>`;
 
+    // Khách thành viên: còn gắn được trong 10 phút sau xác nhận
+    posCustomer.render(document.getElementById("confirmCustomer"), order.invoice.salesInvoiceId);
+
     location.hash = "#modal-xac-nhan";
 }
 
@@ -1235,6 +1244,7 @@ function showBill() {
         (storeInfo.footerNote ? `<div>${esc(storeInfo.footerNote)}</div>` : "")
         + "<div>Quét mã QR trên túi để xem thông tin cà phê.</div>"
         + '<div class="bill-thanks">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>';
+    posCustomer.billQr(inv.salesInvoiceId);      // đơn chưa có khách: in QR để khách tự lưu đơn
 
     location.hash = "#modal-bill";
 }
@@ -1246,6 +1256,7 @@ async function printBill() {
     } catch (error) {
         console.error("Không ghi được nhật ký xuất hóa đơn:", error);
     }
+    await posCustomer.whenReady();               // đợi ảnh QR nhận đơn
     window.print();
 }
 

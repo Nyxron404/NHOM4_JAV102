@@ -721,6 +721,7 @@ function showReprint() {
         (storeInfo.footerNote ? `<div>${esc(storeInfo.footerNote)}</div>` : "")
         + "<div>Quét mã QR trên túi để xem thông tin cà phê.</div>"
         + '<div class="bill-thanks">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>';
+    if (inv.orderStatus === "COMPLETED") posCustomer.billQr(inv.salesInvoiceId);   // in lại = QR nhận đơn mới
 
     location.hash = "#modal-bill";
 }
@@ -739,6 +740,7 @@ async function printReprint() {
         alert(error.message);
         return;
     }
+    await posCustomer.whenReady();
     window.print();
 }
 

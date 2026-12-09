@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#8B5A2B">
+  <title>Trang thành viên</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="../assets/css/shared.css?v=20261210a" />
+  <link rel="stylesheet" href="../assets/css/longdtta00178/thanh-vien.css?v=20261210a" />
+</head>
+<body class="tv">
+<div class="tv-head">
+  <div class="tv-head-in">
+    <img class="tv-logo" src="../assets/img/logo.png" alt="">
+    <div>
+      <div class="tv-brand">Thành viên</div>
+      <div class="tv-brand-sub">Cà phê đặc sản Việt Nam</div>
+    </div>
+    <button class="btn btn-sm btn-out" id="btnLogout" type="button"><i class="bi bi-box-arrow-right me-1"></i>Đăng xuất</button>
+  </div>
+</div>
+
+<div class="tv-main">
+  <div id="topMsg" hidden></div>
+
+  <div class="tv-card">
+    <div class="tv-tier-big">
+      <div class="tv-tier-icon" id="meIcon" style="background:var(--c-muted)"><i class="bi bi-gem"></i></div>
+      <div>
+        <div class="tv-muted">Xin chào</div>
+        <div class="fs-4 fw-bold" id="meName"></div>
+        <div id="meTier"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nav nav-pills mb-3" id="tabs">
+    <a href="#" class="nav-link active" data-tab="tier"><i class="bi bi-trophy me-1"></i>Hạng</a>
+    <a href="#" class="nav-link" data-tab="orders"><i class="bi bi-receipt me-1"></i>Đơn hàng</a>
+    <a href="#" class="nav-link" data-tab="lots"><i class="bi bi-upc-scan me-1"></i>Lô đã mua</a>
+    <a href="#" class="nav-link" data-tab="account"><i class="bi bi-person-gear me-1"></i>Tài khoản</a>
+  </div>
+
+  <!-- HẠNG -->
+  <div id="tab-tier">
+    <div class="tv-card">
+      <h2><i class="bi bi-graph-up-arrow"></i>Chi tiêu 12 tháng</h2>
+      <div class="fs-3 tv-money" id="tierSpend"></div>
+      <div class="tv-muted" id="tierPending"></div>
+      <div class="mt-3" id="tierNext"></div>
+      <div class="tv-muted mt-2" id="tierUntil"></div>
+    </div>
+    <div class="tv-card">
+      <h2><i class="bi bi-bar-chart-steps"></i>Các hạng thành viên</h2>
+      <ul class="tv-ladder" id="ladder"></ul>
+    </div>
+  </div>
+
+  <!-- ĐƠN HÀNG -->
+  <div id="tab-orders" hidden>
+    <div class="tv-card">
+      <h2><i class="bi bi-receipt"></i>Đơn đã mua</h2>
+      <div id="orders"></div>
+      <button class="btn btn-tv-line w-100 mt-2" id="btnMore" hidden>Xem thêm</button>
+    </div>
+  </div>
+
+  <!-- LÔ ĐÃ MUA -->
+  <div id="tab-lots" hidden>
+    <div class="tv-card">
+      <h2><i class="bi bi-upc-scan"></i>Lô cà phê đã mua</h2>
+      <p class="tv-muted">Đối chiếu mã lô in trên túi để xem ngày rang, hạn dùng.</p>
+      <div id="lots"></div>
+    </div>
+  </div>
+
+  <!-- TÀI KHOẢN -->
+  <div id="tab-account" hidden>
+    <div class="tv-card">
+      <h2><i class="bi bi-person-vcard"></i>Thông tin cá nhân</h2>
+      <form id="formProfile" novalidate>
+        <div class="mb-3">
+          <label class="form-label">Số điện thoại</label>
+          <input class="form-control" id="pfPhone" readonly>
+          <div class="form-text">Muốn đổi số điện thoại, vui lòng liên hệ cửa hàng</div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="pfName">Tên</label>
+          <input class="form-control" id="pfName" maxlength="100">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="pfEmail">Email</label>
+          <input class="form-control" id="pfEmail" type="email" maxlength="255">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="pfBirth">Ngày sinh</label>
+          <input class="form-control" id="pfBirth" type="date">
+        </div>
+        <button class="btn btn-tv w-100" type="submit"><i class="bi bi-save me-2"></i>Lưu thông tin</button>
+        <div id="pfMsg" hidden></div>
+      </form>
+    </div>
+
+    <div class="tv-card">
+      <h2><i class="bi bi-bell"></i>Nhận tin</h2>
+      <div class="form-check form-switch mb-2">
+        <input class="form-check-input" type="checkbox" role="switch" id="csPROMOTION" data-purpose="PROMOTION">
+        <label class="form-check-label" for="csPROMOTION">Thông tin khuyến mãi</label>
+      </div>
+      <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" role="switch" id="csZALO_MESSAGE" data-purpose="ZALO_MESSAGE">
+        <label class="form-check-label" for="csZALO_MESSAGE">Tin nhắn qua Zalo</label>
+      </div>
+      <div id="csMsg" hidden></div>
+    </div>
+
+    <div class="tv-card">
+      <h2><i class="bi bi-key"></i>Đổi mật khẩu</h2>
+      <form id="formPassword" novalidate>
+        <div class="mb-3">
+          <label class="form-label" for="pwCurrent">Mật khẩu hiện tại</label>
+          <input class="form-control" id="pwCurrent" type="password" autocomplete="current-password">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="pwNew">Mật khẩu mới</label>
+          <input class="form-control" id="pwNew" type="password" autocomplete="new-password">
+          <div class="form-text">Ít nhất 8 ký tự, có cả chữ và số</div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="pwConfirm">Nhập lại mật khẩu mới</label>
+          <input class="form-control" id="pwConfirm" type="password" autocomplete="new-password">
+        </div>
+        <button class="btn btn-tv w-100" type="submit"><i class="bi bi-check2-circle me-2"></i>Đổi mật khẩu</button>
+        <div id="pwMsg" hidden></div>
+      </form>
+    </div>
+
+    <div class="tv-card" style="border-color:var(--c-bad-line)">
+      <h2 style="color:var(--c-bad)"><i class="bi bi-trash3" style="color:var(--c-bad)"></i>Xóa tài khoản</h2>
+      <p class="tv-muted">Thông tin cá nhân sẽ bị xóa, ưu đãi riêng bị thu hồi. Hóa đơn cũ vẫn được cửa hàng giữ cho sổ sách nhưng không còn gắn với bạn. Không khôi phục được.</p>
+      <div class="mb-3">
+        <label class="form-label" for="delPassword">Mật khẩu</label>
+        <input class="form-control" id="delPassword" type="password" autocomplete="current-password">
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="delConfirm">Gõ XOA để xác nhận</label>
+        <input class="form-control" id="delConfirm" autocomplete="off">
+      </div>
+      <button class="btn btn-danger w-100" id="btnDelete" type="button"><i class="bi bi-trash3 me-2"></i>Xóa tài khoản</button>
+      <div id="delMsg" hidden></div>
+    </div>
+  </div>
+
+  <div class="tv-foot"><a href="dieu-khoan.html">Điều khoản dữ liệu cá nhân</a></div>
+</div>
+
+<!-- Chi tiết hóa đơn -->
+<div class="modal fade" id="invoiceModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold" id="invTitle">Hóa đơn</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+      </div>
+      <div class="modal-body" id="invBody"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="../assets/js/longdtta00178/thanh-vien-common.js?v=20261210a"></script>
+<script src="../assets/js/longdtta00178/thanh-vien.js?v=20261210a"></script>
+</body>
+</html>

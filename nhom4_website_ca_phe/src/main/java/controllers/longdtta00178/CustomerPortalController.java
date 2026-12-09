@@ -2,6 +2,7 @@ package controllers.longdtta00178;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.Map;
 
 import controllers.minhpvth08530.ApiException;
 import controllers.minhpvth08530.BaseController;
@@ -25,6 +26,7 @@ import util.longdtta00178.CustomerSettings;
  *      lots                               các lô đã mua (truy xuất)
  *      tier                               chi tiêu 12 tháng, phần chờ tính, hạng kế tiếp còn thiếu bao nhiêu
  *      consents                           lựa chọn nhận tin hiện tại
+ *      tiers                              bảng các hạng (Sắt -> Thách Đấu) để vẽ thang hạng
  * POST /api/thanh-vien/tai-khoan action=
  *      updateProfile   displayName, email, birthDate (yyyy-MM-dd)
  *      changePassword  currentPassword, password, confirmPassword
@@ -55,6 +57,10 @@ public class CustomerPortalController extends BaseController {
             case "lots" -> portalDAO.lots(id);
             case "tier" -> portalDAO.tier(id);
             case "consents" -> portalDAO.consents(id);
+            case "tiers" -> customerDAO.listTiers().stream().filter(t -> Boolean.TRUE.equals(t.getIsActive()))
+                    .map(t -> Map.<String, Object>of("tierCode", t.getTierCode(), "tierName", t.getTierName(),
+                            "minSpend", t.getMinSpend(), "colorHex", t.getColorHex() == null ? "" : t.getColorHex()))
+                    .toList();
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         };
     }
