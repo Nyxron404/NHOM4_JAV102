@@ -27,7 +27,7 @@ public class OperatorFilter implements Filter {
 
     /** API vẫn gọi được khi đang khóa. */
     private static final String[] OPEN_API = {
-        "/api/operator", "/api/auth", "/api/sepay/", "/api/khach/"
+        "/api/operator", "/api/auth", "/api/sepay/", "/api/khach/", "/api/thanh-vien/"
     };
 
     @Override

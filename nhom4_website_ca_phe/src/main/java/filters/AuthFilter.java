@@ -139,6 +139,11 @@ public class AuthFilter implements Filter {
                 || path.startsWith("/api/khach/")
                 || path.equals("/pages/hieuttth08297/hieuttth08297.html")
                 || path.equals("/api/auth")
+                // Khách hàng thành viên (longdtta00178): trang /thanh-vien, API /api/thanh-vien/*, QR hóa đơn /hd/<token>.
+                // Đây là phiên KHÁCH (CustomerSession), không phải phiên nhân viên; API tự kiểm tra đăng nhập khách.
+                || path.equals("/thanh-vien") || path.startsWith("/thanh-vien/")
+                || path.startsWith("/api/thanh-vien/")
+                || path.startsWith("/hd/")
                 || path.equals("/favicon.ico")
                 || path.equals("/api/sepay/webhook")
                 || path.equals("/lo.html")                  // trang thông tin lô khi quét QR bằng điện thoại
