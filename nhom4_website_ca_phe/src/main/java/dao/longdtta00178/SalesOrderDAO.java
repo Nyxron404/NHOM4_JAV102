@@ -826,9 +826,8 @@ public class SalesOrderDAO {
     private void applyExchangeCredit(Connection con, long invoiceId, Integer userId) throws SQLException {
         Long returnId = null, oldInvoiceId = null;
         Integer reviewer = null;
-        String channel = null, refundPref = null;
         try (PreparedStatement ps = con.prepareStatement("""
-                SELECT sales_return_id, sales_invoice_id, reviewed_by, channel, refund_pref FROM sales_returns
+                SELECT sales_return_id, sales_invoice_id, reviewed_by FROM sales_returns
                 WHERE new_invoice_id = ? AND request_type = 'EXCHANGE' AND status = 'APPROVED'
                 FOR UPDATE
                 """)) {
@@ -838,8 +837,6 @@ public class SalesOrderDAO {
                 returnId = rs.getLong(1);
                 oldInvoiceId = rs.getLong(2);
                 reviewer = (Integer) rs.getObject(3);
-                channel = rs.getString(4);
-                refundPref = rs.getString(5);
             }
         }
         BigDecimal credit = exchangeCredit(con, invoiceId);

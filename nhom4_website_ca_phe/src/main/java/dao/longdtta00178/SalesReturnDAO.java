@@ -276,7 +276,6 @@ public class SalesReturnDAO {
                 // 2. Thời hạn. Kênh do server tính theo thời gian (08/12), không tin giá trị trình duyệt gửi:
                 // còn trong return.counter_minutes = Đổi trả nhanh, quá = Đổi trả có duyệt. Hai kênh khác bộ tiêu chí
                 // nên phiếu lập theo kênh cũ (vừa hết giờ) bị trả lại để giao diện chuyển kênh, giữ phần đã làm
-                int minutes = ((Number) inv.get("minutesSince")).intValue();
                 long seconds = ((Number) inv.get("secondsSince")).longValue();
                 int limit = setting(con, "return.counter_minutes", 10);
                 String byTime = seconds < limit * 60L ? "COUNTER" : "AFTER_LEAVE";

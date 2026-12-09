@@ -45,16 +45,12 @@ public class ActuatorApi implements ServletContextListener {
     private static final AtomicLong TOTAL_TIME =
             new AtomicLong(0);
 
-    private static long START_TIME;
-
     // =====================================================
     // APPLICATION INITIALIZATION
     // =====================================================
 
     @Override
     public void contextInitialized(ServletContextEvent event) {
-
-        START_TIME = System.currentTimeMillis();
 
         event.getServletContext().setAttribute(
                 METRICS_KEY, this
