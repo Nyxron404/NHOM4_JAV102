@@ -1,4 +1,4 @@
-package controllers.quangndth08631;
+package controllers.minhpvth08530;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.MultipartConfig;
@@ -47,9 +47,9 @@ import uri.DBConnect;
  *
  * Cấu hình: OLLAMA_URL (bắt buộc), OLLAMA_MODEL (mặc định qwen2.5vl:3b), OLLAMA_KEY (tùy chọn)
  *   - lấy từ -D, biến môi trường, hoặc file src/main/resources/ai.properties.
- * Quyền INVENTORY_MANAGE do AuthFilter kiểm tra theo đường dẫn /quangndth08631/ai-stock-in.
+ * Chức năng AI nhập kho thuộc phần Minh; endpoint được chuyển sang URL của Minh.
  */
-@WebServlet("/quangndth08631/ai-stock-in")
+@WebServlet("/minhpvth08530/ai-stock-in")
 @MultipartConfig(maxFileSize = 10 * 1024 * 1024, maxRequestSize = 12 * 1024 * 1024)
 public class AiStockInServlet extends HttpServlet {
 
@@ -98,17 +98,21 @@ public class AiStockInServlet extends HttpServlet {
             }
             return;
         }
-        req.getRequestDispatcher("/pages/quangndth08631/tai-anh-nhap-hang.html").forward(req, resp);
+        req.getRequestDispatcher("/pages/minhpvth08530/tai-anh-nhap-hang.html").forward(req, resp);
     }
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         req.setCharacterEncoding("UTF-8");
         resp.setContentType("application/json; charset=UTF-8");
-        if ("confirm".equals(req.getParameter("action"))) {
+        String action = req.getParameter("action");
+        if ("confirm".equals(action)) {
             handleConfirm(req, resp);
-        } else {
+        } else if ("scan".equals(action)) {
             handleScan(req, resp);
+        } else {
+            resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            resp.getWriter().write("{\"error\":\"Thao tác AI không hợp lệ\"}");
         }
     }
 
@@ -225,6 +229,12 @@ public class AiStockInServlet extends HttpServlet {
             conn.setAutoCommit(false);
             try {
                 int supplierId = resolveSupplier(conn, req);
+                for (Row row : rows) {
+                    if (!exists(conn, "SELECT 1 FROM product_variants WHERE variant_id = ? AND status <> 'INACTIVE'",
+                            row.variantId())) {
+                        throw new IllegalArgumentException("Biến thể ở dòng hàng không tồn tại hoặc đã ngừng kinh doanh");
+                    }
+                }
                 String invoiceNo = text(req.getParameter("invoiceNo"));
                 if (invoiceNo == null) {
                     invoiceNo = "AI-" + LocalDateTime.now(VN).format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
@@ -309,7 +319,11 @@ public class AiStockInServlet extends HttpServlet {
     private int resolveSupplier(Connection conn, HttpServletRequest req) throws SQLException {
         String idParam = text(req.getParameter("supplierId"));
         if (idParam != null && !"NEW".equals(idParam)) {
-            return parseInt(idParam, "Nhà cung cấp");
+            int supplierId = parseInt(idParam, "Nhà cung cấp");
+            if (!exists(conn, "SELECT 1 FROM suppliers WHERE supplier_id = ? AND status = 'ACTIVE'", supplierId)) {
+                throw new IllegalArgumentException("Nhà cung cấp không tồn tại hoặc đã ngừng hợp tác");
+            }
+            return supplierId;
         }
         String name = nfc(required(req.getParameter("supplierName"), "Tên nhà cung cấp"));
         String address = nfc(req.getParameter("supplierAddress"));
@@ -539,6 +553,15 @@ public class AiStockInServlet extends HttpServlet {
         String p = raw.replaceAll("[^0-9+]", "");
         if (p.startsWith("84") && p.length() >= 11) p = "0" + p.substring(2);
         return PHONE.matcher(p).matches() ? p : null;
+    }
+
+    private static boolean exists(Connection conn, String sql, int id) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 
     private static boolean exists(Connection conn, String sql, int a, String b) throws SQLException {

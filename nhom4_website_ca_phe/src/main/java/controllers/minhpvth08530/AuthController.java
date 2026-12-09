@@ -55,8 +55,16 @@ public class AuthController extends BaseController {
             case "login" -> {
                 Map<String, Object> user = accountDAO.login(request.getParameter("username"),
                         request.getParameter("password"), clientIp(request), request.getHeader("User-Agent"));
-                        AuthSession.start(request, user);
-                util.longdtta00178.OperatorContext.onLogin(request.getSession(false));   // chủ: tự gán người thao tác; quầy: màn khóa PIN
+                AuthSession.start(request, user);
+                // Chủ cửa hàng vẫn cần CurrentOperator để các trigger audit cũ ghi đúng người thao tác.
+                // Nhân viên STAFF không gọi onLogin vì hàm đó sẽ khởi tạo luồng khóa PIN cũ.
+                if ("OWNER".equals(user.get("roleCode"))) {
+                    util.longdtta00178.OperatorContext.onLogin(request.getSession(false));
+                } else {
+                    // Giữ thời hạn phiên nhân viên theo cấu hình cũ, nhưng không tạo trạng thái khóa PIN.
+                    int hours = util.longdtta00178.OperatorContext.settingInt("session.counter_timeout_hours", 24);
+                    request.getSession(false).setMaxInactiveInterval(hours * 3600);
+                }
                 Map<String, Object> body = ok("Đăng nhập thành công");
                 body.put("user", AuthSession.describe(request.getSession(false), AccountDAO.MANAGE_PERMISSION));
                 return body;

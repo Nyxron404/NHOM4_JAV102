@@ -86,7 +86,25 @@ public class AccountController extends BaseController {
                     request.getParameter("fullName"), request.getParameter("email"), request.getParameter("phone"),
                     "true".equals(request.getParameter("active")), "true".equals(request.getParameter("manager")));
             if (Boolean.TRUE.equals(result.get("sessionChanged"))) {
-                AuthSession.revoke((Integer) result.get("id"));   // tài khoản đang mở ở máy khác phải đăng nhập lại
+                boolean selfPasswordOnly = id != null && id == adminId
+                        && Boolean.TRUE.equals(result.get("passwordChanged"))
+                        && !Boolean.TRUE.equals(result.get("roleChanged"))
+                        && !Boolean.TRUE.equals(result.get("statusChanged"));
+                if (selfPasswordOnly) {
+                    // Chủ tự đổi mật khẩu: đăng xuất các phiên khác nhưng giữ phiên hiện tại.
+                    AuthSession.revokeOthers(AuthController.requireSession(request), adminId);
+                } else {
+                    AuthSession.revoke((Integer) result.get("id"));
+                }
+            }
+            if (id != null && id == adminId) {
+                // Nếu chủ tự sửa họ tên ở màn quản lý, đồng bộ tên trong phiên để header cập nhật ngay.
+                HttpSession session = AuthSession.current(request);
+                String fullName = request.getParameter("fullName");
+                if (session != null && fullName != null) {
+                    session.setAttribute(AuthSession.FULL_NAME,
+                            java.text.Normalizer.normalize(fullName, java.text.Normalizer.Form.NFC).strip());
+                }
             }
             return ok(id == null ? "Đã thêm nhân viên" : "Đã cập nhật nhân viên", "id", result.get("id"));
         }

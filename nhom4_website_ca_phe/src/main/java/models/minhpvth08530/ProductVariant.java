@@ -6,8 +6,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Biến thể = 1 loại túi bán: vùng, giống, sơ chế, mức rang + độ xay + khối lượng.
- * Giá bán không nằm ở biến thể mà ở từng lô (lots.sale_price).
+ * Biến thể = dòng cà phê theo vùng (kế thừa từ sản phẩm), giống, sơ chế, mức rang và độ xay.
+ * Khối lượng túi nằm ở từng lô (lots.weight_g); giá bán cũng nằm ở lô (lots.sale_price).
  * <p>Bảng: product_variants</p>
  */
 public class ProductVariant {
@@ -43,7 +43,7 @@ public class ProductVariant {
     private String processName;
     private String roastName;
     private String grindName;
-    /** Đã có phiếu nhập / hóa đơn: khóa vùng, giống, sơ chế, mức rang, độ xay, khối lượng. */
+    /** Đã có phiếu nhập / hóa đơn: khóa vùng, giống, sơ chế, mức rang và độ xay. */
     private Boolean traded;
     /** Chỉ nhận từ request: nguồn sinh mã khi để trống mã (tên hiển thị). Không lưu DB. */
     private String codeHint;
@@ -159,12 +159,11 @@ public class ProductVariant {
         return variantName;
     }
 
-    /** Dòng mô tả: vùng · mức rang · khối lượng · độ xay. VD "Cầu Đất · Medium · 250g · Nguyên hạt". */
+    /** Dòng mô tả: vùng · mức rang · độ xay; khối lượng được hiển thị theo từng lô. */
     public String getSubLine() {
         List<String> parts = new ArrayList<>();
         if (regionName != null) parts.add(regionName);
         if (roastName != null) parts.add(roastName);
-        if (weightG != null) parts.add(weightG + "g");
         if (grindName != null) parts.add(grindName);
         return String.join(" · ", parts);
     }

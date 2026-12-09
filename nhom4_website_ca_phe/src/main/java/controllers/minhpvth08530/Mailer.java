@@ -23,8 +23,7 @@ import java.util.logging.Logger;
 /**
  * Gửi email qua Gmail (SMTP, cổng 465 SSL) bằng mật khẩu ứng dụng — không cần thư viện ngoài.
  * <p>Cấu hình trong {@code src/main/resources/mail.properties} (xem mail.properties.example).
- * Chưa cấu hình thì không gửi được: vẫn ghi email_logs trạng thái FAILED và in liên kết ra log server
- * để thử chức năng quên mật khẩu.</p>
+ * Chưa cấu hình thì không gửi được: vẫn ghi email_logs trạng thái FAILED; không ghi token đặt lại mật khẩu ra log.</p>
  * <p>Gửi chạy nền (job ngầm) để người dùng không phải chờ SMTP; gửi xong ghi email_logs (UC3 B3).</p>
  */
 public final class Mailer {
@@ -59,8 +58,8 @@ public final class Mailer {
                 messageId = send(email, subject, html);
             } catch (Exception exception) {
                 error = exception.getMessage() == null ? exception.toString() : exception.getMessage();
-                LOG.log(Level.WARNING, "Gửi email đặt lại mật khẩu thất bại: " + error
-                        + " | Liên kết để thử: " + link);
+                // Không ghi liên kết chứa token đặt lại mật khẩu vào log; token có thể dùng để chiếm tài khoản.
+                LOG.log(Level.WARNING, "Gửi email đặt lại mật khẩu thất bại cho user_id=" + userId + ": " + error);
             }
             try {
                 new AccountDAO().logEmail(userId, email, "FORGOT_PASSWORD", messageId, error == null, error);

@@ -167,10 +167,10 @@ public class ProductDAO {
                         SET product_code = ?, product_name = ?, description = ?, species_id = ?, region_id = ?
                         WHERE product_id = ?
                         """, code, name, description, product.getSpeciesId(), product.getRegionId(), id);
-                if (product.getRegionId() != null) {
-                    DaoSupport.update(c, "UPDATE product_variants SET region_id = ? WHERE product_id = ?",
-                            product.getRegionId(), id);
-                }
+                // Vùng của biến thể luôn kế thừa từ sản phẩm; khi chuyển về sản phẩm chờ phân loại
+                // (region_id = NULL) cũng phải xóa vùng cũ khỏi các biến thể nháp.
+                DaoSupport.update(c, "UPDATE product_variants SET region_id = ? WHERE product_id = ?",
+                        product.getRegionId(), id);
                 return changed == 1;
             });
         }

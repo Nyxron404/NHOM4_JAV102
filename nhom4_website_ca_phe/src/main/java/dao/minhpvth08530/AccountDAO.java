@@ -546,6 +546,9 @@ public class AccountDAO {
                             """, adminId, id, username, roleId, status);
                     result.put("id", id);
                     result.put("sessionChanged", false);
+                    result.put("statusChanged", false);
+                    result.put("roleChanged", false);
+                    result.put("passwordChanged", false);
                     return result;
                 }
                 Map<String, Object> old = one(c,
@@ -584,8 +587,11 @@ public class AccountDAO {
                             """, adminId, userId);
                 }
                 result.put("id", userId);
-                result.put("sessionChanged", statusChanged || roleChanged || newPassword
-                        || !username.equals(old.get("username")));
+                result.put("statusChanged", statusChanged);
+                result.put("roleChanged", roleChanged);
+                result.put("passwordChanged", newPassword);
+                // Tên đăng nhập không được phép đổi khi cập nhật; request có thể không gửi trường này.
+                result.put("sessionChanged", statusChanged || roleChanged || newPassword);
                 return result;
             });
         }
