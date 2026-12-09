@@ -108,6 +108,8 @@ public class AuthFilter implements Filter {
         PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001782.html", "SALES_INVOICE_VIEW");
         PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001784.html", "SALES_CONFIG");
                 PATH_PERMISSIONS.put("/pages/longdtta00178/nhan-vien-quay.html", "OPERATOR_MANAGE");
+        // Khách hàng ở quầy: tra SĐT, gắn / gỡ khách vào đơn (longdtta00178)
+        PATH_PERMISSIONS.put("/api/khach-hang", "CUSTOMER_LOOKUP");
     }
 
     /** [Quyền quầy - hieulnmth08470] Có ít nhất 1 quyền trong chuỗi "A|B|C" (chuỗi 1 quyền vẫn như cũ). */

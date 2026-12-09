@@ -442,6 +442,8 @@ public class SalesReturnDAO {
                         returnId = rs.getLong(1);
                     }
                 }
+                // Khách thành viên: phiếu trả + đơn đổi lấy khách theo đơn gốc (phần khách hàng)
+                CustomerLinkDAO.copyFromOriginal(con, r.invoiceId, newInvoiceId, returnId);
 
                 // 6. Dòng hàng: mỗi (lô bán, tình trạng) 1 dòng, checklist từng túi + ảnh theo túi, tiêu chí
                 for (Map.Entry<String, List<Bag>> g : groups.entrySet()) {
@@ -901,6 +903,7 @@ public class SalesReturnDAO {
                     ps.setLong(2, returnId);
                     ps.executeUpdate();
                 }
+                CustomerLinkDAO.copyFromOriginal(con, invoiceId, newId, returnId);   // đơn đổi mới giữ khách của đơn gốc
                 String newNo = (String) one(con, "SELECT invoice_no FROM sales_invoices WHERE sales_invoice_id = ?",
                         newId).get("invoiceNo");
                 audit(con, userId, "REOPEN_EXCHANGE", returnId,
