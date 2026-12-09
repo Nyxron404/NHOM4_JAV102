@@ -61,6 +61,8 @@ async function loadSimpleReport() {
                   </tr>`).join('')
                 : '<tr><td colspan="4">Không có hàng cận hạn</td></tr>';
         }
+
+        renderSimpleCharts(regions, nearExpiry);
     } catch (error) {
         console.error('Không tải được bảng báo cáo:', error);
     }
@@ -169,4 +171,84 @@ function escapeHtml(value) {
         .replaceAll('>', '&gt;')
         .replaceAll('"', '&quot;')
         .replaceAll("'", '&#039;');
+}
+
+let regionChartInstance = null;
+let nearExpiryChartInstance = null;
+
+function renderSimpleCharts(regions = [], nearExpiry = []) {
+    if (!window.Chart) return;
+
+    const regionCtx = document.getElementById('regionRevenueChart');
+    if (regionCtx) {
+        if (regionChartInstance) regionChartInstance.destroy();
+        regionChartInstance = new Chart(regionCtx, {
+            type: 'bar',
+            data: {
+                labels: regions.map(row => row.label || 'Khác'),
+                datasets: [{
+                    label: 'Doanh thu (VNĐ)',
+                    data: regions.map(row => Number(row.value || 0)),
+                    backgroundColor: '#6f4e37',
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => ' ' + fmtMoney(ctx.raw)
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: {
+                            callback: (val) => new Intl.NumberFormat('vi-VN', { notation: 'compact' }).format(val)
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    const expiryCtx = document.getElementById('nearExpiryChart');
+    if (expiryCtx) {
+        if (nearExpiryChartInstance) nearExpiryChartInstance.destroy();
+        nearExpiryChartInstance = new Chart(expiryCtx, {
+            type: 'bar',
+            data: {
+                labels: nearExpiry.map(row => `${row.lotCode} (${row.sku})`),
+                datasets: [{
+                    label: 'Số lượng tồn',
+                    data: nearExpiry.map(row => Number(row.qty || 0)),
+                    backgroundColor: '#dc2626',
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            afterLabel: (ctx) => {
+                                const item = nearExpiry[ctx.dataIndex];
+                                return item ? ` ${item.variantName} • HSD: ${item.expiryDate}` : '';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: { beginAtZero: true }
+                }
+            }
+        });
+    }
 }
