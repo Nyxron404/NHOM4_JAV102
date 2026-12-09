@@ -101,6 +101,11 @@ function setDatePreset(preset, btn) {
     } else if (preset === 'lastMonth') {
         from = new Date(today.getFullYear(), today.getMonth() - 1, 1);
         to = new Date(today.getFullYear(), today.getMonth(), 0);
+    } else if (preset === 'year') {
+        from = new Date(today.getFullYear(), 0, 1);
+    } else if (preset === 'lastYear') {
+        from = new Date(today.getFullYear() - 1, 0, 1);
+        to = new Date(today.getFullYear() - 1, 11, 31);
     }
 
     fromEl.value = fmtDate(from);
@@ -253,20 +258,40 @@ async function loadRevenueTrendChart(endpoint = 'revenue-day', btn = null) {
     }
 
     try {
-        const query = endpoint === 'revenue-month' ? '' : getDateQuery();
-        const rows = await fetchJson(`/${endpoint}${query}`);
+        let rows = [];
+        if (endpoint === 'revenue-year') {
+            const monthlyRows = await fetchJson('/revenue-month');
+            const yearMap = new Map();
+            const fallbackYear = String(new Date().getFullYear());
+
+            monthlyRows.forEach(row => {
+                const match = String(row.label || '').match(/\b(20\d{2})\b/);
+                const year = match ? match[1] : fallbackYear;
+                yearMap.set(year, (yearMap.get(year) || 0) + Number(row.value || 0));
+            });
+
+            rows = Array.from(yearMap.entries())
+                .sort((a, b) => a[0].localeCompare(b[0]))
+                .map(([label, value]) => ({ label: `Năm ${label}`, value }));
+        } else {
+            const query = endpoint === 'revenue-month' ? '' : getDateQuery();
+            rows = await fetchJson(`/${endpoint}${query}`);
+        }
+
         if (revenueTrendChartInstance) revenueTrendChartInstance.destroy();
 
+        const isYear = endpoint === 'revenue-year';
         revenueTrendChartInstance = new Chart(ctx, {
-            type: 'line',
+            type: isYear ? 'bar' : 'line',
             data: {
                 labels: rows.map(row => row.label || ''),
                 datasets: [{
                     label: 'Doanh thu (VNĐ)',
                     data: rows.map(row => Number(row.value || 0)),
                     borderColor: '#6f4e37',
-                    backgroundColor: 'rgba(111, 78, 55, 0.12)',
-                    fill: true,
+                    backgroundColor: isYear ? '#6f4e37' : 'rgba(111, 78, 55, 0.12)',
+                    borderRadius: isYear ? 6 : 0,
+                    fill: !isYear,
                     tension: 0.3,
                     pointRadius: 4,
                     pointBackgroundColor: '#6f4e37'

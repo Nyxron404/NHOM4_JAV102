@@ -49,6 +49,8 @@
             <button type="button" class="preset-btn" onclick="setDatePreset('7d', this)">7 ngày qua</button>
             <button type="button" class="preset-btn active" onclick="setDatePreset('month', this)">Tháng này</button>
             <button type="button" class="preset-btn" onclick="setDatePreset('lastMonth', this)">Tháng trước</button>
+            <button type="button" class="preset-btn" onclick="setDatePreset('year', this)">Năm nay</button>
+            <button type="button" class="preset-btn" onclick="setDatePreset('lastYear', this)">Năm trước</button>
         </div>
         <div class="filter-inputs">
             <label for="rFrom">Từ:</label>
@@ -79,9 +81,10 @@
     <div class="card chart-full">
         <div class="chart-head">
             <h3 style="margin:0">Biểu đồ Doanh thu</h3>
-            <div class="chart-tabs">
+           <div class="chart-tabs">
                 <button type="button" class="chart-tab-btn active" onclick="loadRevenueTrendChart('revenue-day', this)">Theo ngày</button>
                 <button type="button" class="chart-tab-btn" onclick="loadRevenueTrendChart('revenue-month', this)">Theo tháng</button>
+                <button type="button" class="chart-tab-btn" onclick="loadRevenueTrendChart('revenue-year', this)">Theo năm</button>
             </div>
         </div>
         <div class="chart-wrap">
