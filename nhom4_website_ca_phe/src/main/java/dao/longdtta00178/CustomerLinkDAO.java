@@ -9,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import uri.DBConnect;
-import util.longdtta00178.OperatorContext;
+import util.longdtta00178.CustomerSettings;
 import util.longdtta00178.PhoneUtil;
 
 /**
@@ -73,7 +73,7 @@ public class CustomerLinkDAO {
                      LEFT JOIN membership_tiers t ON t.tier_id = c.tier_id
                      WHERE si.sales_invoice_id = ?
                      """)) {
-            ps.setInt(1, OperatorContext.settingInt("customer.counter_link_minutes", 10));
+            ps.setInt(1, CustomerSettings.getInt("customer.counter_link_minutes", 10));
             ps.setLong(2, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
@@ -134,7 +134,7 @@ public class CustomerLinkDAO {
                 try (PreparedStatement ps = con.prepareStatement("""
                         UPDATE sales_invoices
                         SET customer_id = ?, customer_linked_at = now(), customer_link_method = 'COUNTER',
-                            customer_linked_operator_id = fn_current_operator(),
+                            customer_linked_operator_id = NULL,
                             claim_token_hash = NULL, claim_expires_at = NULL
                         WHERE sales_invoice_id = ?
                         """)) {
@@ -142,7 +142,7 @@ public class CustomerLinkDAO {
                     ps.setLong(2, invoiceId);
                     ps.executeUpdate();
                 }
-                OperatorDAO.audit(con, userId, null, "CUSTOMER_LINK", "sales_invoices", invoiceId,
+                audit(con, userId, "CUSTOMER_LINK", "sales_invoices", invoiceId,
                         "{\"customerId\":" + customerId + "}");
                 con.commit();
             } catch (SQLException | RuntimeException e) {
@@ -189,7 +189,7 @@ public class CustomerLinkDAO {
                     ps.setLong(1, invoiceId);
                     ps.executeUpdate();
                 }
-                OperatorDAO.audit(con, userId, null, "CUSTOMER_UNLINK", "sales_invoices", invoiceId,
+                audit(con, userId, "CUSTOMER_UNLINK", "sales_invoices", invoiceId,
                         "{\"customerId\":" + s.customerId + "}");
                 con.commit();
             } catch (SQLException | RuntimeException e) {
@@ -219,7 +219,7 @@ public class CustomerLinkDAO {
                 UPDATE sales_invoices n
                 SET customer_id = o.customer_id, customer_linked_at = now(),
                     customer_link_method = o.customer_link_method,
-                    customer_linked_operator_id = fn_current_operator()
+                    customer_linked_operator_id = NULL
                 FROM sales_invoices o
                 WHERE o.sales_invoice_id = ? AND n.sales_invoice_id = ? AND o.customer_id IS NOT NULL
                 """)) {
@@ -272,9 +272,25 @@ public class CustomerLinkDAO {
                 s.customerId = rs.wasNull() ? null : cid;
                 s.linkMethod = rs.getString(4);
                 s.exchangeInvoice = rs.getBoolean(5);
-                s.windowMinutes = OperatorContext.settingInt("customer.counter_link_minutes", 10);
+                s.windowMinutes = CustomerSettings.getInt("customer.counter_link_minutes", 10);
                 return s;
             }
+        }
+    }
+
+    /** Nhật ký theo tài khoản nhân viên (user_id); không dùng operator / PIN nữa. */
+    private static void audit(Connection con, int userId, String action, String entityType, long entityId,
+                              String detailJson) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("""
+                INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
+                VALUES (?, ?, ?, ?, CAST(? AS JSONB))
+                """)) {
+            ps.setInt(1, userId);
+            ps.setString(2, action);
+            ps.setString(3, entityType);
+            ps.setLong(4, entityId);
+            ps.setString(5, detailJson);
+            ps.executeUpdate();
         }
     }
 

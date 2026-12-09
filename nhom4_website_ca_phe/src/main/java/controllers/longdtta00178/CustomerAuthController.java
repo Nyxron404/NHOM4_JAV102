@@ -19,7 +19,7 @@ import service.longdtta00178.OtpService;
 import service.longdtta00178.OtpService.SendResult;
 import util.longdtta00178.CustomerSession;
 import util.longdtta00178.CustomerSession.OtpTicket;
-import util.longdtta00178.OperatorContext;
+import util.longdtta00178.CustomerSettings;
 import util.longdtta00178.PhoneUtil;
 
 /**
@@ -29,8 +29,9 @@ import util.longdtta00178.PhoneUtil;
  * POST /api/thanh-vien/auth action=
  *      sendOtp       phone, purpose (REGISTER | RESET_PW)
  *      verifyOtp     phone, purpose, code          -> lưu vé OTP vào phiên
- *      register      displayName, password, confirmPassword, agreeTerms=true, promotion, zalo
- *      login         phone, password
+ *      register      displayName, password, confirmPassword, agreeTerms=true, promotion, zalo [, claimToken]
+ *      login         phone, password [, claimToken]
+ *                    claimToken = token QR hóa đơn: đăng ký / đăng nhập xong tự nhận đơn đó (kết quả ở "claim")
  *      resetPassword password, confirmPassword
  *      logout
  * </pre>
@@ -144,6 +145,7 @@ public class CustomerAuthController extends BaseController {
         CustomerSession.start(request, customerId);   // phiên mới, vé OTP cũ mất theo
         Map<String, Object> body = ok("Tạo tài khoản thành công");
         body.put("customer", describe(customerDAO.findById(customerId)));
+        autoClaim(request, customerId, body);
         return body;
     }
 
@@ -168,7 +170,7 @@ public class CustomerAuthController extends BaseController {
         }
         if (!PasswordHasher.verify(password, acc.getPasswordHash())) {
             var lockedUntil = customerDAO.recordLoginFailure(c.getCustomerId(),
-                    OperatorContext.settingInt("customer.max_failed_login", 5), LOCK_MINUTES);
+                    CustomerSettings.getInt("customer.max_failed_login", 5), LOCK_MINUTES);
             if (lockedUntil != null) {
                 throw new ApiException(423, "Sai mật khẩu quá số lần cho phép, tài khoản tạm khóa đến "
                         + HHMM.format(lockedUntil.atZoneSameInstant(VN)));
@@ -179,6 +181,7 @@ public class CustomerAuthController extends BaseController {
         CustomerSession.start(request, c.getCustomerId());
         Map<String, Object> body = ok("Đăng nhập thành công");
         body.put("customer", describe(c));
+        autoClaim(request, c.getCustomerId(), body);
         return body;
     }
 
@@ -196,6 +199,23 @@ public class CustomerAuthController extends BaseController {
         CustomerSession.clearTicket(request);
         CustomerSession.revoke(c.getCustomerId());   // máy khác đang đăng nhập phải đăng nhập lại
         return ok("Đã đặt lại mật khẩu, hãy đăng nhập bằng mật khẩu mới");
+    }
+
+    /** Có claimToken thì nhận đơn luôn; lỗi nhận đơn không làm hỏng đăng nhập, chỉ báo trong "claim". */
+    private static void autoClaim(HttpServletRequest request, long customerId, Map<String, Object> body) throws Exception {
+        String token = text(request, "claimToken");
+        if (token == null) return;
+        dao.longdtta00178.InvoiceClaimDAO.ClaimStatus s = new dao.longdtta00178.InvoiceClaimDAO().claim(token, customerId);
+        Map<String, Object> claim = new LinkedHashMap<>();
+        claim.put("status", s.name());
+        claim.put("message", switch (s) {
+            case CLAIMED -> "Đã thêm hóa đơn vào tài khoản của bạn";
+            case ALREADY_YOURS -> "Hóa đơn này đã có trong tài khoản của bạn";
+            case TAKEN -> "Hóa đơn này đã được tài khoản khác nhận";
+            case EXPIRED -> "Đã quá hạn nhận hóa đơn này";
+            case NOT_FOUND -> "Mã QR không hợp lệ hoặc hóa đơn đã được in lại";
+        });
+        body.put("claim", claim);
     }
 
     /* ================================================================ HỖ TRỢ */
@@ -252,7 +272,7 @@ public class CustomerAuthController extends BaseController {
     }
 
     private static String policyVersion() {
-        String v = OperatorContext.setting("customer.policy_version");
+        String v = CustomerSettings.get("customer.policy_version");
         return v == null || v.isBlank() ? "2026-12-09" : v.strip();
     }
 

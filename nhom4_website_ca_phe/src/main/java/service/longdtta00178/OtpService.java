@@ -9,9 +9,9 @@ import java.util.logging.Logger;
 import dao.longdtta00178.CustomerOtpDAO;
 import dao.longdtta00178.CustomerOtpDAO.IssueResult;
 import dao.longdtta00178.CustomerOtpDAO.VerifyResult;
-import util.longdtta00178.OperatorContext;
+import util.longdtta00178.CustomerSettings;
 import util.longdtta00178.PhoneUtil;
-import util.longdtta00178.PinUtil;
+import util.longdtta00178.CustomerCrypto;
 
 /**
  * Gửi và kiểm tra OTP cho khách hàng.
@@ -19,7 +19,7 @@ import util.longdtta00178.PinUtil;
  *   <li>Mã 6 số, hạn otp.ttl_seconds (300s).</li>
  *   <li>Gửi lại sau otp.resend_seconds (60s); tối đa otp.daily_limit (5) mã / SĐT / ngày.</li>
  *   <li>Sai quá otp.max_attempts (5) lần thì mã bị bỏ, phải gửi mã mới.</li>
- *   <li>Băm HMAC-SHA256 (khóa PIN_PEPPER) của "SĐT:mục đích:mã" nên mã của SĐT này không dùng được cho SĐT khác.</li>
+ *   <li>Băm HMAC-SHA256 (khóa OTP_PEPPER, xem CustomerCrypto) của "SĐT:mục đích:mã" nên mã của SĐT này không dùng được cho SĐT khác.</li>
  * </ul>
  * Kênh lấy từ otp.channel; hiện chỉ có DEV (ghi log). Thêm ZaloZnsOtpSender khi có OA đã xác thực + mẫu ZNS được duyệt.
  */
@@ -56,9 +56,9 @@ public class OtpService {
         String phone = PhoneUtil.normalize(rawPhone);
         if (phone == null) return new SendResult(SendStatus.INVALID_PHONE, null, 0, 0, null);
 
-        int ttl = OperatorContext.settingInt("otp.ttl_seconds", 300);
-        int resend = OperatorContext.settingInt("otp.resend_seconds", 60);
-        int daily = OperatorContext.settingInt("otp.daily_limit", 5);
+        int ttl = CustomerSettings.getInt("otp.ttl_seconds", 300);
+        int resend = CustomerSettings.getInt("otp.resend_seconds", 60);
+        int daily = CustomerSettings.getInt("otp.daily_limit", 5);
         OtpSender sender = sender();
 
         String code = String.format("%06d", RND.nextInt(1_000_000));
@@ -86,7 +86,7 @@ public class OtpService {
         if (phone == null || code == null || !code.trim().matches("\\d{6}")) {
             return new VerifyResult(CustomerOtpDAO.VerifyStatus.NO_ACTIVE_CODE, 0, 0);
         }
-        int max = OperatorContext.settingInt("otp.max_attempts", 5);
+        int max = CustomerSettings.getInt("otp.max_attempts", 5);
         return dao.verify(phone, purpose, hash(phone, purpose, code.trim()), max);
     }
 
@@ -96,7 +96,7 @@ public class OtpService {
     }
 
     static String hash(String phone, String purpose, String code) {
-        return PinUtil.hmac(phone + ":" + purpose + ":" + code);
+        return CustomerCrypto.hmacHex(phone + ":" + purpose + ":" + code);
     }
 
     private static void checkPurpose(String purpose) {
@@ -105,7 +105,7 @@ public class OtpService {
 
     /** Chọn kênh theo otp.channel. Kênh thật chưa tích hợp thì báo rõ, không âm thầm chuyển về DEV. */
     private static OtpSender sender() {
-        String channel = OperatorContext.setting("otp.channel");
+        String channel = CustomerSettings.get("otp.channel");
         if (channel == null || channel.isBlank() || "DEV".equalsIgnoreCase(channel.trim())) return new DevOtpSender();
         throw new IllegalStateException("Kênh OTP " + channel + " chưa được tích hợp; đặt otp.channel = DEV để test");
     }
