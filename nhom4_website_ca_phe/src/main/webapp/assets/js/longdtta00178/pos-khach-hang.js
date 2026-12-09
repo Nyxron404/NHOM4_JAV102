@@ -96,6 +96,7 @@ const posCustomer = (function () {
                             try {
                                 await call({ action: "link", invoiceId, customerId: r.customerId }, true);
                                 render(box, invoiceId);
+                                document.dispatchEvent(new CustomEvent("pos:customer-changed"));   // mã cá nhân của khách
                             } catch (err) {
                                 found.innerHTML = `<span class="cust-err">${esc(err.message)}</span>`;
                             }
@@ -119,6 +120,7 @@ const posCustomer = (function () {
                 unlink.disabled = true;
                 try {
                     await call({ action: "unlink", invoiceId }, true);
+                    document.dispatchEvent(new CustomEvent("pos:customer-changed"));
                 } catch (err) {
                     alert(err.message);
                 }

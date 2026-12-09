@@ -17,7 +17,7 @@ public class RevenueByRoastLevelReport {
                 GROUP BY p.sales_invoice_id
             )
             SELECT rl.roast_level_id, rl.roast_name, rl.sort_order,
-                   SUM(sil.quantity * sil.unit_price) AS revenue,
+                   SUM((sil.quantity * sil.unit_price - COALESCE((SELECT SUM(va.amount) FROM voucher_line_allocations va JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id AND vr.status IN ('APPLIED','RETURNED') WHERE va.sales_line_id = sil.sales_line_id), 0))) AS revenue,
                    SUM(sil.quantity) AS quantity_sold
             FROM sales_invoice_lines sil
             JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id

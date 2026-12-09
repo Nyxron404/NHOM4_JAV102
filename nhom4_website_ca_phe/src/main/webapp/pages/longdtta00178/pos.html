@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261210a" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208r" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r" />
+    <link rel="stylesheet" href="../../assets/css/voucher/voucher.css?v=20261210v" />
     <title>Bán hàng tại quầy</title>
   </head>
   <body class="sales-ui">
@@ -121,6 +122,9 @@
           <!-- Khách thành viên của đơn: nhập SĐT để gắn (pos-khach-hang.js) -->
           <div class="customer-bar" id="customerBar" hidden></div>
 
+          <!-- Mã giảm giá của đơn: nhập mã / chọn mã cá nhân của khách đã gắn (pos-voucher.js) -->
+          <div class="voucher-bar" id="voucherBar" hidden></div>
+
           <!-- Đơn đổi hàng (lập từ trang Đổi / trả): phiếu gắn đơn, cấn trừ hoặc chờ chủ duyệt -->
           <div class="exchange-note" id="exchangeNote" hidden></div>
 
@@ -145,6 +149,12 @@
               <span>Tổng: <b id="sumBags">0 túi</b></span>
             </div>
             <!-- Dòng tiền duy nhất; đơn đã có tiền (SePay thiếu...) thì hiện thêm Đã thu / Còn phải thu -->
+            <!-- Voucher: tiền hàng, giảm giá, thu lại ưu đãi đơn gốc (đơn đổi) -->
+            <div class="pay-discount" id="discountRows" hidden>
+              <div class="kv"><span>Tiền hàng</span><span class="money" id="sumGross">0đ</span></div>
+              <div class="kv kv-discount" id="discountRow"><span id="discountLabel">Giảm giá</span><span class="money" id="sumDiscount">0đ</span></div>
+              <div class="kv" id="reclaimRow" hidden><span>Thu lại ưu đãi đơn gốc</span><span class="money" id="sumReclaim">0đ</span></div>
+            </div>
             <div class="pay-total">
               <span>TỔNG THANH TOÁN</span>
               <span class="pos-total money" id="sumTotal">0đ</span>
@@ -333,7 +343,8 @@
 
         <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="../../assets/js/shared.js?v=20261208y"></script>
-    <script src="../../assets/js/longdtta00178/pos-khach-hang.js?v=20261210a"></script>
-    <script src="../../assets/js/longdtta00178/pos.js?v=20261210a"></script>
+    <script src="../../assets/js/longdtta00178/pos-khach-hang.js?v=20261210v"></script>
+    <script src="../../assets/js/voucher/pos-voucher.js?v=20261210v"></script>
+    <script src="../../assets/js/longdtta00178/pos.js?v=20261210v"></script>
   </body>
 </html>

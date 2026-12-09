@@ -35,6 +35,7 @@ const CMS_MENU = [
         { icon: '<i class="bi bi-receipt"></i>', text: "Hóa đơn", href: "pages/longdtta00178/hoa-don.html", perm: "SALES_INVOICE_VIEW" },
         { icon: '<i class="bi bi-arrow-left-right"></i>', text: "Đổi / trả hàng", href: "pages/longdtta00178/doi-tra.html", perm: "SALES_RETURN_REQUEST" },
         { icon: '<i class="bi bi-person-vcard"></i>', text: "Khách hàng thành viên", href: "pages/longdtta00178/khach-hang.html", perm: "CUSTOMER_MANAGE" },
+        { icon: '<i class="bi bi-ticket-perforated"></i>', text: "Voucher", href: "pages/voucher/voucher.html", perm: "VOUCHER_MANAGE" },
         { icon: '<i class="bi bi-gear"></i>', text: "Cấu hình bán hàng", href: "pages/longdtta00178/cau-hinh-ban-hang.html", perm: "SALES_CONFIG" },
     ] },
     { group: "Kho hàng", items: [

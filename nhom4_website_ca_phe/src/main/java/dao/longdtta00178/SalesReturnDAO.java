@@ -475,6 +475,9 @@ public class SalesReturnDAO {
                     }
                 }
 
+                // 6b. Voucher (chốt 10/12): phần giảm của từng túi trả, kiểm giỏ khách giữ lại, thu hồi / khôi phục mã
+                if (!r.reject) service.voucher.VoucherService.computeReturn(con, returnId);
+
                 // 7. Ảnh bằng chứng của phiếu từ chối (không có dòng hàng)
                 for (int i = 0; i < looseImages.size(); i++) {
                     insertImage(con, returnId, looseImages.get(i), null, looseBagNo.get(i), looseKey.get(i));
@@ -632,11 +635,12 @@ public class SalesReturnDAO {
                            r.status, r.reason, r.review_note, r.customer_name, r.customer_phone, r.created_at, r.reviewed_at,
                            COALESCE(oc.operator_code || ' · ' || oc.full_name, u.full_name) AS created_by_name,
                            r.new_invoice_id, ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
-                           COALESCE((SELECT SUM(rl.quantity * l.unit_price)
+                           COALESCE((SELECT SUM(rl.quantity * l.unit_price - rl.discount_share)   -- giá thực thu (voucher)
                                      FROM sales_return_lines rl
                                      JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
                                      JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
-                                     WHERE rl.sales_return_id = r.sales_return_id), 0) AS return_value,
+                                     WHERE rl.sales_return_id = r.sales_return_id), 0)
+                             - CASE WHEN r.request_type = 'RETURN' THEN r.voucher_clawback ELSE 0 END AS return_value,
                            COALESCE((SELECT SUM(p.amount) FROM payments p
                                      JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
                                      WHERE p.sales_return_id = r.sales_return_id AND p.status = 'SUCCESS'
@@ -823,6 +827,7 @@ public class SalesReturnDAO {
             con.setAutoCommit(false);
             try {
                 lockPending(con, returnId);
+                service.voucher.VoucherService.onReturnRejected(con, returnId);    // hoàn tác mã đã khôi phục / mã bù
                 try (PreparedStatement ps = con.prepareStatement("""
                         UPDATE sales_returns SET status = 'REJECTED', reviewed_by = ?, reviewed_at = now(), review_note = ?,
                                pickup_status = 'WAITING'      -- túi vẫn của khách, giữ chờ khách lấy lại
@@ -988,10 +993,11 @@ public class SalesReturnDAO {
                                       WHERE pc.sales_return_id = r.sales_return_id AND pc.status = 'SUCCESS'
                                         AND mc.method_code = 'EXCHANGE_CREDIT') AS has_credit,
                              GREATEST(0, LEAST(
-                               (SELECT COALESCE(SUM(rl.quantity * l.unit_price), 0) FROM sales_return_lines rl
+                               (SELECT COALESCE(SUM(rl.quantity * l.unit_price - rl.discount_share), 0) FROM sales_return_lines rl
                                   JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
                                   JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
                                  WHERE rl.sales_return_id = r.sales_return_id)
+                               - CASE WHEN r.request_type = 'RETURN' THEN r.voucher_clawback ELSE 0 END
                                - (SELECT COALESCE(SUM(amount), 0) FROM payments
                                    WHERE sales_return_id = r.sales_return_id AND status = 'SUCCESS' AND payment_kind = 'REFUND'),
                                (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
@@ -1406,15 +1412,20 @@ public class SalesReturnDAO {
         return r;
     }
 
-    /** Giá trị hàng trả = Σ số túi x đơn giá lúc bán */
+    /**
+     * Giá trị hàng trả = Σ số túi x (đơn giá lúc bán − phần giảm voucher của túi).
+     * Phiếu trả rớt điều kiện voucher: trừ thêm tiền thu hồi ưu đãi (sales_returns.voucher_clawback), thấp nhất 0.
+     */
     private BigDecimal returnValue(Connection con, long returnId) throws SQLException {
         Map<String, Object> m = one(con, """
-                SELECT COALESCE(SUM(rl.quantity * l.unit_price), 0) AS v
+                SELECT GREATEST(0, COALESCE(SUM(rl.quantity * l.unit_price - rl.discount_share), 0)
+                       - (SELECT CASE WHEN request_type = 'RETURN' THEN voucher_clawback ELSE 0 END
+                            FROM sales_returns WHERE sales_return_id = ?)) AS v
                 FROM sales_return_lines rl
                 JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
                 JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id
                 WHERE rl.sales_return_id = ?
-                """, returnId);
+                """, returnId, returnId);
         return (BigDecimal) m.get("v");
     }
 

@@ -152,6 +152,7 @@ public class SalesOrderDAO {
                 for (Object[] row : stale) {
                     long invoiceId = (Long) row[0];
                     lotDao.releaseLots(con, invoiceId);
+                    service.voucher.VoucherService.onInvoiceCancelled(con, invoiceId);   // nhả mã đang giữ
                     try (PreparedStatement ps = con.prepareStatement(
                             "UPDATE payments SET status = 'CANCELLED' WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
                         ps.setLong(1, invoiceId);
@@ -196,6 +197,8 @@ public class SalesOrderDAO {
             ps.setLong(1, invoiceId);
             ps.executeUpdate();
         }
+        // Voucher: giỏ đổi -> tính lại tiền giảm, không còn đạt thì tự gỡ mã (POS báo nhân viên)
+        service.voucher.VoucherService.onDraftChanged(con, invoiceId);
     }
 
     private static int countTodayInvoices(Connection con) throws SQLException {
@@ -225,6 +228,10 @@ public class SalesOrderDAO {
                        (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0)
                         FROM sales_invoice_lines l
                         WHERE l.sales_invoice_id = si.sales_invoice_id) AS total_amount,
+                       si.discount_amount, si.discount_reclaim,
+                       (SELECT v.code FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+                         WHERE vr.sales_invoice_id = si.sales_invoice_id AND vr.status IN ('HELD','APPLIED')
+                         LIMIT 1) AS voucher_code,
                                               (SELECT COALESCE(SUM(CASE WHEN p.payment_kind = 'CHARGE' THEN p.amount ELSE -p.amount END), 0)
                         FROM payments p
                         WHERE p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS') AS paid_amount,
@@ -263,6 +270,9 @@ public class SalesOrderDAO {
                 inv.setCreatedOperatorCode(rs.getString("created_operator_code"));
                 inv.setCreatedOperatorName(rs.getString("created_operator_name"));
                 inv.setTotalAmount(rs.getBigDecimal("total_amount"));
+                inv.setDiscountAmount(rs.getBigDecimal("discount_amount"));
+                inv.setDiscountReclaim(rs.getBigDecimal("discount_reclaim"));
+                inv.setVoucherCode(rs.getString("voucher_code"));
                 inv.setPaidAmount(rs.getBigDecimal("paid_amount"));
                 inv.setExpireMinutes(rs.getInt("expire_minutes"));
                 inv.setExpireInSeconds((Integer) rs.getObject("expire_in"));
@@ -522,6 +532,9 @@ public class SalesOrderDAO {
         }
         if (lines.isEmpty()) throw new IllegalArgumentException("Đơn chưa có hàng nào");
 
+        // 2a. Voucher: kiểm lại điều kiện, chốt tiền giảm, mã -> đã dùng (trước khi tính tiền phải thu)
+        service.voucher.VoucherService.onInvoiceConfirmed(con, invoiceId);
+
         // 2b. Đơn đổi hàng: phiếu đổi đã duyệt lúc xác nhận -> cấn trừ tiền hàng trả
         applyExchangeCredit(con, invoiceId, userId);
 
@@ -628,6 +641,7 @@ public class SalesOrderDAO {
                 }
                                 // Bỏ các lô đã chọn (chưa trừ kho)
                 lotDao.releaseLots(con, invoiceId);
+                service.voucher.VoucherService.onInvoiceCancelled(con, invoiceId);   // nhả mã giảm giá
                 // 135.2 hủy QR SePay còn chờ
                 try (PreparedStatement ps = con.prepareStatement(
                         "UPDATE payments SET status = 'CANCELLED' WHERE sales_invoice_id = ? AND status = 'PENDING'")) {
@@ -791,11 +805,14 @@ public class SalesOrderDAO {
         }
     }
 
-    /** Còn phải thu = tổng tiền - đã thu (C8) */
+    /** Còn phải thu = tổng tiền - giảm giá + ưu đãi thu hồi - đã thu (C8) */
     private BigDecimal dueAmount(Connection con, long invoiceId) throws SQLException {
         BigDecimal total;
-        try (PreparedStatement ps = con.prepareStatement(
-                "SELECT COALESCE(SUM(quantity * unit_price), 0) FROM sales_invoice_lines WHERE sales_invoice_id = ?")) {
+        try (PreparedStatement ps = con.prepareStatement("""
+                SELECT COALESCE((SELECT SUM(quantity * unit_price) FROM sales_invoice_lines WHERE sales_invoice_id = si.sales_invoice_id), 0)
+                       - si.discount_amount + si.discount_reclaim
+                FROM sales_invoices si WHERE si.sales_invoice_id = ?
+                """)) {
             ps.setLong(1, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
@@ -874,7 +891,7 @@ public class SalesOrderDAO {
     private BigDecimal exchangeLeftover(Connection con, long returnId, long oldInvoiceId) throws SQLException {
         try (PreparedStatement ps = con.prepareStatement("""
                 SELECT GREATEST(0, LEAST(
-                    (SELECT COALESCE(SUM(rl.quantity * l.unit_price), 0)
+                    (SELECT COALESCE(SUM(rl.quantity * l.unit_price - rl.discount_share), 0)   -- giá thực thu (voucher)
                        FROM sales_return_lines rl
                        JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
                        JOIN sales_invoice_lines l    ON l.sales_line_id = a.sales_line_id

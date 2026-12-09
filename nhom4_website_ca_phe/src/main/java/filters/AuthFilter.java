@@ -112,6 +112,10 @@ public class AuthFilter implements Filter {
         PATH_PERMISSIONS.put("/api/khach-hang", "CUSTOMER_LOOKUP");
         PATH_PERMISSIONS.put("/api/khach-hang-quan-ly", "CUSTOMER_MANAGE");
         PATH_PERMISSIONS.put("/pages/longdtta00178/khach-hang.html", "CUSTOMER_MANAGE");
+        // Voucher: áp mã ở quầy (chủ, nhân viên) / quản lý chiến dịch (chủ)
+        PATH_PERMISSIONS.put("/api/ban-hang/voucher", "VOUCHER_APPLY");
+        PATH_PERMISSIONS.put("/api/voucher", "VOUCHER_MANAGE");
+        PATH_PERMISSIONS.put("/pages/voucher/voucher.html", "VOUCHER_MANAGE");
     }
 
     /** [Quyền quầy - hieulnmth08470] Có ít nhất 1 quyền trong chuỗi "A|B|C" (chuỗi 1 quyền vẫn như cũ). */

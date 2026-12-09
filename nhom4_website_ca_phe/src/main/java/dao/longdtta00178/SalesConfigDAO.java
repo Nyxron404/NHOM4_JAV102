@@ -431,15 +431,15 @@ public class SalesConfigDAO {
         /** [177.4] Đơn đã xác nhận nhưng thu dư (khách chuyển dư / chuyển trùng) */
     public List<Map<String, Object>> findOverpaidInvoices() throws SQLException {
         String sql = """
-                SELECT si.sales_invoice_id, si.invoice_no, t.total_amount, p.paid_amount,
-                       p.paid_amount - t.total_amount AS over_amount
+                SELECT si.sales_invoice_id, si.invoice_no, t.net_amount AS total_amount, p.paid_amount,
+                       p.paid_amount - t.net_amount AS over_amount
                 FROM sales_invoices si
                 JOIN v_sales_invoice_totals t ON t.sales_invoice_id = si.sales_invoice_id
                 JOIN (SELECT sales_invoice_id,
                              SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END) AS paid_amount
                       FROM payments WHERE status = 'SUCCESS'
                       GROUP BY sales_invoice_id) p ON p.sales_invoice_id = si.sales_invoice_id
-                WHERE si.order_status = 'COMPLETED' AND p.paid_amount > t.total_amount
+                WHERE si.order_status = 'COMPLETED' AND p.paid_amount > t.net_amount
                 ORDER BY si.created_at DESC
                 """;
         List<Map<String, Object>> list = new ArrayList<>();
@@ -474,7 +474,8 @@ public class SalesConfigDAO {
                         SELECT (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
                                 FROM payments WHERE sales_invoice_id = si.sales_invoice_id AND status = 'SUCCESS')
                              - (SELECT COALESCE(SUM(quantity * unit_price), 0)
-                                FROM sales_invoice_lines WHERE sales_invoice_id = si.sales_invoice_id) AS over_amount
+                                FROM sales_invoice_lines WHERE sales_invoice_id = si.sales_invoice_id)
+                             + si.discount_amount - si.discount_reclaim AS over_amount
                         FROM sales_invoices si
                         WHERE si.sales_invoice_id = ? AND si.order_status = 'COMPLETED'
                         FOR UPDATE

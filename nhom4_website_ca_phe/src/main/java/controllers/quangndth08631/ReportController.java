@@ -26,13 +26,13 @@ public class ReportController extends HttpServlet {
                     out.print(getSummary(from, to)); break;
                 case "/revenue-day":
                     out.print(queryTwoCols(
-                        "SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS label, COALESCE(SUM(total_amount),0) AS val " +
+                        "SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS label, COALESCE(SUM(net_amount),0) AS val " +
                         "FROM v_sales_invoice_totals WHERE status = 'PAID' " + dateFilter("created_at", from, to) +
                         " GROUP BY 1 ORDER BY 1 DESC", from, to));
                     break;
                 case "/revenue-month":
                     out.print(queryTwoCols(
-                        "SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM') AS label, COALESCE(SUM(total_amount),0) AS val " +
+                        "SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM') AS label, COALESCE(SUM(net_amount),0) AS val " +
                         "FROM v_sales_invoice_totals WHERE status = 'PAID' GROUP BY 1 ORDER BY 1 DESC", null, null));
                     break;
                 case "/revenue-payment":
@@ -52,7 +52,7 @@ public class ReportController extends HttpServlet {
                     break;
                 case "/best-selling":
                     out.print(queryThreeCols(
-                        "SELECT pv.variant_code, pv.variant_name, COALESCE(SUM(sil.quantity),0) AS qty, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS rev " +
+                        "SELECT pv.variant_code, pv.variant_name, COALESCE(SUM(sil.quantity),0) AS qty, COALESCE(SUM((sil.quantity * sil.unit_price - COALESCE((SELECT SUM(va.amount) FROM voucher_line_allocations va JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id AND vr.status IN ('APPLIED','RETURNED') WHERE va.sales_line_id = sil.sales_line_id), 0))),0) AS rev " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
                         "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
@@ -60,7 +60,7 @@ public class ReportController extends HttpServlet {
                     break;
                 case "/by-region":
                     out.print(queryTwoCols(
-                        "SELECT gr.region_name AS label, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS val " +
+                        "SELECT gr.region_name AS label, COALESCE(SUM((sil.quantity * sil.unit_price - COALESCE((SELECT SUM(va.amount) FROM voucher_line_allocations va JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id AND vr.status IN ('APPLIED','RETURNED') WHERE va.sales_line_id = sil.sales_line_id), 0))),0) AS val " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
                         "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "JOIN growing_regions gr ON gr.region_id = pv.region_id WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
@@ -68,7 +68,7 @@ public class ReportController extends HttpServlet {
                     break;
                 case "/by-variety":
                     out.print(queryTwoCols(
-                        "SELECT cv.variety_name AS label, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS val " +
+                        "SELECT cv.variety_name AS label, COALESCE(SUM((sil.quantity * sil.unit_price - COALESCE((SELECT SUM(va.amount) FROM voucher_line_allocations va JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id AND vr.status IN ('APPLIED','RETURNED') WHERE va.sales_line_id = sil.sales_line_id), 0))),0) AS val " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
                         "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "JOIN coffee_varieties cv ON cv.variety_id = pv.variety_id WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
@@ -76,7 +76,7 @@ public class ReportController extends HttpServlet {
                     break;
                 case "/by-process":
                     out.print(queryTwoCols(
-                        "SELECT pm.process_name AS label, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS val " +
+                        "SELECT pm.process_name AS label, COALESCE(SUM((sil.quantity * sil.unit_price - COALESCE((SELECT SUM(va.amount) FROM voucher_line_allocations va JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id AND vr.status IN ('APPLIED','RETURNED') WHERE va.sales_line_id = sil.sales_line_id), 0))),0) AS val " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
                         "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "JOIN processing_methods pm ON pm.process_id = pv.process_id WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
@@ -84,7 +84,7 @@ public class ReportController extends HttpServlet {
                     break;
                 case "/by-roast":
                     out.print(queryTwoCols(
-                        "SELECT rl.roast_name AS label, COALESCE(SUM(sil.quantity * sil.unit_price),0) AS val " +
+                        "SELECT rl.roast_name AS label, COALESCE(SUM((sil.quantity * sil.unit_price - COALESCE((SELECT SUM(va.amount) FROM voucher_line_allocations va JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id AND vr.status IN ('APPLIED','RETURNED') WHERE va.sales_line_id = sil.sales_line_id), 0))),0) AS val " +
                         "FROM sales_invoice_lines sil JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id " +
                         "JOIN product_variants pv ON pv.variant_id = sil.variant_id " +
                         "JOIN roast_levels rl ON rl.roast_level_id = pv.roast_level_id WHERE si.status = 'PAID' " + dateFilter("si.created_at", from, to) +
@@ -109,11 +109,11 @@ public class ReportController extends HttpServlet {
         int nearExpiryCount = 0;
         try (Connection conn = DBConnect.getConnection()) {
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COALESCE(SUM(total_amount),0) FROM v_sales_invoice_totals WHERE status = 'PAID' " +
+                    "SELECT COALESCE(SUM(net_amount),0) FROM v_sales_invoice_totals WHERE status = 'PAID' " +
                     "AND (created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date");
                  ResultSet rs = ps.executeQuery()) { if (rs.next()) incomeToday = rs.getLong(1); }
 
-            String sqlRev = "SELECT COALESCE(SUM(total_amount),0) FROM v_sales_invoice_totals WHERE status = 'PAID' " + dateFilter("created_at", from, to);
+            String sqlRev = "SELECT COALESCE(SUM(net_amount),0) FROM v_sales_invoice_totals WHERE status = 'PAID' " + dateFilter("created_at", from, to);
             try (PreparedStatement ps = conn.prepareStatement(sqlRev)) {
                 bindDates(ps, from, to);
                 try (ResultSet rs = ps.executeQuery()) { if (rs.next()) revenuePeriod = rs.getLong(1); }

@@ -49,6 +49,10 @@ public class SalesInvoice {
     private String createdOperatorName;
     /** Tổng tiền = SUM(quantity * unit_price) các dòng */
     private BigDecimal totalAmount = BigDecimal.ZERO;
+    /** Voucher: tiền giảm tính vào đơn, ưu đãi cũ thu lại khi đổi hàng, mã đang áp */
+    private BigDecimal discountAmount = BigDecimal.ZERO;
+    private BigDecimal discountReclaim = BigDecimal.ZERO;
+    private String voucherCode;
     /** Đã thu = SUM(payments.amount) các giao dịch SUCCESS */
     private BigDecimal paidAmount = BigDecimal.ZERO;
     /** Đơn chờ: còn bao nhiêu giây thì tự hủy (last_activity_at + pos.draft_expire_minutes - now); null nếu đã đóng */
@@ -105,7 +109,15 @@ public class SalesInvoice {
     public Integer getExpireMinutes() { return expireMinutes; }
     public void setExpireMinutes(Integer expireMinutes) { this.expireMinutes = expireMinutes; }
     /** Còn phải thu = tổng - đã thu - cấn trừ đổi hàng (chỉ đơn đổi đang lập, phiếu đã duyệt) */
-    public BigDecimal getDueAmount() { return totalAmount.subtract(paidAmount).subtract(exchangeCredit); }
+    public BigDecimal getDueAmount() { return getNetAmount().subtract(paidAmount).subtract(exchangeCredit); }
+    /** Phải thu = tổng dòng - giảm giá + ưu đãi thu hồi */
+    public BigDecimal getNetAmount() { return totalAmount.subtract(discountAmount).add(discountReclaim); }
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal v) { this.discountAmount = v == null ? BigDecimal.ZERO : v; }
+    public BigDecimal getDiscountReclaim() { return discountReclaim; }
+    public void setDiscountReclaim(BigDecimal v) { this.discountReclaim = v == null ? BigDecimal.ZERO : v; }
+    public String getVoucherCode() { return voucherCode; }
+    public void setVoucherCode(String v) { this.voucherCode = v; }
     public BigDecimal getExchangeCredit() { return exchangeCredit; }
     public void setExchangeCredit(BigDecimal v) { this.exchangeCredit = v == null ? BigDecimal.ZERO : v; }
     public Long getExchangeReturnId() { return exchangeReturnId; }

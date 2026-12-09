@@ -103,6 +103,12 @@ public class SalesReturnController extends HttpServlet {
                     data.put("priorRefunds", proofDao.prior(invoiceId, null));   // đơn đã từng hoàn tiền
                     write(resp, data);
                 }
+                case "voucher" -> {
+                    // Voucher đơn gốc: phần giảm túi trả, cấn trừ, thu hồi, tiền hoàn / bù (VoucherService.computeReturn)
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    write(resp, service.voucher.VoucherReads.returnPreview(Long.parseLong(req.getParameter("invoiceId")),
+                            req.getParameter("bags"), req.getParameter("type"), req.getParameter("newLines")));
+                }
                 case "list" -> {
                     if (!canView(session)) { fail(resp, 403, "Không có quyền xem đổi / trả"); return; }
                     write(resp, dao.list(oneOf(req.getParameter("status"), "PENDING", "APPROVED", "REJECTED"),

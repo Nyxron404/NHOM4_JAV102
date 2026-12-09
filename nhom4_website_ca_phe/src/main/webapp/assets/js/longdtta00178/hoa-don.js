@@ -391,6 +391,12 @@ function renderDetail() {
             : "")
         + '<div style="border-top:1px dashed #EAE2D6;margin:6px 0"></div>'
         + kv("Tổng tiền", "<b>" + money(g.totalAmount) + "</b>")
+        + (Number(g.discountAmount) > 0
+            ? kv("Giảm giá" + (g.voucherCode ? " (" + esc(g.voucherCode) + ")" : ""), "−" + money(g.discountAmount))
+            : "")
+        + (Number(g.discountReclaim) > 0 ? kv("Thu lại ưu đãi đơn gốc", money(g.discountReclaim)) : "")
+        + (Number(g.discountAmount) > 0 || Number(g.discountReclaim) > 0
+            ? kv("Phải thu", "<b>" + money(g.netAmount) + "</b>") : "")
         + (Number(g.exchangeCreditUsed) > 0
             ? kv("Cấn trừ từ hàng hoàn", "−" + money(g.exchangeCreditUsed))
               + kv("Khách bù thêm", money(Number(g.paidAmount) - Number(g.exchangeCreditUsed)))
@@ -602,7 +608,7 @@ function stepsHtml(g) {
     const firstReturn = detail.returns.map(r => r.createdAt).filter(Boolean).sort()[0];
     const hasAfterSale = g.orderStatus === "COMPLETED"
         && (detail.returns.length > 0 || g.returnStatus !== "NONE" || g.hasExchange);
-    const paid = Number(g.paidAmount), total = Number(g.totalAmount);
+    const paid = Number(g.paidAmount), total = Number(g.netAmount ?? g.totalAmount);
 
     const cancelled = g.orderStatus === "CANCELLED";
     const payStep = cancelled
@@ -710,7 +716,12 @@ function showReprint() {
     const cash = detail.payments.find(p => p.paymentKind === "CHARGE" && p.status === "SUCCESS" && p.cashReceived != null);
     document.getElementById("billSums").innerHTML =
         billRow("Tổng số lượng", bags)
-        + billRow("TỔNG CỘNG", number(inv.totalAmount), "bill-total")
+        + (Number(inv.discountAmount) > 0 || Number(inv.discountReclaim) > 0
+            ? billRow("Tiền hàng", number(inv.totalAmount))
+              + (Number(inv.discountAmount) > 0 ? billRow("Giảm giá" + (inv.voucherCode ? " (" + esc(inv.voucherCode) + ")" : ""), "−" + number(inv.discountAmount)) : "")
+              + (Number(inv.discountReclaim) > 0 ? billRow("Thu lại ưu đãi", number(inv.discountReclaim)) : "")
+            : "")
+        + billRow("TỔNG CỘNG", number(inv.netAmount ?? inv.totalAmount), "bill-total")
         + order.payments.filter(p => p.status === "SUCCESS")
             .map(p => billRow((p.paymentKind === "REFUND" ? "Hoàn tiền " : "") + esc(p.methodName),
                               (p.paymentKind === "REFUND" ? "−" : "") + number(p.amount))).join("")

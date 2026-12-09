@@ -1,0 +1,304 @@
+package service.voucher;
+
+import static service.voucher.Sql.exec;
+import static service.voucher.Sql.insertId;
+import static service.voucher.Sql.one;
+import static service.voucher.Sql.rows;
+
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Quản lý chiến dịch, mã, quà hạng (trang chủ cửa hàng, quyền VOUCHER_MANAGE). */
+public final class VoucherAdmin {
+
+    private VoucherAdmin() {}
+
+    /** Dữ liệu form chiến dịch */
+    public static class Form {
+        public Integer campaignId;
+        public String campaignCode, campaignName, codeType, source, discountType, scope;
+        public BigDecimal discountValue, maxDiscount, minOrder;
+        public Integer giftVariantId, giftQuantity, validDaysAfterIssue, totalLimit, perCustomerLimit;
+        public boolean requiresMember;
+        public OffsetDateTime startsAt, endsAt;
+        public String promoNoticeNo;
+        public java.time.LocalDate promoNoticeDate;
+        public List<Integer> productIds = new ArrayList<>(), variantIds = new ArrayList<>();
+    }
+
+    private static final String STATS = """
+            (SELECT COUNT(*) FROM vouchers v WHERE v.campaign_id = c.campaign_id) AS code_count,
+            (SELECT COUNT(*) FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+              WHERE v.campaign_id = c.campaign_id AND vr.status = 'APPLIED') AS used_count,
+            (SELECT COUNT(*) FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+              WHERE v.campaign_id = c.campaign_id AND vr.status = 'HELD') AS held_count,
+            (SELECT COALESCE(SUM(vr.discount_amount), 0) FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+              WHERE v.campaign_id = c.campaign_id AND vr.status = 'APPLIED') AS discount_total,
+            (SELECT COALESCE(SUM(t.net_amount), 0) FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+               JOIN v_sales_invoice_totals t ON t.sales_invoice_id = vr.sales_invoice_id
+              WHERE v.campaign_id = c.campaign_id AND vr.status = 'APPLIED') AS revenue
+            """;
+
+    public static List<Map<String, Object>> list(Connection con, String status) throws SQLException {
+        return rows(con, "SELECT c.*, u.full_name AS created_by_name, " + STATS + """
+                FROM voucher_campaigns c JOIN users u ON u.user_id = c.created_by
+                WHERE (?::text IS NULL OR c.status = ?::text)
+                ORDER BY (c.status = 'ACTIVE') DESC, c.created_at DESC
+                """, status, status);
+    }
+
+    public static Map<String, Object> detail(Connection con, int campaignId) throws SQLException {
+        Map<String, Object> c = one(con, "SELECT c.*, gv.variant_name AS gift_variant_name, " + STATS + """
+                FROM voucher_campaigns c LEFT JOIN product_variants gv ON gv.variant_id = c.gift_variant_id
+                WHERE c.campaign_id = ?
+                """, campaignId);
+        if (c == null) return null;
+        c.put("targets", rows(con, """
+                SELECT t.product_id, t.variant_id, COALESCE(p.product_name, v.variant_name) AS name
+                FROM voucher_campaign_targets t
+                LEFT JOIN products p ON p.product_id = t.product_id
+                LEFT JOIN product_variants v ON v.variant_id = t.variant_id
+                WHERE t.campaign_id = ? ORDER BY t.target_id
+                """, campaignId));
+        c.put("codes", rows(con, """
+                SELECT v.voucher_id, v.code, v.status, v.valid_from, v.valid_until, v.issue_reason, v.issued_at,
+                       v.revoke_note, cu.display_name AS customer_name,
+                       CASE WHEN cu.phone IS NULL THEN NULL
+                            ELSE left(cu.phone, 3) || '••••' || right(cu.phone, 3) END AS customer_phone,
+                       (SELECT COUNT(*) FROM voucher_redemptions vr WHERE vr.voucher_id = v.voucher_id
+                          AND vr.status = 'APPLIED') AS used_count
+                FROM vouchers v LEFT JOIN customers cu ON cu.customer_id = v.customer_id
+                WHERE v.campaign_id = ? ORDER BY v.voucher_id DESC LIMIT 500
+                """, campaignId));
+        c.put("redemptions", rows(con, """
+                SELECT vr.redemption_id, si.invoice_no, si.sales_invoice_id, v.code, vr.discount_amount, vr.basis_amount,
+                       vr.status, vr.created_at, vr.note, t.net_amount
+                FROM voucher_redemptions vr
+                JOIN vouchers v        ON v.voucher_id = vr.voucher_id
+                JOIN sales_invoices si ON si.sales_invoice_id = vr.sales_invoice_id
+                JOIN v_sales_invoice_totals t ON t.sales_invoice_id = si.sales_invoice_id
+                WHERE v.campaign_id = ? AND vr.status IN ('HELD','APPLIED','RETURNED')
+                ORDER BY vr.redemption_id DESC LIMIT 200
+                """, campaignId));
+        c.put("tiers", rows(con, """
+                SELECT tr.tier_reward_id, tr.tier_id, t.tier_name, tr.quantity, tr.is_active
+                FROM tier_rewards tr JOIN membership_tiers t ON t.tier_id = tr.tier_id
+                WHERE tr.campaign_id = ? ORDER BY t.sort_order
+                """, campaignId));
+        return c;
+    }
+
+    /** Danh mục cho form: sản phẩm, biến thể, hạng + quà hạng đang cài */
+    public static Map<String, Object> options(Connection con) throws SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("products", rows(con, "SELECT product_id AS id, product_name AS name FROM products ORDER BY product_name"));
+        m.put("variants", rows(con, """
+                SELECT variant_id AS id, variant_name || COALESCE(' ' || weight_g || 'g', '') AS name, product_id
+                FROM product_variants WHERE status <> 'DRAFT' ORDER BY variant_name, weight_g
+                """));
+        m.put("tiers", rows(con, """
+                SELECT t.tier_id, t.tier_name, t.color_hex, t.min_spend, t.sort_order,
+                       COALESCE((SELECT json_agg(json_build_object('campaignId', c.campaign_id, 'campaignName', c.campaign_name,
+                                   'quantity', tr.quantity, 'active', tr.is_active, 'status', c.status) ORDER BY c.campaign_id)::text
+                                 FROM tier_rewards tr JOIN voucher_campaigns c ON c.campaign_id = tr.campaign_id
+                                 WHERE tr.tier_id = t.tier_id), '[]') AS rewards
+                FROM membership_tiers t WHERE t.is_active ORDER BY t.sort_order
+                """));
+        return m;
+    }
+
+    public static int save(Connection con, Form f, int userId) throws SQLException {
+        validate(f);
+        if (f.campaignId == null) {
+            int id = (int) insertId(con, """
+                    INSERT INTO voucher_campaigns (campaign_code, campaign_name, code_type, source, discount_type,
+                        discount_value, max_discount, gift_variant_id, gift_quantity, min_order, scope, starts_at, ends_at,
+                        valid_days_after_issue, total_limit, per_customer_limit, requires_member, promo_notice_no,
+                        promo_notice_date, created_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?::int, ?::smallint, ?, ?, ?, ?, ?::smallint, ?::int, ?::int, ?, ?, ?::date, ?)
+                    RETURNING campaign_id
+                    """, f.campaignCode, f.campaignName, f.codeType, f.source, f.discountType, f.discountValue,
+                    f.maxDiscount, f.giftVariantId, f.giftQuantity, f.minOrder, f.scope, f.startsAt, f.endsAt,
+                    f.validDaysAfterIssue, f.totalLimit, f.perCustomerLimit, f.requiresMember, f.promoNoticeNo,
+                    f.promoNoticeDate, userId);
+            writeTargets(con, id, f);
+            return id;
+        }
+        Map<String, Object> cur = one(con, """
+                SELECT status, EXISTS (SELECT 1 FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+                                       WHERE v.campaign_id = c.campaign_id AND vr.status IN ('HELD','APPLIED','RETURNED')) AS used
+                FROM voucher_campaigns c WHERE campaign_id = ? FOR UPDATE
+                """, f.campaignId);
+        if (cur == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if ("ENDED".equals(cur.get("status"))) throw new IllegalArgumentException("Chiến dịch đã kết thúc, không sửa được");
+        if (Boolean.TRUE.equals(cur.get("used"))) {
+            // Đã có đơn dùng: chỉ sửa tên, thời gian kết thúc, giới hạn, thông báo khuyến mại (luật giảm giữ nguyên để đối soát)
+            exec(con, """
+                    UPDATE voucher_campaigns SET campaign_name = ?, ends_at = ?, total_limit = ?::int,
+                           per_customer_limit = ?::int, promo_notice_no = ?, promo_notice_date = ?::date, updated_at = now()
+                    WHERE campaign_id = ?
+                    """, f.campaignName, f.endsAt, f.totalLimit, f.perCustomerLimit, f.promoNoticeNo,
+                    f.promoNoticeDate, f.campaignId);
+            return f.campaignId;
+        }
+        exec(con, """
+                UPDATE voucher_campaigns SET campaign_code = ?, campaign_name = ?, code_type = ?, source = ?,
+                    discount_type = ?, discount_value = ?, max_discount = ?, gift_variant_id = ?::int,
+                    gift_quantity = ?::smallint, min_order = ?, scope = ?, starts_at = ?, ends_at = ?,
+                    valid_days_after_issue = ?::smallint, total_limit = ?::int, per_customer_limit = ?::int,
+                    requires_member = ?, promo_notice_no = ?, promo_notice_date = ?::date, updated_at = now()
+                WHERE campaign_id = ?
+                """, f.campaignCode, f.campaignName, f.codeType, f.source, f.discountType, f.discountValue,
+                f.maxDiscount, f.giftVariantId, f.giftQuantity, f.minOrder, f.scope, f.startsAt, f.endsAt,
+                f.validDaysAfterIssue, f.totalLimit, f.perCustomerLimit, f.requiresMember, f.promoNoticeNo,
+                f.promoNoticeDate, f.campaignId);
+        exec(con, "DELETE FROM voucher_campaign_targets WHERE campaign_id = ?", f.campaignId);
+        writeTargets(con, f.campaignId, f);
+        return f.campaignId;
+    }
+
+    private static void validate(Form f) {
+        if (f.campaignCode == null || !f.campaignCode.matches("[A-Z0-9_-]{2,30}")) {
+            throw new IllegalArgumentException("Mã chiến dịch 2–30 ký tự: chữ in hoa, số, - hoặc _");
+        }
+        if (f.campaignName == null || f.campaignName.isBlank()) throw new IllegalArgumentException("Nhập tên chiến dịch");
+        if (!in(f.codeType, "SHARED", "PERSONAL")) throw new IllegalArgumentException("Chọn loại mã");
+        if (!in(f.source, "MANUAL", "TIER_REWARD", "WELCOME")) throw new IllegalArgumentException("Chọn nguồn");
+        if (!"MANUAL".equals(f.source) && !"PERSONAL".equals(f.codeType)) {
+            throw new IllegalArgumentException("Quà hạng / quà đăng ký phải là mã cá nhân");
+        }
+        if (!in(f.scope, "ALL", "PRODUCT", "VARIANT")) f.scope = "ALL";
+        if (f.minOrder == null) f.minOrder = BigDecimal.ZERO;
+        if (f.startsAt == null || f.endsAt == null || !f.endsAt.isAfter(f.startsAt)) {
+            throw new IllegalArgumentException("Thời gian kết thúc phải sau thời gian bắt đầu");
+        }
+        switch (f.discountType == null ? "" : f.discountType) {
+            case "PERCENT" -> {
+                if (f.discountValue == null || f.discountValue.signum() <= 0 || f.discountValue.compareTo(BigDecimal.valueOf(100)) > 0) {
+                    throw new IllegalArgumentException("Phần trăm giảm từ 1 đến 100");
+                }
+                if (f.maxDiscount == null || f.maxDiscount.signum() <= 0) {
+                    throw new IllegalArgumentException("Giảm theo % phải có mức giảm tối đa");
+                }
+                f.giftVariantId = null;
+                f.giftQuantity = null;
+            }
+            case "AMOUNT" -> {
+                if (f.discountValue == null || f.discountValue.signum() <= 0) throw new IllegalArgumentException("Nhập số tiền giảm");
+                f.maxDiscount = null;
+                f.giftVariantId = null;
+                f.giftQuantity = null;
+            }
+            case "GIFT_ITEM" -> {
+                if (f.giftVariantId == null) throw new IllegalArgumentException("Chọn túi quà tặng");
+                if (f.giftQuantity == null || f.giftQuantity <= 0) f.giftQuantity = 1;
+                f.discountValue = null;
+                f.maxDiscount = null;
+                f.scope = "ALL";
+            }
+            default -> throw new IllegalArgumentException("Chọn loại giảm");
+        }
+        if ("PRODUCT".equals(f.scope) && f.productIds.isEmpty()) throw new IllegalArgumentException("Chọn sản phẩm áp dụng");
+        if ("VARIANT".equals(f.scope) && f.variantIds.isEmpty()) throw new IllegalArgumentException("Chọn biến thể áp dụng");
+    }
+
+    private static boolean in(String v, String... options) {
+        return v != null && Set.of(options).contains(v);
+    }
+
+    private static void writeTargets(Connection con, int campaignId, Form f) throws SQLException {
+        if ("PRODUCT".equals(f.scope)) {
+            for (Integer p : f.productIds) {
+                exec(con, "INSERT INTO voucher_campaign_targets (campaign_id, product_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                        campaignId, p);
+            }
+        } else if ("VARIANT".equals(f.scope)) {
+            for (Integer v : f.variantIds) {
+                exec(con, "INSERT INTO voucher_campaign_targets (campaign_id, variant_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                        campaignId, v);
+            }
+        }
+    }
+
+    /** Kích hoạt / tạm dừng / kết thúc */
+    public static void setStatus(Connection con, int campaignId, String status) throws SQLException {
+        Map<String, Object> c = one(con, "SELECT status, ends_at > now() AS open FROM voucher_campaigns WHERE campaign_id = ? FOR UPDATE",
+                campaignId);
+        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        String cur = (String) c.get("status");
+        boolean allowed = switch (status) {
+            case "ACTIVE" -> ("DRAFT".equals(cur) || "PAUSED".equals(cur)) && (Boolean) c.get("open");
+            case "PAUSED" -> "ACTIVE".equals(cur);
+            case "ENDED" -> !"ENDED".equals(cur);
+            default -> false;
+        };
+        if (!allowed) {
+            throw new IllegalArgumentException("ACTIVE".equals(status) && !(Boolean) c.get("open")
+                    ? "Chiến dịch đã quá thời gian kết thúc, sửa ngày kết thúc trước" : "Không chuyển được trạng thái");
+        }
+        exec(con, "UPDATE voucher_campaigns SET status = ?, updated_at = now() WHERE campaign_id = ?", status, campaignId);
+        // Tạm dừng / kết thúc: KHÔNG nhả mã đang giữ ở đơn chờ. Khách đã thấy giá sau giảm, có thể đang quét QR
+        // chuyển khoản đúng số đó; gỡ mã lúc này làm đơn thiếu tiền. Đơn chờ đó xác nhận bình thường, mã mới thì không áp được.
+    }
+
+    public static void deleteDraft(Connection con, int campaignId) throws SQLException {
+        Map<String, Object> c = one(con, """
+                SELECT status, EXISTS (SELECT 1 FROM vouchers WHERE campaign_id = c.campaign_id) AS has_codes,
+                       EXISTS (SELECT 1 FROM tier_rewards WHERE campaign_id = c.campaign_id) AS has_tier
+                FROM voucher_campaigns c WHERE campaign_id = ?
+                """, campaignId);
+        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if (!"DRAFT".equals(c.get("status")) || Boolean.TRUE.equals(c.get("hasCodes")) || Boolean.TRUE.equals(c.get("hasTier"))) {
+            throw new IllegalArgumentException("Chỉ xóa được chiến dịch nháp chưa có mã, chưa gắn quà hạng");
+        }
+        exec(con, "DELETE FROM voucher_campaigns WHERE campaign_id = ?", campaignId);
+    }
+
+    /** Tạo mã chung (khách nào cũng nhập được) */
+    public static String createShared(Connection con, int campaignId, String rawCode, int userId) throws SQLException {
+        String code = VoucherService.normalize(rawCode);
+        if (!code.matches("[A-Z0-9]{4,20}")) throw new IllegalArgumentException("Mã 4–20 ký tự, chỉ chữ và số");
+        Map<String, Object> c = one(con, "SELECT code_type FROM voucher_campaigns WHERE campaign_id = ?", campaignId);
+        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if (!"SHARED".equals(c.get("codeType"))) throw new IllegalArgumentException("Chiến dịch mã cá nhân: dùng Phát mã cho khách");
+        if (one(con, "SELECT 1 FROM vouchers WHERE code = ?", code) != null) throw new IllegalArgumentException("Mã " + code + " đã tồn tại");
+        exec(con, """
+                INSERT INTO vouchers (campaign_id, code, valid_from, valid_until, issue_reason, issued_by)
+                SELECT campaign_id, ?, starts_at, ends_at, 'SHARED_CODE', ? FROM voucher_campaigns WHERE campaign_id = ?
+                """, code, userId, campaignId);
+        return code;
+    }
+
+    public static void revoke(Connection con, long voucherId, String note) throws SQLException {
+        if (note == null || note.isBlank()) throw new IllegalArgumentException("Nhập lý do thu hồi");
+        if (exec(con, """
+                UPDATE vouchers SET status = 'REVOKED', revoked_at = now(), revoke_note = ?
+                WHERE voucher_id = ? AND status = 'ACTIVE'
+                """, note.strip(), voucherId) == 0) {
+            throw new IllegalArgumentException("Chỉ thu hồi được mã chưa dùng");
+        }
+        // Mã đang giữ ở đơn chờ: giữ nguyên (cùng lý do như tạm dừng chiến dịch); lần áp đã APPLIED không đổi
+    }
+
+    /** Gắn / sửa / tắt quà của 1 hạng */
+    public static void setTierReward(Connection con, int tierId, int campaignId, int quantity, boolean active)
+            throws SQLException {
+        Map<String, Object> c = one(con, "SELECT code_type, source FROM voucher_campaigns WHERE campaign_id = ?", campaignId);
+        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if (!"PERSONAL".equals(c.get("codeType")) || !"TIER_REWARD".equals(c.get("source"))) {
+            throw new IllegalArgumentException("Quà hạng phải là chiến dịch mã cá nhân, nguồn Quà lên hạng");
+        }
+        if (quantity < 1 || quantity > 20) throw new IllegalArgumentException("Số mã mỗi lần từ 1 đến 20");
+        exec(con, """
+                INSERT INTO tier_rewards (tier_id, campaign_id, quantity, is_active) VALUES (?::smallint, ?, ?::smallint, ?)
+                ON CONFLICT (tier_id, campaign_id) DO UPDATE SET quantity = EXCLUDED.quantity, is_active = EXCLUDED.is_active
+                """, tierId, campaignId, quantity, active);
+    }
+}

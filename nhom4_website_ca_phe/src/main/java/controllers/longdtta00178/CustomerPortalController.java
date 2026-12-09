@@ -27,6 +27,7 @@ import util.longdtta00178.CustomerSettings;
  *      tier                               chi tiêu 12 tháng, phần chờ tính, hạng kế tiếp còn thiếu bao nhiêu
  *      consents                           lựa chọn nhận tin hiện tại
  *      tiers                              bảng các hạng (Sắt -> Thách Đấu) để vẽ thang hạng
+ *      voucher                            ưu đãi của tôi: mã voucher cá nhân (phần voucher)
  * POST /api/thanh-vien/tai-khoan action=
  *      updateProfile   displayName, email, birthDate (yyyy-MM-dd)
  *      changePassword  currentPassword, password, confirmPassword
@@ -57,6 +58,7 @@ public class CustomerPortalController extends BaseController {
             case "lots" -> portalDAO.lots(id);
             case "tier" -> portalDAO.tier(id);
             case "consents" -> portalDAO.consents(id);
+            case "voucher" -> service.voucher.VoucherReads.customerVouchers(id);   // "Ưu đãi của tôi" (phần voucher)
             case "tiers" -> customerDAO.listTiers().stream().filter(t -> Boolean.TRUE.equals(t.getIsActive()))
                     .map(t -> Map.<String, Object>of("tierCode", t.getTierCode(), "tierName", t.getTierName(),
                             "minSpend", t.getMinSpend(), "colorHex", t.getColorHex() == null ? "" : t.getColorHex()))

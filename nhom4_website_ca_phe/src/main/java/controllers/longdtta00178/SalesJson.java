@@ -104,6 +104,10 @@ public final class SalesJson {
         field(sb, "createdOperatorCode", inv.getCreatedOperatorCode()).append(',');
         field(sb, "createdOperatorName", inv.getCreatedOperatorName()).append(',');
         field(sb, "totalAmount", inv.getTotalAmount()).append(',');
+        field(sb, "discountAmount", inv.getDiscountAmount()).append(',');     // voucher
+        field(sb, "discountReclaim", inv.getDiscountReclaim()).append(',');
+        field(sb, "voucherCode", inv.getVoucherCode()).append(',');
+        field(sb, "netAmount", inv.getNetAmount()).append(',');
         field(sb, "paidAmount", inv.getPaidAmount()).append(',');
         field(sb, "dueAmount", inv.getDueAmount()).append(',');
         field(sb, "expireInSeconds", inv.getExpireInSeconds()).append(',');   // đơn chờ: còn n giây thì tự hủy

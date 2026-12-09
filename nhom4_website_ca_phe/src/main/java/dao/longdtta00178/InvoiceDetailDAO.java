@@ -32,7 +32,10 @@ public class InvoiceDetailDAO {
                    u.username AS account_username,
                    (oc.operator_code || ' · ' || oc.full_name) AS created_operator_name, (ocf.operator_code || ' · ' || ocf.full_name) AS confirmed_operator_name,
                    (ocn.operator_code || ' · ' || ocn.full_name) AS cancelled_operator_name,
-                   t.total_amount,
+                   t.total_amount, t.discount_amount, t.discount_reclaim, t.net_amount,
+                   (SELECT v.code FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+                     WHERE vr.sales_invoice_id = si.sales_invoice_id AND vr.status IN ('HELD','APPLIED','RETURNED')
+                     ORDER BY vr.redemption_id DESC LIMIT 1) AS voucher_code,
                    COALESCE(p.paid, 0) AS paid_amount, COALESCE(p.refunded, 0) AS refunded_amount,
                    COALESCE(p.paid, 0) - COALESCE(p.refunded, 0) AS net_revenue,
                    -- hạn đổi / trả tính từ đơn gốc đầu tiên: đơn đổi kế thừa hạn của đơn đã đổi (08/12)

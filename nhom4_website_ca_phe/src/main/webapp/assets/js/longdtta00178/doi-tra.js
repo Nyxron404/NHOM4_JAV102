@@ -859,6 +859,7 @@ function updateForm(e) {
     const needEl = document.getElementById("submitNeed");
     needEl.innerHTML = need.length ? '<i class="bi bi-exclamation-circle"></i>' + esc(need.join(" · ")) : "";
     needEl.hidden = need.length === 0;
+    if (typeof voucherReturnPreview === "function") voucherReturnPreview();   // voucher đơn gốc
     renderSteps();
 }
 
@@ -986,6 +987,8 @@ function buildForm(action, reason) {
 
 async function submit(action) {
     msg("submitMsg", "");
+    // Voucher đơn gốc (R2): phiếu làm khách mất ưu đãi -> hỏi lại trước khi lưu
+    if (action === "create" && typeof voucherConfirmBeforeSubmit === "function" && !(await voucherConfirmBeforeSubmit())) return;
     const channel = document.getElementById("fChannel").value;
     const s = stepState();
     let reason;

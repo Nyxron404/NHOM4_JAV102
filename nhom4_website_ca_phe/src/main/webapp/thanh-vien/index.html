@@ -39,6 +39,7 @@
   <div class="nav nav-pills mb-3" id="tabs">
     <a href="#" class="nav-link active" data-tab="tier"><i class="bi bi-trophy me-1"></i>Hạng</a>
     <a href="#" class="nav-link" data-tab="orders"><i class="bi bi-receipt me-1"></i>Đơn hàng</a>
+    <a href="#" class="nav-link" data-tab="vouchers"><i class="bi bi-ticket-perforated me-1"></i>Ưu đãi</a>
     <a href="#" class="nav-link" data-tab="lots"><i class="bi bi-upc-scan me-1"></i>Lô đã mua</a>
     <a href="#" class="nav-link" data-tab="account"><i class="bi bi-person-gear me-1"></i>Tài khoản</a>
   </div>
@@ -64,6 +65,15 @@
       <h2><i class="bi bi-receipt"></i>Đơn đã mua</h2>
       <div id="orders"></div>
       <button class="btn btn-tv-line w-100 mt-2" id="btnMore" hidden>Xem thêm</button>
+    </div>
+  </div>
+
+  <!-- ƯU ĐÃI CỦA TÔI (voucher cá nhân) -->
+  <div id="tab-vouchers" hidden>
+    <div class="tv-card">
+      <h2><i class="bi bi-ticket-perforated"></i>Ưu đãi của tôi</h2>
+      <p class="tv-muted">Đọc mã cho nhân viên khi thanh toán. Mỗi mã dùng 1 lần, cho đơn đã gắn tài khoản của bạn.</p>
+      <div id="vouchers"></div>
     </div>
   </div>
 
@@ -171,6 +181,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="../assets/js/longdtta00178/thanh-vien-common.js?v=20261210a"></script>
-<script src="../assets/js/longdtta00178/thanh-vien.js?v=20261210a"></script>
+<script src="../assets/js/voucher/thanh-vien-voucher.js?v=20261210v"></script>
+<script src="../assets/js/longdtta00178/thanh-vien.js?v=20261210v"></script>
 </body>
 </html>

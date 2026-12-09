@@ -14,10 +14,10 @@ const STATUS_LABEL = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJEC
 /* ---------- Tab ---------- */
 function showTab(name) {
     document.querySelectorAll("#tabs .nav-link").forEach(a => a.classList.toggle("active", a.dataset.tab === name));
-    ["tier", "orders", "lots", "account"].forEach(t => document.getElementById("tab-" + t).hidden = t !== name);
+    ["tier", "orders", "vouchers", "lots", "account"].forEach(t => document.getElementById("tab-" + t).hidden = t !== name);
     if (!loaded[name]) {
         loaded[name] = true;
-        ({ tier: loadTier, orders: () => loadOrders(true), lots: loadLots, account: loadAccount })[name]();
+        ({ tier: loadTier, orders: () => loadOrders(true), vouchers: loadVouchers, lots: loadLots, account: loadAccount })[name]();
     }
 }
 document.getElementById("tabs").addEventListener("click", e => {

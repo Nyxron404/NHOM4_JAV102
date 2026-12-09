@@ -125,6 +125,8 @@ public class CustomerDAO {
                 insertConsent(con, customerId, "ACCOUNT", true, policyVersion, "WEB_SIGNUP", ip, userAgent);
                 insertConsent(con, customerId, "PROMOTION", promotionConsent, policyVersion, "WEB_SIGNUP", ip, userAgent);
                 insertConsent(con, customerId, "ZALO_MESSAGE", zaloConsent, policyVersion, "WEB_SIGNUP", ip, userAgent);
+                // Voucher chào mừng (chiến dịch nguồn WELCOME đang chạy). Lỗi không chặn đăng ký.
+                service.voucher.VoucherService.issueWelcome(con, customerId);
                 con.commit();
                 return customerId;
             } catch (SQLException e) {

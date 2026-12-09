@@ -18,7 +18,7 @@ public class BestSellingProductsReport {
             )
             SELECT pr.product_id, pr.product_code, pr.product_name,
                    SUM(sil.quantity) AS quantity_sold,
-                   SUM(sil.quantity * sil.unit_price) AS sales_amount
+                   SUM((sil.quantity * sil.unit_price - COALESCE((SELECT SUM(va.amount) FROM voucher_line_allocations va JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id AND vr.status IN ('APPLIED','RETURNED') WHERE va.sales_line_id = sil.sales_line_id), 0))) AS sales_amount
             FROM sales_invoice_lines sil
             JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id
             JOIN paid ON paid.sales_invoice_id = si.sales_invoice_id

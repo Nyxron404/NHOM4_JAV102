@@ -1,0 +1,45 @@
+/* =====================================================================
+   VOUCHER: ô mã giảm giá ở POS, dòng giảm giá, trang quản lý voucher
+   ===================================================================== */
+.voucher-bar { padding: 6px 12px; border-bottom: 1px solid var(--c-line, #E7E0D6); background: var(--c-surface, #fff); font-size: 15px; }
+.voucher-bar .vc-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 34px; }
+.voucher-bar .bi-ticket-perforated { font-size: 20px; color: var(--c-brand, #6F4E37); }
+.voucher-bar .vc-input { flex: 1 1 140px; max-width: 200px; font-size: 16px; text-transform: uppercase; border-radius: 2px; }
+.voucher-bar .vc-btn { background: #fff; border: 1px solid var(--c-line-strong, #CFC4B4); font-weight: bold; border-radius: 2px; }
+.voucher-bar .vc-applied { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; background: #EEF7EE;
+    border: 1px dashed #4C9A55; color: #2F6B36; font-weight: bold; border-radius: 2px; }
+.voucher-bar .vc-amount { color: #2F6B36; font-weight: bold; }
+.voucher-bar .vc-btn-x { margin-left: auto; color: var(--c-bad, #B3261E); border: 1px solid #E8B4AF; background: #fff; border-radius: 2px; }
+.voucher-bar .vc-err { color: var(--c-bad, #B3261E); width: 100%; }
+.voucher-bar .vc-note { color: var(--c-muted, #78716C); }
+.voucher-bar .vc-codes { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 4px; }
+.voucher-bar .vc-chip { border: 1px solid #4C9A55; color: #2F6B36; background: #fff; border-radius: 2px; padding: 2px 8px; font-size: 13px; }
+.voucher-bar .vc-chip:hover { background: #EEF7EE; }
+.pay-discount { font-size: 14px; margin-bottom: 2px; }
+.pay-discount .kv { display: flex; justify-content: space-between; margin: 0; padding: 1px 0; }
+.pay-discount .kv-discount span:last-child { color: #2F6B36; font-weight: 700; }
+
+/* Trang quản lý voucher */
+.vc-page { padding: 16px; max-width: 1280px; margin: 0 auto; }
+.vc-page .vc-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.vc-page table { font-size: 14px; }
+.vc-page .vc-status { font-size: 12px; font-weight: bold; padding: 2px 8px; border-radius: 2px; }
+.vc-status.s-DRAFT { background: #EEE; color: #555; }
+.vc-status.s-ACTIVE { background: #E3F2E5; color: #2F6B36; }
+.vc-status.s-PAUSED { background: #FFF4DC; color: #8A5A00; }
+.vc-status.s-ENDED { background: #F3E3E1; color: #8E2A20; }
+.vc-status.s-USED { background: #E8EEF8; color: #2C4E86; }
+.vc-status.s-REVOKED, .vc-status.s-EXPIRED { background: #F3E3E1; color: #8E2A20; }
+.vc-page .vc-section { border: 1px solid #E7E0D6; background: #fff; padding: 12px; margin-bottom: 12px; }
+.vc-page .vc-targets { max-height: 220px; overflow: auto; border: 1px solid #E7E0D6; padding: 6px; }
+.vc-page .vc-mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: bold; letter-spacing: .5px; }
+
+/* Đổi / trả: tóm tắt voucher đơn gốc */
+.rt-voucher { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; margin: 8px 0;
+    border: 1px dashed #4C9A55; background: #F3FAF3; font-size: 14px; }
+.rt-voucher.is-warn { border-color: #B3261E; background: #FDF1F0; }
+.rt-voucher .bi { font-size: 20px; color: #2F6B36; }
+
+/* Hộp thoại Bootstrap của trang voucher nằm trên thanh đầu trang / menu của giao diện chung */
+.modal-backdrop { z-index: 3000; }
+#formModal, #tierModal { z-index: 3010; }

@@ -650,6 +650,7 @@ function renderOrder() {
         setSummary(0, 0, 0, 0, 0);
         renderExchangeNote(null);
         posCustomer.render(document.getElementById("customerBar"), null);       // khách thành viên
+        posVoucher.render(document.getElementById("voucherBar"), null);         // mã giảm giá
         updateLinesMore();
             return;
     }
@@ -672,8 +673,9 @@ function renderOrder() {
         : rows.map(rowHtmlOrder).join("") + missing.map(missingLotHtml).join("");
 
     const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
-    setSummary(rows.length + missing.length, totalQty, inv.totalAmount, inv.paidAmount, inv.dueAmount, inv);
+    setSummary(rows.length + missing.length, totalQty, inv.netAmount ?? inv.totalAmount, inv.paidAmount, inv.dueAmount, inv);
     renderExchangeNote(inv);
+    posVoucher.render(document.getElementById("voucherBar"), inv);           // mã giảm giá
     // Khách thành viên: chỉ tải lại khi đổi sang đơn khác (không gọi API mỗi lần sửa số lượng)
     const custBar = document.getElementById("customerBar");
     if (custBar.dataset.invoice !== String(inv.salesInvoiceId) || custBar.hidden) {
@@ -874,6 +876,16 @@ function setSummary(rows, bags, total, paid, due, inv) {
     document.getElementById("sumAvail").textContent = money(credit + back);
     document.getElementById("sumCredit").textContent = "−" + money(credit);
     document.getElementById("sumBack").textContent = money(back);
+    // Voucher: tiền hàng - giảm giá (+ thu lại ưu đãi đơn gốc khi đổi hàng) -> tổng thanh toán
+    const discount = inv ? Number(inv.discountAmount || 0) : 0;
+    const reclaim = inv ? Number(inv.discountReclaim || 0) : 0;
+    document.getElementById("discountRows").hidden = !(discount > 0 || reclaim > 0);
+    document.getElementById("discountRow").hidden = !(discount > 0);
+    document.getElementById("reclaimRow").hidden = !(reclaim > 0);
+    document.getElementById("sumGross").textContent = money(inv ? inv.totalAmount : 0);
+    document.getElementById("discountLabel").textContent = "Giảm giá" + (inv && inv.voucherCode ? " (" + inv.voucherCode + ")" : "");
+    document.getElementById("sumDiscount").textContent = "−" + money(discount);
+    document.getElementById("sumReclaim").textContent = money(reclaim);
     document.getElementById("sumRows").textContent = rows + " dòng";
     document.getElementById("sumBags").textContent = bags + " túi";
     document.getElementById("sumTotal").textContent = money(total);
@@ -1117,7 +1129,7 @@ function showConfirmModal() {
     document.querySelector("#confirmChangeRow span").textContent = transfer ? "Thối tiền mặt" : "Tiền thối lại";
     document.getElementById("confirmTitle").innerHTML =
         '<i class="bi bi-check-circle-fill text-success"></i> Đã xác nhận đơn ' + esc(order.invoice.invoiceNo);
-    document.getElementById("confirmTotal").textContent = money(order.invoice.totalAmount);
+    document.getElementById("confirmTotal").textContent = money(order.invoice.netAmount ?? order.invoice.totalAmount);
     // Đơn đổi: tách số cấn trừ từ hàng hoàn và số khách thực trả
     const credit = order.payments
         .filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE" && p.methodCode === "EXCHANGE_CREDIT")
@@ -1125,7 +1137,7 @@ function showConfirmModal() {
     document.getElementById("confirmCreditRow").style.display = credit > 0 ? "" : "none";
     document.getElementById("confirmDueRow").style.display = credit > 0 ? "" : "none";
     document.getElementById("confirmCredit").textContent = "−" + money(credit);
-    document.getElementById("confirmDue").textContent = money(Math.max(0, Number(order.invoice.totalAmount) - credit));
+    document.getElementById("confirmDue").textContent = money(Math.max(0, Number(order.invoice.netAmount ?? order.invoice.totalAmount) - credit));
     document.getElementById("confirmCash").textContent = money(cashGiven);
     document.getElementById("confirmChange").textContent = money(change);
     document.getElementById("confirmMethod").textContent = order.payments
@@ -1231,7 +1243,12 @@ function showBill() {
     const paid = order.payments.filter(p => p.status === "SUCCESS" && p.paymentKind === "CHARGE");
     document.getElementById("billSums").innerHTML =
         billRow("Tổng số lượng", bags)
-        + billRow("TỔNG CỘNG", billMoney(inv.totalAmount), "bill-total")
+        + (Number(inv.discountAmount) > 0 || Number(inv.discountReclaim) > 0
+            ? billRow("Tiền hàng", billMoney(inv.totalAmount))
+              + (Number(inv.discountAmount) > 0 ? billRow("Giảm giá" + (inv.voucherCode ? " (" + esc(inv.voucherCode) + ")" : ""), "−" + billMoney(inv.discountAmount)) : "")
+              + (Number(inv.discountReclaim) > 0 ? billRow("Thu lại ưu đãi", billMoney(inv.discountReclaim)) : "")
+            : "")
+        + billRow("TỔNG CỘNG", billMoney(inv.netAmount ?? inv.totalAmount), "bill-total")
         + paid.map(p => billRow(esc(p.methodName), billMoney(p.amount))).join("")
         + (cashGiven > 0 ? billRow(transfer ? "Khách chuyển" : "Khách đưa", billMoney(cashGiven)) : "")
         + (cashGiven > 0 || change > 0 ? billRow("Tiền thối", billMoney(change)) : "");

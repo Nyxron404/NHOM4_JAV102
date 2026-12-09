@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261208t" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208r" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r" />
+    <link rel="stylesheet" href="../../assets/css/voucher/voucher.css?v=20261210v" />
     <title>Đổi / trả hàng</title>
   </head>
   <body class="sales-ui">
@@ -172,6 +173,8 @@
             <div class="rt-warn" id="blockedNote" hidden><i class="bi bi-exclamation-octagon"></i>
               <span>Có túi không đạt tiêu chí nhóm "Dấu hiệu đã mở": cửa hàng không nhận đổi / trả túi đó.
               Bỏ túi đó ở bước 2, hoặc dùng Ghi nhận từ chối để lưu ảnh và gắn cờ đơn.</span></div>
+            <!-- Voucher đơn gốc: phần giảm của túi trả, giữ / thu hồi / khôi phục mã (doi-tra-voucher.js) -->
+            <div class="rt-voucher" id="voucherNote" hidden></div>
             <div class="rt-summary" id="rtSummary"></div>
             <div class="order-msg" id="submitMsg"></div>
             <div class="rt-need" id="submitNeed" hidden></div>
@@ -482,6 +485,7 @@
     </div>
 
     <script src="../../assets/js/shared.js?v=20261208y"></script>
-    <script src="../../assets/js/longdtta00178/doi-tra.js?v=20261208t"></script>
+    <script src="../../assets/js/voucher/doi-tra-voucher.js?v=20261210v"></script>
+    <script src="../../assets/js/longdtta00178/doi-tra.js?v=20261210v"></script>
   </body>
 </html>

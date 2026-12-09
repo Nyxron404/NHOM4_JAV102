@@ -326,6 +326,7 @@ public class SepayDAO {
         String sql = """
                 SELECT (SELECT COALESCE(SUM(quantity * unit_price), 0)
                         FROM sales_invoice_lines WHERE sales_invoice_id = ?)
+                     - (SELECT discount_amount - discount_reclaim FROM sales_invoices WHERE sales_invoice_id = ?)   -- voucher
                      - (SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0)
                         FROM payments WHERE sales_invoice_id = ? AND status = 'SUCCESS')
                      - fn_exchange_credit(?)
@@ -335,6 +336,7 @@ public class SepayDAO {
             ps.setLong(1, invoiceId);
             ps.setLong(2, invoiceId);
             ps.setLong(3, invoiceId);
+            ps.setLong(4, invoiceId);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return rs.getBigDecimal(1);
