@@ -390,6 +390,16 @@ public class ActuatorApi implements ServletContextListener {
                     TOTAL_TIME.get() / 1000000.0
             );
 
+            long requests = REQUEST_COUNT.get();
+
+            // Thời gian xử lý trung bình mỗi request (ms)
+            result.put(
+                    "http.server.duration.avg",
+                    requests > 0
+                            ? Math.round(TOTAL_TIME.get() / 1000.0 / requests) / 1000.0
+                            : 0
+            );
+
             result.put(
                     "jvm.memory.used",
                     memory.getHeapMemoryUsage().getUsed()
