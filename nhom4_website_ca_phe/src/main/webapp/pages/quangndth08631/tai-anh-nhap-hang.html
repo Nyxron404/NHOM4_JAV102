@@ -27,6 +27,11 @@
         .drop div { margin: 0; }
         .preview { width: 100%; max-height: 520px; object-fit: contain; border-radius: 10px; border: 1px solid var(--c-line);
                    margin-top: 12px; display: none; background: var(--c-bg); cursor: zoom-in; }
+        .scan-box { position: relative; }
+        .scan-box.scanning::after { content: ""; position: absolute; left: 0; right: 0; top: 12px; height: 3px;
+                   background: #f59e0b; box-shadow: 0 0 14px 5px rgba(245,158,11,.55); pointer-events: none;
+                   animation: scan-line 2s ease-in-out infinite alternate; }
+        @keyframes scan-line { to { top: calc(100% - 3px); } }
         .status { margin-top: 10px; font-size: 13px; line-height: 1.5; color: #6b4f37; min-height: 18px; }
         .status.err { color: var(--c-bad); }
         .status.ok { color: #067647; }
@@ -103,7 +108,7 @@
                 <div><b>Chọn hoặc chụp ảnh</b></div>
                 <div>JPG / PNG / WEBP, tối đa 10MB — có thể kéo thả vào đây</div>
             </label>
-            <img id="preview" class="preview" alt="Ảnh hóa đơn" title="Bấm để phóng to">
+            <div class="scan-box" id="scanBox"><img id="preview" class="preview" alt="Ảnh hóa đơn" title="Bấm để phóng to"></div>
             <button type="button" id="btnScan" class="btn btn-accent btn-block" disabled>Đọc ảnh bằng AI</button>
             <div id="status" class="status"></div>
         </div>
@@ -190,6 +195,6 @@
 <div class="zoom" id="zoom"><img id="zoomImg" alt=""></div>
 
 <script src="../assets/js/shared.js?v=20261208y"></script>
-<script src="../assets/js/quangndth08631-ai-nhap-hang.js?v=20261208i"></script>
+<script src="../assets/js/quangndth08631-ai-nhap-hang.js?v=20261209a"></script>
 </body>
 </html>

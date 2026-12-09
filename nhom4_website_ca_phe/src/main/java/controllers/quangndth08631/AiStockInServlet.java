@@ -74,11 +74,11 @@ public class AiStockInServlet extends HttpServlet {
               Ngày ... tháng ... năm ...: <invoice date>
             Return ONLY one JSON object, no markdown, with exactly these keys:
             {"supplierName":"","supplierAddress":"","supplierPhone":"","invoiceNo":"",
-             "items":[{"no":1,"name":"","unit":"","quantity":1,"unitPrice":0,"amount":0}],
+             "items":[{"name":"","unit":"","quantity":1,"unitPrice":0}],
              "total":0,"totalInWords":"","invoiceDate":"YYYY-MM-DD"}
             Rules:
             - One item per table row, in the same order as STT. name = column Tên, unit = column ĐVT (gói, túi, kg...).
-            - quantity, unitPrice, amount, total are plain integers: remove dots, commas and "đ" (34.000 -> 34000).
+            - quantity, unitPrice, total are plain integers: remove dots, commas and "đ" (34.000 -> 34000).
             - supplierPhone: digits only, keep a leading 0 (e.g. 0912345678).
             - invoiceDate: convert "ngày 7 tháng 12 năm 2026" to "2026-12-07".
             - invoiceNo: the invoice number (Số / No.) if printed, else "".
@@ -142,7 +142,7 @@ public class AiStockInServlet extends HttpServlet {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             log("AiStockIn: gọi Ollama lỗi: " + e);
             resp.setStatus(HttpServletResponse.SC_BAD_GATEWAY);
-            resp.getWriter().write("{\"error\":\"Máy AI đang tắt hoặc không kết nối được. Bạn có thể nhập tay.\",\"detail\":"
+            resp.getWriter().write("{\"error\":\"Mất kết nối với AI. Bạn có thể nhập tay.\",\"detail\":"
                     + json(e.getMessage()) + "}");
         }
     }
@@ -157,7 +157,7 @@ public class AiStockInServlet extends HttpServlet {
                 + "\"model\":" + json(model) + ","
                 + "\"stream\":false,"
                 + "\"format\":\"json\","
-                + "\"keep_alive\":\"30m\","
+                + "\"keep_alive\":-1,"
                 + "\"options\":{\"temperature\":0},"
                 + "\"messages\":[{\"role\":\"user\",\"content\":" + json(PROMPT) + ","
                 + "\"images\":[" + json(base64Image) + "]}]}";
