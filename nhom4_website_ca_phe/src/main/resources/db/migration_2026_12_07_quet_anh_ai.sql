@@ -1,4 +1,4 @@
--- Quét ảnh phiếu nhập bằng AI (phần Nhập kho - Quang)
+-- Quét ảnh phiếu nhập bằng AI (phần Nhập kho AI - Minh, minhpvth08530)
 -- 1) Lưu ảnh hóa đơn vào phiếu nhập
 ALTER TABLE purchase_invoices
     ADD COLUMN IF NOT EXISTS invoice_image_url text,

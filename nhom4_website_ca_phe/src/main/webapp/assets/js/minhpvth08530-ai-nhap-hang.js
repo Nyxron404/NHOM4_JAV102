@@ -1,11 +1,11 @@
-/* Quét ảnh phiếu nhập bằng AI (Nguyễn Đăng Quang - quangndth08631)
+/* Quét ảnh phiếu nhập bằng AI (Phạm Văn Minh - minhpvth08530)
    Ảnh -> POST ai-stock-in (action=scan) -> Ollama trả JSON hóa đơn -> điền form
    Form: Nhà cung cấp / Địa chỉ / SĐT / STT | Tên | ĐVT | SL | Giá | Thành tiền / Tổng / Tổng viết chữ / Ngày
    Xác nhận -> POST ai-stock-in (action=confirm) -> tạo phiếu nhập AI + lô LOTddMM-nnn + cộng tồn */
 (function () {
     "use strict";
 
-    const AI_URL = location.pathname;                                    // /<ctx>/quangndth08631/ai-stock-in
+    const AI_URL = location.pathname;                                    // /<ctx>/minhpvth08530/ai-stock-in
     const CTX = AI_URL.replace(/\/quangndth08631\/ai-stock-in.*$/, "");
     
     const $ = (s) => document.querySelector(s);

@@ -95,8 +95,8 @@ public class AuthFilter implements Filter {
         PATH_PERMISSIONS.put("/pages/hieulnmth08470/kiem-ke.html", "INVENTORY_MANAGE|INVENTORY_COUNT");
         PATH_PERMISSIONS.put("/pages/hieulnmth08470/thong-bao.html", "INVENTORY_MANAGE");
         PATH_PERMISSIONS.put("/pages/quangndth08631/nhap-kho.html", "INVENTORY_MANAGE");
-        PATH_PERMISSIONS.put("/pages/quangndth08631/ai-nhap-hang.jsp", "INVENTORY_MANAGE");
-        PATH_PERMISSIONS.put("/quangndth08631/ai-stock-in", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/pages/minhpvth08530/tai-anh-nhap-hang.html", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/minhpvth08530/ai-stock-in", "INVENTORY_MANAGE");
         PATH_PERMISSIONS.put("/api/kho", "INVENTORY_MANAGE|INVENTORY_VIEW|INVENTORY_COUNT");   // [Quyền quầy]
         PATH_PERMISSIONS.put("/api/kiem-ke", "INVENTORY_MANAGE|INVENTORY_COUNT");               // [Quyền quầy]
         PATH_PERMISSIONS.put("/api/purchase-invoices", "INVENTORY_MANAGE");

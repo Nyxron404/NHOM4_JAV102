@@ -24,12 +24,12 @@ import java.util.Map;
  * POST /api/variants action=
  *      create (UC60) | update (UC61) | delete (UC62) | complete (UC63)
  *      activate (UC64) | deactivate (UC65)
- *      assign field=region|variety|process|roastLevel valueId= (UC66..UC69)
+ *      assign field=variety|process|roastLevel valueId= (vùng trồng lấy theo sản phẩm)
  *      brewMethods brewMethodId=..&amp;note_{id}=.. (UC70)
  *      flavorProfile aromaScore..aftertasteScore, flavorNoteId=.. (UC71)
  *      lotPrice id=&lt;lot_id&gt;&amp;salePrice=&amp;reason=&amp;note=&amp;effectiveAt=   đổi giá / hẹn giờ đổi giá lô
  *      lotPriceCancel id=&lt;lot_price_id&gt;                     hủy giá hẹn giờ chưa đến hạn
- * create / update / complete nhận thêm grindSizeId, weightG, minStockLevel (biến thể = 1 loại túi bán).
+ * create / update / complete nhận grindSizeId. Khối lượng nằm ở lots.weight_g; tồn tối thiểu lưu theo variant_id + weight_g.
  * </pre>
  */
 @WebServlet("/api/variants")
@@ -228,14 +228,12 @@ public class VariantController extends BaseController {
         return ok("Đã gán " + label + " cho biến thể");
     }
 
-    /** Trường chung của create / update / complete: mã, tên, độ xay, khối lượng, tồn tối thiểu. */
+    /** Trường chung của create / update / complete: mã, tên, độ xay. Khối lượng và tồn tối thiểu quản lý theo lô. */
     private static ProductVariant read(HttpServletRequest request) {
         ProductVariant variant = new ProductVariant();
         variant.setVariantCode(text(request, "variantCode"));
         variant.setVariantName(text(request, "variantName"));
         variant.setGrindSizeId(optionalInt(request, "grindSizeId"));
-        variant.setWeightG(optionalInt(request, "weightG"));
-        variant.setMinStockLevel(optionalInt(request, "minStockLevel"));
         variant.setCodeHint(text(request, "codeHint"));
         return variant;
     }

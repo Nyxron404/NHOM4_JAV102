@@ -21,7 +21,8 @@ import java.util.Set;
  * Truy cập bảng product_variants và các bảng N-N của biến thể — UC59..UC71.
  * Mô hình 3 lớp: Sản phẩm (loài + vùng) → Biến thể (giống + sơ chế + rang + độ xay; vùng lấy từ sản phẩm)
  * → Lô (khối lượng túi + giá bán theo lô). Tồn và tồn tối thiểu tính theo biến thể + khối lượng
- * (view v_variant_weight_stock, bảng variant_weight_min_stock).
+ * (view v_variant_weight_stock, bảng variant_weight_min_stock). Cột product_variants.weight_g và
+ * product_variants.min_stock_level là cột cũ, không còn dùng cho nghiệp vụ hiện tại.
  */
 public class ProductVariantDAO {
 
@@ -108,8 +109,8 @@ public class ProductVariantDAO {
     }
 
     /**
-     * UC60 - Thêm biến thể. Đủ 4 thuộc tính chuyên môn (vùng trồng, giống, sơ chế, mức rang)
-     * + độ xay + khối lượng và sản phẩm đang kinh doanh thì lưu ACTIVE, ngược lại lưu DRAFT.
+     * Thêm biến thể. Đủ 4 thuộc tính chuyên môn (vùng trồng, giống, sơ chế, mức rang)
+     * + độ xay và sản phẩm đang kinh doanh thì lưu ACTIVE, ngược lại lưu DRAFT. Khối lượng được nhập theo lô.
      */
     public int insert(ProductVariant variant) throws SQLException {
         String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
@@ -170,9 +171,7 @@ public class ProductVariantDAO {
                     : currentProductId(connection, variant.getVariantId());
             Integer targetRegion = productOrigin(connection, targetProduct)[1];
             checkLocked(connection, variant.getVariantId(), false, "grind_size_id", variant.getGrindSizeId());
-            if (targetRegion != null) {
-                checkLocked(connection, variant.getVariantId(), false, "region_id", targetRegion);
-            }
+            checkLocked(connection, variant.getVariantId(), false, "region_id", targetRegion);
             checkVarietySpecies(connection, targetProduct, currentVarietyId(connection, variant.getVariantId()));
             if (!variant.hasPackInfo() && DaoSupport.exists(connection,
                     "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_id = ? AND status <> 'DRAFT')",
@@ -183,7 +182,7 @@ public class ProductVariantDAO {
                      UPDATE product_variants
                      SET variant_code = ?, variant_name = ?,
                          product_id = COALESCE(?, product_id),
-                         grind_size_id = ?, region_id = COALESCE(?, region_id)
+                         grind_size_id = ?, region_id = ?
                      WHERE variant_id = ?
                      """)) {
                 statement.setString(1, code);
@@ -255,9 +254,9 @@ public class ProductVariantDAO {
     }
 
     /**
-     * Khóa sửa (đã chốt): biến thể đã có phiếu nhập / hóa đơn thì không đổi được vùng, giống, sơ chế,
-     * mức rang, độ xay, khối lượng — các túi đã nhập thuộc quy cách cũ. Ô đang trống (biến thể nháp do
-     * nhập kho tự tạo) vẫn được điền lần đầu. pairs = cột, giá trị mới, cột, giá trị mới...
+     * Khóa sửa: biến thể đã có phiếu nhập / hóa đơn thì không đổi được vùng, giống, sơ chế,
+     * mức rang và độ xay. Ô đang trống (biến thể nháp do nhập kho tự tạo) vẫn được điền lần đầu.
+     * Khối lượng thuộc từng lô, không phải thuộc tính của biến thể. pairs = cột, giá trị mới, cột, giá trị mới...
      * Tên cột chỉ lấy từ hằng trong lớp này, không lấy từ request.
      * @param keepNull true = giá trị mới null nghĩa là "không đổi" (assign / hoàn thiện nháp)
      */
@@ -271,15 +270,15 @@ public class ProductVariantDAO {
         params.add(variantId);
         for (int i = 0; i < pairs.length; i += 2) {
             if (keepNull && pairs[i + 1] == null) continue;
-            where.append(" OR (").append(pairs[i]).append(" IS NOT NULL AND ")
-                 .append(pairs[i]).append(" IS DISTINCT FROM CAST(? AS integer))");
+            where.append(" OR (").append(pairs[i])
+                 .append(" IS DISTINCT FROM CAST(? AS integer))");
             params.add(pairs[i + 1]);
         }
         if (DaoSupport.exists(connection, "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_id = ? AND ("
                 + where + "))", params.toArray())) {
             throw new IllegalStateException("Biến thể đã có phiếu nhập hoặc hóa đơn nên không đổi được vùng trồng, "
-                    + "giống, sơ chế, mức rang, độ xay và khối lượng (các túi đã nhập thuộc quy cách cũ). "
-                    + "Cần quy cách khác thì hãy thêm biến thể mới.");
+                    + "giống, sơ chế, mức rang và độ xay (các túi đã nhập thuộc quy cách cũ). "
+                    + "Khối lượng được quản lý riêng theo từng lô. Cần quy cách khác thì hãy thêm biến thể mới.");
         }
     }
 
