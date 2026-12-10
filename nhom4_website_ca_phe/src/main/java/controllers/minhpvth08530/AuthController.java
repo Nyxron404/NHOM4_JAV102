@@ -49,8 +49,8 @@ public class AuthController extends BaseController {
         if ("profile".equals(action)) {
             return found(accountDAO.profile((Integer) session.getAttribute(AuthSession.USER_ID)), "tài khoản");
         }
-        if (session.getAttribute(AuthSession.PIN_SET) == null) {
-            // Phiên mở từ trước khi có PIN cá nhân: hỏi DB một lần rồi nhớ trong phiên
+        if (!AuthSession.pinSet(session)) {
+            // Chưa có PIN trong phiên (phiên cũ, hoặc chủ vừa đặt PIN hộ ở máy khác): hỏi lại DB rồi nhớ trong phiên
             session.setAttribute(AuthSession.PIN_SET,
                     accountDAO.hasPin((Integer) session.getAttribute(AuthSession.USER_ID)));
         }

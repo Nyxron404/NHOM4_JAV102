@@ -42,6 +42,8 @@ import uri.DBConnect;
  *   GET                       -> trang tai-anh-nhap-hang.html
  *   GET  ?action=lookups      -> NCC (kèm SĐT, địa chỉ), biến thể, ánh xạ tên hàng NCC -> biến thể
  *   POST action=scan  image   -> gửi ảnh cho Ollama, trả nguyên JSON của Ollama (message.content là JSON hóa đơn)
+ *   GET  ?action=checkImage&hash=<sha256> -> ảnh này đã nhập kho ở phiếu nào chưa (cảnh báo quét lại ảnh cũ)
+ *   POST action=warmup        -> nạp sẵn model vào RAM khi mở trang (không chờ), để lần quét đầu không bị chậm / lỗi
  *   POST action=confirm       -> lưu ảnh + tạo NCC (nếu mới) + phiếu nhập AI + dòng + lô LOTddMM-nnn,
  *                                ghi ánh xạ tên hàng -> biến thể, xác nhận phiếu (cộng tồn)
  *
@@ -57,9 +59,22 @@ public class AiStockInServlet extends HttpServlet {
     private static final Pattern WEIGHT = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(kg|g|gr|gram)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern PHONE = Pattern.compile("^(\\+84|0)[0-9]{9,10}$");
 
+    /*
+     * HTTP/1.1: HttpClient mặc định thử nâng cấp HTTP/2 (h2c) với địa chỉ http://, một số Ollama / đường hầm (ngrok,
+     * cloudflared) xử lý không ổn. Kết nối cũ để lâu bị phía kia đóng thì lần gửi đầu lỗi -> callOllama thử lại.
+     */
     private static final HttpClient CLIENT = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(15))
             .build();
+
+    /** Thời gian chờ AI đọc 1 ảnh (lần đầu phải nạp model nên lâu hơn). */
+    private static final Duration SCAN_TIMEOUT = Duration.ofSeconds(240);
+    /** Số lần gửi tối đa khi lỗi kết nối nhanh (kết nối cũ bị đóng, Ollama đang khởi động, 502/503). */
+    private static final int MAX_ATTEMPTS = 3;
+    /** Lỗi xảy ra trong khoảng này kể từ lúc gửi mới coi là lỗi kết nối để thử lại (không lặp lại cả 1 lần đọc dài). */
+    private static final long RETRY_WINDOW_MS = 20_000;
+    private static volatile long lastWarmup;
 
     /** Câu lệnh cho AI: đọc hóa đơn theo đúng mẫu Nhà cung cấp / Địa chỉ / SĐT / bảng STT-Tên-ĐVT-SL-Giá-Thành tiền / Tổng */
     static final String PROMPT = """
@@ -88,6 +103,22 @@ public class AiStockInServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        if ("checkImage".equals(req.getParameter("action"))) {
+            resp.setContentType("application/json; charset=UTF-8");
+            String hash = req.getParameter("hash");
+            if (hash == null || !hash.matches("[0-9a-f]{64}")) {
+                resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                resp.getWriter().write("{\"error\":\"Mã ảnh không hợp lệ\"}");
+                return;
+            }
+            try (Connection conn = DBConnect.getConnection()) {
+                resp.getWriter().write("{\"duplicate\":" + duplicateJson(conn, hash) + "}");
+            } catch (SQLException e) {
+                log("AiStockIn: kiểm tra ảnh trùng lỗi: " + e);
+                resp.getWriter().write("{\"duplicate\":null}");   // không chặn người dùng chỉ vì lỗi kiểm tra
+            }
+            return;
+        }
         if ("lookups".equals(req.getParameter("action"))) {
             resp.setContentType("application/json; charset=UTF-8");
             try {
@@ -110,6 +141,8 @@ public class AiStockInServlet extends HttpServlet {
             handleConfirm(req, resp);
         } else if ("scan".equals(action)) {
             handleScan(req, resp);
+        } else if ("warmup".equals(action)) {
+            resp.getWriter().write("{\"ok\":true,\"started\":" + warmup() + "}");
         } else {
             resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             resp.getWriter().write("{\"error\":\"Thao tác AI không hợp lệ\"}");
@@ -145,9 +178,10 @@ public class AiStockInServlet extends HttpServlet {
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             log("AiStockIn: gọi Ollama lỗi: " + e);
-            resp.setStatus(HttpServletResponse.SC_BAD_GATEWAY);
-            resp.getWriter().write("{\"error\":\"Mất kết nối với AI. Bạn có thể nhập tay.\",\"detail\":"
-                    + json(e.getMessage()) + "}");
+            resp.setStatus(e instanceof java.net.http.HttpTimeoutException
+                    ? HttpServletResponse.SC_GATEWAY_TIMEOUT : HttpServletResponse.SC_BAD_GATEWAY);
+            resp.getWriter().write("{\"error\":" + json(friendlyError(e)) + ",\"detail\":"
+                    + json(String.valueOf(e.getMessage())) + "}");
         }
     }
 
@@ -168,17 +202,88 @@ public class AiStockInServlet extends HttpServlet {
 
         HttpRequest.Builder b = HttpRequest.newBuilder()
                 .uri(URI.create(base + "/api/chat"))
-                .timeout(Duration.ofSeconds(180))
+                .timeout(SCAN_TIMEOUT)
                 .header("Content-Type", "application/json");
         if (key != null) b.header("X-Api-Key", key);
+        HttpRequest request = b.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
 
-        HttpResponse<String> response = CLIENT.send(
-                b.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(),
-                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IOException("HTTP " + response.statusCode());
+        for (int attempt = 1; ; attempt++) {
+            long started = System.currentTimeMillis();
+            try {
+                HttpResponse<String> response = CLIENT.send(request,
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                int status = response.statusCode();
+                if (status >= 200 && status < 300) {
+                    return response.body();
+                }
+                IOException error = new IOException("HTTP " + status);
+                boolean transientStatus = status == 429 || status == 502 || status == 503 || status == 504;
+                if (!transientStatus || attempt >= MAX_ATTEMPTS
+                        || System.currentTimeMillis() - started > RETRY_WINDOW_MS) {
+                    throw error;
+                }
+                log("AiStockIn: Ollama trả " + status + ", thử lại lần " + (attempt + 1));
+            } catch (java.net.http.HttpTimeoutException e) {
+                throw e;   // AI đã nhận ảnh nhưng đọc quá lâu: không gửi lại
+            } catch (IOException e) {
+                if (attempt >= MAX_ATTEMPTS || System.currentTimeMillis() - started > RETRY_WINDOW_MS) {
+                    throw e;
+                }
+                log("AiStockIn: lỗi kết nối Ollama (" + e + "), thử lại lần " + (attempt + 1));
+            }
+            Thread.sleep(1500L * attempt);
         }
-        return response.body();
+    }
+
+    /**
+     * Nạp sẵn model khi mở trang: gửi /api/generate không có prompt (Ollama chỉ load model, keep_alive -1 giữ mãi).
+     * Chạy nền, không chờ; 5 phút mới gửi lại 1 lần. Lỗi thì bỏ qua (lúc quét sẽ báo lỗi rõ ràng).
+     */
+    private boolean warmup() {
+        String url = config("OLLAMA_URL");
+        long now = System.currentTimeMillis();
+        if (url == null || now - lastWarmup < 300_000) {
+            return false;
+        }
+        lastWarmup = now;
+        String base = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+        String model = config("OLLAMA_MODEL");
+        if (model == null) model = "qwen2.5vl:3b";
+        HttpRequest.Builder b = HttpRequest.newBuilder()
+                .uri(URI.create(base + "/api/generate"))
+                .timeout(Duration.ofSeconds(180))
+                .header("Content-Type", "application/json");
+        String key = config("OLLAMA_KEY");
+        if (key != null) b.header("X-Api-Key", key);
+        String body = "{\"model\":" + json(model) + ",\"keep_alive\":-1}";
+        CLIENT.sendAsync(b.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(),
+                        HttpResponse.BodyHandlers.discarding())
+                .whenComplete((response, error) -> {
+                    if (error != null || response.statusCode() >= 300) {
+                        lastWarmup = 0;   // lần mở trang sau thử nạp lại
+                        log("AiStockIn: nạp sẵn model lỗi: " + (error != null ? error : "HTTP " + response.statusCode()));
+                    }
+                });
+        return true;
+    }
+
+    /** Câu báo lỗi dễ hiểu cho người dùng theo loại lỗi khi gọi Ollama. */
+    private static String friendlyError(Exception e) {
+        if (e instanceof java.net.http.HttpTimeoutException) {
+            return "AI đọc ảnh quá lâu (hơn " + SCAN_TIMEOUT.toSeconds() + " giây). Thử lại, hoặc chụp ảnh gần và rõ hơn, "
+                    + "hoặc nhập tay.";
+        }
+        if (e instanceof java.net.ConnectException) {
+            return "Không kết nối được máy chạy AI (Ollama chưa bật hoặc OLLAMA_URL sai). Bạn có thể nhập tay.";
+        }
+        String message = String.valueOf(e.getMessage());
+        if (message.startsWith("HTTP 404")) {
+            return "Máy AI chưa có model đọc ảnh (OLLAMA_MODEL). Bạn có thể nhập tay.";
+        }
+        if (message.startsWith("HTTP 401") || message.startsWith("HTTP 403")) {
+            return "Máy AI từ chối truy cập (kiểm tra OLLAMA_KEY). Bạn có thể nhập tay.";
+        }
+        return "Mất kết nối với AI sau " + MAX_ATTEMPTS + " lần thử. Bấm Đọc ảnh lại, hoặc nhập tay.";
     }
 
     // ------------------------------------------------------------------ Xác nhận nhập kho
@@ -210,6 +315,7 @@ public class AiStockInServlet extends HttpServlet {
         // Lưu ảnh trước (ngoài transaction); lỗi DB thì xóa lại ảnh
         InvoiceImageStorage storage = new InvoiceImageStorage(getServletContext());
         InvoiceImageStorage.Stored stored = null;
+        String imageHash = null;
         Part image = req.getPart("image");
         if (image != null && image.getSize() > 0) {
             String ext = InvoiceImageStorage.extension(image.getContentType());
@@ -218,9 +324,28 @@ public class AiStockInServlet extends HttpServlet {
                 resp.getWriter().write("{\"error\":\"Ảnh hóa đơn phải là JPG/PNG/WEBP, tối đa 10MB\"}");
                 return;
             }
+            byte[] bytes;
             try (InputStream in = image.getInputStream()) {
-                stored = storage.save(in.readAllBytes(), ext, req.getContextPath());
+                bytes = in.readAllBytes();
             }
+            imageHash = sha256(bytes);
+            // Ảnh này đã nhập kho rồi: hỏi lại người dùng (gửi lại với force=1 nếu đúng là nhập thêm)
+            if (!"1".equals(req.getParameter("force"))) {
+                String duplicate;
+                try (Connection conn = DBConnect.getConnection()) {
+                    duplicate = duplicateJson(conn, imageHash);
+                } catch (SQLException e) {
+                    log("AiStockIn: kiểm tra ảnh trùng lỗi: " + e);
+                    duplicate = "null";
+                }
+                if (!"null".equals(duplicate)) {
+                    resp.setStatus(HttpServletResponse.SC_CONFLICT);
+                    resp.getWriter().write("{\"error\":\"Ảnh hóa đơn này đã được nhập kho trước đó\",\"duplicate\":"
+                            + duplicate + "}");
+                    return;
+                }
+            }
+            stored = storage.save(bytes, ext, req.getContextPath());
         }
 
         long invoiceId;
@@ -243,7 +368,7 @@ public class AiStockInServlet extends HttpServlet {
                         + "AND status <> 'CANCELLED'", supplierId, invoiceNo)) {
                     throw new IllegalArgumentException("Số hóa đơn " + invoiceNo + " của nhà cung cấp này đã được nhập");
                 }
-                invoiceId = insertInvoice(conn, supplierId, invoiceNo, invoiceDate, userId, stored);
+                invoiceId = insertInvoice(conn, supplierId, invoiceNo, invoiceDate, userId, stored, imageHash);
 
                 String day = LocalDate.now(VN).format(DateTimeFormatter.ofPattern("ddMM"));
                 lockLotSequence(conn, day);
@@ -355,11 +480,11 @@ public class AiStockInServlet extends HttpServlet {
     }
 
     private long insertInvoice(Connection conn, int supplierId, String invoiceNo, Date invoiceDate, int userId,
-                               InvoiceImageStorage.Stored image) throws SQLException {
+                               InvoiceImageStorage.Stored image, String imageHash) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO purchase_invoices (supplier_id, invoice_no, invoice_date, input_method, status, created_by,
-                                               invoice_image_url, invoice_image_public_id)
-                VALUES (?, ?, ?, 'AI', 'DRAFT', ?, ?, ?) RETURNING purchase_invoice_id
+                                               invoice_image_url, invoice_image_public_id, invoice_image_sha256)
+                VALUES (?, ?, ?, 'AI', 'DRAFT', ?, ?, ?, ?) RETURNING purchase_invoice_id
                 """)) {
             ps.setInt(1, supplierId);
             ps.setString(2, invoiceNo);
@@ -367,9 +492,49 @@ public class AiStockInServlet extends HttpServlet {
             ps.setInt(4, userId);
             ps.setString(5, image == null ? null : image.url());
             ps.setString(6, image == null ? null : image.publicId());
+            ps.setString(7, image == null ? null : imageHash);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return rs.getLong(1);
+            }
+        }
+    }
+
+    /** SHA-256 (hex thường) của ảnh gốc: cùng 1 file ảnh thì cùng mã. */
+    private static String sha256(byte[] bytes) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Phiếu nhập (chưa hủy) gần nhất có cùng ảnh hóa đơn, dạng JSON; "null" nếu chưa có. */
+    private static String duplicateJson(Connection conn, String hash) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                SELECT pi.purchase_invoice_id, pi.invoice_no, pi.invoice_date, pi.status, s.supplier_name,
+                       to_char(pi.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM/YYYY HH24:MI') AS created_text,
+                       u.full_name
+                FROM purchase_invoices pi
+                JOIN suppliers s ON s.supplier_id = pi.supplier_id
+                LEFT JOIN users u ON u.user_id = pi.created_by
+                WHERE pi.invoice_image_sha256 = ? AND pi.status <> 'CANCELLED'
+                ORDER BY pi.created_at DESC
+                LIMIT 1
+                """)) {
+            ps.setString(1, hash);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return "null";
+                }
+                return "{\"id\":" + rs.getLong("purchase_invoice_id")
+                        + ",\"invoiceNo\":" + json(rs.getString("invoice_no"))
+                        + ",\"invoiceDate\":" + json(String.valueOf(rs.getDate("invoice_date")))
+                        + ",\"status\":" + json(rs.getString("status"))
+                        + ",\"supplierName\":" + json(rs.getString("supplier_name"))
+                        + ",\"createdAt\":" + json(rs.getString("created_text"))
+                        + ",\"createdBy\":" + json(rs.getString("full_name")) + "}";
             }
         }
     }

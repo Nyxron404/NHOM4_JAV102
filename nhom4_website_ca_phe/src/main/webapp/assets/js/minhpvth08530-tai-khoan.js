@@ -539,10 +539,13 @@
                         <tr><th>Tên</th><td>${esc(u.fullName)}</td><th>Vai trò</th><td>${esc(u.roleName)}</td></tr>
                         <tr><th>Điện thoại</th><td>${esc(u.phone || "")}</td><th>Ngày tạo</th><td>${dateTime(u.createdAt)}</td></tr>
                         <tr><th>Email</th><td>${esc(u.email || "")}</td><th>Đăng nhập gần nhất</th><td>${dateTime(u.lastLoginAt)}</td></tr>
+                        <tr><th>Mã PIN</th><td colspan="3">${u.pinSet ? "Đã đặt " + dateTime(u.pinSetAt) : "Chưa đặt"}${u.pinFailedCount ? ` · nhập sai ${u.pinFailedCount} lần liên tiếp` : ""}</td></tr>
                       </table>
                       <div class="detail-buttons">
                         ${self ? "" : `<button type="button" class="btn-big warn" data-act="delete">
                           <svg viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-3 6h12l-1 12H7L6 9Zm4 2v8h1.5v-8H10Zm3.5 0v8H15v-8h-1.5Z"/></svg> Xoá</button>`}
+                        ${self ? "" : `<button type="button" class="btn-big" data-act="pin">
+                          <i class="bi bi-shield-lock"></i> Đặt lại PIN</button>`}
                         <button type="button" class="btn-big primary" data-act="edit">
                           <svg viewBox="0 0 24 24"><path d="M4 17.2V20h2.8l8.3-8.3-2.8-2.8L4 17.2Zm13.7-7.5a1 1 0 0 0 0-1.4L15.7 6.3a1 1 0 0 0-1.4 0l-1.1 1.1 2.8 2.8 1.7-1.5ZM14 18h6v2h-6v-2Z"/></svg> Cập nhật</button>
                       </div>
@@ -558,7 +561,8 @@
             });
             const user = result.rows.find((u) => u.userId === state.open);
             $$("[data-act]", box).forEach((btn) => {
-                btn.onclick = () => (btn.dataset.act === "edit" ? showEditor(user) : deleteUser(user));
+                btn.onclick = () => (btn.dataset.act === "edit" ? showEditor(user)
+                    : btn.dataset.act === "pin" ? resetPin(user) : deleteUser(user));
             });
         }
 
@@ -632,6 +636,28 @@
                 button.disabled = false;
             }
         });
+
+        // ---------- Chủ đặt lại PIN khóa màn hình cho nhân viên (không xem được PIN cũ)
+        function resetPin(user) {
+            const pinField = (name, label) => `<div class="acc-field"><label>${label}</label>
+                <input name="${name}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></div>`;
+            const form = openModal({
+                title: "Đặt lại mã PIN",
+                submitText: "Lưu PIN",
+                body: `<p style="line-height:1.6">Đặt PIN mới (4–6 chữ số) cho <b>${esc(user.username)}</b> (${esc(user.fullName)}).
+                    PIN cũ không xem được. Lưu xong hãy báo PIN mới cho nhân viên; số lần nhập sai được xóa về 0.</p>
+                    ${pinField("pin", "PIN mới")}${pinField("confirmPin", "Nhập lại PIN")}`,
+                onSubmit: async (data) => {
+                    if (!/^\d{4,6}$/.test(data.pin || "")) throw new Error("PIN gồm 4 đến 6 chữ số");
+                    if (data.pin !== data.confirmPin) throw new Error("PIN nhập lại không khớp");
+                    const result = await api("accounts", { form: { action: "resetPin", id: user.userId, ...data } });
+                    toast(result.message);
+                    await loadUsers();
+                },
+            });
+            form.querySelectorAll('input[inputmode="numeric"]').forEach((input) =>
+                input.addEventListener("input", () => { input.value = input.value.replace(/\D/g, "").slice(0, 6); }));
+        }
 
         // ---------- Xoá nhân viên
         function deleteUser(user) {

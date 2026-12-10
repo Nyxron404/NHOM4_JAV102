@@ -392,6 +392,33 @@ public class AccountDAO {
         }
     }
 
+    /**
+     * Chủ cửa hàng đặt lại PIN cho nhân viên (VD nhân viên quên PIN): ghi PIN mới, xóa số lần nhập sai, ghi nhật ký.
+     * Chủ không xem được PIN cũ (chỉ lưu bản băm). Không tự mở khóa tài khoản đang LOCKED (dùng nút mở khóa riêng).
+     */
+    public void adminSetPin(int adminId, int userId, String pin, String confirmPin) throws SQLException {
+        validatePin(pin);
+        if (!pin.equals(confirmPin)) {
+            throw new IllegalArgumentException("PIN nhập lại không khớp");
+        }
+        try (Connection connection = DaoSupport.openConnection()) {
+            DaoSupport.inTransaction(connection, c -> {
+                int updated = exec(c, """
+                        UPDATE users SET pin_hash = ?, pin_set_at = now(), pin_failed_count = 0
+                        WHERE user_id = ?
+                        """, PasswordHasher.hash(pin), userId);
+                if (updated != 1) {
+                    throw new IllegalArgumentException("Không tìm thấy tài khoản");
+                }
+                exec(c, """
+                        INSERT INTO audit_logs (user_id, action, entity_type, entity_id)
+                        VALUES (?, 'RESET_USER_PIN', 'users', ?)
+                        """, adminId, userId);
+                return null;
+            });
+        }
+    }
+
     /** PIN 4-6 chữ số. Không chặn PIN "dễ đoán" (0000, 1234...): nhân viên tự chọn, Kai chốt 10/12. */
     private static void validatePin(String pin) {
         if (pin == null || !pin.matches("\\d{4,6}")) {
@@ -410,6 +437,7 @@ public class AccountDAO {
         String sql = """
                 SELECT u.user_id, u.username, u.full_name, u.email, u.phone, u.status,
                        u.role_id, r.role_name, r.role_code, u.created_at, u.last_login_at,
+                       (u.pin_hash IS NOT NULL) AS pin_set, u.pin_set_at, u.pin_failed_count,
                        EXISTS (SELECT 1 FROM role_permissions rp JOIN permissions p ON p.permission_id = rp.permission_id
                                WHERE rp.role_id = u.role_id AND p.permission_code = 'USER_MANAGE') AS is_manager,
                        COUNT(*) OVER () AS total_rows

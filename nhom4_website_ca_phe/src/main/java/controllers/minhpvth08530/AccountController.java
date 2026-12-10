@@ -23,6 +23,7 @@ import java.util.Map;
  *      update id, fullName, email, phone                           (UC11)
  *      lock id, reason (UC12) | unlock id, reason (UC13)
  *      resetPassword id                                            (UC14)
+ *      resetPin id, pin, confirmPin                                chủ đặt lại PIN khóa màn hình của nhân viên
  *      changeRole id, roleId                                       (UC15)
  * </pre>
  */
@@ -137,6 +138,11 @@ public class AccountController extends BaseController {
                 Map<String, Object> body = ok("Đã đặt lại mật khẩu. Mật khẩu tạm chỉ hiện một lần.");
                 body.put("temporaryPassword", temporary);
                 return body;
+            }
+            case "resetPin" -> {
+                accountDAO.adminSetPin(adminId, id, request.getParameter("pin"), request.getParameter("confirmPin"));
+                // Phiên đang mở của nhân viên: PIN mới có hiệu lực ngay ở lần mở khóa tiếp theo (kiểm tra trong DB)
+                return ok("Đã đặt lại mã PIN. Hãy báo PIN mới cho nhân viên");
             }
             case "changeRole" -> {
                 accountDAO.changeRole(adminId, id, optionalInt(request, "roleId"));

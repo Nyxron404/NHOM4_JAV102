@@ -9,7 +9,11 @@
     const CTX = AI_URL.replace(/\/quangndth08631\/ai-stock-in.*$/, "");
     
     const $ = (s) => document.querySelector(s);
-    const state = { suppliers: [], variants: [], mappings: [], file: null, busy: false };
+    const state = { suppliers: [], variants: [], mappings: [], file: null, busy: false,
+                    work: null,        // ảnh đã xoay / cắt (Blob) để gửi AI; null = dùng ảnh gốc
+                    hash: null,        // SHA-256 ảnh gốc
+                    duplicate: null,   // phiếu nhập cũ có cùng ảnh
+                    xhr: null };       // yêu cầu quét đang chạy (để Hủy)
 
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
     const num = (v) => { const n = Number(String(v ?? "").replace(/[^\d-]/g, "")); return Number.isFinite(n) ? n : 0; };
@@ -250,11 +254,192 @@
         if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { setStatus("Chỉ nhận ảnh JPG, PNG hoặc WEBP.", "err"); return; }
         if (file.size > 10 * 1024 * 1024) { setStatus("Ảnh lớn hơn 10MB.", "err"); return; }
         state.file = file;
-        const prev = $("#preview");
-        prev.src = URL.createObjectURL(file);
-        prev.style.display = "block";
+        state.work = null;
+        cancelCrop();
+        showPreview(file);
+        $("#imgTools").hidden = false;
         $("#btnScan").disabled = false;
-        setStatus("Bấm \"Đọc ảnh bằng AI\" để điền form, hoặc nhập tay bên phải.");
+        setStatus("Bấm \"Đọc ảnh bằng AI\" để điền form, hoặc nhập tay bên phải. Ảnh nghiêng thì xoay / cắt trước.");
+        checkDuplicate(file);
+    }
+
+    function showPreview(blob) {
+        const prev = $("#preview");
+        if (prev.dataset.url) URL.revokeObjectURL(prev.dataset.url);
+        prev.dataset.url = URL.createObjectURL(blob);
+        prev.src = prev.dataset.url;
+        prev.style.display = "block";
+    }
+
+    /* ---------------- (2) Cảnh báo ảnh đã nhập kho ----------------
+       Mã SHA-256 của ảnh gốc; server so với purchase_invoices.invoice_image_sha256 */
+    async function sha256Hex(blob) {
+        if (!window.crypto?.subtle) return null;   // trang không chạy HTTPS: bỏ qua, server vẫn kiểm tra lúc nhập kho
+        const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function duplicateText(d) {
+        const status = d.status === "CONFIRMED" ? "đã nhập kho" : "đang nháp";
+        return `Ảnh này đã dùng cho phiếu nhập ${d.invoiceNo} (${d.supplierName}, ngày HĐ ${d.invoiceDate ? d.invoiceDate.split("-").reverse().join("/") : "?"}, `
+            + `${status}${d.createdBy ? ", " + d.createdBy : ""} lúc ${d.createdAt}).`;
+    }
+
+    async function checkDuplicate(file) {
+        const box = $("#dupWarn");
+        box.hidden = true;
+        state.hash = null;
+        state.duplicate = null;
+        try {
+            const hash = await sha256Hex(file);
+            if (!hash || state.file !== file) return;
+            state.hash = hash;
+            const res = await fetch(AI_URL + "?action=checkImage&hash=" + hash, { cache: "no-store" });
+            const data = await res.json().catch(() => ({}));
+            if (state.file !== file || !data.duplicate) return;
+            state.duplicate = data.duplicate;
+            box.innerHTML = `<i class="bi bi-exclamation-triangle"></i> ${esc(duplicateText(data.duplicate))}
+                <br>Kiểm tra kỹ để không nhập kho 2 lần.`;
+            box.hidden = false;
+        } catch (e) {
+            /* không kiểm tra được thì thôi, server vẫn chặn lúc xác nhận */
+        }
+    }
+
+    /* ---------------- (4) Xoay / cắt ảnh trước khi quét ----------------
+       Chỉ đổi ảnh gửi cho AI; ảnh lưu kèm phiếu nhập vẫn là ảnh gốc. */
+    function currentImage() { return state.work || state.file; }
+
+    async function loadBitmap(blob) {
+        if (window.createImageBitmap) return createImageBitmap(blob);
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = reject;
+            img.src = URL.createObjectURL(blob);
+        });
+    }
+
+    function canvasBlob(canvas) {
+        return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    }
+
+    async function rotate(deg) {
+        if (!state.file || state.busy) return;
+        const bmp = await loadBitmap(currentImage());
+        const canvas = document.createElement("canvas");
+        canvas.width = bmp.height;
+        canvas.height = bmp.width;
+        const ctx = canvas.getContext("2d");
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate(deg * Math.PI / 180);
+        ctx.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+        bmp.close?.();
+        state.work = await canvasBlob(canvas);
+        cancelCrop();
+        showPreview(state.work);
+    }
+
+    function originalImage() {
+        if (!state.file || state.busy) return;
+        state.work = null;
+        cancelCrop();
+        showPreview(state.file);
+    }
+
+    const crop = { on: false, start: null, rect: null };
+
+    /* Khung ảnh thật bên trong <img> (object-fit: contain có thể chừa viền trống) */
+    function imageBox() {
+        const img = $("#preview");
+        const r = img.getBoundingClientRect();
+        const scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+        const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+        return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h, scale };
+    }
+
+    function startCrop() {
+        if (!state.file || state.busy) return;
+        crop.on = true;
+        crop.rect = null;
+        $("#scanBox").classList.add("cropping");
+        $("#cropActions").hidden = false;
+        $("#btnCropApply").disabled = true;
+        setStatus("Kéo chuột (hoặc ngón tay) trên ảnh để chọn vùng hóa đơn, rồi bấm Áp dụng.");
+    }
+
+    function cancelCrop() {
+        crop.on = false;
+        crop.rect = null;
+        crop.start = null;
+        $("#scanBox")?.classList.remove("cropping");
+        const sel = $("#cropRect");
+        if (sel) sel.hidden = true;
+        const actions = $("#cropActions");
+        if (actions) actions.hidden = true;
+    }
+
+    function drawCropRect() {
+        const sel = $("#cropRect");
+        if (!crop.rect) { sel.hidden = true; return; }
+        const host = $("#scanBox").getBoundingClientRect();
+        const box = imageBox();
+        Object.assign(sel.style, {
+            left: (box.left - host.left + crop.rect.x * box.width) + "px",
+            top: (box.top - host.top + crop.rect.y * box.height) + "px",
+            width: (crop.rect.w * box.width) + "px",
+            height: (crop.rect.h * box.height) + "px",
+        });
+        sel.hidden = false;
+    }
+
+    function cropPoint(e) {
+        const box = imageBox();
+        const clamp = (v) => Math.min(1, Math.max(0, v));
+        return { x: clamp((e.clientX - box.left) / box.width), y: clamp((e.clientY - box.top) / box.height) };
+    }
+
+    function bindCrop() {
+        const img = $("#preview");
+        img.addEventListener("pointerdown", (e) => {
+            if (!crop.on) return;
+            e.preventDefault();
+            img.setPointerCapture(e.pointerId);
+            crop.start = cropPoint(e);
+            crop.rect = null;
+            drawCropRect();
+        });
+        img.addEventListener("pointermove", (e) => {
+            if (!crop.on || !crop.start) return;
+            const p = cropPoint(e);
+            crop.rect = { x: Math.min(p.x, crop.start.x), y: Math.min(p.y, crop.start.y),
+                          w: Math.abs(p.x - crop.start.x), h: Math.abs(p.y - crop.start.y) };
+            drawCropRect();
+        });
+        img.addEventListener("pointerup", () => {
+            if (!crop.on) return;
+            crop.start = null;
+            const ok = crop.rect && crop.rect.w > 0.05 && crop.rect.h > 0.05;
+            if (!ok) { crop.rect = null; drawCropRect(); }
+            $("#btnCropApply").disabled = !ok;
+        });
+        window.addEventListener("resize", () => { if (crop.on) drawCropRect(); });
+    }
+
+    async function applyCrop() {
+        if (!crop.rect) return;
+        const bmp = await loadBitmap(currentImage());
+        const sx = Math.round(crop.rect.x * bmp.width), sy = Math.round(crop.rect.y * bmp.height);
+        const sw = Math.max(1, Math.round(crop.rect.w * bmp.width)), sh = Math.max(1, Math.round(crop.rect.h * bmp.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = sw;
+        canvas.height = sh;
+        canvas.getContext("2d").drawImage(bmp, sx, sy, sw, sh, 0, 0, sw, sh);
+        bmp.close?.();
+        state.work = await canvasBlob(canvas);
+        cancelCrop();
+        showPreview(state.work);
+        setStatus("Đã cắt ảnh. Bấm \"Đọc ảnh bằng AI\" để điền form.");
     }
 
     function parseModel(data) {
@@ -269,44 +454,173 @@
         return /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) && !Number.isNaN(Date.parse(s)) ? s : "";
     }
 
-    /* % chỉ là ước lượng theo thời gian, dừng ở 95% cho tới khi AI trả kết quả */
-    let stopProgress = () => {};
-    function startProgress(expected = 90) {
-        const t0 = Date.now();
-        const tick = () => {
-            const s = Math.round((Date.now() - t0) / 1000);
-            const pct = Math.min(95, Math.round((s / expected) * 100));
-            setStatus(`Đang đọc ảnh... khoảng ${pct}% (${s} giây)`);
-        };
-        tick();
-        const timer = setInterval(tick, 500);
+    /* ---------------- Thanh tiến trình ----------------
+       0–15%: tải ảnh lên (số thật, theo XHR upload.onprogress).
+       15–97%: AI đang đọc — ước lượng theo thời gian các lần quét trước (lưu localStorage), tiến chậm dần,
+       không bao giờ đứng yên ở 95% như bản cũ; AI trả kết quả thì nhảy 100%. */
+    const DURATION_KEY = "aiScanSeconds";
+    function expectedSeconds() {
+        try {
+            const list = JSON.parse(localStorage.getItem(DURATION_KEY) || "[]").filter((n) => n > 0);
+            if (list.length) return Math.max(10, list.reduce((a, b) => a + b, 0) / list.length);
+        } catch (e) { /* bỏ qua */ }
+        return 45;
+    }
+    function rememberSeconds(sec) {
+        try {
+            const list = JSON.parse(localStorage.getItem(DURATION_KEY) || "[]");
+            list.push(Math.round(sec));
+            localStorage.setItem(DURATION_KEY, JSON.stringify(list.slice(-5)));
+        } catch (e) { /* bỏ qua */ }
+    }
+
+    const progress = { timer: 0, t0: 0, aiStart: 0, upload: 0, expected: 45, pct: 0 };
+    function showPercent(pct, text) {
+        progress.pct = Math.max(progress.pct, Math.min(100, pct));   // không bao giờ lùi
+        const p = Math.floor(progress.pct);
+        $("#scanBar").style.width = p + "%";
+        $("#scanPct").textContent = p + "%";
+        $("#scanBarText").textContent = text;
+    }
+    function tickProgress() {
+        const now = Date.now();
+        const total = Math.round((now - progress.t0) / 1000);
+        if (!progress.aiStart && now - progress.t0 > 20_000) progress.aiStart = now;   // trình duyệt không báo % tải lên
+        if (!progress.aiStart) {
+            showPercent(progress.upload * 15, `Đang tải ảnh lên... (${total} giây)`);
+            return;
+        }
+        const t = (now - progress.aiStart) / 1000;
+        const tau = progress.expected / 2;   // tới thời gian thường mất thì được ~86% của đoạn AI
+        const pct = 15 + 82 * (1 - Math.exp(-t / tau));
+        const hint = t > progress.expected * 1.5 ? "lâu hơn thường lệ, vẫn đang chờ AI" : `thường mất ~${Math.round(progress.expected)} giây`;
+        showPercent(pct, `AI đang đọc ảnh... ${total} giây (${hint})`);
+    }
+    function startProgress() {
+        Object.assign(progress, { t0: Date.now(), aiStart: 0, upload: 0, expected: expectedSeconds(), pct: 0 });
+        $("#scanProgress").hidden = false;
         $("#scanBox").classList.add("scanning");
-        stopProgress = () => { clearInterval(timer); $("#scanBox").classList.remove("scanning"); };
+        setStatus("");
+        tickProgress();
+        progress.timer = setInterval(tickProgress, 250);
+    }
+    function stopProgress(ok) {
+        clearInterval(progress.timer);
+        $("#scanBox").classList.remove("scanning");
+        if (ok) {
+            if (progress.aiStart) rememberSeconds((Date.now() - progress.aiStart) / 1000);
+            showPercent(100, "Xong");
+            setTimeout(() => { $("#scanProgress").hidden = true; }, 1200);
+        } else {
+            $("#scanProgress").hidden = true;
+        }
+    }
+
+    /* Ảnh chụp điện thoại thường 3000–4000px: thu về tối đa 2000px cho AI đọc nhanh hơn, gửi nhẹ hơn.
+       Ảnh lưu kèm phiếu nhập (lúc Xác nhận) vẫn là ảnh gốc. */
+    async function scaledForAi(file) {
+        const MAX = 2000;
+        try {
+            const bitmap = await createImageBitmap(file);
+            const scale = Math.min(1, MAX / Math.max(bitmap.width, bitmap.height));
+            if (scale === 1 && file.size <= 1.5 * 1024 * 1024) { bitmap.close?.(); return file; }
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(bitmap.width * scale);
+            canvas.height = Math.round(bitmap.height * scale);
+            canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            bitmap.close?.();
+            const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.9));
+            return blob && blob.size < file.size ? new File([blob], "hoa-don.jpg", { type: "image/jpeg" }) : file;
+        } catch (e) {
+            return file;   // trình duyệt cũ không hỗ trợ: gửi ảnh gốc
+        }
+    }
+
+    /* Gửi bằng XHR để có % tải ảnh lên thật */
+    function postScan(fd) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            state.xhr = xhr;
+            xhr.open("POST", AI_URL);
+            xhr.responseType = "text";
+            xhr.upload.onprogress = (e) => { if (e.lengthComputable) progress.upload = e.loaded / e.total; };
+            xhr.upload.onload = () => { progress.upload = 1; progress.aiStart = Date.now(); };
+            xhr.onload = () => {
+                let data = {};
+                try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { data = {}; }
+                if (xhr.status === 423 && window.cmsLockScreen) { reject(new Error("Màn hình đang khóa, nhập PIN rồi bấm Đọc ảnh lại")); return; }
+                resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
+            };
+            xhr.onerror = () => reject(new Error("Không gửi được ảnh lên máy chủ, kiểm tra mạng rồi thử lại"));
+            xhr.onabort = () => reject(Object.assign(new Error("Đã hủy đọc ảnh"), { cancelled: true }));
+            xhr.onloadend = () => { if (state.xhr === xhr) state.xhr = null; };
+            xhr.send(fd);
+        });
     }
 
     async function scan() {
         if (!state.file || state.busy) return;
+        cancelCrop();
         state.busy = true;
         $("#btnScan").disabled = true;
-        setStatus("Đang đọc ảnh… (có thể mất 20–60 giây)");
+        $("#btnCancelScan").hidden = false;
         try {
             startProgress();
             const fd = new FormData();
             fd.append("action", "scan");
-            fd.append("image", state.file);
-            const res = await fetch(AI_URL, { method: "POST", body: fd });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error((data.error || "Không đọc được ảnh") + (data.detail ? ` (${data.detail})` : ""));
-            stopProgress();
-            fillForm(parseModel(data));
-            setStatus("Đã điền form. Kiểm tra từng dòng (SL, giá, biến thể, hạn dùng) rồi bấm Xác nhận nhập kho.", "ok");
+            fd.append("image", await scaledForAi(currentImage()));
+            const { ok, data } = await postScan(fd);
+            if (!ok) throw new Error(data.error || "Không đọc được ảnh");
+            const invoice = parseModel(data);
+            stopProgress(true);
+            const unsure = fillForm(invoice);
+            setStatus(unsure
+                ? `Đã điền form. ${unsure} ô tô vàng là chỗ AI để trống hoặc đọc không chắc — kiểm tra kỹ các ô đó, rồi bấm Xác nhận nhập kho.`
+                : "Đã điền form. Kiểm tra từng dòng (SL, giá, biến thể, hạn dùng) rồi bấm Xác nhận nhập kho.", "ok");
         } catch (e) {
-            stopProgress();
-            setStatus("Lỗi: " + e.message + " — bạn có thể nhập/sửa tay trên form.", "err");
+            stopProgress(false);
+            if (e.cancelled) setStatus("Đã hủy đọc ảnh. Bạn có thể xoay / cắt ảnh rồi đọc lại, hoặc nhập tay.");
+            else setStatus("Lỗi: " + e.message + " — bạn có thể nhập/sửa tay trên form.", "err");
         } finally {
             state.busy = false;
+            $("#btnCancelScan").hidden = true;
             $("#btnScan").disabled = !state.file;
         }
+    }
+
+    /* ---------------- (5) Tô vàng ô AI để trống / đọc không chắc ----------------
+       Người dùng sửa ô nào thì ô đó hết vàng. */
+    function markUnsure(el, why) {
+        el.classList.add("ai-unsure");
+        el.title = why + " — kiểm tra lại với hóa đơn";
+        el.addEventListener("input", () => { el.classList.remove("ai-unsure"); el.title = ""; }, { once: true });
+        el.addEventListener("change", () => { el.classList.remove("ai-unsure"); el.title = ""; }, { once: true });
+    }
+
+    function markUnsureFields(inv) {
+        document.querySelectorAll(".ai-unsure").forEach((el) => { el.classList.remove("ai-unsure"); el.title = ""; });
+        let count = 0;
+        const mark = (el, why) => { markUnsure(el, why); count++; };
+        if (!String(inv.supplierName || "").trim()) mark($("#supplierName"), "AI không đọc được tên NCC");
+        const phone = digits(inv.supplierPhone);
+        if (!phone) mark($("#supplierPhone"), "AI không đọc được SĐT");
+        else if (!/^0\d{9,10}$/.test(phone)) mark($("#supplierPhone"), "SĐT AI đọc không đúng dạng");
+        if (!String(inv.supplierAddress || "").trim()) mark($("#supplierAddress"), "AI không đọc được địa chỉ");
+        const date = validDate(inv.invoiceDate);
+        const days = date ? (Date.parse(today()) - Date.parse(date)) / 86400000 : null;
+        if (!date) mark($("#invoiceDate"), "AI không đọc được ngày, đang để ngày hôm nay");
+        else if (days < 0) mark($("#invoiceDate"), "Ngày hóa đơn ở tương lai");
+        else if (days > 60) mark($("#invoiceDate"), "Ngày hóa đơn cách đây hơn 60 ngày");
+        if (!num(inv.total)) mark($("#aiTotal"), "AI không đọc được tổng tiền");
+        const items = Array.isArray(inv.items) ? inv.items : [];
+        mainRows().forEach((tr, i) => {
+            const it = items[i] || {};
+            if (!String(it.name || "").trim()) mark(field(tr, "itemName"), "AI không đọc được tên hàng");
+            if (!String(it.unit || "").trim()) mark(field(tr, "unit"), "AI không đọc được ĐVT");
+            if (!(num(it.quantity) > 0)) mark(field(tr, "quantity"), "AI không đọc được số lượng, đang để 1");
+            if (!(num(it.unitPrice) > 0)) mark(field(tr, "unitPrice"), "AI không đọc được giá");
+        });
+        return count;
     }
 
     function fillForm(inv) {
@@ -323,6 +637,7 @@
         matchSupplier();
         recalc();
         mainRows().forEach((tr) => { if (missingOf(tr).length) toggleDetail(tr, true); });
+        return markUnsureFields(inv);
     }
 
     /* ---------------- Xác nhận nhập kho ---------------- */
@@ -357,6 +672,7 @@
         let msg = `Nhập kho ${rows.length} dòng, tổng ${money(sum)}? Mỗi dòng sẽ tạo 1 lô và cộng tồn ngay.`;
         if (aiTotal && aiTotal !== sum) msg += `\nLưu ý: tổng trên hóa đơn (${money(aiTotal)}) khác tổng các dòng.`;
         if (!state.file) msg += "\n(Không có ảnh hóa đơn đính kèm.)";
+        if (state.duplicate) msg += "\n⚠ " + duplicateText(state.duplicate) + " Chắc chắn nhập thêm?";
         const ok = window.cmsConfirm ? await window.cmsConfirm(msg) : confirm(msg);
         if (!ok) return;
 
@@ -374,13 +690,24 @@
                 fd.append(n, n === "quantity" || n === "unitPrice" ? String(num(v)) : v.trim());
             }
         }
-        if (state.file) fd.append("image", state.file);
+        if (state.file) fd.append("image", state.file);   // lưu ảnh gốc (không phải ảnh đã xoay / cắt)
+        if (state.duplicate) fd.append("force", "1");      // người dùng đã xác nhận ở hộp hỏi trên
 
         state.busy = true;
         $("#btnConfirm").disabled = true;
         try {
-            const res = await fetch(AI_URL, { method: "POST", body: fd });
-            const data = await res.json().catch(() => ({}));
+            let res = await fetch(AI_URL, { method: "POST", body: fd });
+            let data = await res.json().catch(() => ({}));
+            if (res.status === 409 && data.duplicate) {
+                // Server phát hiện ảnh trùng (trình duyệt chưa kiểm tra được trước): hỏi lại
+                state.duplicate = data.duplicate;
+                const again = `⚠ ${duplicateText(data.duplicate)}\nVẫn nhập kho phiếu này?`;
+                const yes = window.cmsConfirm ? await window.cmsConfirm(again, { okText: "Vẫn nhập", danger: true }) : confirm(again);
+                if (!yes) return;
+                fd.append("force", "1");
+                res = await fetch(AI_URL, { method: "POST", body: fd });
+                data = await res.json().catch(() => ({}));
+            }
             if (!res.ok || !data.success) throw new Error(data.error || "Không lưu được phiếu nhập");
             const box = $("#result");
             box.innerHTML = `<i class="bi bi-check-circle"></i> ${esc(data.message)}. <a href="../pages/quangndth08631/nhap-kho.html#lots">Xem ở Quản lý lô hàng <i class="bi bi-arrow-right"></i></a>`;
@@ -405,6 +732,12 @@
         $("#supplierId").value = "NEW";
         updateSupplierHint();
         state.file = null;
+        state.work = null;
+        state.hash = null;
+        state.duplicate = null;
+        cancelCrop();
+        $("#dupWarn").hidden = true;
+        $("#imgTools").hidden = true;
         $("#imgInput").value = "";
         $("#preview").style.display = "none";
         $("#btnScan").disabled = true;
@@ -421,7 +754,19 @@
         ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("drag"); }));
         ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("drag"); }));
         drop.addEventListener("drop", (e) => setFile(e.dataTransfer.files[0]));
-        $("#preview").onclick = () => { $("#zoomImg").src = $("#preview").src; $("#zoom").style.display = "flex"; };
+        $("#preview").onclick = () => {
+            if (crop.on) return;   // đang cắt ảnh: không mở phóng to
+            $("#zoomImg").src = $("#preview").src;
+            $("#zoom").style.display = "flex";
+        };
+        bindCrop();
+        $("#btnRotL").onclick = () => rotate(-90);
+        $("#btnRotR").onclick = () => rotate(90);
+        $("#btnCrop").onclick = startCrop;
+        $("#btnOriginal").onclick = originalImage;
+        $("#btnCropApply").onclick = applyCrop;
+        $("#btnCropCancel").onclick = () => { cancelCrop(); setStatus(""); };
+        $("#btnCancelScan").onclick = () => { if (state.xhr) state.xhr.abort(); };
         $("#zoom").onclick = () => { $("#zoom").style.display = "none"; };
         $("#btnScan").onclick = scan;
         $("#btnAddRow").onclick = () => { addRow(); recalc(); };
@@ -434,6 +779,10 @@
         addRow();
         recalc();
         loadLookups().catch((e) => setStatus(e.message, "err"));
+        // Nạp sẵn model AI ngay khi mở trang để lần quét đầu không chậm / lỗi kết nối (server tự bỏ qua nếu vừa nạp)
+        const warm = new FormData();
+        warm.append("action", "warmup");
+        fetch(AI_URL, { method: "POST", body: warm }).catch(() => {});
         // Quay lại từ tab Sản phẩm (vừa tạo biến thể) -> nạp lại danh sách biến thể, giữ lựa chọn cũ
         window.addEventListener("focus", async () => {
             const keepSupplier = $("#supplierId").value;

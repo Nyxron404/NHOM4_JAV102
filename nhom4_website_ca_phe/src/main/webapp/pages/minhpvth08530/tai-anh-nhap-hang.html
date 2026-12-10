@@ -32,6 +32,22 @@
                    background: #f59e0b; box-shadow: 0 0 14px 5px rgba(245,158,11,.55); pointer-events: none;
                    animation: scan-line 2s ease-in-out infinite alternate; }
         @keyframes scan-line { to { top: calc(100% - 3px); } }
+        .img-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .img-tools .btn { padding: 6px 10px; font-size: 12px; }
+        .scan-box.cropping .preview { cursor: crosshair; touch-action: none; user-select: none; }
+        .crop-rect { position: absolute; border: 2px dashed #f59e0b; background: rgba(245,158,11,.12);
+                     box-shadow: 0 0 0 9999px rgba(0,0,0,.35); pointer-events: none; }
+        .dup-warn { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #fff4e5; border: 1px solid #f5c07a;
+                    color: #8a4b08; font-size: 13px; line-height: 1.5; }
+        .inp.ai-unsure { background: #fff8db; border-color: #e6b800; }
+        .scan-actions { display: flex; gap: 8px; margin-top: 12px; }
+        .scan-actions .btn-block { flex: 1; margin-top: 0; }
+        .scan-actions #btnCancelScan { margin-top: 0; }
+        .scan-progress { margin-top: 10px; }
+        .scan-progress-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: #6b4f37; margin-bottom: 4px; }
+        .scan-progress-top b { font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: right; }
+        .scan-progress-track { height: 8px; border-radius: 999px; background: #efe4d6; overflow: hidden; }
+        .scan-progress-bar { height: 100%; width: 0; border-radius: 999px; background: #b7791f; transition: width .25s linear; }
         .status { margin-top: 10px; font-size: 13px; line-height: 1.5; color: #6b4f37; min-height: 18px; }
         .status.err { color: var(--c-bad); }
         .status.ok { color: #067647; }
@@ -108,8 +124,28 @@
                 <div><b>Chọn hoặc chụp ảnh</b></div>
                 <div>JPG / PNG / WEBP, tối đa 10MB — có thể kéo thả vào đây</div>
             </label>
-            <div class="scan-box" id="scanBox"><img id="preview" class="preview" alt="Ảnh hóa đơn" title="Bấm để phóng to"></div>
-            <button type="button" id="btnScan" class="btn btn-accent btn-block" disabled>Đọc ảnh bằng AI</button>
+            <div class="scan-box" id="scanBox"><img id="preview" class="preview" alt="Ảnh hóa đơn" title="Bấm để phóng to"
+                ><div class="crop-rect" id="cropRect" hidden></div></div>
+            <!-- Xoay / cắt ảnh trước khi quét (chỉ đổi ảnh gửi AI, ảnh lưu kèm phiếu vẫn là ảnh gốc) -->
+            <div class="img-tools" id="imgTools" hidden>
+                <button type="button" class="btn" id="btnRotL" title="Xoay trái 90°"><i class="bi bi-arrow-counterclockwise"></i> Xoay trái</button>
+                <button type="button" class="btn" id="btnRotR" title="Xoay phải 90°"><i class="bi bi-arrow-clockwise"></i> Xoay phải</button>
+                <button type="button" class="btn" id="btnCrop" title="Chọn vùng hóa đơn"><i class="bi bi-crop"></i> Cắt</button>
+                <button type="button" class="btn" id="btnOriginal" title="Bỏ xoay / cắt"><i class="bi bi-image"></i> Ảnh gốc</button>
+            </div>
+            <div class="img-tools" id="cropActions" hidden>
+                <button type="button" class="btn btn-accent" id="btnCropApply" disabled><i class="bi bi-check-lg"></i> Áp dụng</button>
+                <button type="button" class="btn" id="btnCropCancel">Hủy cắt</button>
+            </div>
+            <div class="dup-warn" id="dupWarn" hidden></div>
+            <div class="scan-actions">
+                <button type="button" id="btnScan" class="btn btn-accent btn-block" disabled>Đọc ảnh bằng AI</button>
+                <button type="button" id="btnCancelScan" class="btn" hidden>Hủy</button>
+            </div>
+            <div class="scan-progress" id="scanProgress" hidden>
+                <div class="scan-progress-top"><span id="scanBarText"></span><b id="scanPct">0%</b></div>
+                <div class="scan-progress-track"><div class="scan-progress-bar" id="scanBar"></div></div>
+            </div>
             <div id="status" class="status"></div>
         </div>
 
@@ -194,7 +230,7 @@
 
 <div class="zoom" id="zoom"><img id="zoomImg" alt=""></div>
 
-<script src="../assets/js/shared.js?v=20261210w"></script>
-<script src="../assets/js/minhpvth08530-ai-nhap-hang.js?v=20261209a"></script>
+<script src="../assets/js/shared.js?v=20261210q"></script>
+<script src="../assets/js/minhpvth08530-ai-nhap-hang.js?v=20261210b"></script>
 </body>
 </html>

@@ -266,6 +266,20 @@
         right.insertBefore(button, right.querySelector(".account") || right.firstChild);
     }
 
+    /* Mục "Đổi mã PIN" trong menu tài khoản (góc phải), dẫn tới khung PIN ở Hồ sơ cá nhân */
+    function addPinMenuItem() {
+        const menu = document.getElementById("accountMenu");
+        if (!menu || document.getElementById("cmsPinMenuItem")) return;
+        const item = document.createElement("a");
+        item.id = "cmsPinMenuItem";
+        item.href = PROFILE_URL + "#pin";
+        item.className = "dropdown-item";
+        item.innerHTML = `<div class="item-left"><div class="item-icon"><i class="bi bi-shield-lock"></i></div>
+            <div><div class="item-title">Đổi mã PIN</div><div class="item-sub">PIN mở khóa màn hình</div></div></div><span>›</span>`;
+        const bottom = menu.querySelector(".dropdown-bottom");
+        menu.insertBefore(item, bottom);
+    }
+
     // ------------------------------------------------------------------ Hồ sơ cá nhân: đặt / đổi PIN
     function renderPinPanel() {
         const panel = document.getElementById("pinPanel");
@@ -309,6 +323,12 @@
             }
         });
         error.style.display = "none";
+        if (location.hash === "#pin" && !panel.dataset.scrolled) {
+            panel.dataset.scrolled = "1";
+            panel.scrollIntoView({ behavior: "smooth", block: "center" });
+            const first = form.querySelector("input");
+            if (first) setTimeout(() => first.focus(), 300);
+        }
     }
 
     // ------------------------------------------------------------------ áp trạng thái từ server
@@ -316,6 +336,7 @@
         me = info;
         if (!me) return;
         addLockButton();
+        addPinMenuItem();
         renderPinPanel();
         if (me.pinRequired && !me.pinSet) showSetup();
         else if (me.screenLocked) showLock();
