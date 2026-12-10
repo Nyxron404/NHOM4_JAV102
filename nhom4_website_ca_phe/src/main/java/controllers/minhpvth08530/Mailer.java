@@ -21,7 +21,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Gửi email qua Gmail (SMTP, cổng 465 SSL) bằng mật khẩu ứng dụng — không cần thư viện ngoài.
+ * Gửi email qua Resend (nếu có RESEND_API_KEY) hoặc Gmail SMTP (cổng 465 SSL) bằng mật khẩu ứng dụng.
  * <p>Cấu hình trong {@code src/main/resources/mail.properties} (xem mail.properties.example).
  * Chưa cấu hình thì không gửi được: vẫn ghi email_logs trạng thái FAILED; không ghi token đặt lại mật khẩu ra log.</p>
  * <p>Gửi chạy nền (job ngầm) để người dùng không phải chờ SMTP; gửi xong ghi email_logs (UC3 B3).</p>
@@ -35,6 +35,8 @@ public final class Mailer {
         return thread;
     });
     private static final Properties CONFIG = loadConfig();
+    private static final java.net.http.HttpClient HTTP = java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(10)).build();
 
     private Mailer() {}
 
@@ -74,6 +76,65 @@ public final class Mailer {
      * @return Message-ID của email (lưu vào email_logs.provider_message_id)
      */
     static String send(String to, String subject, String html) throws IOException {
+        String resendKey = setting("RESEND_API_KEY", "resend.api_key");
+        if (!resendKey.isEmpty()) {
+            return sendViaResend(resendKey, to, subject, html);
+        }
+        return sendViaGmail(to, subject, html);
+    }
+
+    /**
+     * Gửi qua API HTTP của Resend (https://resend.com). Dùng khi có RESEND_API_KEY.
+     * Địa chỉ gửi (RESEND_FROM / resend.from) phải thuộc domain đã xác minh trên Resend,
+     * ví dụ no-reply@mail.tenmien.com.
+     * @return id email Resend trả về (lưu vào email_logs.provider_message_id)
+     */
+    private static String sendViaResend(String apiKey, String to, String subject, String html) throws IOException {
+        String from = setting("RESEND_FROM", "resend.from");
+        if (from.isEmpty()) {
+            throw new IOException("Chưa cấu hình RESEND_FROM (địa chỉ gửi thuộc domain đã xác minh)");
+        }
+        String fromName = CONFIG.getProperty("mail.from_name", "VIETNAM COFFEE ROASTERY");
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        body.addProperty("from", fromName + " <" + from + ">");
+        com.google.gson.JsonArray recipients = new com.google.gson.JsonArray();
+        recipients.add(to);
+        body.add("to", recipients);
+        body.addProperty("subject", subject);
+        body.addProperty("html", html);
+
+        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
+                .uri(java.net.URI.create("https://api.resend.com/emails"))
+                .timeout(java.time.Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + apiKey)
+                .header("Content-Type", "application/json")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+                .build();
+        java.net.http.HttpResponse<String> response;
+        try {
+            response = HTTP.send(request, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Gửi email bị ngắt", exception);
+        }
+        if (response.statusCode() / 100 != 2) {
+            throw new IOException("Resend trả lỗi " + response.statusCode() + ": " + response.body());
+        }
+        com.google.gson.JsonObject json = com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+        return json.has("id") ? json.get("id").getAsString() : null;
+    }
+
+    /** Lấy cấu hình: ưu tiên biến môi trường, sau đó mail.properties. */
+    private static String setting(String envName, String propertyName) {
+        String env = System.getenv(envName);
+        if (env != null && !env.isBlank()) {
+            return env.strip();
+        }
+        return CONFIG.getProperty(propertyName, "").strip();
+    }
+
+    /** Gửi qua SMTP của Gmail (cách cũ, dùng khi chưa có RESEND_API_KEY). */
+    private static String sendViaGmail(String to, String subject, String html) throws IOException {
         String username = CONFIG.getProperty("mail.username", "").strip();
         String password = CONFIG.getProperty("mail.app_password", "").replace(" ", "");
         if (username.isEmpty() || password.isEmpty()) {
