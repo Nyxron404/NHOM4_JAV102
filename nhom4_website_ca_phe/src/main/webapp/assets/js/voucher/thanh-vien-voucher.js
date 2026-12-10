@@ -3,11 +3,20 @@
    API: ../api/thanh-vien/tai-khoan?action=voucher (CustomerPortalController -> VoucherReads). Dùng tvApi, tvEsc, tvMoney, tvDate của thanh-vien-common.js
    ===================================================================== */
 const VOUCHER_STATUS = {
-    ACTIVE: ["Dùng được", "ok"], USED: ["Đã dùng", "muted"], REVOKED: ["Đã thu hồi", "muted"], EXPIRED: ["Hết hạn", "muted"]
+    ACTIVE: ["Dùng được", "ok"], LOCKED: ["Chưa tới ngày dùng", "wait"], USED: ["Đã dùng", "muted"],
+    REVOKED: ["Đã thu hồi", "muted"], EXPIRED: ["Hết hạn", "muted"]
 };
+const VOUCHER_BADGE = { ok: "text-bg-success", wait: "text-bg-warning", muted: "text-bg-secondary" };
 const VOUCHER_REASON = {
     WELCOME: "Quà đăng ký", TIER_UP: "Quà lên hạng", MANUAL: "Cửa hàng tặng", COMPENSATE: "Mã bù", SHARED_CODE: ""
 };
+
+/** "dd/MM HH:mm" theo giờ máy khách */
+function voucherFrom(value) {
+    const d = new Date(value);
+    const p = n => String(n).padStart(2, "0");
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 
 function voucherValue(v) {
     if (v.discountType === "PERCENT") return `Giảm ${Number(v.discountValue)}%, tối đa ${tvMoney(v.maxDiscount)}`;
@@ -26,7 +35,12 @@ async function loadVouchers() {
         }
         box.innerHTML = list.map(v => {
             const [label, cls] = VOUCHER_STATUS[v.status] || [v.status, "muted"];
-            const usable = v.status === "ACTIVE";
+            const usable = v.status === "ACTIVE" || v.status === "LOCKED";
+            let when = "Hạn đến " + tvDate(v.validUntil);
+            if (v.status === "LOCKED") {
+                when = `<span class="fw-bold" style="color:var(--c-accent)"><i class="bi bi-lock me-1"></i>Dùng được từ ${voucherFrom(v.validFrom)}</span> · ` + when;
+            }
+            if (v.status === "REVOKED") when = tvEsc(v.revokeNote || "Mã đã bị cửa hàng thu hồi");
             return `
               <div class="tv-row" style="${usable ? "" : "opacity:.6"}">
                 <div class="main">
@@ -34,10 +48,10 @@ async function loadVouchers() {
                     · ${tvEsc(v.campaignName)}</div>
                   <div class="sub">${voucherValue(v)}${Number(v.minOrder) > 0 ? " · đơn từ " + tvMoney(v.minOrder) : ""}
                     ${v.scope && v.scope !== "ALL" ? " · áp dụng một số sản phẩm" : ""}</div>
-                  <div class="sub">${VOUCHER_REASON[v.issueReason] ? VOUCHER_REASON[v.issueReason] + " · " : ""}Hạn đến ${tvDate(v.validUntil)}
+                  <div class="sub">${VOUCHER_REASON[v.issueReason] ? VOUCHER_REASON[v.issueReason] + " · " : ""}${when}
                     ${v.usedInvoiceNo ? " · dùng cho đơn " + tvEsc(v.usedInvoiceNo) : ""}</div>
                 </div>
-                <span class="badge ${cls === "ok" ? "text-bg-success" : "text-bg-secondary"}">${label}</span>
+                <span class="badge ${VOUCHER_BADGE[cls] || VOUCHER_BADGE.muted}">${label}</span>
               </div>`;
         }).join("");
     } catch (e) {

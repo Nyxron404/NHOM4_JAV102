@@ -15,6 +15,7 @@
 .voucher-bar .vc-codes { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 4px; }
 .voucher-bar .vc-chip { border: 1px solid #4C9A55; color: #2F6B36; background: #fff; border-radius: 2px; padding: 2px 8px; font-size: 13px; }
 .voucher-bar .vc-chip:hover { background: #EEF7EE; }
+.voucher-bar .vc-chip:disabled { border-color: var(--c-line); color: var(--c-accent); background: var(--c-bg); cursor: not-allowed; }
 .pay-discount { font-size: 14px; margin-bottom: 2px; }
 .pay-discount .kv { display: flex; justify-content: space-between; margin: 0; padding: 1px 0; }
 .pay-discount .kv-discount span:last-child { color: #2F6B36; font-weight: 700; }

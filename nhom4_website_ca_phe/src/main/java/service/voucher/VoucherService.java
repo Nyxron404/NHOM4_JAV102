@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -69,7 +70,8 @@ public final class VoucherService {
         // 1. Mã tồn tại, còn dùng được. Khóa dòng mã: 2 quầy không cùng giữ 1 mã cá nhân
         Map<String, Object> v = one(con, """
                 SELECT voucher_id, campaign_id, customer_id, status, issue_reason,
-                       now() >= valid_from AS started, now() < valid_until AS not_expired
+                       now() >= valid_from AS started, now() < valid_until AS not_expired,
+                       to_char(valid_from AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM HH24:MI') AS from_text
                 FROM vouchers WHERE code = ? FOR UPDATE
                 """, code);
         if (v == null) throw new IllegalArgumentException("Mã " + code + " không tồn tại");
@@ -96,7 +98,10 @@ public final class VoucherService {
             case "ENDED" -> throw new IllegalArgumentException("Chương trình của mã đã kết thúc");
             default -> { }
         }
-        if ((!compensate && !(Boolean) c.get("started")) || !(Boolean) v.get("started")) {
+        if (!(Boolean) v.get("started")) {
+            throw new IllegalArgumentException("Mã " + code + " dùng được từ " + v.get("fromText"));
+        }
+        if (!compensate && !(Boolean) c.get("started")) {
             throw new IllegalArgumentException("Mã chưa tới ngày áp dụng");
         }
         if ((!compensate && !(Boolean) c.get("notEnded")) || !(Boolean) v.get("notExpired")) {
@@ -596,14 +601,26 @@ public final class VoucherService {
        ===================================================================== */
 
     /**
-     * Phát mã cá nhân. valid_until = lúc phát + valid_days_after_issue, không quá ends_at của chiến dịch.
+     * Phát mã cá nhân, dùng được ngay. valid_until = lúc phát + valid_days_after_issue, không quá ends_at của chiến dịch.
      * @return các mã mới
      */
     public static List<String> issuePersonal(Connection con, int campaignId, long customerId, String reason,
                                              Long tierHistoryId, Integer issuedBy, int quantity) throws SQLException {
+        return issuePersonal(con, campaignId, customerId, reason, tierHistoryId, issuedBy, quantity, null);
+    }
+
+    /**
+     * Phát mã cá nhân dùng được từ {@code validFrom} (null = ngay lúc phát).
+     * valid_until = validFrom + valid_days_after_issue, không quá ends_at của chiến dịch.
+     * @return các mã mới
+     */
+    public static List<String> issuePersonal(Connection con, int campaignId, long customerId, String reason,
+                                             Long tierHistoryId, Integer issuedBy, int quantity,
+                                             OffsetDateTime validFrom) throws SQLException {
         Map<String, Object> c = one(con, """
-                SELECT code_type, status, ends_at > now() AS open FROM voucher_campaigns WHERE campaign_id = ?
-                """, campaignId);
+                SELECT code_type, status, ends_at > COALESCE(?::timestamptz, now()) AS open
+                FROM voucher_campaigns WHERE campaign_id = ?
+                """, validFrom, campaignId);
         if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
         if (!"PERSONAL".equals(c.get("codeType"))) throw new IllegalArgumentException("Chiến dịch không phải loại mã cá nhân");
         if ("ENDED".equals(c.get("status")) || !(Boolean) c.get("open")) {
@@ -618,12 +635,13 @@ public final class VoucherService {
             exec(con, """
                     INSERT INTO vouchers (campaign_id, code, customer_id, valid_from, valid_until, issue_reason,
                                           tier_history_id, issued_by)
-                    SELECT c.campaign_id, ?, ?, now(),
+                    SELECT c.campaign_id, ?, ?, f.t,
                            CASE WHEN c.valid_days_after_issue IS NULL THEN c.ends_at
-                                ELSE LEAST(c.ends_at, now() + make_interval(days => c.valid_days_after_issue)) END,
+                                ELSE LEAST(c.ends_at, f.t + make_interval(days => c.valid_days_after_issue)) END,
                            ?, ?::bigint, ?::int
-                    FROM voucher_campaigns c WHERE c.campaign_id = ?
-                    """, code, customerId, reason, tierHistoryId, issuedBy, campaignId);
+                    FROM voucher_campaigns c, (SELECT COALESCE(?::timestamptz, now()) AS t) f
+                    WHERE c.campaign_id = ?
+                    """, code, customerId, reason, tierHistoryId, issuedBy, validFrom, campaignId);
             codes.add(code);
         }
         return codes;
@@ -643,24 +661,33 @@ public final class VoucherService {
         return issuePersonal(con, campaignId, (Long) c.get("customerId"), "MANUAL", null, userId, quantity);
     }
 
-    /** Quà lên hạng: phát theo tier_rewards của hạng mới, không phát lại nếu 12 tháng qua đã nhận quà hạng này */
-    public static void onTierUp(Connection con, long customerId, int toTierId, long historyId) throws SQLException {
+    /**
+     * Quà lên hạng (TierService gọi trong CÙNG transaction đổi hạng, dùng chính {@code con}, không commit / rollback).
+     * <p>Phát theo tier_rewards của hạng mới. Mã dùng được từ {@code usableFrom} (lúc lên hạng + 7 ngày đổi trả):
+     * trả hàng trong 7 ngày làm tụt hạng thì TierService đổi mã sang REVOKED, khách không kịp dùng.</p>
+     * <p>Không phát lại nếu 12 tháng qua đã nhận quà hạng này từ một lần lên hạng chưa bị hoàn lại
+     * (lần bị hoàn lại không tính, lên lại thì được phát mới). TierService cũng đã lọc, đây là chốt chặn thứ 2.</p>
+     */
+    public static void onTierUp(Connection con, long customerId, int toTierId, long historyId,
+                                OffsetDateTime usableFrom) throws SQLException {
+        if (usableFrom == null) usableFrom = OffsetDateTime.now();
         if (one(con, """
                 SELECT 1 FROM vouchers v JOIN customer_tier_history h ON h.history_id = v.tier_history_id
                 WHERE v.customer_id = ? AND v.issue_reason = 'TIER_UP'
-                  AND (v.tier_history_id = ? OR (h.to_tier_id = ? AND v.issued_at > now() - interval '12 months'))
+                  AND (v.tier_history_id = ?
+                       OR (h.to_tier_id = ? AND h.reverted_at IS NULL AND v.issued_at > now() - interval '12 months'))
                 """, customerId, historyId, toTierId) != null) {
             return;
         }
         for (Map<String, Object> tr : rows(con, """
                 SELECT tr.campaign_id, tr.quantity FROM tier_rewards tr
                 JOIN voucher_campaigns c ON c.campaign_id = tr.campaign_id
-                WHERE tr.tier_id = ? AND tr.is_active AND c.status = 'ACTIVE' AND c.ends_at > now()
-                  AND c.code_type = 'PERSONAL'
+                WHERE tr.tier_id = ? AND tr.is_active AND c.status = 'ACTIVE' AND c.code_type = 'PERSONAL'
+                  AND c.ends_at > ?::timestamptz
                 ORDER BY tr.tier_reward_id
-                """, toTierId)) {
+                """, toTierId, usableFrom)) {
             issuePersonal(con, (Integer) tr.get("campaignId"), customerId, "TIER_UP", historyId, null,
-                    ((Number) tr.get("quantity")).intValue());
+                    ((Number) tr.get("quantity")).intValue(), usableFrom);
         }
     }
 
@@ -701,19 +728,23 @@ public final class VoucherService {
                 """, invoiceId);
     }
 
-    /** Mã cá nhân khách của đơn đang dùng được (POS bấm chọn) */
+    /**
+     * Mã cá nhân khách của đơn (POS bấm chọn). Mã chưa tới valid_from (quà lên hạng đang khóa 7 ngày) vẫn trả về
+     * với locked = true và from_text "dd/MM HH:mm" để POS hiện dạng khóa, không cho bấm.
+     */
     public static List<Map<String, Object>> codesForInvoice(Connection con, long invoiceId) throws SQLException {
         return rows(con, """
                 SELECT v.code, c.campaign_name, c.discount_type, c.discount_value, c.max_discount, c.min_order,
-                       v.valid_until
+                       v.valid_from, v.valid_until, v.valid_from > now() AS locked,
+                       to_char(v.valid_from AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM HH24:MI') AS from_text
                 FROM sales_invoices si
                 JOIN vouchers v          ON v.customer_id = si.customer_id
                 JOIN voucher_campaigns c ON c.campaign_id = v.campaign_id
-                WHERE si.sales_invoice_id = ? AND v.status = 'ACTIVE' AND now() BETWEEN v.valid_from AND v.valid_until
+                WHERE si.sales_invoice_id = ? AND v.status = 'ACTIVE' AND now() < v.valid_until
                   AND (v.issue_reason = 'COMPENSATE' OR (c.status = 'ACTIVE' AND now() BETWEEN c.starts_at AND c.ends_at))
                   AND NOT EXISTS (SELECT 1 FROM voucher_redemptions vr WHERE vr.voucher_id = v.voucher_id
                                   AND vr.status IN ('HELD','APPLIED') AND vr.sales_invoice_id <> si.sales_invoice_id)
-                ORDER BY v.valid_until, v.voucher_id
+                ORDER BY (v.valid_from > now()), v.valid_until, v.voucher_id
                 """, invoiceId);
     }
 
@@ -722,9 +753,10 @@ public final class VoucherService {
         return rows(con, """
                 SELECT v.code, c.campaign_name, c.discount_type, c.discount_value, c.max_discount, c.min_order,
                        c.scope, gv.variant_name AS gift_variant_name, c.gift_quantity,
-                       v.valid_from, v.valid_until, v.issue_reason,
+                       v.valid_from, v.valid_until, v.issue_reason, v.revoke_note,
                        CASE WHEN v.status = 'ACTIVE' AND (v.valid_until <= now()
                                  OR (c.ends_at <= now() AND v.issue_reason <> 'COMPENSATE')) THEN 'EXPIRED'
+                            WHEN v.status = 'ACTIVE' AND v.valid_from > now() THEN 'LOCKED'
                             ELSE v.status END AS status,
                        (SELECT si.invoice_no FROM voucher_redemptions vr JOIN sales_invoices si
                           ON si.sales_invoice_id = vr.sales_invoice_id
@@ -733,7 +765,8 @@ public final class VoucherService {
                 JOIN voucher_campaigns c ON c.campaign_id = v.campaign_id
                 LEFT JOIN product_variants gv ON gv.variant_id = c.gift_variant_id
                 WHERE v.customer_id = ?
-                ORDER BY (v.status = 'ACTIVE' AND v.valid_until > now()) DESC, v.valid_until, v.voucher_id DESC
+                ORDER BY (v.status = 'ACTIVE' AND v.valid_until > now()) DESC, (v.valid_from > now()),
+                         v.valid_until, v.voucher_id DESC
                 """, customerId);
     }
 
