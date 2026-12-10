@@ -100,8 +100,10 @@ const posVoucher = (function () {
         const list = box.querySelector("[data-codes]");
         if (list && codes.length) {
             list.hidden = false;
-            list.innerHTML = '<span class="vc-note">Mã của khách:</span>' + codes.map(c =>
-                `<button type="button" class="vc-chip" data-pick="${esc(c.code)}" title="${esc(c.campaignName)} · ${esc(describe(c))}">
+            list.innerHTML = '<span class="vc-note">Mã của khách:</span>' + codes.map(c => c.locked
+                ? `<button type="button" class="vc-chip" disabled title="${esc(c.campaignName)} · quà lên hạng, khóa qua hạn đổi trả">
+                     <i class="bi bi-lock"></i> ${esc(c.code)} · Dùng được từ ${esc(c.fromText)}</button>`
+                : `<button type="button" class="vc-chip" data-pick="${esc(c.code)}" title="${esc(c.campaignName)} · ${esc(describe(c))}">
                    ${esc(c.code)} · ${esc(describe(c))}</button>`).join("");
             list.querySelectorAll("[data-pick]").forEach(b =>
                 b.addEventListener("click", () => apply(box, id, b.dataset.pick)));
