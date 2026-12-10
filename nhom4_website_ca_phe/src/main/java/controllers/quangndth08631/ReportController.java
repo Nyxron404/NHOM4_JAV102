@@ -12,6 +12,12 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
+import java.util.Set;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import controllers.minhpvth08530.AuthSession;
 import uri.DBConnect;
 
 /**
@@ -25,11 +31,23 @@ import uri.DBConnect;
  * - Giá vốn = Σ số túi × giá nhập sau chiết khấu (net_unit_cost) của đúng lô đã xuất; túi khách trả được cộng lại.
  * - Lợi nhuận gộp = doanh thu thuần − giá vốn − lỗ xuất hủy.
  * Chỉ đọc dữ liệu, không ghi gì vào DB.
+ *
+ * Quyền (AuthFilter cho vào khi có REPORT_VIEW hoặc SALES_POS):
+ * - Có REPORT_VIEW (chủ): xem mọi báo cáo, mọi khoảng ngày.
+ * - Chỉ có SALES_POS (nhân viên quầy, trang Tổng quan): chỉ ngày hôm nay, chỉ phần doanh thu bán hàng;
+ *   bỏ giá vốn, tiền lãi, nhập hàng, kho, khách hàng.
  */
 @WebServlet(name = "ReportController", urlPatterns = {"/api/reports/*"})
 public class ReportController extends HttpServlet {
 
     private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
+
+    /** Báo cáo nhân viên quầy được xem (luôn là hôm nay). */
+    private static final Set<String> STAFF_PATHS = Set.of(
+            "/summary", "/sales-by-time", "/payment-methods", "/top-products", "/returns");
+    /** Trường số liệu nhân viên quầy không được thấy. */
+    private static final Set<String> STAFF_HIDDEN = Set.of(
+            "cogs", "grossProfit", "margin", "profit", "disposalLoss", "purchases");
 
     /** Ngày giờ Việt Nam của một cột timestamptz. */
     private static String d(String col) {
@@ -90,8 +108,14 @@ public class ReportController extends HttpServlet {
         String json;
         try {
             LocalDate today = LocalDate.now(VN);
-            LocalDate from = parseDate(req.getParameter("from"), today.withDayOfMonth(1));
-            LocalDate to = parseDate(req.getParameter("to"), today);
+            boolean full = AuthSession.can(AuthSession.current(req), "REPORT_VIEW");
+            if (!full && !STAFF_PATHS.contains(path)) {
+                resp.setStatus(403);
+                resp.getWriter().print("{\"error\":\"Chỉ chủ cửa hàng xem được báo cáo này\"}");
+                return;
+            }
+            LocalDate from = full ? parseDate(req.getParameter("from"), today.withDayOfMonth(1)) : today;
+            LocalDate to = full ? parseDate(req.getParameter("to"), today) : today;
             if (from.isAfter(to)) {
                 resp.setStatus(400);
                 resp.getWriter().print("{\"error\":\"Từ ngày phải trước đến ngày\"}");
@@ -99,11 +123,12 @@ public class ReportController extends HttpServlet {
             }
             try (Connection c = DBConnect.getConnection()) {
                 json = switch (path) {
-                    case "/summary" -> summary(c, from, to, today);
+                    case "/summary" -> full ? summary(c, from, to, today) : staffSummary(c, today);
                     case "/sales-trend" -> salesTrend(c, from, to, req.getParameter("group"));
                     case "/sales-by-time" -> salesByTime(c, from, to, req.getParameter("by"));
                     case "/payment-methods" -> paymentMethods(c, from, to);
-                    case "/top-products" -> topProducts(c, from, to, req.getParameter("sort"));
+                    case "/top-products" -> topProducts(c, from, to,
+                            full || "qty".equals(req.getParameter("sort")) ? req.getParameter("sort") : "revenue");
                     case "/returns" -> returnsByReason(c, from, to);
                     case "/by-dimension" -> byDimension(c, from, to, req.getParameter("dim"));
                     case "/inventory" -> inventory(c, from, to);
@@ -119,6 +144,8 @@ public class ReportController extends HttpServlet {
             if (json == null) {
                 resp.setStatus(404);
                 json = "{\"error\":\"Báo cáo không tồn tại\"}";
+            } else if (!full) {
+                json = hideFields(JsonParser.parseString(json)).toString();
             }
         } catch (IllegalArgumentException e) {
             resp.setStatus(400);
@@ -150,11 +177,34 @@ public class ReportController extends HttpServlet {
                          WHERE quantity_on_hand > 0) AS "stockValue"
                 """);
         String todayJson = periodTotals(c, today, today);
-        return "{\"from\":\"" + from + "\",\"to\":\"" + to + "\",\"prevFrom\":\"" + prevFrom + "\",\"prevTo\":\"" + prevTo
+        return "{\"full\":true,\"from\":\"" + from + "\",\"to\":\"" + to + "\",\"prevFrom\":\"" + prevFrom + "\",\"prevTo\":\"" + prevTo
                 + "\",\"current\":" + periodTotals(c, from, to)
                 + ",\"previous\":" + periodTotals(c, prevFrom, prevTo)
                 + ",\"today\":" + todayJson
                 + ",\"stock\":" + snapshot + "}";
+    }
+
+    /** Tổng quan của nhân viên quầy: chỉ số bán hàng của hôm nay. */
+    private String staffSummary(Connection c, LocalDate today) throws SQLException {
+        return "{\"full\":false,\"from\":\"" + today + "\",\"to\":\"" + today
+                + "\",\"current\":" + periodTotals(c, today, today) + "}";
+    }
+
+    /** Bỏ các trường tiền vốn, tiền lãi khỏi kết quả trả cho nhân viên quầy. */
+    private static JsonElement hideFields(JsonElement e) {
+        if (e.isJsonArray()) {
+            JsonArray out = new JsonArray();
+            e.getAsJsonArray().forEach(x -> out.add(hideFields(x)));
+            return out;
+        }
+        if (e.isJsonObject()) {
+            JsonObject out = new JsonObject();
+            e.getAsJsonObject().entrySet().forEach(en -> {
+                if (!STAFF_HIDDEN.contains(en.getKey())) out.add(en.getKey(), hideFields(en.getValue()));
+            });
+            return out;
+        }
+        return e;
     }
 
     private String periodTotals(Connection c, LocalDate from, LocalDate to) throws SQLException {
