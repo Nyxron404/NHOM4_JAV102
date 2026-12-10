@@ -23,7 +23,7 @@
     const EXPIRY_TEXT = { EXPIRED: "Hết hạn", NEAR_EXPIRY: "Cận hạn", VALID: "Còn hạn" };
     // Nhãn loại biến động trong lịch sử kho (UC111), gồm cả giữ / bỏ giữ hàng lỗi và trả NCC
     const MOVE_TEXT = { IMPORT: "Nhập hàng", SALE: "Bán hàng", SALE_RETURN: "Hoàn bán", DEFECT_HOLD: "Giữ hàng lỗi", DEFECT_RELEASE: "Bỏ giữ hàng lỗi",
-        DISPOSAL: "Xuất hủy", ADJUSTMENT: "Điều chỉnh", SUPPLIER_RETURN: "Trả NCC" };
+        DISPOSAL: "Xuất hủy", ADJUSTMENT: "Điều chỉnh", SUPPLIER_RETURN: "Trả NCC", LOT_SPLIT: "Tách lô" };
     // Nhãn trạng thái thanh toán của phiếu trả NCC (UC-K05)
     const SETTLE_TEXT = { WAITING: "Chờ NCC hoàn", REFUNDED: "NCC đã hoàn tiền", OFFSET: "Đã cấn trừ" };
     // Nhãn trạng thái và loại phiếu kiểm kê (UC120)

@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import controllers.minhpvth08530.ApiException;
+import controllers.minhpvth08530.AuthSession;
 import controllers.minhpvth08530.BaseController;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,6 +27,8 @@ import service.voucher.VoucherService;
  * POST /api/voucher action=issue   id, phone, quantity     phát mã cá nhân cho khách
  * POST /api/voucher action=revoke  voucherId, note         thu hồi mã chưa dùng
  * POST /api/voucher action=tierReward tierId, id, quantity, active
+ * POST /api/voucher action=tierSave tierId, [minSpend], rewards=campaignId:soMa:1/0:xoa(1/0),...
+ *                                    sửa mốc cần thêm quyền TIER_MANAGE
  * </pre>
  */
 @WebServlet("/api/voucher")
@@ -42,7 +46,11 @@ public class VoucherAdminController extends BaseController {
             case "list" -> Tx.run(con -> VoucherAdmin.list(con, text(request, "status")), true);
             case "detail" -> found(Tx.run(con -> VoucherAdmin.detail(con, requiredInt(request, "id", "chiến dịch")), true),
                     "chiến dịch");
-            case "options" -> Tx.run(VoucherAdmin::options, true);
+            case "options" -> {
+                Map<String, Object> m = Tx.run(VoucherAdmin::options, true);
+                m.put("canEditTier", AuthSession.can(AuthSession.current(request), "TIER_MANAGE"));
+                yield m;
+            }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ: " + action);
         };
     }
@@ -92,6 +100,24 @@ public class VoucherAdminController extends BaseController {
                 boolean active = !"false".equals(request.getParameter("active"));
                 Tx.run(con -> { VoucherAdmin.setTierReward(con, tierId, id, q == null ? 1 : q, active); return null; });
                 return ok("Đã lưu quà hạng");
+            }
+            case "tierSave" -> {
+                int tierId = requiredInt(request, "tierId", "hạng");
+                BigDecimal minSpend = decimal(request, "minSpend");
+                if (minSpend != null && !AuthSession.can(AuthSession.current(request), "TIER_MANAGE")) {
+                    throw new ApiException(403, "Bạn không có quyền sửa mốc chi tiêu của hạng");
+                }
+                List<VoucherAdmin.TierRewardEdit> rewards = new ArrayList<>();
+                String raw = text(request, "rewards");
+                if (raw != null) for (String part : raw.split(",")) {
+                    if (part.isBlank()) continue;
+                    String[] f = part.strip().split(":");
+                    if (f.length != 4) throw new IllegalArgumentException("Dữ liệu quà không hợp lệ");
+                    rewards.add(new VoucherAdmin.TierRewardEdit(Integer.parseInt(f[0]), Integer.parseInt(f[1]),
+                            "1".equals(f[2]), "1".equals(f[3])));
+                }
+                Tx.run(con -> { VoucherAdmin.saveTier(con, tierId, minSpend, rewards); return null; });
+                return ok("Đã lưu hạng");
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         }

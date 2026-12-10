@@ -63,7 +63,7 @@ public class SalesLotDAO {
                                 WHERE m.lot_id = lo.lot_id) AS stock
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
-                        JOIN product_variants v         ON v.variant_id = pil.variant_id
+                        LEFT JOIN product_variants v    ON v.variant_id = pil.variant_id   -- lô chờ bổ sung chưa có biến thể
                         WHERE (CAST(? AS BIGINT) IS NOT NULL AND lo.lot_id = CAST(? AS BIGINT))
                            OR (CAST(? AS BIGINT) IS NULL AND upper(lo.lot_code) = upper(?))
                         """;
@@ -84,6 +84,9 @@ public class SalesLotDAO {
                         }
                         foundLotId = rs.getLong("lot_id");
                         code = rs.getString("lot_code");
+                        if (rs.getObject("variant_id") == null) {
+                            throw new IllegalArgumentException("Lô " + code + " chưa gán biến thể, bổ sung ở trang Nhập hàng trước khi bán");
+                        }
                         variantId = rs.getInt("variant_id");
                         weight = (Integer) rs.getObject("weight_g");
                         stock = rs.getInt("stock");
@@ -94,6 +97,9 @@ public class SalesLotDAO {
                         }
                         if (price == null) throw new IllegalArgumentException("Lô " + rs.getString("lot_code") + " chưa có giá bán");
                         LocalDate exp = rs.getObject("expiry_date", LocalDate.class);
+                        if (exp == null) {                              // lô chờ bổ sung HSD (nhập hàng 10/12)
+                            throw new IllegalArgumentException("Lô " + code + " chưa có hạn sử dụng, bổ sung ở trang Nhập hàng trước khi bán");
+                        }
                         if (exp.isBefore(LocalDate.now(VIETNAM))) {
                             throw new IllegalArgumentException("Lô " + code + " đã hết hạn, không bán");
                         }

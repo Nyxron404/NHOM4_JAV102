@@ -169,6 +169,16 @@ public final class VoucherAdmin {
             throw new IllegalArgumentException("Mã chiến dịch 2–30 ký tự: chữ in hoa, số, - hoặc _");
         }
         if (f.campaignName == null || f.campaignName.isBlank()) throw new IllegalArgumentException("Nhập tên chiến dịch");
+        if (f.campaignId == null) {
+            // Từ 10/12: chiến dịch mới chỉ là quà lên hạng / quà đăng ký, mã riêng từng khách, giảm tiền hoặc %, cả đơn,
+            // không giới hạn lượt (mỗi mã dùng 1 lần, số mã do màn Quà khi lên hạng quyết định)
+            f.codeType = "PERSONAL";
+            f.scope = "ALL";
+            f.totalLimit = null;
+            f.perCustomerLimit = null;
+            if (!in(f.source, "TIER_REWARD", "WELCOME")) throw new IllegalArgumentException("Nguồn chỉ là Quà lên hạng hoặc Quà đăng ký");
+            if (!in(f.discountType, "AMOUNT", "PERCENT")) throw new IllegalArgumentException("Loại giảm chỉ là Giảm số tiền hoặc Giảm %");
+        }
         if (!in(f.codeType, "SHARED", "PERSONAL")) throw new IllegalArgumentException("Chọn loại mã");
         if (!in(f.source, "MANUAL", "TIER_REWARD", "WELCOME")) throw new IllegalArgumentException("Chọn nguồn");
         if (!"MANUAL".equals(f.source) && !"PERSONAL".equals(f.codeType)) {
@@ -300,5 +310,64 @@ public final class VoucherAdmin {
                 INSERT INTO tier_rewards (tier_id, campaign_id, quantity, is_active) VALUES (?::smallint, ?, ?::smallint, ?)
                 ON CONFLICT (tier_id, campaign_id) DO UPDATE SET quantity = EXCLUDED.quantity, is_active = EXCLUDED.is_active
                 """, tierId, campaignId, quantity, active);
+    }
+
+    /** 1 dòng quà trong hộp sửa hạng: remove = bỏ gắn hẳn */
+    public record TierRewardEdit(int campaignId, int quantity, boolean active, boolean remove) {}
+
+    /**
+     * Sửa 1 hạng trong hộp "Sửa hạng": mốc chi tiêu (null = giữ nguyên) và các quà đang gắn, trong 1 transaction.
+     * <p>Mốc phải tăng dần theo thứ tự hạng: hạng thấp nhất luôn 0đ, các hạng khác lớn hơn hạng ngay dưới
+     * và nhỏ hơn hạng ngay trên. Khách được xét lại theo mốc mới ở giao dịch kế tiếp hoặc lần xét hạng ban đêm.</p>
+     */
+    public static void saveTier(Connection con, int tierId, BigDecimal minSpend, List<TierRewardEdit> rewards)
+            throws SQLException {
+        // Khóa cả bảng hạng theo thứ tự: 2 người sửa cùng lúc không làm mốc chéo nhau
+        List<Map<String, Object>> tiers = rows(con, """
+                SELECT tier_id, tier_name, min_spend, sort_order FROM membership_tiers
+                WHERE is_active ORDER BY sort_order FOR UPDATE
+                """);
+        int pos = -1;
+        for (int i = 0; i < tiers.size(); i++) {
+            if (((Number) tiers.get(i).get("tierId")).intValue() == tierId) pos = i;
+        }
+        if (pos < 0) throw new IllegalArgumentException("Không tìm thấy hạng");
+
+        if (minSpend != null) {
+            if (minSpend.signum() < 0) throw new IllegalArgumentException("Mốc chi tiêu không được âm");
+            if (minSpend.stripTrailingZeros().scale() > 0) throw new IllegalArgumentException("Mốc chi tiêu là số đồng chẵn");
+            if (pos == 0 && minSpend.signum() != 0) {
+                throw new IllegalArgumentException("Hạng thấp nhất luôn có mốc 0đ");
+            }
+            if (pos > 0) {
+                Map<String, Object> below = tiers.get(pos - 1);
+                if (minSpend.compareTo((BigDecimal) below.get("minSpend")) <= 0) {
+                    throw new IllegalArgumentException("Mốc phải lớn hơn mốc hạng " + below.get("tierName")
+                            + " (" + money((BigDecimal) below.get("minSpend")) + ")");
+                }
+            }
+            if (pos < tiers.size() - 1) {
+                Map<String, Object> above = tiers.get(pos + 1);
+                if (minSpend.compareTo((BigDecimal) above.get("minSpend")) >= 0) {
+                    throw new IllegalArgumentException("Mốc phải nhỏ hơn mốc hạng " + above.get("tierName")
+                            + " (" + money((BigDecimal) above.get("minSpend")) + ")");
+                }
+            }
+            exec(con, "UPDATE membership_tiers SET min_spend = ? WHERE tier_id = ?::smallint", minSpend, tierId);
+        }
+
+        if (rewards != null) {
+            for (TierRewardEdit r : rewards) {
+                if (r.remove()) {
+                    exec(con, "DELETE FROM tier_rewards WHERE tier_id = ?::smallint AND campaign_id = ?", tierId, r.campaignId());
+                } else {
+                    setTierReward(con, tierId, r.campaignId(), r.quantity(), r.active());
+                }
+            }
+        }
+    }
+
+    private static String money(BigDecimal v) {
+        return String.format("%,d", v.longValue()).replace(',', '.') + "đ";
     }
 }

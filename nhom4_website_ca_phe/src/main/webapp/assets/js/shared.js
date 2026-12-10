@@ -39,7 +39,7 @@ const CMS_MENU = [
         { icon: '<i class="bi bi-gear"></i>', text: "Cấu hình bán hàng", href: "pages/longdtta00178/cau-hinh-ban-hang.html", perm: "SALES_CONFIG" },
     ] },
     { group: "Kho hàng", items: [
-        { icon: '<i class="bi bi-box-arrow-in-down"></i>', text: "Nhập kho & lô hàng", href: "pages/quangndth08631/nhap-kho.html", perm: "INVENTORY_MANAGE" },
+        { icon: '<i class="bi bi-box-arrow-in-down"></i>', text: "Nhập hàng", href: "pages/longdtta00178/nhap-hang.html", perm: "INVENTORY_MANAGE" },
         // [Quyền quầy - hieulnmth08470] perm "A|B" = có 1 trong các quyền là hiện
         { icon: '<i class="bi bi-box-seam"></i>', text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE|INVENTORY_VIEW" },
         { icon: '<i class="bi bi-clipboard-check"></i>', text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE|INVENTORY_COUNT" },

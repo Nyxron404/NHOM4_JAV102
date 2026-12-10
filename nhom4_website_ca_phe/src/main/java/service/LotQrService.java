@@ -286,11 +286,12 @@ public final class LotQrService {
 
     private static final String LABEL_SQL = """
             SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.qr_url, lo.qr_public_id,
-                   v.variant_name || COALESCE(' ' || v.weight_g || 'g', '') AS sku
+                   COALESCE(v.variant_name || COALESCE(' ' || v.weight_g || 'g', ''), pil.supplier_item_name) AS sku
             FROM lots lo
             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
             -- [3 lớp] bảng packages đã bỏ: dòng chữ thứ 2 trên tem = tên biến thể + khối lượng (thay SKU)
-            JOIN product_variants v ON v.variant_id = pil.variant_id
+            -- [Nhập hàng theo hóa đơn - longdtta00178] lô chưa gán biến thể vẫn có tem: in tên hàng trên hóa đơn
+            LEFT JOIN product_variants v ON v.variant_id = pil.variant_id
             """;
 
     public static LotLabel findById(long lotId) throws SQLException {
