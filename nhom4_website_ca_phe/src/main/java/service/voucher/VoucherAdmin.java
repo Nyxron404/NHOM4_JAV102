@@ -306,6 +306,15 @@ public final class VoucherAdmin {
             throw new IllegalArgumentException("Quà hạng phải là chiến dịch mã cá nhân, nguồn Quà lên hạng");
         }
         if (quantity < 1 || quantity > 20) throw new IllegalArgumentException("Số mã mỗi lần từ 1 đến 20");
+        // Mỗi chiến dịch quà hạng chỉ thuộc 1 hạng: hạng khác (thấp hay cao) không gắn lại được
+        Map<String, Object> other = one(con, """
+                SELECT t.tier_name FROM tier_rewards tr JOIN membership_tiers t ON t.tier_id = tr.tier_id
+                WHERE tr.campaign_id = ? AND tr.tier_id <> ?::smallint LIMIT 1
+                """, campaignId, tierId);
+        if (other != null) {
+            throw new IllegalArgumentException("Chiến dịch này đã là quà của hạng " + other.get("tierName")
+                    + ", mỗi chiến dịch chỉ gắn cho 1 hạng");
+        }
         exec(con, """
                 INSERT INTO tier_rewards (tier_id, campaign_id, quantity, is_active) VALUES (?::smallint, ?, ?::smallint, ?)
                 ON CONFLICT (tier_id, campaign_id) DO UPDATE SET quantity = EXCLUDED.quantity, is_active = EXCLUDED.is_active
