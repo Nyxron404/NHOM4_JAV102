@@ -2,11 +2,14 @@
    TRANG NHẬP HÀNG THEO HÓA ĐƠN - longdtta00178 (10/12/2026)
    API: ../../api/nhap-hang (PurchaseController)
    Đọc ảnh AI: ../../minhpvth08530/ai-stock-in (action=scan, phần Minh)
-   Tab theo hash: #phieu, #nhap, #cho, #anh-xa. Modal: #m-phieu, #m-lo, #m-tach
+   Tab theo hash: #phieu, #nhap, #cho. Modal: #m-phieu, #m-lo, #m-tach
    ===================================================================== */
 const API = "../../api/nhap-hang";
 const AI_URL = "../../minhpvth08530/ai-stock-in";
-const TABS = ["phieu", "nhap", "cho", "anh-xa"];
+const TABS = ["phieu", "nhap", "cho"];
+/** Trang Quản lý nhà cung cấp của Hiếu (danh mục, quyền CATALOG_MANAGE) */
+const NCC_PAGE = "../hieulnmth08470/hieulnmth08470.html";
+function nccLink(s) { return `${NCC_PAGE}#nha-cung-cap?q=${encodeURIComponent(s.code || s.name)}`; }
 const METHOD = { AI: "Quét ảnh AI", MANUAL: "Nhập tay", QR: "Quét QR", LOOKUP: "Tra cứu", OPENING: "Tồn đầu kỳ" };
 
 const st = { suppliers: [], variants: [], mappings: [], file: null, busy: false, tab: "phieu",
@@ -68,7 +71,6 @@ function route() {
     $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === st.tab));
     TABS.forEach((t) => { $("#tab-" + t).hidden = t !== st.tab; });
     if (st.tab === "cho" && !h.startsWith("m-")) loadPending();
-    if (st.tab === "anh-xa") loadMappings();
 }
 function closeModal() { location.hash = "#" + st.tab; }
 
@@ -80,13 +82,13 @@ async function loadLookups() {
     st.mappings = d.mappings || [];
     $("#cntPending").textContent = d.pendingLots || 0;
     const sup = st.suppliers.map((s) => `<option value="${s.id}">${esc(s.name)}${s.phone ? " · " + esc(s.phone) : ""}</option>`).join("");
-    ["#fSupplier", "#pSupplier", "#mSupplier"].forEach((id) => {
+    ["#fSupplier", "#pSupplier"].forEach((id) => {
         const keep = $(id).value;
         $(id).innerHTML = `<option value="">Tất cả</option>` + sup;
         $(id).value = keep;
     });
     const keep = $("#supplierId").value;
-    $("#supplierId").innerHTML = `<option value="NEW">Nhà cung cấp mới, tạo khi nhập</option>` + sup;
+    $("#supplierId").innerHTML = `<option value="NEW">Chưa có, nhập thông tin bên dưới</option>` + sup;
     $("#supplierId").value = st.suppliers.some((s) => String(s.id) === keep) ? keep : "NEW";
     const opts = `<option value="">Chưa chọn, bổ sung sau</option>`
         + st.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v))}</option>`).join("");
@@ -128,7 +130,7 @@ async function openInvoice(id) {
         const sum = p.lines.reduce((s, l) => s + Number(l.lineTotal || 0), 0);
         $("#dTitle").innerHTML = `Phiếu nhập <span class="mono">${esc(p.invoiceNo)}</span>`;
         const kv = (k, v) => v ? `<div class="nh-kv"><span>${k}</span><b>${v}</b></div>` : "";
-        $("#dInfo").innerHTML = kv("Nhà cung cấp", esc(p.supplierName))
+        $("#dInfo").innerHTML = kv("Nhà cung cấp", `<a href="${nccLink({ code: p.supplierCode, name: p.supplierName })}" target="_blank" rel="noopener">${esc(p.supplierName)}</a>`)
             + kv("SĐT nhà cung cấp", esc(p.supplierPhone)) + kv("Địa chỉ", esc(p.supplierAddress))
             + kv("Nhân viên bán", esc([p.sellerName, p.sellerPhone].filter(Boolean).join(" · ")))
             + kv("Ngày hóa đơn", day(p.invoiceDate))
@@ -273,14 +275,17 @@ function updateSupplierHint() {
     const v = $("#supplierId").value;
     const s = st.suppliers.find((x) => String(x.id) === v);
     $("#supplierHint").innerHTML = s
-        ? `<span class="nh-tag-ok"><i class="bi bi-check2"></i> Đã có: ${esc(s.name)}</span> ${esc([s.phone, s.address].filter(Boolean).join(" · "))}`
-        : `<span class="nh-tag-wait"><i class="bi bi-plus"></i> Sẽ tạo nhà cung cấp mới</span> từ tên, SĐT, địa chỉ ở trên`;
+        ? `<span class="nh-tag-ok"><i class="bi bi-check2"></i> Phiếu gắn vào ${esc(s.name)}</span> ${esc([s.phone, s.address].filter(Boolean).join(" · "))}
+           <a href="${nccLink(s)}" target="_blank" rel="noopener"><i class="bi bi-pencil-square"></i> Sửa NCC</a>
+           <a href="${NCC_PAGE}#nha-cung-cap/thong-tin?id=${s.id}" target="_blank" rel="noopener"><i class="bi bi-card-checklist"></i> Thông tin cung cấp</a>`
+        : `<span class="nh-tag-wait"><i class="bi bi-plus"></i> Nhà cung cấp mới</span> tạo từ tên, SĐT, địa chỉ khi bấm Nhập hàng. Gõ tên hoặc SĐT, nếu trùng NCC đã có thì tự chọn, chọn lại được ở ô trên.
+           <a href="${NCC_PAGE}#nha-cung-cap" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right"></i> Quản lý nhà cung cấp</a>`;
 }
 
 function onSupplierPicked() {
     const s = st.suppliers.find((x) => String(x.id) === $("#supplierId").value);
     if (s) {
-        if (!$("#supplierName").value.trim()) $("#supplierName").value = s.name;
+        $("#supplierName").value = s.name;
         if (!$("#supplierPhone").value.trim()) $("#supplierPhone").value = s.phone || "";
         if (!$("#supplierAddress").value.trim()) $("#supplierAddress").value = s.address || "";
     }
@@ -410,7 +415,7 @@ async function submit(e) {
         const res = await fetch(API, { method: "POST", body: fd });
         const d = await res.json().catch(() => ({}));
         if (!res.ok || d.ok === false) throw new Error(d.error || "Lỗi " + res.status);
-        toast(d.message, "success");
+        toast(d.message + (d.result.newSupplier ? " Đã tạo nhà cung cấp mới, bổ sung thông tin ở trang Quản lý nhà cung cấp." : ""), "success");
         st.ai = false;
         resetForm();
         await loadLookups();
@@ -523,23 +528,11 @@ async function afterLotChange() {
     loadInvoices();
 }
 
-/* ============================== ÁNH XẠ ============================== */
-async function loadMappings() {
-    try {
-        const list = await call({ action: "mappings", supplierId: $("#mSupplier").value });
-        $("#mapRows").innerHTML = list.length ? list.map((m) => `
-            <tr><td>${esc(m.supplierName)}</td><td>${esc(m.itemKey)}</td>
-                <td>${esc(m.variantName)}${m.weightG ? ` ${m.weightG}g` : ""} <span class="muted small mono">${esc(m.variantCode)}</span></td>
-                <td class="text-end"><button class="btn btn-sm" data-delmap="${m.id}"><i class="bi bi-trash"></i> Xóa</button></td></tr>`).join("")
-            : `<tr><td colspan="4" class="muted">Chưa có ánh xạ nào</td></tr>`;
-    } catch (e) {
-        $("#mapRows").innerHTML = `<tr><td colspan="4" class="nh-bad">${esc(e.message)}</td></tr>`;
-    }
-}
-
 /* ============================== GẮN SỰ KIỆN ============================== */
 function bind() {
     window.addEventListener("hashchange", route);
+    // Sửa / thêm NCC ở tab Quản lý nhà cung cấp rồi quay lại: tải lại danh sách NCC
+    window.addEventListener("focus", () => { if (!st.busy) loadLookups().catch(() => {}); });
     $$("#tabs button").forEach((b) => b.addEventListener("click", () => { location.hash = "#" + b.dataset.tab; }));
     $$("[data-close]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); location.hash = st.editBack || "#" + st.tab; }));
 
@@ -619,14 +612,6 @@ function bind() {
     $("#btnSaveLot").addEventListener("click", saveEdit);
     $("#btnSplit").addEventListener("click", doSplit);
 
-    // ánh xạ
-    $("#mSupplier").addEventListener("change", loadMappings);
-    $("#mapRows").addEventListener("click", async (e) => {
-        const b = e.target.closest("[data-delmap]");
-        if (!b || !(await ask("Xóa ánh xạ này? Lần sau form sẽ không tự chọn biến thể cho tên hàng này."))) return;
-        try { await call({ action: "deleteMapping", id: b.dataset.delmap }, true); await loadLookups(); loadMappings(); }
-        catch (err) { toast(err.message, "error"); }
-    });
 }
 
 (async function init() {

@@ -37,7 +37,6 @@
             <button type="button" data-tab="phieu"><i class="bi bi-receipt"></i> Phiếu nhập</button>
             <button type="button" data-tab="nhap"><i class="bi bi-plus-square"></i> Nhập hàng mới</button>
             <button type="button" data-tab="cho"><i class="bi bi-hourglass-split"></i> Lô chờ bổ sung <span class="cnt" id="cntPending">0</span></button>
-            <button type="button" data-tab="anh-xa"><i class="bi bi-link-45deg"></i> Ánh xạ tên hàng</button>
           </div>
         </div>
 
@@ -87,18 +86,18 @@
               </aside>
 
               <div>
-                <!-- Nhà cung cấp -->
+                <!-- Nhà cung cấp: chọn NCC có sẵn để gắn cho phiếu; chưa có thì nhập tên, hệ thống tự khớp hoặc tạo mới -->
                 <div class="inv-card">
                   <div class="section-title">Nhà cung cấp</div>
                   <div class="row g-2">
+                    <div class="col-md-6 field">
+                      <label>Chọn nhà cung cấp</label>
+                      <select id="supplierId"><option value="NEW">Chưa có, nhập thông tin bên dưới</option></select>
+                    </div>
+                    <div class="col-md-6 nh-hint" id="supplierHint"></div>
                     <div class="col-md-4 field"><label>Tên nhà cung cấp</label><input type="text" id="supplierName" maxlength="150" /></div>
                     <div class="col-md-3 field"><label>Số điện thoại</label><input type="tel" id="supplierPhone" maxlength="20" /></div>
                     <div class="col-md-5 field"><label>Địa chỉ</label><input type="text" id="supplierAddress" maxlength="255" /></div>
-                    <div class="col-md-6 field">
-                      <label>Khớp với nhà cung cấp</label>
-                      <select id="supplierId"><option value="NEW">Nhà cung cấp mới, tạo khi nhập</option></select>
-                    </div>
-                    <div class="col-md-6 nh-hint" id="supplierHint"></div>
                     <div class="col-md-4 field"><label>Nhân viên bán hàng</label><input type="text" id="sellerName" maxlength="100" /></div>
                     <div class="col-md-3 field"><label>SĐT nhân viên bán</label><input type="tel" id="sellerPhone" maxlength="20" /></div>
                   </div>
@@ -206,20 +205,6 @@
           </table>
         </section>
 
-        <!-- ============ TAB ÁNH XẠ ============ -->
-        <section class="nh-tab" id="tab-anh-xa">
-          <div class="filter-bar">
-            <div class="field">
-              <label>Nhà cung cấp</label>
-              <select id="mSupplier"><option value="">Tất cả</option></select>
-            </div>
-            <div class="nh-sub align-self-end pb-2">Ánh xạ tự lưu khi một dòng hàng hoặc một lô được gán biến thể. Lần sau nhập cùng nhà cung cấp và cùng tên hàng thì form tự chọn biến thể.</div>
-          </div>
-          <table class="table inv-table">
-            <thead><tr><th>Nhà cung cấp</th><th>Tên hàng trên hóa đơn</th><th>Biến thể</th><th></th></tr></thead>
-            <tbody id="mapRows"></tbody>
-          </table>
-        </section>
       </div>
 
       <!-- Chi tiết phiếu nhập -->

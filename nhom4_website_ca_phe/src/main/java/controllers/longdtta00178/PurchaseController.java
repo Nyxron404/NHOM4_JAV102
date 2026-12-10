@@ -27,12 +27,10 @@ import java.util.Map;
  * GET  /api/nhap-hang?action=detail&amp;id=                     phiếu + dòng + lô
  * GET  /api/nhap-hang?action=similar&amp;supplierId=&amp;date=&amp;total=  hóa đơn giống (cảnh báo nhập trùng)
  * GET  /api/nhap-hang?action=pending&amp;q=&amp;supplierId=&amp;missing=VARIANT|EXPIRY|PRICE
- * GET  /api/nhap-hang?action=mappings&amp;supplierId=
  * POST action=create   (multipart) phần đầu + các dòng itemName[], unit[], variantId[], quantity[], unitPrice[],
  *                      discount[], weightG[], expiryDate[], roastDate[] + image
  * POST action=updateLots  lotIds=1,2,3 variantId expiryDate roastDate salePrice (bỏ trống = giữ nguyên)
  * POST action=split       lotId quantity expiryDate roastDate
- * POST action=deleteMapping id
  * </pre>
  */
 @WebServlet("/api/nhap-hang")
@@ -55,7 +53,6 @@ public class PurchaseController extends BaseController {
             case "detail" -> found(dao.detail(Long.parseLong(need(request, "id"))), "phiếu nhập");
             case "similar" -> dao.similar(optionalInt(request, "supplierId"), day(request, "date"), amount(request, "total"));
             case "pending" -> dao.pendingLots(text(request, "q"), optionalInt(request, "supplierId"), text(request, "missing"));
-            case "mappings" -> dao.mappings(optionalInt(request, "supplierId"));
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         };
     }
@@ -90,10 +87,6 @@ public class PurchaseController extends BaseController {
                         requiredInt(request, "quantity", "số lượng tách"), exp, day(request, "roastDate"), userId);
                 LotQrService.afterPurchaseConfirmed(((Number) r.get("invoiceId")).longValue(), request);
                 return ok("Đã tách ra lô " + r.get("lotCode"), "lot", r);
-            }
-            case "deleteMapping" -> {
-                found(dao.deleteMapping(requiredInt(request, "id", "ánh xạ")), "ánh xạ");
-                return ok("Đã xóa ánh xạ");
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         }

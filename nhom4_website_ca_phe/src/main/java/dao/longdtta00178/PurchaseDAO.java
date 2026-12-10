@@ -28,7 +28,8 @@ import uri.DBConnect;
  * <ul>
  *   <li>Mỗi dòng hóa đơn sinh 1 lô (mã LOTddMM-nnn), khối lượng cắt từ tên hàng ("400g", "1kg").</li>
  *   <li>Biến thể, HSD để trống được: lô "Chờ bổ sung" (view v_lot_pending), không bán được, không tính cận hạn.</li>
- *   <li>Ánh xạ (NCC, tên hàng) -> biến thể lưu khi dòng / lô có biến thể; lần sau form tự chọn.</li>
+ *   <li>NCC: chọn NCC có sẵn gắn cho phiếu; chưa có thì nhập tên / SĐT, khớp theo SĐT rồi tên, không có thì tạo mới.</li>
+ *   <li>Tự nhớ (NCC, tên hàng) -> biến thể (supplier_item_mappings) khi dòng / lô có biến thể; lần sau form tự chọn.</li>
  *   <li>Tách lô: 1 dòng có 2 HSD -> lô con cùng dòng, chuyển tồn bằng phát sinh LOT_SPLIT.</li>
  * </ul>
  * Migration: sql/migration_2026-12-10_nhap_hang_theo_hoa_don.sql
@@ -632,28 +633,6 @@ public class PurchaseDAO {
                 con.rollback();
                 throw e;
             }
-        }
-    }
-
-    // =================================================================== ánh xạ tên hàng
-
-    public List<Map<String, Object>> mappings(Integer supplierId) throws SQLException {
-        try (Connection con = connect()) {
-            return rows(con, """
-                    SELECT m.mapping_id AS id, m.supplier_id, s.supplier_name, m.supplier_item_code AS item_key,
-                           m.variant_id, v.variant_name, v.variant_code, v.weight_g
-                    FROM supplier_item_mappings m
-                    JOIN suppliers s ON s.supplier_id = m.supplier_id
-                    JOIN product_variants v ON v.variant_id = m.variant_id
-                    WHERE (CAST(? AS INT) IS NULL OR m.supplier_id = CAST(? AS INT))
-                    ORDER BY s.supplier_name, m.supplier_item_code
-                    """, supplierId, supplierId);
-        }
-    }
-
-    public boolean deleteMapping(int mappingId) throws SQLException {
-        try (Connection con = connect()) {
-            return exec(con, "DELETE FROM supplier_item_mappings WHERE mapping_id = ?", mappingId) > 0;
         }
     }
 
