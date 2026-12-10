@@ -63,7 +63,6 @@ const CMS_MENU = [
     ] },
     { group: "Hệ thống", items: [
         { icon: '<i class="bi bi-people"></i>', text: "Nhân viên & phân quyền", href: "pages/minhpvth08530/tai-khoan.html", perm: "USER_MANAGE" },
-                { icon: '<i class="bi bi-key"></i>', text: "Nhân viên quầy & PIN", href: "pages/longdtta00178/nhan-vien-quay.html", perm: "OPERATOR_MANAGE" },
         { icon: '<i class="bi bi-person"></i>', text: "Hồ sơ cá nhân", href: "pages/minhpvth08530/ho-so.html" },
     ] },
 ];

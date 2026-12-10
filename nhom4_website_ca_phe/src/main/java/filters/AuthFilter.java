@@ -2,6 +2,7 @@ package filters;
 
 import controllers.minhpvth08530.AuthSession;
 import dao.minhpvth08530.AccountDAO;
+import dao.minhpvth08530.CurrentUser;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -31,10 +32,11 @@ public class AuthFilter implements Filter {
         String path = request.getRequestURI().substring(request.getContextPath().length());
 
         if (isPublic(path) || isPublicLotQr(request, path)) {
+            CurrentUser.clear();   // trang khách / webhook: không có nhân viên thao tác
             chain.doFilter(req, res);
             return;
         }
-        
+
         HttpSession session = AuthSession.current(request);
         boolean api = path.startsWith("/api/");
         if (session == null) {
@@ -65,7 +67,13 @@ public class AuthFilter implements Filter {
             }
             return;
         }
-        chain.doFilter(req, res);
+        // Mỗi nhân viên 1 tài khoản: người thao tác = user_id của phiên, gửi xuống DB qua app.user_id
+        CurrentUser.bind((Integer) session.getAttribute(AuthSession.USER_ID));
+        try {
+            chain.doFilter(req, res);
+        } finally {
+            CurrentUser.clear();
+        }
     }
 
     /**
@@ -103,11 +111,14 @@ public class AuthFilter implements Filter {
         // Báo cáo
         PATH_PERMISSIONS.put("/pages/quangndth08631/bao-cao.html", "REPORT_VIEW");
         PATH_PERMISSIONS.put("/api/reports", "REPORT_VIEW");
-        // Bán hàng
-        PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta00178.html", "SALES_POS");
-        PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001782.html", "SALES_INVOICE_VIEW");
-        PATH_PERMISSIONS.put("/pages/longdtta00178/longdtta001784.html", "SALES_CONFIG");
-                PATH_PERMISSIONS.put("/pages/longdtta00178/nhan-vien-quay.html", "OPERATOR_MANAGE");
+        // Bán hàng (tên trang đúng theo thư mục pages/longdtta00178 và menu shared.js; trước đây trỏ vào
+        // longdtta00178.html / longdtta001782.html / longdtta001784.html không còn tồn tại nên các trang này
+        // không được kiểm tra quyền ở cấp trang). API bán hàng vẫn do controller tự kiểm tra.
+        PATH_PERMISSIONS.put("/pages/longdtta00178/pos.html", "SALES_POS");
+        PATH_PERMISSIONS.put("/pages/longdtta00178/hoa-don.html", "SALES_INVOICE_VIEW");
+        PATH_PERMISSIONS.put("/pages/longdtta00178/doi-tra.html",
+                "SALES_RETURN_REQUEST|SALES_RETURN_COUNTER|SALES_RETURN_APPROVE|SALES_DEFECT_RESOLVE");
+        PATH_PERMISSIONS.put("/pages/longdtta00178/cau-hinh-ban-hang.html", "SALES_CONFIG");
         // Khách hàng ở quầy: tra SĐT, gắn / gỡ khách vào đơn (longdtta00178)
         PATH_PERMISSIONS.put("/api/khach-hang", "CUSTOMER_LOOKUP");
         PATH_PERMISSIONS.put("/api/khach-hang-quan-ly", "CUSTOMER_MANAGE");

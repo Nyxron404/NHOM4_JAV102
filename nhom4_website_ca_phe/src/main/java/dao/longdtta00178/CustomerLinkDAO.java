@@ -134,7 +134,6 @@ public class CustomerLinkDAO {
                 try (PreparedStatement ps = con.prepareStatement("""
                         UPDATE sales_invoices
                         SET customer_id = ?, customer_linked_at = now(), customer_link_method = 'COUNTER',
-                            customer_linked_operator_id = NULL,
                             claim_token_hash = NULL, claim_expires_at = NULL
                         WHERE sales_invoice_id = ?
                         """)) {
@@ -182,8 +181,7 @@ public class CustomerLinkDAO {
                 }
                 try (PreparedStatement ps = con.prepareStatement("""
                         UPDATE sales_invoices
-                        SET customer_id = NULL, customer_linked_at = NULL, customer_link_method = NULL,
-                            customer_linked_operator_id = NULL
+                        SET customer_id = NULL, customer_linked_at = NULL, customer_link_method = NULL
                         WHERE sales_invoice_id = ?
                         """)) {
                     ps.setLong(1, invoiceId);
@@ -218,8 +216,7 @@ public class CustomerLinkDAO {
         try (PreparedStatement ps = con.prepareStatement("""
                 UPDATE sales_invoices n
                 SET customer_id = o.customer_id, customer_linked_at = now(),
-                    customer_link_method = o.customer_link_method,
-                    customer_linked_operator_id = NULL
+                    customer_link_method = o.customer_link_method
                 FROM sales_invoices o
                 WHERE o.sales_invoice_id = ? AND n.sales_invoice_id = ? AND o.customer_id IS NOT NULL
                 """)) {

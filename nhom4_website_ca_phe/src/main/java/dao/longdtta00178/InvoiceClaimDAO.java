@@ -120,8 +120,7 @@ public class InvoiceClaimDAO {
                 Long invoiceId = null;
                 try (PreparedStatement ps = con.prepareStatement("""
                         UPDATE sales_invoices
-                        SET customer_id = ?, customer_linked_at = now(), customer_link_method = 'QR_CLAIM',
-                            customer_linked_operator_id = NULL
+                        SET customer_id = ?, customer_linked_at = now(), customer_link_method = 'QR_CLAIM'
                         WHERE claim_token_hash = ? AND claim_expires_at > now()
                           AND customer_id IS NULL AND order_status = 'COMPLETED'
                         RETURNING sales_invoice_id
@@ -160,7 +159,7 @@ public class InvoiceClaimDAO {
                 )
                 UPDATE sales_invoices
                 SET customer_id = ?, customer_linked_at = now(), customer_link_method = 'QR_CLAIM',
-                    customer_linked_operator_id = NULL, claim_token_hash = NULL, claim_expires_at = NULL
+                    claim_token_hash = NULL, claim_expires_at = NULL
                 WHERE sales_invoice_id IN (SELECT new_invoice_id FROM chain WHERE new_invoice_id IS NOT NULL)
                   AND customer_id IS NULL
                 """)) {

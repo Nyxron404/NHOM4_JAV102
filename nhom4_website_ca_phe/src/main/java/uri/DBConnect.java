@@ -54,6 +54,8 @@ public class DBConnect {
             // Gửi người đang giữ quầy xuống DB (app.operator_id). Gọi MỖI lần mượn kết nối,
             // nên kết nối dùng lại không mang theo nhân viên của lượt trước.
             util.longdtta00178.OperatorContext.applyTo(con);
+            // Nhân viên đang đăng nhập (app.user_id, mỗi nhân viên 1 tài khoản) - Minh, 10/12
+            dao.minhpvth08530.CurrentUser.applyTo(con);
         } catch (ClassNotFoundException e) {
             System.err.println("Không tìm thấy PostgreSQL JDBC Driver!");
             e.printStackTrace();

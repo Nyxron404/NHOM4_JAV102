@@ -46,8 +46,9 @@ public final class DBContext {
                 url == null ? DEFAULT_URL : url,
                 setting("DB_USER", "postgres"),
                 setting("DB_PASSWORD", ""));
-                connection.setAutoCommit(true);
+        connection.setAutoCommit(true);
         util.longdtta00178.OperatorContext.applyTo(connection);   // người đang giữ quầy (app.operator_id)
+        CurrentUser.applyTo(connection);   // nhân viên đang thao tác (app.user_id), thay dần cho operator
         return connection;
     }
 
