@@ -13,6 +13,11 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Phiên đăng nhập lưu trong HttpSession. Thuộc tính "userId" giữ đúng tên mà các phần khác
  * (bán hàng, sản phẩm) đang đọc để biết người thao tác.
+ * <p>Mỗi nhân viên đăng nhập bằng tài khoản riêng (không còn tài khoản quầy dùng chung + PIN),
+ * nên "userId" của phiên chính là người thao tác.</p>
+ * <p>Quy tắc dùng chung cookie với phiên KHÁCH (util.longdtta00178.CustomerSession, thuộc tính "customerId"):
+ * chỉ coi là phiên nhân viên khi phiên có "userId" kiểu Integer. Không đổi quy tắc này, nếu không
+ * khách đăng nhập trang /thanh-vien sẽ bị coi như nhân viên.</p>
  */
 public final class AuthSession {
 

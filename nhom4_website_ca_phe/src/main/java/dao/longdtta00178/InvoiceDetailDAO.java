@@ -30,8 +30,13 @@ public class InvoiceDetailDAO {
                    si.has_exchange, si.has_return, si.has_defect, si.has_rejected_return,
                    si.created_at, si.confirmed_at, si.cancelled_at, si.cancel_reason, si.is_restocked, si.print_count,
                    u.username AS account_username,
-                   (oc.operator_code || ' · ' || oc.full_name) AS created_operator_name, (ocf.operator_code || ' · ' || ocf.full_name) AS confirmed_operator_name,
-                   (ocn.operator_code || ' · ' || ocn.full_name) AS cancelled_operator_name,
+                   -- 10/12: nhân viên dùng tài khoản riêng (không còn operator) -> lấy tên tài khoản thao tác
+                   COALESCE(oc.operator_code || ' · ' || oc.full_name, u.full_name) AS created_operator_name,
+                   COALESCE(ocf.operator_code || ' · ' || ocf.full_name,
+                            (SELECT uc.full_name FROM payments pc JOIN users uc ON uc.user_id = pc.confirmed_by
+                              WHERE pc.sales_invoice_id = si.sales_invoice_id AND pc.status = 'SUCCESS'
+                                AND pc.payment_kind = 'CHARGE' ORDER BY pc.paid_at DESC LIMIT 1)) AS confirmed_operator_name,
+                   COALESCE(ocn.operator_code || ' · ' || ocn.full_name, (SELECT uu.full_name FROM users uu WHERE uu.user_id = si.cancelled_by)) AS cancelled_operator_name,
                    t.total_amount, t.discount_amount, t.discount_reclaim, t.net_amount,
                    (SELECT v.code FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
                      WHERE vr.sales_invoice_id = si.sales_invoice_id AND vr.status IN ('HELD','APPLIED','RETURNED')
@@ -91,7 +96,8 @@ public class InvoiceDetailDAO {
             SELECT sr.sales_return_id, sr.return_no, sr.request_type, sr.channel, sr.status, sr.reason, sr.review_note,
                    sr.created_at, sr.reviewed_at, ni.invoice_no AS new_invoice_no, sr.new_invoice_id,
                    sr.customer_name, sr.customer_phone, sr.refund_pref, sr.pickup_status,
-                   (oc.operator_code || ' · ' || oc.full_name) AS created_operator_name, (orv.operator_code || ' · ' || orv.full_name) AS reviewed_operator_name,
+                   COALESCE(oc.operator_code || ' · ' || oc.full_name, (SELECT uu.full_name FROM users uu WHERE uu.user_id = sr.created_by)) AS created_operator_name,
+                   COALESCE(orv.operator_code || ' · ' || orv.full_name, (SELECT uu.full_name FROM users uu WHERE uu.user_id = sr.reviewed_by)) AS reviewed_operator_name,
                    rl.return_line_id, pv.variant_code, pv.variant_name, lt.weight_g, lt.lot_code, rl.quantity,
                    rl.item_condition, rl.defect_status,
                    ni.order_status AS new_invoice_status,
@@ -133,7 +139,7 @@ public class InvoiceDetailDAO {
             SELECT p.payment_id, p.payment_kind, pm.method_code, pm.method_name, p.amount, p.status,
                    p.created_at, p.paid_at, p.cash_received, p.change_amount,
                    g.reference_code, g.gateway_txn_no, g.bank_code,
-                   (o.operator_code || ' · ' || o.full_name) AS operator_name, sr.return_no,
+                   COALESCE(o.operator_code || ' · ' || o.full_name, (SELECT uu.full_name FROM users uu WHERE uu.user_id = p.confirmed_by)) AS operator_name, sr.return_no,
                    sr.sales_return_id, sr.customer_name AS slip_name, sr.customer_phone AS slip_phone,
                    f.receiver_name, f.receiver_phone, f.receiver_note, f.bank_name, f.account_last4, f.account_holder,
                    f.bank_txn_ref, f.image_url AS proof_image, f.note AS proof_note, f.is_auto,
@@ -154,7 +160,7 @@ public class InvoiceDetailDAO {
             FROM (
               SELECT si.created_at AS at, 1 AS seq, 'CREATE_INVOICE'::text AS action, NULL::text AS note,
                      NULL::numeric AS amount, NULL::text AS method_name,
-                     u.username AS account_username, (o.operator_code || ' · ' || o.full_name) AS operator_name
+                     u.username AS account_username, COALESCE(o.operator_code || ' · ' || o.full_name, u.full_name) AS operator_name
               FROM sales_invoices si
               JOIN users u ON u.user_id = si.created_by
               LEFT JOIN operators o ON o.operator_id = si.created_operator_id
@@ -167,7 +173,7 @@ public class InvoiceDetailDAO {
                      CASE WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN concat_ws(' → ', sr.return_no, ni.invoice_no)
                           WHEN p.payment_kind = 'REFUND' THEN sr.return_no END,
                      p.amount, CASE WHEN pm.method_code = 'EXCHANGE_CREDIT' THEN NULL ELSE pm.method_name END,
-                     u.username, (o.operator_code || ' · ' || o.full_name)
+                     u.username, COALESCE(o.operator_code || ' · ' || o.full_name, u.full_name)
               FROM payments p
               JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
               LEFT JOIN users u ON u.user_id = p.confirmed_by
@@ -182,7 +188,10 @@ public class InvoiceDetailDAO {
                      COALESCE((SELECT uc.username FROM payments pc JOIN users uc ON uc.user_id = pc.confirmed_by
                                WHERE pc.sales_invoice_id = si.sales_invoice_id AND pc.status = 'SUCCESS'
                                  AND pc.payment_kind = 'CHARGE' ORDER BY pc.paid_at DESC LIMIT 1), uo.username),
-                     (o.operator_code || ' · ' || o.full_name)
+                     COALESCE(o.operator_code || ' · ' || o.full_name,
+                              (SELECT uc.full_name FROM payments pc JOIN users uc ON uc.user_id = pc.confirmed_by
+                                WHERE pc.sales_invoice_id = si.sales_invoice_id AND pc.status = 'SUCCESS'
+                                  AND pc.payment_kind = 'CHARGE' ORDER BY pc.paid_at DESC LIMIT 1), uo.full_name)
               FROM sales_invoices si
               JOIN users uo ON uo.user_id = si.created_by
               LEFT JOIN operators o ON o.operator_id = si.confirmed_operator_id
@@ -194,7 +203,7 @@ public class InvoiceDetailDAO {
                                 LEFT JOIN sales_invoices n ON n.sales_invoice_id = r.new_invoice_id
                                 WHERE r.sales_return_id = a.entity_id)
                           WHEN jsonb_typeof(a.detail) = 'object' THEN a.detail ->> 'reason' END,
-                     NULL, NULL, u.username, (o.operator_code || ' · ' || o.full_name)
+                     NULL, NULL, u.username, COALESCE(o.operator_code || ' · ' || o.full_name, u.full_name)
               FROM audit_logs a
               LEFT JOIN users u ON u.user_id = a.user_id
               LEFT JOIN operators o ON o.operator_id = a.operator_id

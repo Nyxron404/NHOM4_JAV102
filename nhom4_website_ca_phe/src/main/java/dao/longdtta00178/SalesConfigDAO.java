@@ -31,7 +31,8 @@ public class SalesConfigDAO {
     /** Tham số hệ thống chủ được sửa: khóa -> {nhãn, min, max} (mục 9 nghiệp vụ) */
     public static final Map<String, Object[]> SYSTEM_KEYS = new LinkedHashMap<>();
     /** Chỉ hiển thị, không sửa qua API */
-    public static final List<String> SYSTEM_READONLY = List.of("pin.length", "pin.charset", "pin.lock_seconds");
+    // 10/12: bỏ PIN (mỗi nhân viên 1 tài khoản) -> không còn khóa pin.* chỉ xem
+    public static final List<String> SYSTEM_READONLY = List.of();
     static {
         SYSTEM_KEYS.put("return.counter_minutes", new Object[]{"Số phút đổi trả nhanh, tính từ lúc xác nhận đơn", 5, 120});
         SYSTEM_KEYS.put("pos.draft_expire_minutes", new Object[]{"Đơn chờ tự hủy sau (phút)", 5, 60});
@@ -40,11 +41,10 @@ public class SalesConfigDAO {
         SYSTEM_KEYS.put("pos.lock_idle_minutes", new Object[]{"Khóa màn hình khi rảnh (phút)", 1, 120});
         SYSTEM_KEYS.put("session.owner_timeout_minutes", new Object[]{"Phiên chủ cửa hàng (phút)", 5, 480});
         SYSTEM_KEYS.put("session.counter_timeout_hours", new Object[]{"Phiên tài khoản quầy (giờ)", 1, 72});
-        SYSTEM_KEYS.put("pin.max_failed", new Object[]{"Số lần nhập sai PIN trước khi khóa", 3, 10});
     }
 
     /* =========================================================
-       THAM SỐ HỆ THỐNG: 7 khóa sửa được (có min/max) + 3 khóa PIN chỉ xem
+       THAM SỐ HỆ THỐNG: các khóa sửa được (có min/max)
        ========================================================= */
     public List<Map<String, Object>> findSystemSettings() throws SQLException {
         Map<String, Map<String, Object>> found = new LinkedHashMap<>();

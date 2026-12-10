@@ -153,14 +153,14 @@ async function saveSettings() {
 }
 
 /* =====================================================================
-   THAM SỐ VẬN HÀNH (system_settings): 6 khóa sửa được trong [min, max], 3 khóa PIN chỉ xem.
+   THAM SỐ VẬN HÀNH (system_settings): các khóa sửa được trong [min, max].
    Chỉ gửi khóa đã đổi; server kiểm tra lại khoảng giá trị và ghi nhật ký UPDATE_SETTING.
    ===================================================================== */
 const SYSTEM_GROUPS = [
     { title: "Màn bán hàng và phiên đăng nhập", icon: "display",
       keys: ["pos.lock_idle_minutes", "pos.draft_expire_minutes", "session.owner_timeout_minutes", "session.counter_timeout_hours"] },
-    { title: "Đổi / trả hàng", icon: "arrow-left-right", keys: ["return.counter_minutes", "return.max_days", "return.pickup_days"] },
-    { title: "Mã PIN nhân viên", icon: "key", keys: ["pin.max_failed", "pin.length", "pin.charset", "pin.lock_seconds"] }
+    { title: "Đổi / trả hàng", icon: "arrow-left-right", keys: ["return.counter_minutes", "return.max_days", "return.pickup_days"] }
+    // 10/12: bỏ nhóm "Mã PIN nhân viên" (mỗi nhân viên 1 tài khoản, không còn PIN)
 ];
 
 // Đơn vị hiện mờ trong ô nhập (theo đuôi khóa), nhãn bỏ phần đơn vị trong ngoặc
