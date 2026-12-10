@@ -11,10 +11,15 @@ import java.util.Map;
  * <p>Thông báo dành cho chủ cửa hàng (quyền INVENTORY_MANAGE), giống chú thích bảng notification_reads.</p>
  * <pre>
  * GET  /api/thong-bao?view=count                                 số chưa đọc (chuông trên header)
- * GET  /api/thong-bao?view=list&type=&unread=true&page=&size=    UC127
+ * GET  /api/thong-bao?view=list&group=&type=&category=&actor=&from=&to=&keyword=&unread=true&page=&size=   UC127
+ * GET  /api/thong-bao?view=actors                                người đã có thao tác (ô lọc)
  * GET  /api/thong-bao?view=detail&id=                            UC128
  * POST action=read&id=                                           UC129
- * POST action=readAll                                            đánh dấu tất cả đã đọc
+ * POST action=readAll&group=                                     đánh dấu tất cả đã đọc (theo nhóm)
+ * </pre>
+ * <p>[10/12] Thông báo mọi hoạt động: group=ACTIVITY là thao tác trong web (trigger DB ghi),
+ * group=ALERT là việc cần xử lý. Xem minh-buoc6-thong-bao-hoat-dong.sql.</p>
+ * <pre>
  * POST action=scan                                               chạy ngay UC113 + UC125 + UC126
  * </pre>
  */
@@ -34,8 +39,13 @@ public class NotificationController extends InventoryBaseController {
         // Số thông báo chưa đọc cho chuông trên header
         if ("count".equals(view)) {
             // Nhân viên không có quyền: trả 0 để header ẩn số, không báo lỗi
-            return Map.of("unread", canManage(request) ? notifications.unreadCount(currentUserId(request)) : 0,
-                    "canView", canManage(request));
+            if (!canManage(request)) {
+                return Map.of("unread", 0, "canView", false);
+            }
+            // [10/12] kèm số chưa đọc theo nhóm (việc cần xử lý / hoạt động)
+            Map<String, Object> counts = new java.util.LinkedHashMap<>(notifications.unreadCountMap(currentUserId(request)));
+            counts.put("canView", true);
+            return counts;
         }
         // Các view còn lại chỉ dành cho chủ cửa hàng
         requireManager(request);
@@ -43,8 +53,13 @@ public class NotificationController extends InventoryBaseController {
         int userId = currentUserId(request);
         return switch (view == null ? "list" : view) {
             // UC127 Danh sách thông báo: lọc theo loại, chỉ chưa đọc, phân trang
-            case "list" -> notifications.list(userId, text(request, "type"),
-                    "true".equals(text(request, "unread")), optionalInt(request, "page"), optionalInt(request, "size"));
+            case "list" -> notifications.list(userId, new NotificationDAO.Filter(text(request, "group"),
+                            text(request, "type"), text(request, "category"), optionalInt(request, "actor"),
+                            date(request, "from"), date(request, "to"), text(request, "keyword"),
+                            "true".equals(text(request, "unread"))),
+                    optionalInt(request, "page"), optionalInt(request, "size"));
+            // Người đã có thao tác, cho ô lọc "Người thực hiện"
+            case "actors" -> notifications.actors();
             // UC128 Chi tiết 1 thông báo (kèm tình trạng hiện tại của lô / gói / phiếu đổi trả)
             case "detail" -> found(notifications.detail(requiredLong(request, "id", "mã thông báo"), userId),
                     "thông báo");
@@ -68,7 +83,7 @@ public class NotificationController extends InventoryBaseController {
             }
             // Đánh dấu tất cả đã đọc
             case "readAll" -> {
-                int count = notifications.markAllRead(userId);
+                int count = notifications.markAllRead(userId, text(request, "group"));
                 yield ok("Đã đánh dấu " + count + " thông báo là đã đọc");
             }
             // Quét ngay (không chờ job 60 phút): UC113 + UC125 + UC126

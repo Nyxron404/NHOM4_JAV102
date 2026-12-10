@@ -43,7 +43,7 @@ const CMS_MENU = [
         // [Quyền quầy - hieulnmth08470] perm "A|B" = có 1 trong các quyền là hiện
         { icon: '<i class="bi bi-box-seam"></i>', text: "Tồn kho", href: "pages/hieulnmth08470/kho-hang.html", perm: "INVENTORY_MANAGE|INVENTORY_VIEW" },
         { icon: '<i class="bi bi-clipboard-check"></i>', text: "Kiểm kê", href: "pages/hieulnmth08470/kiem-ke.html", perm: "INVENTORY_MANAGE|INVENTORY_COUNT" },
-        { icon: '<i class="bi bi-bell"></i>', text: "Thông báo kho", href: "pages/hieulnmth08470/thong-bao.html", perm: "INVENTORY_MANAGE" },
+        { icon: '<i class="bi bi-bell"></i>', text: "Thông báo", href: "pages/hieulnmth08470/thong-bao.html", perm: "INVENTORY_MANAGE" },
     ] },
     { group: "Sản phẩm", items: [
         { icon: '<i class="bi bi-card-checklist"></i>', text: "Sản phẩm & giá bán", href: "pages/minhpvth08530/minhpvth08530.html", perm: "PRODUCT_MANAGE" },
@@ -205,7 +205,7 @@ function renderHeader() {
 
         <div class="header-right">
             <!-- Thông báo (UC127): số chưa đọc lấy từ /api/thong-bao, chỉ hiện cho chủ cửa hàng -->
-            <a href="${NOTIFY_URL}" class="notify" id="notifyBell" title="Thông báo" hidden>
+            <a href="${NOTIFY_URL}?seen=1" class="notify" id="notifyBell" title="Thông báo" hidden>
                 <i class="bi bi-bell"></i>
                 <span class="notify-count" id="notifyCount" hidden>0</span>
             </a>
@@ -305,7 +305,7 @@ async function refreshHeaderUser() {
 window.refreshHeaderUser = refreshHeaderUser;
 if (document.getElementById("header")) refreshHeaderUser();
 
-// Chuông thông báo: số thông báo kho chưa đọc (phần Lê Nguyễn Minh Hiếu, UC127)
+// Chuông thông báo: số thông báo chưa đọc - cảnh báo + mọi hoạt động trong web (phần Lê Nguyễn Minh Hiếu, UC127)
 async function refreshNotifyCount() {
     const bell = document.getElementById("notifyBell");
     const count = document.getElementById("notifyCount");
@@ -316,7 +316,13 @@ async function refreshNotifyCount() {
         const data = await response.json();
         bell.hidden = !data.canView;
         count.hidden = !data.unread;
+        count.style.backgroundColor = "#e53935";   // [11/12] số đỏ trên chuông
         count.textContent = data.unread > 99 ? "99+" : data.unread;
+        // [10/12] Thông báo mọi hoạt động: tách số việc cần xử lý / hoạt động khi rê chuột
+        bell.title = data.unread
+            ? "Thông báo: " + (data.unreadAlerts || 0) + " việc cần xử lý, " + (data.unreadActivities || 0) + " hoạt động mới"
+            : "Thông báo";
+        if (data.canView && data.unread) popNewNotifications(data.unread);
     } catch (e) {
         // không có mạng thì giữ nguyên
     }
@@ -324,7 +330,80 @@ async function refreshNotifyCount() {
 window.refreshNotifyCount = refreshNotifyCount;
 if (document.getElementById("header")) {
     refreshNotifyCount();
-    setInterval(function () { if (!document.hidden) refreshNotifyCount(); }, 60000);   // tab ẩn thì thôi hỏi
+    setInterval(function () { if (!document.hidden) refreshNotifyCount(); }, 20000);   // 20 giây hỏi 1 lần; tab ẩn thì thôi hỏi
+}
+
+// [11/12] Có thông báo mới -> chuông rung + khung nhỏ dưới chuông (mỗi thông báo chỉ hiện 1 lần trên trình duyệt này)
+const NOTIFY_POP_KEY = "vcr.notify.lastPopId";
+const NOTIFY_LINK_OK = /^[a-z0-9_\-\/.]+(\?[a-zA-Z0-9_=&\-]*)?$/i;
+function notifyEsc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+}
+async function popNewNotifications(unread) {
+    let data;
+    try {
+        const response = await fetch(NOTIFY_API + "?view=list&unread=true&page=1&size=5", { cache: "no-store" });
+        if (!response.ok) return;
+        data = await response.json();
+    } catch (e) { return; }
+    const rows = (data && data.rows) || [];
+    const maxId = rows.reduce(function (m, n) { return Math.max(m, Number(n.notificationId) || 0); }, 0);
+    const stored = localStorage.getItem(NOTIFY_POP_KEY);
+    if (!maxId || (stored !== null && maxId <= Number(stored))) return;
+    localStorage.setItem(NOTIFY_POP_KEY, String(maxId));
+    // Lần đầu dùng trình duyệt này: chỉ ghi nhớ, không bật khung cho thông báo cũ
+    if (stored === null) return;
+    // Đang ở trang Thông báo thì danh sách đã hiện, không cần khung
+    if (location.pathname.indexOf("thong-bao.html") >= 0) return;
+    const fresh = rows.filter(function (n) { return Number(n.notificationId) > Number(stored); });
+    if (fresh.length) showNotifyPopup(fresh, unread);
+}
+function showNotifyPopup(rows, unread) {
+    if (!document.getElementById("notifyPopupStyle")) {
+        const style = document.createElement("style");
+        style.id = "notifyPopupStyle";
+        style.textContent = "#notifyPopup{position:fixed;top:76px;right:16px;z-index:3000;width:360px;max-width:calc(100vw - 32px);"
+            + "background:#fff;border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);border-left:4px solid #b5651d;"
+            + "display:none;overflow:hidden;font-size:14px}"
+            + "#notifyPopup.show{display:block;animation:npIn .25s ease}"
+            + "#notifyPopup .np-head{display:flex;align-items:center;gap:8px;padding:10px 12px;font-weight:700;color:#6b3e1d;background:#fdf3e7}"
+            + "#notifyPopup .np-close{margin-left:auto;border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:#8a6a50}"
+            + "#notifyPopup .np-item{display:block;padding:9px 12px;color:#2b2b2b;text-decoration:none;border-top:1px solid #f0e6dc}"
+            + "#notifyPopup .np-item:hover{background:#faf5f0}"
+            + "#notifyPopup .np-all{display:block;padding:8px 12px;text-align:right;color:#b5651d;font-weight:600;text-decoration:none;border-top:1px solid #f0e6dc}"
+            + "@keyframes npIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}"
+            + "#notifyBell.ring i{display:inline-block;animation:npRing .8s ease 2}"
+            + "@keyframes npRing{0%,100%{transform:rotate(0)}20%{transform:rotate(16deg)}40%{transform:rotate(-13deg)}60%{transform:rotate(9deg)}80%{transform:rotate(-6deg)}}";
+        document.head.appendChild(style);
+    }
+    let box = document.getElementById("notifyPopup");
+    if (!box) {
+        box = document.createElement("div");
+        box.id = "notifyPopup";
+        box.setAttribute("role", "status");
+        document.body.appendChild(box);
+    }
+    const items = rows.slice(0, 3).map(function (n) {
+        const href = n.notificationType === "ACTIVITY" && n.linkUrl && NOTIFY_LINK_OK.test(n.linkUrl)
+            ? APP_ROOT + n.linkUrl : NOTIFY_URL + "?seen=1";
+        return '<a class="np-item" href="' + notifyEsc(href) + '">' + notifyEsc(n.message) + "</a>";
+    }).join("");
+    box.innerHTML = '<div class="np-head"><i class="bi bi-bell-fill"></i> '
+        + (unread > 1 ? unread + " thông báo chưa đọc" : "Có thông báo mới")
+        + '<button type="button" class="np-close" aria-label="Đóng">×</button></div>' + items
+        + '<a class="np-all" href="' + NOTIFY_URL + '?seen=1">Xem tất cả thông báo</a>';
+    box.classList.add("show");
+    box.querySelector(".np-close").onclick = function () { box.classList.remove("show"); };
+    clearTimeout(box.hideTimer);
+    box.hideTimer = setTimeout(function () { box.classList.remove("show"); }, 12000);
+    const bell = document.getElementById("notifyBell");
+    if (bell) {
+        bell.classList.remove("ring");
+        void bell.offsetWidth;   // chạy lại hiệu ứng rung
+        bell.classList.add("ring");
+    }
 }
 
 // Đăng xuất (UC2): đóng phiên trên server rồi về trang đăng nhập

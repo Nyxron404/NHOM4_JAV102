@@ -30,7 +30,11 @@
     const COUNT_STATUS = { DRAFT: "Nháp", PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
     const COUNT_TYPE = { COUNT: "Kiểm kê", ADJUSTMENT: "Điều chỉnh lô" };
     // Nhãn loại thông báo (UC127)
-    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", OUT_OF_STOCK: "Hết hàng", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả", QR_REPORT: "Báo cáo QR không hợp lệ", LATE_PAYMENT: "Tiền về QR đã đóng" };
+    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", OUT_OF_STOCK: "Hết hàng", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả", QR_REPORT: "Báo cáo QR không hợp lệ", LATE_PAYMENT: "Tiền về QR đã đóng", ACTIVITY: "Hoạt động" };
+    // [10/12] Nhóm của thông báo hoạt động (cột category, trigger DB ghi)
+    const ACTIVITY_CATEGORY = { BAN_HANG: "Bán hàng", DOI_TRA: "Đổi / trả", THANH_TOAN: "Thanh toán", NHAP_HANG: "Nhập hàng",
+        KHO: "Kho", SAN_PHAM: "Sản phẩm", GIA: "Giá bán", TAI_KHOAN: "Tài khoản", DANG_NHAP: "Đăng nhập",
+        KHACH_HANG: "Khách hàng", VOUCHER: "Voucher", NCC: "Nhà cung cấp", CAU_HINH: "Cấu hình" };
 
     // Các biểu tượng SVG dùng trên nút
     const ICON = {
@@ -1526,6 +1530,9 @@
     // ================================================================== TRANG THÔNG BÁO (UC127..UC129)
 
     // TRANG THÔNG BÁO (thong-bao.html): UC127-UC129
+    // [10/12] Thông báo mọi hoạt động: tab Tất cả / Cần xử lý (cảnh báo) / Hoạt động (thao tác trong web)
+    // Đường dẫn trang liên quan chỉ nhận dạng "pages/abc/xyz.html?a=1" (không cho http:, javascript:...)
+    const SAFE_LINK = /^[a-z0-9_\-\/.]+(\?[a-zA-Z0-9_=&\-]*)?$/i;
     function initNotifications() {
         const box = $("#tableBox");
         const filter = $("#notifyFilter");
@@ -1534,6 +1541,55 @@
 
         // Đổi bộ lọc thì về trang 1
         bindFilter(filter, () => { state.page = 1; state.open = null; load(); });
+
+        // Tab nhóm: hiện / ẩn ô lọc chỉ dùng cho nhóm đó
+        function showGroupFields() {
+            const group = filter.elements.group.value;
+            $$("[data-for]", filter).forEach((field) => {
+                const show = !group || field.dataset.for === group;
+                field.style.display = show ? "" : "none";   // không dùng hidden: CSS .acc-field đặt display
+                if (!show) $$("select", field).forEach((select) => { select.value = ""; });
+            });
+        }
+        function selectTab(tab) {
+            $$("#notifyTabs button[data-group]").forEach((b) => b.classList.toggle("active", b === tab));
+            filter.elements.group.value = tab.dataset.group;
+            showGroupFields();
+        }
+        $$("#notifyTabs button[data-group]").forEach((tab) => {
+            tab.onclick = () => {
+                selectTab(tab);
+                state.page = 1; state.open = null;
+                load();
+            };
+        });
+        // Mở trang với ?group=ACTIVITY / ?group=ALERT thì chọn sẵn tab đó
+        const startGroup = new URLSearchParams(location.search).get("group");
+        const startTab = $$("#notifyTabs button[data-group]").find((b) => b.dataset.group === startGroup);
+        if (startTab) selectTab(startTab); else showGroupFields();
+
+        // Ô lọc "Người thực hiện": người đã có thao tác
+        api("thong-bao", { params: { view: "actors" } }).then((rows) => {
+            const select = filter.elements.actor;
+            (rows || []).forEach((u) => select.insertAdjacentHTML("beforeend",
+                `<option value="${esc(u.userId)}">${esc(u.fullName)} (${esc(u.username)})</option>`));
+        }).catch(() => {});
+
+        // Nhãn loại: thông báo hoạt động hiện theo nhóm (Bán hàng, Tài khoản...)
+        function typeBadge(n) {
+            if (n.notificationType !== "ACTIVITY") return badge(n.notificationType, NOTIFY_TYPE);
+            const cat = n.category || "";
+            return `<span class="badge badge-ACT badge-ACT-${esc(cat)}">${esc(ACTIVITY_CATEGORY[cat] || "Hoạt động")}</span>`;
+        }
+
+        // Số chưa đọc trên tiêu đề và trên từng tab
+        function showCounts(data) {
+            $("#unreadText").textContent = data.unread ? `(${data.unread} chưa đọc)` : "";
+            $$("#notifyTabs [data-count]").forEach((el) => {
+                const n = Number(data[el.dataset.count] || 0);
+                el.textContent = n ? (n > 99 ? "99+" : String(n)) : "";
+            });
+        }
 
         // UC127 Tải danh sách thông báo theo bộ lọc và trang
         async function load() {
@@ -1547,22 +1603,32 @@
                 $("#btnScan").hidden = true;
                 return;
             }
-            // Số chưa đọc cạnh tiêu đề
-            $("#unreadText").textContent = data.unread ? `(${data.unread} chưa đọc)` : "";
+            showCounts(data);
+            // [11/12] Vào trang bằng chuông (?seen=1): danh sách vẫn hiện chấm "chưa đọc" cho lần xem này,
+            // rồi đánh dấu tất cả đã đọc để chuông về 0
+            if (state.markSeen) {
+                state.markSeen = false;
+                history.replaceState(null, "", location.pathname);
+                try {
+                    await api("thong-bao", { form: { action: "readAll", group: "" } });
+                    window.refreshNotifyCount && window.refreshNotifyCount();
+                } catch (err) { /* không đánh dấu được thì để chuông như cũ */ }
+            }
             let detail = null;
             // UC128 Đang mở 1 thông báo thì tải chi tiết
             if (state.open) {
                 try { detail = await api("thong-bao", { params: { view: "detail", id: state.open } }); } catch (err) { toast(err.message, "error"); }
             }
-            const head = "<th></th><th>Loại</th><th>Nội dung</th><th>Thời gian</th>";
+            const head = "<th></th><th>Loại</th><th>Nội dung</th><th>Người thực hiện</th><th>Thời gian</th>";
             // Mỗi thông báo 1 dòng; chưa đọc thì in đậm
             const rows = data.rows.map((n) => {
                 const open = state.open === n.notificationId && detail;
+                const who = n.actorName ? esc(n.actorName) : (n.notificationType === "ACTIVITY" ? "Hệ thống / khách" : "—");
                 return `<tr class="row-main ${n.isRead ? "" : "unread"} ${open ? "open" : ""}" data-id="${n.notificationId}">
                     <td class="caret"><span class="dot ${n.isRead ? "read" : ""}" title="${n.isRead ? "Đã đọc" : "Chưa đọc"}"></span></td>
-                    <td>${badge(n.notificationType, NOTIFY_TYPE)}</td><td>${esc(n.message)}</td><td>${dateTime(n.createdAt)}</td>
+                    <td>${typeBadge(n)}</td><td>${esc(n.message)}</td><td class="actor">${who}</td><td>${dateTime(n.createdAt)}</td>
                   </tr>
-                  ${open ? `<tr class="row-detail"><td colspan="4">${notifyDetail(detail)}</td></tr>` : ""}`;
+                  ${open ? `<tr class="row-detail"><td colspan="5">${notifyDetail(detail)}</td></tr>` : ""}`;
             }).join("");
             box.innerHTML = table(head, rows, "Không có thông báo nào.");
             // Thanh phân trang dưới bảng
@@ -1587,7 +1653,16 @@
         function notifyDetail(d) {
             const items = [["Loại", badge(d.notificationType, NOTIFY_TYPE)], ["Thời gian", dateTime(d.createdAt)]];
             let link = "";
-            if (d.qrReportId) {
+            // [10/12] Thông báo hoạt động: nhóm, người thực hiện, nội dung, nút mở trang liên quan
+            if (d.notificationType === "ACTIVITY") {
+                items.push(["Nhóm", esc(ACTIVITY_CATEGORY[d.category] || d.category || "")],
+                    ["Người thực hiện", d.actorName ? `${esc(d.actorName)} (${esc(d.actorUsername || "")})` : "Hệ thống / khách"],
+                    ["Nội dung", esc(d.message)]);
+                // link_url tính từ gốc web (trigger DB ghi); trang này nằm ở pages/hieulnmth08470/
+                if (d.linkUrl && SAFE_LINK.test(d.linkUrl)) {
+                    link = `<a class="btn-big primary" href="../../${esc(d.linkUrl)}">${ICON.box} Mở trang liên quan</a>`;
+                }
+            } else if (d.qrReportId) {
                 const QR_STATUS = { NEW: "Chưa xử lý", RESOLVED: "Đã xử lý" };
                 const QR_REASON = { NOT_FOUND: "Không tìm thấy QR", INACTIVE: "Sản phẩm ngừng kinh doanh",
                     WRONG_INFO: "Thông tin sai", OTHER: "Khác" };
@@ -1647,7 +1722,7 @@
         // Nút đánh dấu tất cả đã đọc
         $("#btnReadAll").onclick = async () => {
             try {
-                const result = await api("thong-bao", { form: { action: "readAll" } });
+                const result = await api("thong-bao", { form: { action: "readAll", group: filter.elements.group.value } });
                 toast(result.message);
                 load();
                 window.refreshNotifyCount && window.refreshNotifyCount();
@@ -1655,7 +1730,7 @@
         };
 
         // Chạy ngay UC113 + UC125 + UC126 (bình thường job nền tự chạy mỗi giờ)
-        // Nút Quét ngay
+        // Nút Làm mới: quét lại cảnh báo kho rồi tải lại danh sách
         $("#btnScan").onclick = async (e) => {
             const btn = e.currentTarget;
             btn.disabled = true;
@@ -1669,7 +1744,8 @@
             btn.disabled = false;
         };
 
-        // Vào trang thì tải danh sách
+        // Vào trang thì tải danh sách (bấm chuông -> ?seen=1 -> xem xong coi như đã đọc hết)
+        state.markSeen = new URLSearchParams(location.search).get("seen") === "1";
         load();
     }
 

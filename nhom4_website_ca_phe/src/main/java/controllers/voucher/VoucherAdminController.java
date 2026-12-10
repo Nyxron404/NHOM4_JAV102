@@ -28,9 +28,11 @@ import service.voucher.VoucherService;
  * POST /api/voucher action=revoke  voucherId, note         thu hồi mã chưa dùng
  * POST /api/voucher action=tierReward tierId, id, quantity, active
  * POST /api/voucher action=tierGiftCreate tierId, discountType, discountValue, maxDiscount, minOrder, quantity, validDays
- * POST /api/voucher action=tierGiftUpdate tierId, id, (các ô như trên)  sửa mức quà chưa có khách dùng
- * POST /api/voucher action=tierSave tierId, [minSpend], rewards=campaignId:soMa:1/0:xoa(1/0),...
- *                                    sửa mốc cần thêm quyền TIER_MANAGE
+ * POST /api/voucher action=tierGiftUpdate tierId, id, (các ô như trên)  sửa mức quà
+ *                                    (đã phát mã thì tạo quà mới, tắt quà cũ: mã đã phát giữ mức cũ)
+ * POST /api/voucher action=tierSave tierId, [minSpend], [caps=1 maxPercent, maxAmount, maxCodes (trống = không giới hạn)],
+ *                                    rewards=campaignId:soMa:1/0:xoa(1/0),...
+ *                                    sửa mốc / trần quyền lợi cần thêm quyền TIER_MANAGE
  * </pre>
  */
 @WebServlet("/api/voucher")
@@ -113,8 +115,10 @@ public class VoucherAdminController extends BaseController {
                 int tierId = requiredInt(request, "tierId", "hạng");
                 int id = requiredInt(request, "id", "quà");
                 VoucherAdmin.TierGift g = gift(request);
-                Tx.run(con -> { VoucherAdmin.updateTierGift(con, tierId, id, g); return null; });
-                return ok("Đã lưu quà");
+                Integer newId = Tx.run(con -> VoucherAdmin.updateTierGift(con, tierId, id, g, userId));
+                return newId == null ? ok("Đã lưu quà")
+                        : ok("Quà cũ đã phát mã nên đã tạo quà mới theo mức mới và tắt quà cũ. Mã đã phát giữ mức cũ",
+                             "campaignId", newId);
             }
             case "tierSave" -> {
                 int tierId = requiredInt(request, "tierId", "hạng");
@@ -122,6 +126,15 @@ public class VoucherAdminController extends BaseController {
                 if (minSpend != null && !AuthSession.can(AuthSession.current(request), "TIER_MANAGE")) {
                     throw new ApiException(403, "Bạn không có quyền sửa mốc chi tiêu của hạng");
                 }
+                VoucherAdmin.TierCaps caps = null;
+                if ("1".equals(text(request, "caps"))) {
+                    if (!AuthSession.can(AuthSession.current(request), "TIER_MANAGE")) {
+                        throw new ApiException(403, "Bạn không có quyền sửa quyền lợi hạng");
+                    }
+                    caps = new VoucherAdmin.TierCaps(decimal(request, "maxPercent"), decimal(request, "maxAmount"),
+                            optionalInt(request, "maxCodes"));
+                }
+                VoucherAdmin.TierCaps capsF = caps;
                 List<VoucherAdmin.TierRewardEdit> rewards = new ArrayList<>();
                 String raw = text(request, "rewards");
                 if (raw != null) for (String part : raw.split(",")) {
@@ -131,7 +144,7 @@ public class VoucherAdminController extends BaseController {
                     rewards.add(new VoucherAdmin.TierRewardEdit(Integer.parseInt(f[0]), Integer.parseInt(f[1]),
                             "1".equals(f[2]), "1".equals(f[3])));
                 }
-                Tx.run(con -> { VoucherAdmin.saveTier(con, tierId, minSpend, rewards); return null; });
+                Tx.run(con -> { VoucherAdmin.saveTier(con, tierId, minSpend, capsF, rewards); return null; });
                 return ok("Đã lưu hạng");
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
@@ -163,6 +176,8 @@ public class VoucherAdminController extends BaseController {
         f.totalLimit = optionalInt(r, "totalLimit");
         f.perCustomerLimit = optionalInt(r, "perCustomerLimit");
         f.requiresMember = "true".equals(r.getParameter("requiresMember"));
+        f.tierId = optionalInt(r, "tierId");
+        f.tierQuantity = optionalInt(r, "tierQuantity");
         f.startsAt = dateTime(r, "startsAt");
         f.endsAt = dateTime(r, "endsAt");
         f.promoNoticeNo = text(r, "promoNoticeNo");

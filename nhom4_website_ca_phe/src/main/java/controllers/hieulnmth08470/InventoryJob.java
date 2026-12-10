@@ -50,6 +50,11 @@ public class InventoryJob implements ServletContextListener {
             // detectAll trả số thông báo mới của từng loại
             Map<String, Object> created = new NotificationDAO().detectAll();
             LOG.info("Quét cảnh báo kho: " + created);
+            // [10/12] Dọn thông báo hoạt động cũ (giữ notify.activity_keep_days ngày, mặc định 90)
+            int purged = new NotificationDAO().purgeOldActivities();
+            if (purged > 0) {
+                LOG.info("Xóa " + purged + " thông báo hoạt động cũ");
+            }
         } catch (Exception exception) {
             // không để lỗi DB làm chết job: lần sau chạy lại
             LOG.log(Level.WARNING, "Quét cảnh báo kho lỗi", exception);

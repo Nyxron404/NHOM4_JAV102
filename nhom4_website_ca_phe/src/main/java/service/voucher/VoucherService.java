@@ -65,6 +65,7 @@ public final class VoucherService {
         if (!"DRAFT".equals(inv.get("orderStatus"))) {
             throw new IllegalArgumentException("Đơn đã xác nhận hoặc đã hủy, không áp mã được");
         }
+        requireNotPaid(con, invoiceId);
         Long customerId = (Long) inv.get("customerId");
 
         // 1. Mã tồn tại, còn dùng được. Khóa dòng mã: 2 quầy không cùng giữ 1 mã cá nhân
@@ -182,6 +183,7 @@ public final class VoucherService {
         if (!"DRAFT".equals(inv.get("orderStatus"))) {
             throw new IllegalArgumentException("Đơn đã xác nhận hoặc đã hủy, không gỡ mã được");
         }
+        requireNotPaid(con, invoiceId);
         Map<String, Object> held = one(con,
                 "SELECT redemption_id FROM voucher_redemptions WHERE sales_invoice_id = ? AND status = 'HELD'", invoiceId);
         if (held == null) return;
@@ -252,7 +254,10 @@ public final class VoucherService {
             exec(con, "UPDATE voucher_redemptions SET status = 'APPLIED', updated_at = now() WHERE redemption_id = ?",
                     held.get("redemptionId"));
             if (held.get("customerId") != null) {
-                exec(con, "UPDATE vouchers SET status = 'USED' WHERE voucher_id = ?", held.get("voucherId"));
+                // Chỉ mã còn ACTIVE. Mã bị thu hồi lúc đang giữ ở đơn chờ vẫn REVOKED (đơn đó vẫn được giảm, xem
+                // VoucherAdmin.revoke); đổi sang USED sẽ vi phạm ck_v_revoked và làm hỏng việc xác nhận / SePay tự xác nhận.
+                exec(con, "UPDATE vouchers SET status = 'USED' WHERE voucher_id = ? AND status = 'ACTIVE'",
+                        held.get("voucherId"));
             }
         } else {
             updateReclaim(con, invoiceId);
@@ -663,32 +668,57 @@ public final class VoucherService {
 
     /**
      * Quà lên hạng (TierService gọi trong CÙNG transaction đổi hạng, dùng chính {@code con}, không commit / rollback).
-     * <p>Phát theo tier_rewards của hạng mới. Mã dùng được từ {@code usableFrom} (lúc lên hạng + 7 ngày đổi trả):
-     * trả hàng trong 7 ngày làm tụt hạng thì TierService đổi mã sang REVOKED, khách không kịp dùng.</p>
-     * <p>Không phát lại nếu 12 tháng qua đã nhận quà hạng này từ một lần lên hạng chưa bị hoàn lại
-     * (lần bị hoàn lại không tính, lên lại thì được phát mới). TierService cũng đã lọc, đây là chốt chặn thứ 2.</p>
+     * <p>Phát quà của MỌI hạng từ trên hạng cũ tới hạng mới: nhảy nhiều bậc (VD Đồng lên thẳng Vàng) nhận cả quà
+     * các hạng bỏ qua (Bạc) lẫn quà hạng mới (Kai chốt 11/12). Hạng thấp nhất không có quà lên hạng
+     * (khách mới vào thẳng hạng đó, quà khách mới là Quà đăng ký).</p>
+     * <p>Mã dùng được từ {@code usableFrom} (lúc lên hạng + 7 ngày đổi trả). Mọi mã của lần lên hạng này gắn cùng
+     * historyId: trả hàng trong 7 ngày làm tụt hạng thì TierService thu hồi hết theo historyId.</p>
+     * <p>Mỗi hạng không phát lại nếu 12 tháng qua khách đã nhận quà hạng đó từ một lần lên hạng chưa bị hoàn lại
+     * (lần bị hoàn lại không tính); gọi lại cùng historyId cũng không phát trùng.</p>
      */
     public static void onTierUp(Connection con, long customerId, int toTierId, long historyId,
                                 OffsetDateTime usableFrom) throws SQLException {
         if (usableFrom == null) usableFrom = OffsetDateTime.now();
-        if (one(con, """
+        for (Map<String, Object> t : rows(con, """
+                SELECT t.tier_id FROM membership_tiers t
+                WHERE t.is_active
+                  AND t.sort_order > COALESCE(
+                        (SELECT f.sort_order FROM customer_tier_history h
+                         JOIN membership_tiers f ON f.tier_id = h.from_tier_id WHERE h.history_id = ?),
+                        (SELECT MIN(sort_order) FROM membership_tiers WHERE is_active))
+                  AND t.sort_order <= (SELECT sort_order FROM membership_tiers WHERE tier_id = ?::smallint)
+                ORDER BY t.sort_order
+                """, historyId, toTierId)) {
+            int tierId = ((Number) t.get("tierId")).intValue();
+            if (tierRewarded(con, customerId, tierId, historyId)) continue;
+            for (Map<String, Object> tr : rows(con, """
+                    SELECT tr.campaign_id, tr.quantity FROM tier_rewards tr
+                    JOIN voucher_campaigns c ON c.campaign_id = tr.campaign_id
+                    WHERE tr.tier_id = ?::smallint AND tr.is_active AND c.status = 'ACTIVE' AND c.code_type = 'PERSONAL'
+                      AND c.ends_at > ?::timestamptz
+                    ORDER BY tr.tier_reward_id
+                    """, tierId, usableFrom)) {
+                issuePersonal(con, (Integer) tr.get("campaignId"), customerId, "TIER_UP", historyId, null,
+                        ((Number) tr.get("quantity")).intValue(), usableFrom);
+            }
+        }
+    }
+
+    /**
+     * Khách đã nhận quà của hạng {@code tierId}: ở chính lần lên hạng này, hoặc trong 12 tháng qua từ một lần
+     * lên hạng chưa bị hoàn lại. Quà "thuộc hạng" = lần lên hạng đó tới đúng hạng này, hoặc chiến dịch đang gắn
+     * vào hạng này (quà nhận bù khi nhảy bậc).
+     */
+    private static boolean tierRewarded(Connection con, long customerId, int tierId, long historyId) throws SQLException {
+        return one(con, """
                 SELECT 1 FROM vouchers v JOIN customer_tier_history h ON h.history_id = v.tier_history_id
                 WHERE v.customer_id = ? AND v.issue_reason = 'TIER_UP'
+                  AND (h.to_tier_id = ?::smallint
+                       OR EXISTS (SELECT 1 FROM tier_rewards tr WHERE tr.campaign_id = v.campaign_id AND tr.tier_id = ?::smallint))
                   AND (v.tier_history_id = ?
-                       OR (h.to_tier_id = ? AND h.reverted_at IS NULL AND v.issued_at > now() - interval '12 months'))
-                """, customerId, historyId, toTierId) != null) {
-            return;
-        }
-        for (Map<String, Object> tr : rows(con, """
-                SELECT tr.campaign_id, tr.quantity FROM tier_rewards tr
-                JOIN voucher_campaigns c ON c.campaign_id = tr.campaign_id
-                WHERE tr.tier_id = ? AND tr.is_active AND c.status = 'ACTIVE' AND c.code_type = 'PERSONAL'
-                  AND c.ends_at > ?::timestamptz
-                ORDER BY tr.tier_reward_id
-                """, toTierId, usableFrom)) {
-            issuePersonal(con, (Integer) tr.get("campaignId"), customerId, "TIER_UP", historyId, null,
-                    ((Number) tr.get("quantity")).intValue(), usableFrom);
-        }
+                       OR (h.reverted_at IS NULL AND v.issued_at > now() - interval '12 months'))
+                LIMIT 1
+                """, customerId, tierId, tierId, historyId) != null;
     }
 
     /** Quà chào mừng khi khách đăng ký. Lỗi không làm hỏng việc đăng ký (savepoint). */
@@ -982,6 +1012,22 @@ public final class VoucherService {
                 """, salesLineId, returnId);
         return VoucherCalculator.returnShare((BigDecimal) alloc.get("amount"), (Integer) alloc.get("quantity"),
                 (Integer) prev.get("q"), (BigDecimal) prev.get("s"), k);
+    }
+
+    /**
+     * Đơn chờ đã thu tiền (VD khách chuyển khoản SePay 1 phần) thì không áp / thay / gỡ mã nữa:
+     * đổi tiền giảm lúc này làm số đã thu lệch với số phải thu (có thể thu thừa mà không có chỗ hoàn).
+     */
+    private static void requireNotPaid(Connection con, long invoiceId) throws SQLException {
+        Map<String, Object> m = one(con, """
+                SELECT COALESCE(SUM(CASE WHEN payment_kind = 'CHARGE' THEN amount ELSE -amount END), 0) AS paid
+                FROM payments WHERE sales_invoice_id = ? AND status = 'SUCCESS'
+                """, invoiceId);
+        BigDecimal paid = m == null ? BigDecimal.ZERO : (BigDecimal) m.get("paid");
+        if (paid != null && paid.signum() > 0) {
+            throw new IllegalArgumentException("Đơn đã thu " + VoucherCalculator.money(paid)
+                    + ", không đổi mã giảm giá được nữa");
+        }
     }
 
     private static int countUses(Connection con, int campaignId, Long customerId, long exceptInvoice) throws SQLException {

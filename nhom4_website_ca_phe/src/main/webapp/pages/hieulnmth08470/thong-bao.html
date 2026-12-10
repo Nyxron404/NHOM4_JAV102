@@ -14,6 +14,7 @@
     <div id="header"></div>
 
     <!-- Thông báo UC113, UC125–UC129 — Lê Nguyễn Minh Hiếu -->
+    <!-- [10/12] Thông báo mọi hoạt động trong web: tab Cần xử lý (cảnh báo) + tab Hoạt động (bán, nhập, tài khoản...) -->
     <div class="staff-layout">
 
         <main class="staff-main">
@@ -23,22 +24,42 @@
                 <div class="title-actions">
                     <button type="button" class="btn-big light" id="btnReadAll">
                         <svg viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"/></svg> Đánh dấu tất cả đã đọc</button>
-                    <button type="button" class="btn-big primary" id="btnScan">
-                        <svg viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4l-2.3 2.3Z"/></svg> Quét ngay</button>
+                    <button type="button" class="btn-big primary" id="btnScan" title="Tải lại danh sách và quét lại lô hết hạn, cận hạn, tồn thấp">
+                        <svg viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4l-2.3 2.3Z"/></svg> Làm mới</button>
                 </div>
             </div>
-            <!-- Bộ lọc (trước đây là cột trái) -->
-            <!-- [Giao diện mới] bộ lọc + bảng thông báo trong 1 khung trắng (giống trang Tồn kho) -->
+            <!-- [Giao diện mới] tab + bộ lọc + bảng thông báo trong 1 khung trắng (giống trang Tồn kho) -->
             <section class="stock-panel">
+            <div class="staff-tabs" id="notifyTabs">
+                <span class="tab-seg">
+                <button type="button" class="active" data-group="">Tất cả <span class="tab-count" data-count="unread"></span></button>
+                <button type="button" data-group="ALERT">Cần xử lý <span class="tab-count" data-count="unreadAlerts"></span></button>
+                <button type="button" data-group="ACTIVITY">Hoạt động <span class="tab-count" data-count="unreadActivities"></span></button>
+                </span>
+            </div>
         <aside class="staff-side">
             <div class="side-title"><svg viewBox="0 0 24 24"><path d="M3 5h2v2H3V5Zm4 0h14v2H7V5ZM3 11h2v2H3v-2Zm4 0h14v2H7v-2Zm-4 6h2v2H3v-2Zm4 0h14v2H7v-2Z"/></svg> TÌM KIẾM</div>
             <form id="notifyFilter">
-                <div class="acc-field"><label>Loại thông báo</label>
+                <div class="acc-field"><input name="keyword" type="search" placeholder="Tìm trong nội dung (mã đơn, mã lô, tên nhân viên...)"></div>
+                <div class="acc-field" data-for="ALERT"><label>Loại cảnh báo</label>
                     <select name="type"><option value="">Tất cả</option><option value="EXPIRED">Lô hết hạn</option>
                         <option value="NEAR_EXPIRY">Lô cận hạn</option><option value="LOW_STOCK">Tồn thấp</option><option value="OUT_OF_STOCK">Hết hàng</option>
                         <option value="RETURN_REQ">Yêu cầu đổi/trả</option><option value="DEFECT_ITEM">Hàng lỗi khách trả</option>
-                        <option value="QR_REPORT">Báo cáo QR không hợp lệ</option></select></div>
+                        <option value="QR_REPORT">Báo cáo QR không hợp lệ</option><option value="LATE_PAYMENT">Tiền về QR đã đóng</option></select></div>
+                <div class="acc-field" data-for="ACTIVITY"><label>Nhóm hoạt động</label>
+                    <select name="category"><option value="">Tất cả</option>
+                        <option value="BAN_HANG">Bán hàng</option><option value="DOI_TRA">Đổi / trả</option>
+                        <option value="THANH_TOAN">Thanh toán</option><option value="NHAP_HANG">Nhập hàng</option>
+                        <option value="KHO">Kho</option><option value="SAN_PHAM">Sản phẩm</option><option value="GIA">Giá bán</option>
+                        <option value="TAI_KHOAN">Tài khoản</option><option value="DANG_NHAP">Đăng nhập</option>
+                        <option value="KHACH_HANG">Khách hàng</option><option value="VOUCHER">Voucher</option>
+                        <option value="NCC">Nhà cung cấp</option><option value="CAU_HINH">Cấu hình</option></select></div>
+                <div class="acc-field" data-for="ACTIVITY"><label>Người thực hiện</label>
+                    <select name="actor"><option value="">Tất cả</option></select></div>
+                <div class="acc-field"><label>Từ ngày</label><input name="from" type="date"></div>
+                <div class="acc-field"><label>Đến ngày</label><input name="to" type="date"></div>
                 <label class="acc-check"><input type="checkbox" name="unread" value="true"> Chỉ hiện chưa đọc</label>
+                <input type="hidden" name="group" value="">
             </form>
         </aside>
             <div class="staff-table-wrap" id="tableBox"></div>
@@ -46,9 +67,21 @@
         </main>
     </div>
 
+    <!-- [10/12] Màu nhãn nhóm hoạt động + số chưa đọc trên tab -->
+    <style>
+        body[data-page="notifications"] .tab-count:not(:empty) { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px;
+            border-radius: 9px; background: var(--c-bad, #c0392b); color: #fff; font-size: 11.5px; line-height: 18px; text-align: center; }
+        body[data-page="notifications"] .badge-ACT { background: #e8eef9; color: #2b4f8a; }
+        body[data-page="notifications"] .badge-ACT-TAI_KHOAN, body[data-page="notifications"] .badge-ACT-DANG_NHAP { background: #f1e8f9; color: #6a2b8a; }
+        body[data-page="notifications"] .badge-ACT-BAN_HANG, body[data-page="notifications"] .badge-ACT-THANH_TOAN { background: #e7f4ec; color: #146c43; }
+        body[data-page="notifications"] .badge-ACT-NHAP_HANG, body[data-page="notifications"] .badge-ACT-KHO { background: #fdf0d9; color: #8a5a00; }
+        body[data-page="notifications"] .badge-LATE_PAYMENT { background: #fdecea; color: #b42318; }
+        body[data-page="notifications"] td.actor { white-space: nowrap; color: var(--c-ink-2, #555); }
+    </style>
+
     <div id="modalRoot"></div>
     <div id="toastRoot" class="toast-root"></div>
-    <script src="../../assets/js/shared.js?v=20261210r2"></script>
-    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261208j"></script>
+    <script src="../../assets/js/shared.js?v=20261211q"></script>
+    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261211n"></script>
 </body>
 </html>

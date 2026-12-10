@@ -7,7 +7,7 @@
 const VC_API = "../../api/voucher";
 const VC_STATUS = { DRAFT: "Nháp", ACTIVE: "Đang chạy", PAUSED: "Tạm dừng", ENDED: "Đã kết thúc",
                     USED: "Đã dùng", REVOKED: "Thu hồi" };
-const VC_SOURCE = { MANUAL: "Chủ tạo", TIER_REWARD: "Quà hạng", WELCOME: "Quà đăng ký" };
+const VC_SOURCE = { MANUAL: "Voucher thường", TIER_REWARD: "Voucher lên hạng", WELCOME: "Voucher thường (tự phát khi đăng ký)" };
 const VC_REASON = { MANUAL: "Phát tay", SHARED_CODE: "Mã chung", TIER_UP: "Lên hạng", WELCOME: "Đăng ký", COMPENSATE: "Mã bù" };
 let vcOptions = null;
 let vcCurrent = null;            // id chiến dịch đang xem chi tiết
@@ -227,10 +227,44 @@ function vcFormSync() {
     document.getElementById("valueLabel").textContent = type === "PERCENT" ? "Mức giảm (%)" : "Số tiền giảm (đ)";
     const personal = f.codeType.value === "PERSONAL";
     f.querySelector("[data-personal]").hidden = !personal;
+    // Mã cá nhân luôn gắn thành viên: ô "Chỉ thành viên" không có tác dụng
+    // Bootstrap .d-flex có !important nên thuộc tính hidden không ẩn được: dùng d-none / d-flex
+    const rm = document.getElementById("reqMemberBox");
+    rm.classList.toggle("d-none", personal);
+    rm.classList.toggle("d-flex", !personal);
+    const isNew = !f.campaignId.value;
+    const tierGift = f.source.value === "TIER_REWARD";
+    document.getElementById("tierBox").hidden = !(isNew && tierGift);
+    f.tierId.disabled = !(isNew && tierGift);
+    f.validDaysAfterIssue.placeholder = tierGift ? "Mặc định 90 ngày" : "Đến hết chiến dịch";
+    const capHint = document.getElementById("tierCapHint");
+    const tier = vcOptions && vcOptions.tiers.find(t => String(t.tierId) === f.tierId.value);
+    capHint.hidden = !(isNew && tierGift && tier);
+    if (tier) {
+        const c = vcCaps(tier);
+        const left = c.codes == null ? null : Math.max(c.codes - vcCodesUsed(JSON.parse(tier.rewards || "[]")), 0);
+        capHint.innerHTML = "Mức của hạng " + vcEsc(tier.tierName) + ": " + vcCapsText(tier)
+            + (left == null ? "" : ` (còn ${left} mã cho voucher mới)`);
+    }
+    document.getElementById("welcomeBox").hidden = tierGift;
+    vcEndsHint();
     const scope = type === "GIFT_ITEM" ? "ALL" : f.scope.value;
     document.getElementById("targetsBox").hidden = scope === "ALL";
     document.getElementById("targetsLabel").textContent = scope === "PRODUCT" ? "sản phẩm" : "biến thể";
     vcRenderTargets();
+}
+
+/** Quà lên hạng: khách lên hạng sau (Kết thúc - số ngày khóa đổi trả) sẽ không được phát quà */
+function vcEndsHint() {
+    const f = document.getElementById("form");
+    const hint = document.getElementById("endsHint");
+    const delay = vcOptions ? Number(vcOptions.rewardDelayDays || 7) : 7;
+    const ends = f.endsAt.value ? new Date(f.endsAt.value) : null;
+    if (f.source.value !== "TIER_REWARD" || !ends) { hint.hidden = true; return; }
+    const last = new Date(ends.getTime() - delay * 86400000);
+    hint.hidden = false;
+    hint.className = "form-text" + (last.getTime() - Date.now() < 30 * 86400000 ? " text-danger" : "");
+    hint.textContent = `Khách lên hạng sau ${last.toLocaleDateString("vi-VN")} sẽ không nhận quà này (mã khóa ${delay} ngày đổi trả).`;
 }
 
 let vcChecked = { PRODUCT: new Set(), VARIANT: new Set() };
@@ -258,10 +292,15 @@ async function vcOpenForm(c) {
     f.reset();
     f.querySelectorAll("option[data-old]").forEach(o => o.remove());
     f.codeType.value = "PERSONAL";      // ô ẩn: reset() không trả lại giá trị mặc định
+    f.campaignId.value = "";            // ô ẩn: sửa xong bấm Tạo mới vẫn còn id cũ -> lưu đè chiến dịch cũ
+    document.getElementById("autoWelcome").checked = false;
     f.scope.value = "ALL";
     document.getElementById("formErr").textContent = "";
     f.giftVariantId.innerHTML = '<option value="">Chọn biến thể</option>'
         + opt.variants.map(v => `<option value="${v.id}">${vcEsc(v.name)}</option>`).join("");
+    // Hạng nhận quà: bỏ hạng thấp nhất (khách mới, dùng Quà đăng ký)
+    f.tierId.innerHTML = '<option value="">Chọn hạng</option>'
+        + opt.tiers.slice(1).map(t => `<option value="${t.tierId}">${vcEsc(t.tierName)} (từ ${vcMoney(t.minSpend)})</option>`).join("");
     vcChecked = { PRODUCT: new Set(), VARIANT: new Set() };
     const locked = !!(c && (Number(c.usedCount) > 0 || Number(c.heldCount) > 0));
     document.getElementById("formLocked").hidden = !locked;
@@ -277,6 +316,12 @@ async function vcOpenForm(c) {
                 }
                 f[k].value = c[k] ?? "";
             });
+        // Voucher thường tự phát khi đăng ký (WELCOME) = Voucher thường + ô "Tự phát khi đăng ký"
+        if (c.source === "WELCOME") {
+            f.querySelectorAll("select[name=source] option[data-old]").forEach(o => o.remove());
+            f.source.value = "MANUAL";
+            document.getElementById("autoWelcome").checked = true;
+        }
         f.discountValue.value = c.discountValue != null ? Number(c.discountValue) : "";
         f.maxDiscount.value = c.maxDiscount != null ? Number(c.maxDiscount) : "";
         f.minOrder.value = Number(c.minOrder || 0);
@@ -291,7 +336,9 @@ async function vcOpenForm(c) {
     } else {
         const now = new Date();
         f.startsAt.value = vcLocal(now);
-        f.endsAt.value = vcLocal(new Date(now.getTime() + 30 * 86400000));
+        const ends = new Date(now);
+        ends.setMonth(ends.getMonth() + 12);              // cùng mặc định với nút "Thêm quà" (12 tháng)
+        f.endsAt.value = vcLocal(ends);
     }
     f.querySelectorAll("input,select").forEach(el => {
         const editable = ["campaignName", "endsAt", "totalLimit", "perCustomerLimit"];
@@ -309,9 +356,15 @@ async function vcSave(e) {
     // Ô bị khóa (disabled) không gửi -> lấy giá trị hiện có
     f.querySelectorAll("input:disabled,select:disabled").forEach(el => { if (el.name) data[el.name] = el.type === "checkbox" ? (el.checked ? "true" : "") : el.value; });
     data.requiresMember = f.requiresMember.checked ? "true" : "false";
+    if (data.source === "MANUAL" && document.getElementById("autoWelcome").checked) data.source = "WELCOME";
     data.productIds = [...vcChecked.PRODUCT].join(",");
     data.variantIds = [...vcChecked.VARIANT].join(",");
     data.action = "save";
+    if (!data.campaignId && data.source === "TIER_REWARD" && vcOptions) {
+        const tier = vcOptions.tiers.find(t => String(t.tierId) === String(data.tierId));
+        const capErr = tier ? vcTierCapCheck(tier, data) : "";
+        if (capErr) { document.getElementById("formErr").textContent = capErr; return; }
+    }
     try {
         const r = await vcCall(data, true);
         bootstrap.Modal.getInstance(document.getElementById("formModal")).hide();
@@ -323,131 +376,110 @@ async function vcSave(e) {
 }
 
 /* ---------- Quà theo hạng ---------- */
+/* ---------- Quyền lợi hạng: trần % / số tiền / số mã của từng hạng (null = không giới hạn) ---------- */
+function vcPct(v) { return Number(v).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + "%"; }
+function vcCaps(t) {
+    return {
+        pct: t.maxPercent == null ? null : Number(t.maxPercent),
+        amt: t.maxAmount == null ? null : Number(t.maxAmount),
+        codes: t.maxCodes == null ? null : Number(t.maxCodes)
+    };
+}
+/** "≤ 8% · ≤ 50.000đ/mã · 2 mã" */
+function vcCapsText(t) {
+    const c = vcCaps(t);
+    if (c.pct == null && c.amt == null && c.codes == null) return '<span class="text-muted">Chưa đặt trần</span>';
+    return [c.pct == null ? "% không giới hạn" : "≤ " + vcPct(c.pct),
+            c.amt == null ? "tiền không giới hạn" : "≤ " + vcMoney(c.amt) + "/mã",
+            c.codes == null ? "số mã không giới hạn" : c.codes + " mã/lần"].join(" · ");
+}
+/** Chi phí giảm tối đa mỗi lần 1 khách lên hạng này = trần tiền x trần số mã */
+function vcCapsCost(c) { return c.amt != null && c.codes != null ? c.amt * c.codes : null; }
+/** Quà vượt trần (do hạ trần sau khi tạo quà): chỉ cảnh báo, không tự sửa quà / mã đã phát */
+function vcGiftOver(c, r) {
+    const out = [];
+    if (r.discountType === "PERCENT") {
+        if (c.pct != null && Number(r.discountValue) > c.pct) out.push(`giảm ${vcPct(r.discountValue)} > trần ${vcPct(c.pct)}`);
+        if (c.amt != null && r.maxDiscount != null && Number(r.maxDiscount) > c.amt) out.push(`tối đa ${vcMoney(r.maxDiscount)} > trần ${vcMoney(c.amt)}`);
+    } else if (r.discountType === "AMOUNT" && c.amt != null && Number(r.discountValue) > c.amt) {
+        out.push(`giảm ${vcMoney(r.discountValue)} > trần ${vcMoney(c.amt)}`);
+    }
+    return out;
+}
+function vcCodesUsed(rewards, exceptId) {
+    return rewards.filter(r => r.active && r.status !== "ENDED" && String(r.campaignId) !== String(exceptId))
+                  .reduce((s, r) => s + Number(r.quantity || 0), 0);
+}
+function vcTierBadge(t, big) {
+    return `<span class="cust-tier" style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:${big ? "4px 10px;font-size:1rem" : "2px 8px"}">${vcEsc(t.tierName)}</span>`;
+}
+
+/** Voucher lên hạng đang bật vượt mức của hạng: trả số voucher vượt và tổng mã mỗi lần lên hạng */
+function vcTierOver(t) {
+    const c = vcCaps(t);
+    const rewards = JSON.parse(t.rewards || "[]").filter(r => r.active && r.status !== "ENDED");
+    return { gifts: rewards.filter(r => vcGiftOver(c, r).length).length, codes: vcCodesUsed(rewards),
+             codesOver: c.codes != null && vcCodesUsed(rewards) > c.codes };
+}
+
+/* Mức của hạng: chỉ hiện mốc + mức tối đa, không liệt kê voucher. Tạo voucher cho hạng ở form Tạo chiến dịch. */
 async function vcOpenTiers() {
     vcOptions = null;
     const opt = await vcLoadOptions();
     const body = document.getElementById("tierBody");
     body.innerHTML = `
+      ${opt.tierCapsReady ? "" : '<div class="alert alert-warning py-2 small">Chưa chạy SQL bước 8 trên Supabase nên chưa đặt được mức của hạng (voucher lên hạng chưa bị giới hạn).</div>'}
       <table class="table table-sm align-middle">
-        <thead><tr><th>Hạng</th><th>Mốc chi tiêu</th><th>Quà của hạng</th><th></th></tr></thead>
-        <tbody>${opt.tiers.map(t => {
-            const rewards = JSON.parse(t.rewards || "[]");
+        <thead><tr><th>Hạng</th><th>Mốc chi tiêu</th><th>Mức của hạng</th><th></th></tr></thead>
+        <tbody>${opt.tiers.map((t, idx) => {
+            const lowest = idx === 0;
+            const c = vcCaps(t);
+            const o = vcTierOver(t);
+            const cost = vcCapsCost(c);
+            const warn = [o.gifts ? `${o.gifts} voucher vượt mức` : "", o.codesOver ? `đang phát ${o.codes} mã/lần` : ""].filter(Boolean).join(", ");
             return `<tr>
-              <td><a href="#" class="cust-tier text-decoration-none" data-edit-tier="${t.tierId}" title="Sửa mốc chi tiêu và quà"
-                     style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:2px 8px">${vcEsc(t.tierName)}
-                     <i class="bi bi-pencil-square ms-1"></i></a></td>
+              <td>${vcTierBadge(t)}</td>
               <td style="font-variant-numeric:tabular-nums">${vcMoney(t.minSpend)}</td>
-              <td>${rewards.length ? rewards.map(r => `<div>${vcEsc(r.campaignName)} × ${r.quantity}
-                   ${r.active ? "" : '<span class="text-muted small">đang tắt</span>'}
-                   ${r.status !== "ACTIVE" ? `<span class="text-warning small">chiến dịch ${VC_STATUS[r.status] || r.status}</span>` : ""}
-                   <a href="#" class="small ms-1" data-gift="${t.tierId}|${r.campaignId}"><i class="bi bi-pencil"></i> Sửa</a>
-                   <a href="#" class="small ms-1" data-toggle="${t.tierId}|${r.campaignId}|${r.quantity}|${r.active ? "false" : "true"}">${r.active ? "Tắt" : "Bật"}</a></div>`).join("")
-                  : '<span class="text-muted">Chưa có</span>'}</td>
-              <td class="text-end"><button class="btn btn-sm btn-primary text-nowrap" data-new-gift="${t.tierId}">
-                <i class="bi bi-plus-lg me-1"></i>Thêm quà</button></td>
+              <td>${lowest ? '<span class="text-muted">Khách mới: dùng voucher thường tự phát khi đăng ký</span>'
+                  : `<div>${vcCapsText(t)}</div>
+                     ${cost != null ? `<div class="small text-muted">Tối đa ${vcMoney(cost)} mỗi lần lên hạng</div>` : ""}
+                     ${warn ? `<div class="small text-danger">${warn}</div>` : ""}`}</td>
+              <td class="text-end"><button class="btn btn-sm btn-outline-secondary text-nowrap" data-benefit="${t.tierId}">
+                <i class="bi bi-sliders me-1"></i>Sửa mức</button></td>
             </tr>`;
         }).join("")}</tbody>
-      </table>
-      <div class="text-danger" id="tierErr"></div>`;
-    const err = t => { document.getElementById("tierErr").textContent = t; };
+      </table>`;
     const findTier = id => opt.tiers.find(t => String(t.tierId) === String(id));
-    body.querySelectorAll("[data-new-gift]").forEach(b => b.addEventListener("click", () => vcGiftForm(findTier(b.dataset.newGift), null)));
-    body.querySelectorAll("[data-gift]").forEach(a => a.addEventListener("click", e => {
-        e.preventDefault();
-        const [tierId, campId] = a.dataset.gift.split("|");
-        const t = findTier(tierId);
-        vcGiftForm(t, JSON.parse(t.rewards || "[]").find(r => String(r.campaignId) === campId));
-    }));
-    body.querySelectorAll("[data-toggle]").forEach(a => a.addEventListener("click", async e => {
-        e.preventDefault();
-        const [tierId, id, quantity, active] = a.dataset.toggle.split("|");
-        try {
-            await vcCall({ action: "tierReward", tierId, id, quantity, active }, true);
-            vcOpenTiers();
-        } catch (ex) { err(ex.message); }
-    }));
-    body.querySelectorAll("[data-edit-tier]").forEach(a => a.addEventListener("click", e => {
-        e.preventDefault();
-        vcEditTier(opt, opt.tiers.find(t => String(t.tierId) === a.dataset.editTier));
-    }));
+    body.querySelectorAll("[data-benefit]").forEach(b => b.addEventListener("click", () =>
+        vcTierBenefit(opt, findTier(b.dataset.benefit))));
     bootstrap.Modal.getOrCreateInstance(document.getElementById("tierModal")).show();
 }
 
-/* Thêm quà cho hạng (r = null) hoặc sửa mức quà r đã gắn. Quà mới thuộc luôn hạng này, hạng khác không chọn được. */
-function vcGiftForm(t, r) {
+/* Sửa mức của hạng: mốc chi tiêu + 3 mức tối đa (% / tiền mỗi mã / số mã mỗi lần lên hạng), lưu 1 lần.
+   Mức tăng dần theo hạng. Hạ mức thấp hơn voucher đang có: chỉ cảnh báo đỏ, voucher và mã đã phát giữ nguyên. */
+function vcTierBenefit(opt, t) {
     const body = document.getElementById("tierBody");
-    const type = r ? r.discountType : "AMOUNT";
+    const rewards = JSON.parse(t.rewards || "[]").filter(r => r.active && r.status !== "ENDED");
+    const idx = opt.tiers.indexOf(t);
+    const below = opt.tiers[idx - 1], above = opt.tiers[idx + 1];
+    const lowest = idx === 0;
+    const c = vcCaps(t);
+    const canCaps = opt.canEditTier && opt.tierCapsReady && !lowest;
+    const hint = lowest ? "Hạng thấp nhất luôn là 0đ"
+        : `Lớn hơn ${vcMoney(below.minSpend)} hạng ${vcEsc(below.tierName)}` + (above ? `, nhỏ hơn ${vcMoney(above.minSpend)} hạng ${vcEsc(above.tierName)}` : "");
+    // Khoảng hợp lệ của từng trần theo hạng dưới / trên gần nhất đã đặt trần
+    const range = key => {
+        let lo = null, hi = null;
+        for (let i = idx - 1; i >= 1 && lo == null; i--) lo = vcCaps(opt.tiers[i])[key];
+        for (let i = idx + 1; i < opt.tiers.length && hi == null; i++) hi = vcCaps(opt.tiers[i])[key];
+        const f = key === "pct" ? vcPct : key === "amt" ? vcMoney : v => v + " mã";
+        return [lo != null ? "từ " + f(lo) : "", hi != null ? "đến " + f(hi) : ""].filter(Boolean).join(" ") || "trống = không giới hạn";
+    };
     const num = v => v == null ? "" : Number(v).toLocaleString("vi-VN");
     body.innerHTML = `
       <div class="d-flex align-items-center gap-2 mb-3">
         <a href="#" class="btn btn-sm btn-outline-secondary" data-back><i class="bi bi-arrow-left"></i> Quay lại</a>
-        <span class="cust-tier" style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:4px 10px;font-size:1rem">${vcEsc(t.tierName)}</span>
-        <span class="fw-bold">${r ? "Sửa quà" : "Thêm quà"}</span>
-      </div>
-      ${r && r.used ? '<div class="alert alert-warning py-2">Quà này đã có khách dùng nên không sửa mức được. Hãy thêm quà mới cho hạng rồi tắt quà này.</div>' : ""}
-      <div class="row g-2 mb-3" id="giftForm">
-        <div class="col-md-4"><label class="form-label">Loại giảm</label>
-          <select class="form-select" name="discountType">
-            <option value="AMOUNT" ${type === "AMOUNT" ? "selected" : ""}>Giảm số tiền</option>
-            <option value="PERCENT" ${type === "PERCENT" ? "selected" : ""}>Giảm %</option>
-          </select></div>
-        <div class="col-md-4"><label class="form-label" data-value-label>Số tiền giảm đ</label>
-          <input class="form-control" name="discountValue" inputmode="decimal"
-                 value="${r ? (type === "PERCENT" ? Number(r.discountValue) : num(r.discountValue)) : ""}"></div>
-        <div class="col-md-4" data-max><label class="form-label">Giảm tối đa đ</label>
-          <input class="form-control" name="maxDiscount" inputmode="numeric" value="${r ? num(r.maxDiscount) : ""}"></div>
-        <div class="col-md-4"><label class="form-label">Đơn tối thiểu đ</label>
-          <input class="form-control" name="minOrder" inputmode="numeric" value="${r ? num(r.minOrder) : "0"}"></div>
-        <div class="col-md-4"><label class="form-label">Số mã mỗi lần lên hạng</label>
-          <input class="form-control" name="quantity" type="number" min="1" max="20" value="${r ? r.quantity : 1}"></div>
-        <div class="col-md-4"><label class="form-label">Số ngày dùng mã</label>
-          <input class="form-control" name="validDays" type="number" min="1" value="${r && r.validDays ? r.validDays : 90}"></div>
-      </div>
-      <div class="text-danger mb-2" id="giftErr"></div>
-      <div class="d-flex gap-2">
-        <button class="btn btn-primary" data-save ${r && r.used ? "disabled" : ""}><i class="bi bi-check2 me-1"></i>Lưu</button>
-        <a href="#" class="btn btn-outline-secondary" data-back>Hủy</a>
-      </div>`;
-    const box = document.getElementById("giftForm");
-    const sync = () => {
-        const pct = box.querySelector("[name=discountType]").value === "PERCENT";
-        box.querySelector("[data-max]").hidden = !pct;
-        box.querySelector("[data-value-label]").textContent = pct ? "Mức giảm %" : "Số tiền giảm đ";
-    };
-    box.querySelector("[name=discountType]").addEventListener("change", sync);
-    sync();
-    if (r && r.used) box.querySelectorAll("input,select").forEach(el => { el.disabled = true; });
-    body.querySelectorAll("[data-back]").forEach(b => b.addEventListener("click", e => {
-        e.preventDefault();
-        vcOpenTiers().catch(ex => alert(ex.message));
-    }));
-    body.querySelector("[data-save]").addEventListener("click", async () => {
-        const err = document.getElementById("giftErr");
-        err.textContent = "";
-        const params = { action: r ? "tierGiftUpdate" : "tierGiftCreate", tierId: t.tierId };
-        if (r) params.id = r.campaignId;
-        box.querySelectorAll("input,select").forEach(el => { params[el.name] = el.value; });
-        if (params.discountType !== "PERCENT") delete params.maxDiscount;
-        try {
-            await vcCall(params, true);
-            await vcOpenTiers();
-        } catch (ex) { err.textContent = ex.message; }
-    });
-}
-
-/* Bấm tên hạng: sửa mốc chi tiêu + số mã / bật tắt / bỏ gắn quà đang gắn (lưu 1 lần) */
-function vcEditTier(opt, t) {
-    const body = document.getElementById("tierBody");
-    const rewards = JSON.parse(t.rewards || "[]");
-    const idx = opt.tiers.indexOf(t);
-    const below = opt.tiers[idx - 1], above = opt.tiers[idx + 1];
-    const lowest = idx === 0;
-    const hint = lowest ? "Hạng thấp nhất luôn là 0đ"
-        : `Lớn hơn ${vcMoney(below.minSpend)} hạng ${vcEsc(below.tierName)}` + (above ? `, nhỏ hơn ${vcMoney(above.minSpend)} hạng ${vcEsc(above.tierName)}` : "");
-    body.innerHTML = `
-      <div class="d-flex align-items-center gap-2 mb-3">
-        <a href="#" class="btn btn-sm btn-outline-secondary" data-back><i class="bi bi-arrow-left"></i> Quay lại</a>
-        <span class="cust-tier" style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:4px 10px;font-size:1rem">${vcEsc(t.tierName)}</span>
+        ${vcTierBadge(t, true)}<span class="fw-bold">Mức của hạng</span>
       </div>
       <div class="mb-3">
         <div class="form-label fw-bold">Mốc chi tiêu 12 tháng</div>
@@ -458,28 +490,66 @@ function vcEditTier(opt, t) {
         </div>
         <div class="form-text">${opt.canEditTier ? hint : "Cần quyền quản lý hạng để sửa mốc"}</div>
       </div>
-      <div class="form-label fw-bold">Quà đang gắn</div>
-      ${rewards.length ? `<table class="table table-sm align-middle">
-        <thead><tr><th>Chiến dịch</th><th style="width:90px">Số mã</th><th style="width:80px">Bật</th><th style="width:90px">Bỏ gắn</th></tr></thead>
-        <tbody>${rewards.map(r => `<tr data-reward="${r.campaignId}">
-            <td>${vcEsc(r.campaignName)}
-              ${r.status !== "ACTIVE" ? `<div class="text-warning small">Chiến dịch ${VC_STATUS[r.status] || r.status}</div>` : ""}</td>
-            <td><input class="form-control form-control-sm" type="number" min="1" max="20" value="${r.quantity}" data-q></td>
-            <td><div class="form-check form-switch"><input class="form-check-input" type="checkbox" data-on ${r.active ? "checked" : ""}></div></td>
-            <td><div class="form-check"><input class="form-check-input" type="checkbox" data-rm></div></td>
-          </tr>`).join("")}</tbody></table>`
-        : '<div class="text-muted mb-3">Chưa có quà. Quay lại để gắn chiến dịch.</div>'}
+      ${lowest ? '<div class="alert alert-light border py-2 small">Hạng thấp nhất là hạng khi mới đăng ký: không có quà lên hạng nên không có trần quyền lợi. Khách mới nhận voucher thường tự phát khi đăng ký.</div>' : `
+      <div class="form-label fw-bold">Mức tối đa của voucher lên hạng <span class="fw-normal text-muted small">(chặn khi tạo / sửa voucher của hạng này)</span></div>
+      ${opt.tierCapsReady ? "" : '<div class="alert alert-warning py-2 small">Chưa chạy SQL bước 8 trên Supabase: chưa lưu được mức.</div>'}
+      <div class="row g-2 mb-1" id="capBox">
+        <div class="col-md-4"><label class="form-label small">% giảm tối đa mỗi mã</label>
+          <div class="input-group input-group-sm"><input class="form-control" name="maxPercent" inputmode="decimal"
+            value="${c.pct == null ? "" : String(c.pct).replace(".", ",")}" ${canCaps ? "" : "disabled"}><span class="input-group-text">%</span></div>
+          <div class="form-text">${range("pct")}</div></div>
+        <div class="col-md-4"><label class="form-label small">Số tiền giảm tối đa mỗi mã</label>
+          <div class="input-group input-group-sm"><input class="form-control" name="maxAmount" inputmode="numeric"
+            value="${num(c.amt)}" ${canCaps ? "" : "disabled"}><span class="input-group-text">đ</span></div>
+          <div class="form-text">${range("amt")}</div></div>
+        <div class="col-md-4"><label class="form-label small">Số mã tối đa mỗi lần lên hạng</label>
+          <div class="input-group input-group-sm"><input class="form-control" name="maxCodes" type="number" min="1" max="20"
+            value="${c.codes ?? ""}" ${canCaps ? "" : "disabled"}><span class="input-group-text">mã</span></div>
+          <div class="form-text">${range("codes")}</div></div>
+      </div>
+      <div class="small mb-3" id="capCost"></div>`}
       <div class="text-danger mb-2" id="tierEditErr"></div>
       <div class="d-flex gap-2">
         <button class="btn btn-primary" data-save><i class="bi bi-check2 me-1"></i>Lưu</button>
         <a href="#" class="btn btn-outline-secondary" data-back>Hủy</a>
       </div>`;
+    const capBox = document.getElementById("capBox");
+    const readCaps = () => {
+        if (!capBox) return { pct: null, amt: null, codes: null };
+        const v = n => capBox.querySelector(`[name=${n}]`).value.trim();
+        return {
+            pct: v("maxPercent") === "" ? null : Number(v("maxPercent").replace(",", ".")),
+            amt: v("maxAmount") === "" ? null : Number(v("maxAmount").replace(/\D/g, "")),
+            codes: v("maxCodes") === "" ? null : Number(v("maxCodes"))
+        };
+    };
+    // Cập nhật chi phí tối đa + cảnh báo quà vượt trần theo các ô đang nhập
+    const refresh = () => {
+        const cc = readCaps();
+        const cost = document.getElementById("capCost");
+        if (cost) {
+            const total = vcCapsCost(cc);
+            cost.innerHTML = total != null
+                ? `Chi phí giảm tối đa mỗi lần 1 khách lên hạng này: <b>${vcMoney(total)}</b> (${vcMoney(cc.amt)} x ${cc.codes} mã)`
+                : '<span class="text-muted">Đặt cả số tiền và số mã để thấy chi phí tối đa mỗi lần lên hạng.</span>';
+        }
+        if (cost) {
+            const over = rewards.filter(r => vcGiftOver(cc, r).length);
+            const codes = vcCodesUsed(rewards);
+            if (over.length) {
+                cost.innerHTML += `<div class="text-danger">${over.length} voucher đang bật vượt mức này: ${over.map(r => vcEsc(r.campaignName)).join("; ")}.
+                    Mã đã phát giữ nguyên; tạm dừng / kết thúc voucher đó ở danh sách chiến dịch nếu không muốn phát tiếp.</div>`;
+            }
+            if (cc.codes != null && codes > cc.codes) {
+                cost.innerHTML += `<div class="text-danger">Các voucher đang bật phát ${codes} mã mỗi lần, vượt ${cc.codes} mã.</div>`;
+            }
+        }
+    };
+    body.querySelectorAll("#capBox input").forEach(el => el.addEventListener("input", refresh));
+    refresh();
     body.querySelectorAll("[data-back]").forEach(b => b.addEventListener("click", e => {
         e.preventDefault();
         vcOpenTiers().catch(ex => alert(ex.message));
-    }));
-    body.querySelectorAll("[data-rm]").forEach(c => c.addEventListener("change", () => {
-        c.closest("tr").style.opacity = c.checked ? ".5" : "";
     }));
     body.querySelector("[data-save]").addEventListener("click", async () => {
         const err = document.getElementById("tierEditErr");
@@ -491,14 +561,39 @@ function vcEditTier(opt, t) {
             if (!v) { err.textContent = "Nhập mốc chi tiêu"; return; }
             if (Number(v) !== Number(t.minSpend)) params.minSpend = v;
         }
-        params.rewards = [...body.querySelectorAll("[data-reward]")].map(tr =>
-            [tr.dataset.reward, tr.querySelector("[data-q]").value || "1",
-             tr.querySelector("[data-on]").checked ? 1 : 0, tr.querySelector("[data-rm]").checked ? 1 : 0].join(":")).join(",");
+        if (canCaps) {
+            const cc = readCaps();
+            if (cc.pct != null && !(cc.pct > 0 && cc.pct <= 100)) { err.textContent = "% giảm tối đa từ 0,01 đến 100"; return; }
+            if (cc.amt != null && !(cc.amt > 0)) { err.textContent = "Số tiền giảm tối đa phải lớn hơn 0"; return; }
+            if (cc.codes != null && !(cc.codes >= 1 && cc.codes <= 20)) { err.textContent = "Số mã tối đa từ 1 đến 20"; return; }
+            if (cc.pct !== c.pct || cc.amt !== c.amt || cc.codes !== c.codes) {
+                Object.assign(params, { caps: 1, maxPercent: cc.pct ?? "", maxAmount: cc.amt ?? "", maxCodes: cc.codes ?? "" });
+            }
+        }
         try {
             await vcCall(params, true);
             await vcOpenTiers();
         } catch (ex) { err.textContent = ex.message; }
     });
+}
+
+/** Kiểm tra voucher lên hạng mới theo mức của hạng trước khi gửi (server kiểm tra lại) */
+function vcTierCapCheck(t, p) {
+    const c = vcCaps(t);
+    const n = v => Number(String(v ?? "").replace(/\./g, "").replace(",", "."));
+    if (p.discountType === "PERCENT") {
+        if (c.pct != null && n(p.discountValue) > c.pct) return `Hạng ${t.tierName} giảm tối đa ${vcPct(c.pct)}`;
+        if (c.amt != null && n(p.maxDiscount) > c.amt) return `Hạng ${t.tierName}: mức giảm tối đa mỗi mã không quá ${vcMoney(c.amt)}`;
+    } else if (p.discountType === "AMOUNT" && c.amt != null && n(p.discountValue) > c.amt) {
+        return `Hạng ${t.tierName}: mỗi mã giảm không quá ${vcMoney(c.amt)}`;
+    }
+    if (c.codes != null) {
+        const others = vcCodesUsed(JSON.parse(t.rewards || "[]"));
+        if (others + Number(p.tierQuantity || 1) > c.codes) {
+            return `Hạng ${t.tierName} phát tối đa ${c.codes} mã mỗi lần lên hạng (các voucher khác của hạng đã có ${others} mã)`;
+        }
+    }
+    return "";
 }
 
 /* ---------- Khởi động ---------- */
@@ -508,5 +603,8 @@ document.getElementById("btnTiers").addEventListener("click", () => vcOpenTiers(
 document.getElementById("form").addEventListener("submit", vcSave);
 ["discountType", "source"].forEach(n =>
     document.getElementById("form")[n].addEventListener("change", vcFormSync));
+document.getElementById("form").endsAt.addEventListener("change", vcEndsHint);
+document.getElementById("autoWelcome").addEventListener("change", vcFormSync);
+document.getElementById("form").tierId.addEventListener("change", vcFormSync);
 document.getElementById("targetsFilter").addEventListener("input", vcRenderTargets);
 vcLoadList();
