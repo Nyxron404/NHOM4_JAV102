@@ -9,26 +9,26 @@ import java.util.concurrent.ConcurrentHashMap;
 import controllers.minhpvth08530.ApiException;
 import controllers.minhpvth08530.BaseController;
 import dao.longdtta00178.CustomerDAO;
-import dao.longdtta00178.CustomerOtpDAO.VerifyResult;
 import dao.minhpvth08530.PasswordHasher;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import models.longdtta00178.Customer;
 import models.longdtta00178.CustomerAccount;
-import service.longdtta00178.OtpService;
-import service.longdtta00178.OtpService.SendResult;
 import util.longdtta00178.CustomerSession;
-import util.longdtta00178.CustomerSession.OtpTicket;
+import util.longdtta00178.CustomerSession.PhoneTicket;
 import util.longdtta00178.CustomerSettings;
+import util.longdtta00178.FirebasePhoneAuth;
+import util.longdtta00178.FirebasePhoneAuth.VerifiedPhone;
 import util.longdtta00178.PhoneUtil;
 
 /**
- * Tài khoản khách hàng: tự đăng ký bằng SĐT + OTP, đăng nhập, quên mật khẩu.
+ * Tài khoản khách hàng: tự đăng ký bằng SĐT (xác thực SMS qua Firebase Authentication), đăng nhập, quên mật khẩu.
  * <pre>
  * GET  /api/thanh-vien/auth                       khách đang đăng nhập (401 nếu chưa)
+ * GET  /api/thanh-vien/auth?action=firebaseConfig cấu hình web app Firebase cho trình duyệt
  * POST /api/thanh-vien/auth action=
- *      sendOtp       phone, purpose (REGISTER | RESET_PW)
- *      verifyOtp     phone, purpose, code          -> lưu vé OTP vào phiên
+ *      checkPhone    phone, purpose (REGISTER | RESET_PW)   kiểm trước khi trình duyệt nhờ Firebase gửi SMS
+ *      verifyPhone   idToken, purpose              -> kiểm idToken Firebase, lưu vé SĐT vào phiên
  *      register      displayName, password, confirmPassword, agreeTerms=true, promotion, zalo [, claimToken]
  *      login         phone, password [, claimToken]
  *                    claimToken = token QR hóa đơn: đăng ký / đăng nhập xong tự nhận đơn đó (kết quả ở "claim")
@@ -44,26 +44,37 @@ public class CustomerAuthController extends BaseController {
     private static final DateTimeFormatter HHMM = DateTimeFormatter.ofPattern("HH:mm");
     private static final int LOCK_MINUTES = 15;
 
-    /** Chống 1 máy gửi OTP hàng loạt tới nhiều SĐT khác nhau: tối đa 10 lần / giờ / IP. */
-    private static final int IP_OTP_PER_HOUR = 10;
-    private static final Map<String, long[]> IP_OTP = new ConcurrentHashMap<>();
+    public static final String REGISTER = "REGISTER";
+    public static final String RESET_PW = "RESET_PW";
+
+    /** Vé SĐT dùng được trong 10 phút sau khi xác thực. */
+    private static final long TICKET_MILLIS = 10 * 60_000L;
+
+    /** Chống 1 máy dò SĐT / xin SMS hàng loạt: tối đa 10 lần kiểm SĐT / giờ / IP (Firebase tự chặn thêm phía SMS). */
+    private static final int IP_CHECK_PER_HOUR = 10;
+    private static final Map<String, long[]> IP_CHECK = new ConcurrentHashMap<>();
 
     /** Băm giả để thời gian trả lời khi SĐT không có tài khoản giống khi sai mật khẩu. */
     private static final String DUMMY_HASH = PasswordHasher.hash("khong-dung-mat-khau-nay-1");
 
     private final CustomerDAO customerDAO = new CustomerDAO();
-    private final OtpService otpService = new OtpService();
 
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
+        if ("firebaseConfig".equals(request.getParameter("action"))) {
+            if (!FirebasePhoneAuth.isConfigured()) {
+                throw new ApiException(503, "Chức năng xác thực số điện thoại chưa được cấu hình, vui lòng liên hệ cửa hàng");
+            }
+            return FirebasePhoneAuth.webConfig();
+        }
         return describe(requireCustomer(request));
     }
 
     @Override
     protected Object handlePost(HttpServletRequest request) throws Exception {
         return switch (action(request)) {
-            case "sendOtp" -> sendOtp(request);
-            case "verifyOtp" -> verifyOtp(request);
+            case "checkPhone" -> checkPhone(request);
+            case "verifyPhone" -> verifyPhone(request);
             case "register" -> register(request);
             case "login" -> login(request);
             case "resetPassword" -> resetPassword(request);
@@ -75,53 +86,47 @@ public class CustomerAuthController extends BaseController {
         };
     }
 
-    /* ================================================================ OTP */
-    private Object sendOtp(HttpServletRequest request) throws Exception {
+    /* ================================================================ XÁC THỰC SĐT */
+    /** Kiểm SĐT trước khi gửi SMS (đỡ tốn SMS cho số đã có / chưa có tài khoản). */
+    private Object checkPhone(HttpServletRequest request) throws Exception {
         throttleIp(request);
         String purpose = purpose(request);
         String phone = requirePhone(request);
-        Customer existing = customerDAO.findByPhone(phone);
-        if (OtpService.REGISTER.equals(purpose) && existing != null) {
-            throw new ApiException(409, "Số điện thoại này đã có tài khoản, hãy đăng nhập");
-        }
-        if (OtpService.RESET_PW.equals(purpose) && (existing == null || customerDAO.findAccount(existing.getCustomerId()) == null)) {
-            throw new ApiException(404, "Số điện thoại này chưa có tài khoản");
-        }
-
-        SendResult r = otpService.send(phone, purpose, clientIp(request));
-        return switch (r.status()) {
-            case SENT -> {
-                Map<String, Object> body = ok("Đã gửi mã xác thực tới " + PhoneUtil.mask(phone));
-                body.put("resendSeconds", r.waitSeconds());
-                body.put("ttlSeconds", r.ttlSeconds());
-                if (r.devCode() != null) body.put("devCode", r.devCode());   // chỉ kênh DEV
-                yield body;
-            }
-            case WAIT -> throw new ApiException(429, "Vui lòng đợi " + r.waitSeconds() + " giây rồi gửi lại");
-            case DAILY_LIMIT -> throw new ApiException(429, "Số điện thoại này đã nhận đủ số mã trong hôm nay, hãy thử lại vào ngày mai");
-            case INVALID_PHONE -> throw new IllegalArgumentException("Số điện thoại không hợp lệ");
-            case SEND_FAILED -> throw new ApiException(502, "Chưa gửi được mã, vui lòng thử lại sau ít phút");
-        };
+        checkPurpose(phone, purpose);
+        Map<String, Object> body = ok("Có thể gửi mã");
+        body.put("e164", "+84" + phone.substring(1));
+        return body;
     }
 
-    private Object verifyOtp(HttpServletRequest request) throws Exception {
+    /** Trình duyệt đã nhập đúng mã SMS trên Firebase, gửi idToken lên để server kiểm và ghi nhận SĐT. */
+    private Object verifyPhone(HttpServletRequest request) throws Exception {
         String purpose = purpose(request);
-        String phone = requirePhone(request);
-        VerifyResult r = otpService.verify(phone, purpose, request.getParameter("code"));
-        return switch (r.status()) {
-            case OK -> {
-                CustomerSession.putTicket(request, new OtpTicket(r.otpId(), phone, purpose));
-                yield ok("Xác thực số điện thoại thành công");
-            }
-            case WRONG -> throw new ApiException(400, "Mã không đúng, còn " + r.attemptsLeft() + " lần thử");
-            case TOO_MANY_ATTEMPTS -> throw new ApiException(400, "Nhập sai quá số lần cho phép, hãy gửi mã mới");
-            case NO_ACTIVE_CODE -> throw new ApiException(400, "Mã đã hết hạn hoặc chưa được gửi, hãy gửi mã mới");
-        };
+        VerifiedPhone v;
+        try {
+            v = FirebasePhoneAuth.verify(request.getParameter("idToken"));
+        } catch (FirebasePhoneAuth.InvalidTokenException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+        checkPurpose(v.phone(), purpose);
+        CustomerSession.putTicket(request, new PhoneTicket(v.phone(), purpose, System.currentTimeMillis()));
+        Map<String, Object> body = ok("Xác thực số điện thoại thành công");
+        body.put("phone", v.phone());
+        return body;
+    }
+
+    private void checkPurpose(String phone, String purpose) throws Exception {
+        Customer existing = customerDAO.findByPhone(phone);
+        if (REGISTER.equals(purpose) && existing != null) {
+            throw new ApiException(409, "Số điện thoại này đã có tài khoản, hãy đăng nhập");
+        }
+        if (RESET_PW.equals(purpose) && (existing == null || customerDAO.findAccount(existing.getCustomerId()) == null)) {
+            throw new ApiException(404, "Số điện thoại này chưa có tài khoản");
+        }
     }
 
     /* ================================================================ ĐĂNG KÝ */
     private Object register(HttpServletRequest request) throws Exception {
-        OtpTicket ticket = requireTicket(request, OtpService.REGISTER);
+        PhoneTicket ticket = requireTicket(request, REGISTER);
         if (!"true".equals(request.getParameter("agreeTerms"))) {
             throw new IllegalArgumentException("Bạn cần đồng ý điều khoản xử lý dữ liệu cá nhân để tạo tài khoản");
         }
@@ -142,7 +147,7 @@ public class CustomerAuthController extends BaseController {
             CustomerSession.clearTicket(request);
             throw new ApiException(409, "Số điện thoại này đã có tài khoản, hãy đăng nhập");
         }
-        CustomerSession.start(request, customerId);   // phiên mới, vé OTP cũ mất theo
+        CustomerSession.start(request, customerId);   // phiên mới, vé SĐT cũ mất theo
         Map<String, Object> body = ok("Tạo tài khoản thành công");
         body.put("customer", describe(customerDAO.findById(customerId)));
         autoClaim(request, customerId, body);
@@ -187,7 +192,7 @@ public class CustomerAuthController extends BaseController {
 
     /* ================================================================ QUÊN MẬT KHẨU */
     private Object resetPassword(HttpServletRequest request) throws Exception {
-        OtpTicket ticket = requireTicket(request, OtpService.RESET_PW);
+        PhoneTicket ticket = requireTicket(request, RESET_PW);
         String password = request.getParameter("password");
         confirm(password, request.getParameter("confirmPassword"));
         Customer c = customerDAO.findByPhone(ticket.phone());
@@ -245,9 +250,9 @@ public class CustomerAuthController extends BaseController {
         return m;
     }
 
-    private OtpTicket requireTicket(HttpServletRequest request, String purpose) throws Exception {
-        OtpTicket t = CustomerSession.ticket(request, purpose);
-        if (t == null || !otpService.isRecentlyVerified(t.otpId(), t.phone(), purpose)) {
+    private PhoneTicket requireTicket(HttpServletRequest request, String purpose) throws Exception {
+        PhoneTicket t = CustomerSession.ticket(request, purpose, TICKET_MILLIS);
+        if (t == null) {
             CustomerSession.clearTicket(request);
             throw new ApiException(400, "Xác thực số điện thoại đã hết hạn, hãy gửi lại mã");
         }
@@ -256,7 +261,7 @@ public class CustomerAuthController extends BaseController {
 
     private static String purpose(HttpServletRequest request) {
         String p = text(request, "purpose");
-        if (OtpService.REGISTER.equals(p) || OtpService.RESET_PW.equals(p)) return p;
+        if (REGISTER.equals(p) || RESET_PW.equals(p)) return p;
         throw new IllegalArgumentException("Mục đích không hợp lệ");
     }
 
@@ -273,21 +278,21 @@ public class CustomerAuthController extends BaseController {
 
     private static String policyVersion() {
         String v = CustomerSettings.get("customer.policy_version");
-        return v == null || v.isBlank() ? "2026-12-09" : v.strip();
+        return v == null || v.isBlank() ? "2026-12-10" : v.strip();
     }
 
     private static void throttleIp(HttpServletRequest request) {
         long now = System.currentTimeMillis();
         String key = String.valueOf(clientIp(request));
-        long[] slot = IP_OTP.compute(key, (k, v) -> {
+        long[] slot = IP_CHECK.compute(key, (k, v) -> {
             if (v == null || now - v[0] > 3_600_000L) return new long[]{now, 1};
             v[1]++;
             return v;
         });
-        if (slot[1] > IP_OTP_PER_HOUR) {
-            throw new ApiException(429, "Thiết bị này đã yêu cầu quá nhiều mã, vui lòng thử lại sau");
+        if (slot[1] > IP_CHECK_PER_HOUR) {
+            throw new ApiException(429, "Thiết bị này đã yêu cầu quá nhiều lần, vui lòng thử lại sau");
         }
-        if (IP_OTP.size() > 5000) IP_OTP.entrySet().removeIf(e -> now - e.getValue()[0] > 3_600_000L);
+        if (IP_CHECK.size() > 5000) IP_CHECK.entrySet().removeIf(e -> now - e.getValue()[0] > 3_600_000L);
     }
 
     /**

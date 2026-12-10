@@ -164,7 +164,7 @@ public class CustomerPortalDAO {
     /* =========================================================
        XÓA TÀI KHOẢN = ẨN DANH HÓA (Luật BVDLCN 2025)
        - Hóa đơn giữ lại (sổ sách) nhưng không còn gắn với người thật: customers bị xóa SĐT, tên, email, ngày sinh.
-       - Xóa tài khoản đăng nhập, OTP theo SĐT; xóa IP / trình duyệt trong các dòng đồng ý; xóa tên / SĐT ghi trên phiếu trả.
+       - Xóa tài khoản đăng nhập; xóa IP / trình duyệt trong các dòng đồng ý; xóa tên / SĐT ghi trên phiếu trả.
        - Voucher cá nhân còn dùng được thì thu hồi.
        - Đang có phiếu đổi trả chờ xử lý thì chưa cho xóa.
        ========================================================= */
@@ -173,16 +173,14 @@ public class CustomerPortalDAO {
             con.setAutoCommit(false);
             try {
                 List<Map<String, Object>> c = rows(con,
-                        "SELECT phone, status FROM customers WHERE customer_id = ? FOR UPDATE", customerId);
+                        "SELECT status FROM customers WHERE customer_id = ? FOR UPDATE", customerId);
                 if (c.isEmpty() || "DELETED".equals(c.get(0).get("status"))) {
                     throw new IllegalArgumentException("Tài khoản không tồn tại hoặc đã xóa");
                 }
-                String phone = (String) c.get(0).get("phone");
                 if (!rows(con, "SELECT 1 FROM sales_returns WHERE customer_id = ? AND status = 'PENDING'", customerId).isEmpty()) {
                     throw new IllegalStateException("Bạn đang có phiếu đổi / trả chờ cửa hàng xử lý, hãy xóa tài khoản sau khi phiếu xong");
                 }
                 exec(con, "DELETE FROM customer_accounts WHERE customer_id = ?", customerId);
-                exec(con, "DELETE FROM customer_otps WHERE phone = ?", phone);
                 exec(con, "UPDATE customer_consents SET ip_address = NULL, user_agent = NULL WHERE customer_id = ?", customerId);
                 exec(con, "UPDATE sales_returns SET customer_name = NULL, customer_phone = NULL WHERE customer_id = ?", customerId);
                 exec(con, """
