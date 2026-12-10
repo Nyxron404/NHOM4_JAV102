@@ -227,7 +227,6 @@ function vcFormSync() {
     document.getElementById("valueLabel").textContent = type === "PERCENT" ? "Mức giảm (%)" : "Số tiền giảm (đ)";
     const personal = f.codeType.value === "PERSONAL";
     f.querySelector("[data-personal]").hidden = !personal;
-    if (f.source.value !== "MANUAL" && !personal) f.codeType.value = "PERSONAL";
     const scope = type === "GIFT_ITEM" ? "ALL" : f.scope.value;
     document.getElementById("targetsBox").hidden = scope === "ALL";
     document.getElementById("targetsLabel").textContent = scope === "PRODUCT" ? "sản phẩm" : "biến thể";
@@ -257,6 +256,9 @@ async function vcOpenForm(c) {
     const opt = await vcLoadOptions();
     const f = document.getElementById("form");
     f.reset();
+    f.querySelectorAll("option[data-old]").forEach(o => o.remove());
+    f.codeType.value = "PERSONAL";      // ô ẩn: reset() không trả lại giá trị mặc định
+    f.scope.value = "ALL";
     document.getElementById("formErr").textContent = "";
     f.giftVariantId.innerHTML = '<option value="">Chọn biến thể</option>'
         + opt.variants.map(v => `<option value="${v.id}">${vcEsc(v.name)}</option>`).join("");
@@ -267,7 +269,14 @@ async function vcOpenForm(c) {
     if (c) {
         ["campaignId", "campaignCode", "campaignName", "codeType", "source", "discountType", "scope",
          "validDaysAfterIssue", "totalLimit", "perCustomerLimit", "promoNoticeNo", "promoNoticeDate", "giftQuantity"]
-            .forEach(k => { if (f[k]) f[k].value = c[k] ?? ""; });
+            .forEach(k => {
+                if (!f[k]) return;
+                // Chiến dịch cũ có giá trị đã bỏ khỏi form (mã chung, Chủ tạo, Tặng túi): thêm tạm lựa chọn để không mất
+                if (f[k].tagName === "SELECT" && c[k] && ![...f[k].options].some(o => o.value === c[k])) {
+                    f[k].insertAdjacentHTML("beforeend", `<option value="${vcEsc(c[k])}" data-old>${vcEsc(VC_SOURCE[c[k]] || (c[k] === "GIFT_ITEM" ? "Tặng túi" : c[k]))} - cũ</option>`);
+                }
+                f[k].value = c[k] ?? "";
+            });
         f.discountValue.value = c.discountValue != null ? Number(c.discountValue) : "";
         f.maxDiscount.value = c.maxDiscount != null ? Number(c.maxDiscount) : "";
         f.minOrder.value = Number(c.minOrder || 0);
@@ -442,7 +451,7 @@ document.getElementById("fStatus").addEventListener("change", vcLoadList);
 document.getElementById("btnNew").addEventListener("click", () => vcOpenForm(null));
 document.getElementById("btnTiers").addEventListener("click", () => vcOpenTiers().catch(e => alert(e.message)));
 document.getElementById("form").addEventListener("submit", vcSave);
-["discountType", "codeType", "source", "scope"].forEach(n =>
+["discountType", "source"].forEach(n =>
     document.getElementById("form")[n].addEventListener("change", vcFormSync));
 document.getElementById("targetsFilter").addEventListener("input", vcRenderTargets);
 vcLoadList();

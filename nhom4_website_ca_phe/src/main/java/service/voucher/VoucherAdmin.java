@@ -169,6 +169,16 @@ public final class VoucherAdmin {
             throw new IllegalArgumentException("Mã chiến dịch 2–30 ký tự: chữ in hoa, số, - hoặc _");
         }
         if (f.campaignName == null || f.campaignName.isBlank()) throw new IllegalArgumentException("Nhập tên chiến dịch");
+        if (f.campaignId == null) {
+            // Từ 10/12: chiến dịch mới chỉ là quà lên hạng / quà đăng ký, mã riêng từng khách, giảm tiền hoặc %, cả đơn,
+            // không giới hạn lượt (mỗi mã dùng 1 lần, số mã do màn Quà khi lên hạng quyết định)
+            f.codeType = "PERSONAL";
+            f.scope = "ALL";
+            f.totalLimit = null;
+            f.perCustomerLimit = null;
+            if (!in(f.source, "TIER_REWARD", "WELCOME")) throw new IllegalArgumentException("Nguồn chỉ là Quà lên hạng hoặc Quà đăng ký");
+            if (!in(f.discountType, "AMOUNT", "PERCENT")) throw new IllegalArgumentException("Loại giảm chỉ là Giảm số tiền hoặc Giảm %");
+        }
         if (!in(f.codeType, "SHARED", "PERSONAL")) throw new IllegalArgumentException("Chọn loại mã");
         if (!in(f.source, "MANUAL", "TIER_REWARD", "WELCOME")) throw new IllegalArgumentException("Chọn nguồn");
         if (!"MANUAL".equals(f.source) && !"PERSONAL".equals(f.codeType)) {
