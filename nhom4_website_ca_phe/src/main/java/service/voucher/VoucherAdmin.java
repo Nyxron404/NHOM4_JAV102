@@ -131,6 +131,15 @@ public final class VoucherAdmin {
     }
 
     public static int save(Connection con, Form f, int userId) throws SQLException {
+        // Voucher theo hạng giảm %: để trống "Giảm tối đa" = lấy tiền giảm tối đa của Mức của hạng
+        if ("TIER_REWARD".equals(f.source) && "PERCENT".equals(f.discountType) && f.maxDiscount == null) {
+            Integer tid = f.tierId;
+            if (tid == null && f.campaignId != null) {
+                Map<String, Object> g = one(con, "SELECT tier_id FROM tier_rewards WHERE campaign_id = ? LIMIT 1", f.campaignId);
+                if (g != null) tid = ((Number) g.get("tierId")).intValue();
+            }
+            if (tid != null && hasCapColumns(con)) f.maxDiscount = (BigDecimal) capsRow(con, tid).get("maxAmount");
+        }
         validate(f);
         if (f.campaignId == null) {
             int id = (int) insertId(con, """
@@ -415,10 +424,6 @@ public final class VoucherAdmin {
         if ("PERCENT".equals(discountType)) {
             if (capPct != null && value != null && value.compareTo(capPct) > 0) {
                 throw new IllegalArgumentException("Hạng " + name + " giảm tối đa " + pct(capPct) + " (Mức của hạng)");
-            }
-            if (capAmt != null && maxDiscount == null) {
-                // Tiền tối đa của hạng áp cho cả voucher %: phải nhập "Giảm tối đa" để không vượt mức
-                throw new IllegalArgumentException("Hạng " + name + ": nhập Giảm tối đa (không quá " + money(capAmt) + ", Mức của hạng)");
             }
             if (capAmt != null && maxDiscount != null && maxDiscount.compareTo(capAmt) > 0) {
                 throw new IllegalArgumentException("Hạng " + name + ": mức giảm tối đa mỗi mã không quá " + money(capAmt) + " (Mức của hạng)");

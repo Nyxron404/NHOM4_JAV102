@@ -242,7 +242,8 @@ function vcFormSync() {
     const capHint = document.getElementById("tierCapHint");
     const tier = vcOptions && vcOptions.tiers.find(t => String(t.tierId) === f.tierId.value);
     capHint.hidden = !(tierGift && tier);
-    if (tier) capHint.innerHTML = "Mức của hạng " + vcEsc(tier.tierName) + ": " + vcCapsText(tier);
+    if (tier) capHint.innerHTML = "Mức của hạng " + vcEsc(tier.tierName) + ": " + vcCapsText(tier)
+        + (vcCaps(tier).amt != null ? ". Mỗi lần dùng giảm không quá " + vcMoney(vcCaps(tier).amt) + " (để trống Giảm tối đa = lấy mức này)." : "");
     document.getElementById("welcomeBox").hidden = tierGift;
     vcEndsHint();
     const scope = type === "GIFT_ITEM" ? "ALL" : f.scope.value;
@@ -471,7 +472,9 @@ function vcTierBenefit(opt, t) {
         for (let i = idx - 1; i >= 1 && lo == null; i--) lo = vcCaps(opt.tiers[i])[key];
         for (let i = idx + 1; i < opt.tiers.length && hi == null; i++) hi = vcCaps(opt.tiers[i])[key];
         const f = key === "pct" ? vcPct : vcMoney;
-        return [lo != null ? "từ " + f(lo) : "", hi != null ? "đến " + f(hi) : ""].filter(Boolean).join(" ") || "trống = không giới hạn";
+        // Gợi ý khoảng ĐẶT ĐƯỢC (mức tăng dần theo hạng), không phải mức đang áp
+        const parts = [lo != null ? "không thấp hơn " + f(lo) + " (hạng dưới)" : "", hi != null ? "không cao hơn " + f(hi) + " (hạng trên)" : ""].filter(Boolean);
+        return parts.length ? "Đặt được: " + parts.join(", ") : "Để trống = không giới hạn";
     };
     const num = v => v == null ? "" : Number(v).toLocaleString("vi-VN");
     body.innerHTML = `
@@ -564,7 +567,6 @@ function vcTierCapCheck(t, p) {
     const n = v => Number(String(v ?? "").replace(/\./g, "").replace(",", "."));
     if (p.discountType === "PERCENT") {
         if (c.pct != null && n(p.discountValue) > c.pct) return `Hạng ${t.tierName} giảm tối đa ${vcPct(c.pct)}`;
-        if (c.amt != null && !String(p.maxDiscount ?? "").trim()) return `Hạng ${t.tierName}: nhập Giảm tối đa (không quá ${vcMoney(c.amt)})`;
         if (c.amt != null && n(p.maxDiscount) > c.amt) return `Hạng ${t.tierName}: mức giảm tối đa mỗi mã không quá ${vcMoney(c.amt)}`;
     } else if (p.discountType === "AMOUNT" && c.amt != null && n(p.discountValue) > c.amt) {
         return `Hạng ${t.tierName}: mỗi mã giảm không quá ${vcMoney(c.amt)}`;

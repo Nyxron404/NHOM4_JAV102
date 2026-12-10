@@ -872,6 +872,19 @@ public final class VoucherService {
         return raw == null ? "" : raw.replaceAll("\\s+", "").toUpperCase();
     }
 
+    /** Tiền giảm tối đa của Mức của hạng mà voucher theo hạng gắn vào (null = không phải voucher hạng / chưa đặt) */
+    private static BigDecimal tierCapAmount(Connection con, int campaignId) throws SQLException {
+        Map<String, Object> m = one(con, """
+                SELECT (to_jsonb(t) ->> 'max_discount_amount')::numeric AS cap
+                FROM voucher_campaigns c
+                JOIN tier_rewards tr ON tr.campaign_id = c.campaign_id
+                JOIN membership_tiers t ON t.tier_id = tr.tier_id
+                WHERE c.campaign_id = ? AND c.source = 'TIER_REWARD' AND c.code_type = 'SHARED'
+                ORDER BY t.sort_order LIMIT 1
+                """, campaignId);
+        return m == null ? null : (BigDecimal) m.get("cap");
+    }
+
     /** Luật giảm của chiến dịch cho VoucherCalculator */
     public static Campaign campaign(Connection con, int campaignId) throws SQLException {
         Map<String, Object> c = one(con, """
@@ -885,8 +898,19 @@ public final class VoucherService {
             if (t.get("variantId") != null) variants.add((Integer) t.get("variantId"));
         }
         Number gq = (Number) c.get("giftQuantity");
-        return new Campaign((String) c.get("discountType"), (BigDecimal) c.get("discountValue"),
-                (BigDecimal) c.get("maxDiscount"), (Integer) c.get("giftVariantId"), gq == null ? 0 : gq.intValue(),
+        // Voucher theo hạng: tiền giảm mỗi lần không vượt "tiền giảm tối đa" của Mức của hạng (hạng gắn với voucher),
+        // áp cả voucher % lẫn voucher tiền. VD hạng Đồng tối đa 30.000đ, voucher 5% trên đơn 1 triệu (50.000đ) -> giảm 30.000đ.
+        BigDecimal value = (BigDecimal) c.get("discountValue"), maxDiscount = (BigDecimal) c.get("maxDiscount");
+        BigDecimal cap = tierCapAmount(con, campaignId);
+        if (cap != null) {
+            if ("PERCENT".equals(c.get("discountType"))) {
+                maxDiscount = maxDiscount == null ? cap : maxDiscount.min(cap);
+            } else if ("AMOUNT".equals(c.get("discountType")) && value != null) {
+                value = value.min(cap);
+            }
+        }
+        return new Campaign((String) c.get("discountType"), value,
+                maxDiscount, (Integer) c.get("giftVariantId"), gq == null ? 0 : gq.intValue(),
                 (BigDecimal) c.get("minOrder"), (String) c.get("scope"), products, variants);
     }
 
