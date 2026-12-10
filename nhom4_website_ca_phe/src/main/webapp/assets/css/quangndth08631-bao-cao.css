@@ -1,0 +1,63 @@
+/* Trang Thống kê & báo cáo. Chỉ dùng biến màu chung --c-* (shared.css), bo góc 2px như cms-theme. */
+
+.rp-page { padding-bottom: 32px; font-size: 15px; }
+.rp-page .btn, .rp-page .form-control, .rp-page .form-select { border-radius: 2px; font-size: 15px; }
+.rp-page .btn-primary { background: var(--c-espresso); border-color: var(--c-espresso); color: #fff; font-weight: bold; }
+.rp-page .btn-primary:hover { background: var(--c-accent-btn); border-color: var(--c-accent-btn); }
+.rp-page .btn-outline-secondary { background: #fff; color: var(--c-ink-2); border-color: var(--c-line-strong); font-weight: bold; }
+.rp-page .btn-outline-secondary:hover { background: var(--c-accent-soft); color: var(--c-accent-hover); border-color: var(--c-accent); }
+.rp-page .btn-outline-secondary.active { background: var(--c-brand); color: #fff; border-color: var(--c-brand); }
+
+/* Thẻ số liệu */
+.rp-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 20px 14px; }
+.rp-stats-inner { margin: 0 0 14px; }
+.rp-stat { background: var(--c-card); border: 1px solid var(--c-line); border-left: 4px solid var(--c-brand); border-radius: 2px; padding: 12px 16px; }
+.rp-stat.warn { border-left-color: var(--c-accent); }
+.rp-stat-label { font-size: 14px; color: var(--c-muted); display: flex; align-items: center; gap: 6px; }
+.rp-stat-value { font-size: 26px; font-weight: bold; color: var(--c-ink); font-variant-numeric: tabular-nums; margin: 4px 0 2px; }
+.rp-stat-sub { font-size: 13px; color: var(--c-muted); }
+.rp-up { color: var(--c-ok); font-weight: bold; }
+.rp-down { color: var(--c-bad); font-weight: bold; }
+
+/* Bộ lọc */
+.rp-filter { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+  background: var(--c-card); border: 1px solid var(--c-line); border-radius: 2px; padding: 12px 16px; margin: 0 20px 14px; }
+.rp-presets, .rp-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rp-dates label { font-weight: bold; color: var(--c-ink-2); }
+.rp-dates input { width: auto; }
+
+/* Tab */
+.rp-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 20px 14px; border-bottom: 2px solid var(--c-line); }
+.rp-tabs a { padding: 10px 18px; font-weight: bold; font-size: 16px; color: var(--c-ink-2); text-decoration: none;
+  border-bottom: 3px solid transparent; margin-bottom: -2px; }
+.rp-tabs a:hover { color: var(--c-accent-hover); }
+.rp-tabs a.active { color: var(--c-brand); border-bottom-color: var(--c-accent); }
+.rp-tab { margin: 0 20px; }
+
+/* Thẻ nội dung */
+.rp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.rp-card { background: var(--c-card); border: 1px solid var(--c-line); border-radius: 2px; padding: 16px; margin-bottom: 14px; min-width: 0; }
+.rp-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+.rp-card-head h3 { font-size: 18px; font-weight: bold; margin: 0; color: var(--c-ink); }
+.rp-chart { position: relative; height: 280px; }
+.rp-chart-lg { height: 320px; }
+
+/* Bảng */
+.rp-table { overflow-x: auto; }
+.rp-table table { width: 100%; border-collapse: collapse; }
+.rp-table th { font-size: 14px; color: var(--c-ink-2); background: var(--c-surface); border-bottom: 1px solid var(--c-line-strong); padding: 9px 10px; white-space: nowrap; }
+.rp-table td { padding: 9px 10px; border-bottom: 1px solid var(--c-line); vertical-align: middle; }
+.rp-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-table .money { font-weight: bold; }
+.rp-table tfoot td { font-weight: bold; background: var(--c-surface); border-top: 1px solid var(--c-line-strong); }
+.rp-table .empty { text-align: center; color: var(--c-muted); padding: 18px; }
+.rp-tag { display: inline-block; padding: 2px 8px; border-radius: 2px; font-size: 13px; font-weight: bold; white-space: nowrap; }
+.rp-tag.bad { background: var(--c-bad-bg); color: var(--c-bad); }
+.rp-tag.warn { background: var(--c-warn-bg); color: var(--c-warn); }
+.rp-tag.ok { background: var(--c-ok-bg); color: var(--c-ok); }
+.rp-tag.neutral { background: var(--c-neutral-bg); color: var(--c-neutral); }
+
+@media (max-width: 1100px) { .rp-stats { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 768px) {
+  .rp-stats, .rp-grid { grid-template-columns: 1fr; }
+}

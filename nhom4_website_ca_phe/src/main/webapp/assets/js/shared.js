@@ -59,7 +59,14 @@ const CMS_MENU = [
           ] },
     ] },
     { group: "Báo cáo", items: [
-        { icon: '<i class="bi bi-bar-chart-line"></i>', text: "Thống kê & báo cáo", href: "pages/quangndth08631/bao-cao.html", perm: "REPORT_VIEW" },
+        { icon: '<i class="bi bi-bar-chart-line"></i>', text: "Thống kê & báo cáo", href: "pages/quangndth08631/bao-cao.html", perm: "REPORT_VIEW",
+          children: [
+            { text: "Bán hàng", hash: "ban-hang" },
+            { text: "Sản phẩm", hash: "san-pham" },
+            { text: "Kho", hash: "kho" },
+            { text: "Nhập hàng", hash: "nhap-hang" },
+            { text: "Khách hàng & voucher", hash: "khach-hang" },
+          ] },
     ] },
     { group: "Hệ thống", items: [
         { icon: '<i class="bi bi-people"></i>', text: "Nhân viên & phân quyền", href: "pages/minhpvth08530/tai-khoan.html", perm: "USER_MANAGE" },
