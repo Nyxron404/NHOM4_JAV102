@@ -142,7 +142,7 @@ public final class VoucherAdmin {
             // Đã có đơn dùng: chỉ sửa tên, thời gian kết thúc, giới hạn, thông báo khuyến mại (luật giảm giữ nguyên để đối soát)
             exec(con, """
                     UPDATE voucher_campaigns SET campaign_name = ?, ends_at = ?, total_limit = ?::int,
-                           per_customer_limit = ?::int, promo_notice_no = ?, promo_notice_date = ?::date, updated_at = now()
+                           per_customer_limit = ?::int, promo_notice_no = COALESCE(?, promo_notice_no), promo_notice_date = COALESCE(?::date, promo_notice_date), updated_at = now()
                     WHERE campaign_id = ?
                     """, f.campaignName, f.endsAt, f.totalLimit, f.perCustomerLimit, f.promoNoticeNo,
                     f.promoNoticeDate, f.campaignId);
@@ -153,7 +153,7 @@ public final class VoucherAdmin {
                     discount_type = ?, discount_value = ?, max_discount = ?, gift_variant_id = ?::int,
                     gift_quantity = ?::smallint, min_order = ?, scope = ?, starts_at = ?, ends_at = ?,
                     valid_days_after_issue = ?::smallint, total_limit = ?::int, per_customer_limit = ?::int,
-                    requires_member = ?, promo_notice_no = ?, promo_notice_date = ?::date, updated_at = now()
+                    requires_member = ?, promo_notice_no = COALESCE(?, promo_notice_no), promo_notice_date = COALESCE(?::date, promo_notice_date), updated_at = now()
                 WHERE campaign_id = ?
                 """, f.campaignCode, f.campaignName, f.codeType, f.source, f.discountType, f.discountValue,
                 f.maxDiscount, f.giftVariantId, f.giftQuantity, f.minOrder, f.scope, f.startsAt, f.endsAt,
