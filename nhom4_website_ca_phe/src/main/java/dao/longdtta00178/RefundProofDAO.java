@@ -66,9 +66,7 @@ public class RefundProofDAO {
         }
         boolean other = slipPhone != null
                 && (!slipPhone.equals(p.receiverPhone) || !sameName(slipName, p.receiverName));
-        if (other && p.receiverNote == null) {
-            throw new IllegalArgumentException("Người nhận khác khách đứng tên phiếu: ghi rõ lý do, quan hệ với khách");
-        }
+        // 10/12: khách đã xác thực OTP lúc lập phiếu, người nhận hộ không bắt buộc ghi lý do (ghi thì lưu lại)
         if (!other) p.receiverNote = null;
         if (p.receiverNote != null && p.receiverNote.length() > 300) throw new IllegalArgumentException("Lý do tối đa 300 ký tự");
         if (p.note != null && p.note.length() > 500) throw new IllegalArgumentException("Ghi chú tối đa 500 ký tự");
@@ -126,17 +124,18 @@ public class RefundProofDAO {
     }
 
     /**
-     * Tự thối tại quầy: người nhận = khách đứng tên phiếu (khách đang có mặt, hóa đơn / phiếu đã in số tiền).
-     * Phiếu cũ không có tên / SĐT thì bỏ qua.
+     * Tự thối tại quầy: người nhận = chủ tài khoản gắn với phiếu (khách đang có mặt, đã xác thực OTP).
+     * Phiếu cũ không có tài khoản thì bỏ qua.
      */
     public static void insertAuto(Connection con, long paymentId, long returnId, Integer userId, String note)
             throws SQLException {
         try (PreparedStatement ps = con.prepareStatement("""
                 INSERT INTO refund_proofs (payment_id, receiver_name, receiver_phone, note, is_auto, created_by)
-                SELECT ?, r.customer_name, r.customer_phone, ?, true, ?
+                SELECT ?, cu.display_name, cu.phone, ?, true, ?
                 FROM sales_returns r
-                WHERE r.sales_return_id = ? AND r.customer_name IS NOT NULL
-                  AND r.customer_phone ~ '^(\\+84|0)[0-9]{9,10}$'
+                JOIN customers cu ON cu.customer_id = r.customer_id
+                WHERE r.sales_return_id = ? AND cu.display_name IS NOT NULL
+                  AND cu.phone ~ '^(\\+84|0)[0-9]{9,10}$'
                 """)) {
             ps.setLong(1, paymentId);
             ps.setString(2, note);
@@ -159,7 +158,7 @@ public class RefundProofDAO {
     private static final String SQL_REFUNDS = """
             SELECT p.payment_id, p.amount, p.paid_at, pm.method_code, pm.method_name,
                    si.sales_invoice_id, si.invoice_no, r.sales_return_id, r.return_no,
-                   r.customer_name AS slip_name, r.customer_phone AS slip_phone,
+                   (SELECT cu.display_name FROM customers cu WHERE cu.customer_id = r.customer_id) AS slip_name, (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) AS slip_phone,
                    f.receiver_name, f.receiver_phone, f.receiver_note, f.bank_name, f.account_last4, f.account_holder,
                    f.bank_txn_ref, f.image_url, f.note AS proof_note, f.is_auto, f.created_at AS proof_at,
                    (f.payment_id IS NOT NULL) AS has_proof,
@@ -174,13 +173,13 @@ public class RefundProofDAO {
             WHERE p.payment_kind = 'REFUND' AND p.status = 'SUCCESS' AND pm.method_code <> 'EXCHANGE_CREDIT'
             """;
 
-    /** Tìm theo SĐT (người nhận / khách trên phiếu), mã giao dịch, số hóa đơn, mã phiếu */
+    /** Tìm theo SĐT (người nhận / tài khoản khách của phiếu), mã giao dịch, số hóa đơn, mã phiếu */
     public List<Map<String, Object>> search(String keyword) throws SQLException {
         String k = trim(keyword);
         if (k == null || k.length() < 3) throw new IllegalArgumentException("Nhập ít nhất 3 ký tự để tra cứu");
         try (Connection con = connect()) {
             return list(con, SQL_REFUNDS + """
-                      AND (f.receiver_phone LIKE '%' || ? || '%' OR r.customer_phone LIKE '%' || ? || '%'
+                      AND (f.receiver_phone LIKE '%' || ? || '%' OR (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) LIKE '%' || ? || '%'
                            OR f.bank_txn_ref ILIKE '%' || ? || '%' OR si.invoice_no ILIKE '%' || ? || '%'
                            OR r.return_no ILIKE '%' || ? || '%' OR f.receiver_name ILIKE '%' || ? || '%')
                     ORDER BY p.paid_at DESC NULLS LAST
@@ -189,14 +188,14 @@ public class RefundProofDAO {
         }
     }
 
-    /** Khoản đã hoàn trước đây của đơn này hoặc của SĐT này (cảnh báo khi lập phiếu / hoàn tiền) */
+    /** Khoản đã hoàn trước đây của đơn này hoặc của SĐT này (người nhận / tài khoản khách) (cảnh báo khi lập phiếu / hoàn tiền) */
     public List<Map<String, Object>> prior(Long invoiceId, String phone) throws SQLException {
         String ph = trim(phone);
         if (invoiceId == null && ph == null) return List.of();
         try (Connection con = connect()) {
             return list(con, SQL_REFUNDS + """
                       AND (si.sales_invoice_id = CAST(? AS BIGINT)
-                           OR (CAST(? AS TEXT) IS NOT NULL AND (f.receiver_phone = ? OR r.customer_phone = ?)))
+                           OR (CAST(? AS TEXT) IS NOT NULL AND (f.receiver_phone = ? OR (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) = ?)))
                     ORDER BY p.paid_at DESC NULLS LAST
                     LIMIT 20
                     """, invoiceId, ph, ph, ph);
@@ -211,7 +210,7 @@ public class RefundProofDAO {
             con.setAutoCommit(false);
             try {
                 Map<String, Object> row = one(con, """
-                        SELECT pm.method_code, r.customer_name, r.customer_phone, si.invoice_no,
+                        SELECT pm.method_code, (SELECT cu.display_name FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_name, (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_phone, si.invoice_no,
                                EXISTS (SELECT 1 FROM refund_proofs f WHERE f.payment_id = p.payment_id) AS has_proof
                         FROM payments p
                         JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id

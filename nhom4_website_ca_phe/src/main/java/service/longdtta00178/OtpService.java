@@ -31,7 +31,9 @@ public class OtpService {
 
     public static final String REGISTER = "REGISTER";
     public static final String RESET_PW = "RESET_PW";
-    private static final Set<String> PURPOSES = Set.of(REGISTER, RESET_PW);
+    /** 10/12: nhân viên mở chức năng đổi / trả cho tài khoản khách (khách đọc mã cho nhân viên nhập) */
+    public static final String RETURN = "RETURN";
+    private static final Set<String> PURPOSES = Set.of(REGISTER, RESET_PW, RETURN);
 
     public enum SendStatus { SENT, INVALID_PHONE, WAIT, DAILY_LIMIT, SHOP_LIMIT, SEND_FAILED }
 

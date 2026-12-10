@@ -18,12 +18,13 @@ import util.longdtta00178.PhoneUtil;
  * Gắn khách thành viên vào hóa đơn tại quầy (bước 4 phần khách hàng).
  * <ul>
  *   <li>Nhân viên hỏi SĐT, tra ra tên + hạng để khách xác nhận, rồi gắn. Không tạo tài khoản hộ khách.</li>
- *   <li>Gắn / gỡ được khi đơn còn chờ (DRAFT) hoặc trong customer.counter_link_minutes (10) phút sau xác nhận.</li>
+ *   <li>Gắn được khi đơn còn chờ (DRAFT) hoặc trong customer.counter_link_minutes (10) phút sau xác nhận.</li>
+ *   <li>10/12: KHÔNG có gỡ khách. Đã gắn là cố định (đổi / trả dựa vào tài khoản gắn với đơn).</li>
  *   <li>Đơn khách tự nhận bằng QR (QR_CLAIM) thì quầy không đổi được.</li>
  *   <li>Đơn đổi hàng lấy khách theo đơn gốc, không gắn tay.</li>
  *   <li>Gắn xong thì xóa token QR nhận đơn (đơn đã có chủ).</li>
  * </ul>
- * Mỗi lần gắn / gỡ ghi audit_logs (CUSTOMER_LINK / CUSTOMER_UNLINK).
+ * Mỗi lần gắn ghi audit_logs (CUSTOMER_LINK).
  */
 public class CustomerLinkDAO {
 
@@ -61,7 +62,7 @@ public class CustomerLinkDAO {
     }
 
     /* =========================================================
-       KHÁCH ĐANG GẮN VỚI ĐƠN (màn bán hàng vẽ ô khách + nút gắn / gỡ)
+       KHÁCH ĐANG GẮN VỚI ĐƠN (màn bán hàng vẽ ô khách + nút gắn)
        ========================================================= */
     public Map<String, Object> ofInvoice(long invoiceId) throws SQLException {
         try (Connection con = connect();
@@ -100,7 +101,6 @@ public class CustomerLinkDAO {
                         || ("COMPLETED".equals(status) && secondsLeft > 0));
                 m.put("exchangeInvoice", exchange);
                 m.put("canLink", editable && !linked);
-                m.put("canUnlink", editable && linked && "COUNTER".equals(rs.getString("customer_link_method")));
                 m.put("secondsLeft", "DRAFT".equals(status) ? null : secondsLeft);
                 return m;
             }
@@ -121,7 +121,7 @@ public class CustomerLinkDAO {
                     return;                                      // đã gắn đúng khách
                 }
                 if (s.customerId != null) {
-                    throw new IllegalArgumentException("Đơn đang gắn khách khác, hãy gỡ trước rồi gắn lại");
+                    throw new IllegalArgumentException("Đơn đã gắn khách khác, không đổi được");
                 }
                 try (PreparedStatement ps = con.prepareStatement(
                         "SELECT status FROM customers WHERE customer_id = ? FOR SHARE")) {
@@ -147,53 +147,6 @@ public class CustomerLinkDAO {
                         "{\"customerId\":" + customerId + "}");
                 con.commit();
                 TierService.afterCustomer(customerId);
-            } catch (SQLException | RuntimeException e) {
-                con.rollback();
-                throw e;
-            }
-        }
-    }
-
-    /* =========================================================
-       GỠ KHÁCH (gắn nhầm). Đơn đang dùng voucher cá nhân của khách thì phải gỡ voucher trước.
-       ========================================================= */
-    public void unlink(long invoiceId, int userId) throws SQLException {
-        try (Connection con = connect()) {
-            con.setAutoCommit(false);
-            try {
-                LinkState s = lockInvoice(con, invoiceId);
-                s.checkEditable();
-                if (s.customerId == null) {
-                    con.rollback();
-                    return;
-                }
-                if (!"COUNTER".equals(s.linkMethod)) {
-                    throw new IllegalArgumentException("Khách đã tự nhận đơn bằng QR, quầy không gỡ được");
-                }
-                try (PreparedStatement ps = con.prepareStatement("""
-                        SELECT 1 FROM voucher_redemptions vr
-                        JOIN vouchers v ON v.voucher_id = vr.voucher_id
-                        WHERE vr.sales_invoice_id = ? AND vr.status IN ('HELD','APPLIED') AND v.customer_id IS NOT NULL
-                        """)) {
-                    ps.setLong(1, invoiceId);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        if (rs.next()) {
-                            throw new IllegalArgumentException("Đơn đang dùng mã giảm giá riêng của khách, hãy gỡ mã trước");
-                        }
-                    }
-                }
-                try (PreparedStatement ps = con.prepareStatement("""
-                        UPDATE sales_invoices
-                        SET customer_id = NULL, customer_linked_at = NULL, customer_link_method = NULL
-                        WHERE sales_invoice_id = ?
-                        """)) {
-                    ps.setLong(1, invoiceId);
-                    ps.executeUpdate();
-                }
-                audit(con, userId, "CUSTOMER_UNLINK", "sales_invoices", invoiceId,
-                        "{\"customerId\":" + s.customerId + "}");
-                con.commit();
-                TierService.afterCustomer(s.customerId);   // gỡ nhầm khách: trừ lại chi tiêu
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -231,7 +184,7 @@ public class CustomerLinkDAO {
     }
 
     /* ========================================================= */
-    /** Trạng thái đơn để quyết định gắn / gỡ (đã khóa FOR UPDATE). */
+    /** Trạng thái đơn để quyết định gắn (đã khóa FOR UPDATE). */
     private static final class LinkState {
         String orderStatus;
         OffsetDateTime confirmedAt;
@@ -242,7 +195,7 @@ public class CustomerLinkDAO {
 
         void checkEditable() {
             if (exchangeInvoice) {
-                throw new IllegalArgumentException("Đơn đổi hàng lấy khách theo đơn gốc, không gắn / gỡ ở đây");
+                throw new IllegalArgumentException("Đơn đổi hàng lấy khách theo đơn gốc, không gắn ở đây");
             }
             if ("DRAFT".equals(orderStatus)) return;
             if (!"COMPLETED".equals(orderStatus) || confirmedAt == null) {

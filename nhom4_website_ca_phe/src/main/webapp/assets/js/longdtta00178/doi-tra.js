@@ -104,10 +104,139 @@ function showTab(id) {
 }
 
 /* =====================================================================
-   [184] TÌM ĐƠN GỐC
+   10/12: MỞ ĐỔI / TRẢ BẰNG OTP CỦA KHÁCH
+   Nhập SĐT -> gửi OTP về SĐT tài khoản -> khách đọc mã -> mở đổi / trả cho tài khoản đó (30 phút, theo phiên)
+   -> hiện các đơn đã gắn tài khoản còn hạn đổi / trả để chọn. Chưa mở thì không tra được đơn.
+   ===================================================================== */
+let unlock = { unlocked: false };     // {unlocked, customer, orders, expiresAt}
+let unlockTimer = null;
+let pendingInvoiceId = null;          // mở từ trang hóa đơn (?invoice=) khi chưa xác thực OTP
+
+async function postParams(params) {
+    const form = new FormData();
+    Object.entries(params).forEach(([k, v]) => form.append(k, v));
+    return postForm(form);
+}
+
+async function loadUnlock() {
+    try {
+        unlock = await getJson({ action: "unlockState" });
+    } catch (e) {
+        unlock = { unlocked: false };
+        msg("findMsg", e.message);
+    }
+    renderUnlock();
+}
+
+function renderUnlock() {
+    const on = !!unlock.unlocked;
+    document.getElementById("unlockBox").hidden = on;
+    document.getElementById("unlockedBox").hidden = !on;
+    clearTimeout(unlockTimer);
+    if (!on) {
+        if (current) closeInvoice();
+        return;
+    }
+    const c = unlock.customer;
+    const until = new Date(unlock.expiresAt);
+    unlockTimer = setTimeout(() => { msg("findMsg", "Hết thời gian mở đổi / trả, gửi lại mã OTP cho khách"); loadUnlock(); },
+        Math.max(0, until.getTime() - Date.now()) + 500);
+    document.getElementById("custInfo").innerHTML = `
+        <i class="bi bi-person-check-fill"></i>
+        <span class="rt-cust-name">${esc(c.displayName)}</span>
+        <span>${esc(c.phone)}</span>
+        ${c.tierName ? `<span class="rt-cust-tier" style="background:${esc(c.tierColor || "#78716C")}"><i class="bi bi-gem"></i> ${esc(c.tierName)}</span>` : ""}
+        <span class="rt-cust-until">Mở đến ${until.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}</span>
+        <button type="button" class="btn" id="btnLock"><i class="bi bi-lock"></i> Xong khách này</button>`;
+    document.getElementById("btnLock").addEventListener("click", async () => {
+        try { await postParams({ action: "lock" }); } catch (e) { /* bỏ qua */ }
+        unlock = { unlocked: false };
+        document.getElementById("custPhone").value = "";
+        document.getElementById("otpCode").value = "";
+        document.getElementById("otpField").hidden = true;
+        document.getElementById("otpBtnField").hidden = true;
+        msg("findMsg", "");
+        renderUnlock();
+    });
+    const orders = unlock.orders || [];
+    const openId = current ? current.invoice.salesInvoiceId : null;
+    document.getElementById("custOrders").innerHTML = orders.length === 0
+        ? `<tr><td colspan="5" class="sub">Khách không có đơn nào đã gắn tài khoản còn trong hạn ${c.maxDays} ngày</td></tr>`
+        : orders.map(o => `
+            <tr class="${o.salesInvoiceId === openId ? "active" : ""}">
+              <td>${esc(o.invoiceNo)}${o.fromExchange ? '<div class="sub">Đơn đổi</div>' : ""}
+                  ${o.returnStatus && o.returnStatus !== "NONE" ? '<div class="sub">Đã có đổi / trả</div>' : ""}</td>
+              <td>${dt(o.confirmedAt)}</td>
+              <td class="num">${money(o.totalAmount)}</td>
+              <td>${dt(o.returnUntil)}</td>
+              <td><button type="button" class="btn btn-primary btn-sm" data-pick="${o.salesInvoiceId}">
+                  <i class="bi bi-box-arrow-in-right"></i> Chọn</button></td>
+            </tr>`).join("");
+    if (pendingInvoiceId) {
+        const id = pendingInvoiceId;
+        pendingInvoiceId = null;
+        findInvoice({ id: id });
+    }
+}
+
+async function sendOtp() {
+    msg("findMsg", "");
+    const btn = document.getElementById("btnSendOtp");
+    btn.disabled = true;
+    try {
+        const r = await postParams({ action: "sendOtp", phone: document.getElementById("custPhone").value.trim() });
+        document.getElementById("otpField").hidden = false;
+        document.getElementById("otpBtnField").hidden = false;
+        document.getElementById("otpCode").value = "";
+        document.getElementById("otpCode").focus();
+        msg("findMsg", r.message, true);
+        let wait = Number(r.waitSeconds || 60);
+        btn.innerHTML = `<i class="bi bi-send"></i> Gửi lại sau ${wait}s`;
+        const t = setInterval(() => {
+            wait--;
+            if (wait > 0) { btn.innerHTML = `<i class="bi bi-send"></i> Gửi lại sau ${wait}s`; return; }
+            clearInterval(t);
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-send"></i> Gửi lại mã';
+        }, 1000);
+    } catch (e) {
+        btn.disabled = false;
+        msg("findMsg", e.message);
+    }
+}
+
+async function verifyOtp() {
+    msg("findMsg", "");
+    const btn = document.getElementById("btnVerifyOtp");
+    btn.disabled = true;
+    try {
+        unlock = await postParams({ action: "verifyOtp", phone: document.getElementById("custPhone").value.trim(),
+            code: document.getElementById("otpCode").value.trim() });
+        msg("findMsg", unlock.message, true);
+        renderUnlock();
+    } catch (e) {
+        msg("findMsg", e.message);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+function closeInvoice() {
+    resetForm();
+    current = null;
+    document.getElementById("formBox").style.display = "none";
+    renderSteps();
+}
+
+/* =====================================================================
+   [184] MỞ ĐƠN CỦA KHÁCH ĐÃ XÁC THỰC
    ===================================================================== */
 async function findInvoice(params) {
     msg("findMsg", "");
+    if (!unlock.unlocked) {
+        msg("findMsg", "Nhập SĐT khách và mã OTP để mở đổi / trả");
+        return;
+    }
     let data;
     try {
         data = await getJson(Object.assign({ action: "invoice" }, params));
@@ -120,8 +249,8 @@ async function findInvoice(params) {
     }
     resetForm();
     current = data;
-    document.getElementById("invNo").value = current.invoice.invoiceNo;
     renderInvoice();
+    renderUnlock();
     document.getElementById("formBox").style.display = "";
 }
 
@@ -799,8 +928,6 @@ function updateForm(e) {
         : "Phiếu chờ chủ duyệt: khách trả đủ đơn đổi, chủ duyệt xong hoàn tiền hàng trả riêng.";
     // Đổi hàng không hỏi cách nhận tiền: phần dư hoàn tiền mặt nếu khách có mặt lúc xác nhận đơn đổi, chuyển khoản nếu đã về
     // (hiện / ẩn ô "Khách nhận tiền" đặt sau khi biết phiếu nhanh có phải chờ duyệt không, xem askRefundPref)
-    const custOk = !!document.getElementById("fCustomerName").value.trim()
-        && PHONE_RE.test(document.getElementById("fCustomerPhone").value.trim());
     document.getElementById("btnReject").style.display = me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
     document.getElementById("step3Hint").textContent = afterLeave
         ? "Mỗi tiêu chí có ô camera chụp 1 ảnh riêng. Hàng hết hạn mà túi còn nguyên vẫn nhận."
@@ -837,7 +964,7 @@ function updateForm(e) {
     submit.innerHTML = exchange ? '<i class="bi bi-arrow-left-right"></i> Lập đơn đổi'
         : afterLeave ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
         : counterWait ? "Gửi chủ duyệt" : "Xác nhận hoàn tại quầy";
-    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || s.uploading > 0 || s.unverified > 0 || !custOk || !manualOk;
+    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || s.uploading > 0 || s.unverified > 0 || !manualOk;
     submit.title = s.unverified ? "Còn túi chưa quét / nhập mã lô ở bước 2"
         : s.blocked ? "Có túi đã mở: không nhận đổi / trả, bỏ túi đó hoặc ghi nhận từ chối"
         : s.uploading ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
@@ -853,7 +980,6 @@ function updateForm(e) {
         if (s.blocked) need.push("Bỏ túi đã mở ở bước 2");
         if (s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
         if (askRefundPref() && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
-        if (!custOk) need.push("Chưa nhập đủ họ tên, SĐT khách");
         if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do");
     }
     const needEl = document.getElementById("submitNeed");
@@ -895,7 +1021,7 @@ function stepState() {
 function renderSteps() {
     const s = stepState();
     const afterLeave = current && document.getElementById("fChannel").value === "AFTER_LEAVE";
-    document.getElementById("st1").textContent = current ? current.invoice.invoiceNo : "Nhập / quét mã hóa đơn";
+    document.getElementById("st1").textContent = current ? current.invoice.invoiceNo : unlock.unlocked ? unlock.customer.displayName : "SĐT khách, mã OTP";
     document.getElementById("st2").textContent = s.bags ? s.bags + " túi · " + money(s.total) : "Chưa chọn";
     document.getElementById("st3").textContent = s.bags ? s.checked + "/" + s.bags + " túi · " + s.photos + " ảnh"
         : (s.counter ? "Kiểm nhanh " : "") + criteria().length + " tiêu chí mỗi túi";
@@ -915,7 +1041,7 @@ function goStep(n) {
     if (n > 1 && !current) return;
     const target = document.getElementById("rtStep" + n);
     target.scrollIntoView({ behavior: "smooth", block: "start" });
-    if (n === 1) document.getElementById("invNo").focus();
+    if (n === 1 && !unlock.unlocked) document.getElementById("custPhone").focus({ preventScroll: true });
     if (n === 2) document.getElementById("lotCode").focus({ preventScroll: true });
     if (n === 4) document.getElementById("fReasonCode").focus({ preventScroll: true });
 }
@@ -942,7 +1068,7 @@ function resetForm() {
     clearInterval(channelTimer);
     channelTimer = null;
     stopQrScan(true);
-    ["fCustomerName", "fCustomerPhone", "fReason", "fRejectReason", "fReasonCode", "fRefundPref", "fManualReason"].forEach(id => { document.getElementById(id).value = ""; });
+    ["fReason", "fRejectReason", "fReasonCode", "fRefundPref", "fManualReason"].forEach(id => { document.getElementById(id).value = ""; });
     document.getElementById("phoneWarn").innerHTML = "";
     document.getElementById("fType").value = "RETURN";
     document.getElementById("rejectBox").style.display = "none";
@@ -980,8 +1106,6 @@ function buildForm(action, reason) {
     }).join("\n"));
     if (askRefundPref()) form.append("refundPref", document.getElementById("fRefundPref").value);
     form.append("manualReason", document.getElementById("fManualReason").value.trim());
-    form.append("customerName", document.getElementById("fCustomerName").value.trim());
-    form.append("customerPhone", document.getElementById("fCustomerPhone").value.trim());
     return form;
 }
 
@@ -997,16 +1121,6 @@ async function submit(action) {
         if (!reason) { msg("submitMsg", "Nhập lý do từ chối"); document.getElementById("fRejectReason").focus(); return; }
         if (s.photos === 0) { msg("submitMsg", "Chụp ít nhất 1 ảnh bằng chứng ở bước 3"); goStep(3); return; }
     } else {
-        if (!document.getElementById("fCustomerName").value.trim()) {
-            msg("submitMsg", "Nhập họ tên khách");
-            document.getElementById("fCustomerName").focus();
-            return;
-        }
-        if (!PHONE_RE.test(document.getElementById("fCustomerPhone").value.trim())) {
-            msg("submitMsg", "Số điện thoại khách không hợp lệ (VD 0912345678)");
-            document.getElementById("fCustomerPhone").focus();
-            return;
-        }
         if (askRefundPref() && !document.getElementById("fRefundPref").value) {
             msg("submitMsg", "Chọn cách khách nhận tiền");
             document.getElementById("fRefundPref").focus();
@@ -1853,7 +1967,7 @@ function refundFromQueue(button) {
    Mọi lần hoàn tay đều lưu người nhận + ảnh chứng từ:
      tiền mặt  -> in phiếu chi 80mm, khách ký, chụp ảnh phiếu đã ký
      chuyển khoản -> ngân hàng, 4 số cuối TK, chủ TK, mã giao dịch, ảnh giao dịch
-   Người nhận khác khách trên phiếu: bắt buộc ghi lý do. Đơn / SĐT đã từng hoàn: hiện cảnh báo kèm chứng từ cũ.
+   Người nhận mặc định = chủ tài khoản của phiếu; nhận hộ thì ghi quan hệ (không bắt buộc, khách đã xác thực OTP). Đơn / SĐT đã từng hoàn: hiện cảnh báo kèm chứng từ cũ.
    ===================================================================== */
 let refundState = null;     // {kind: return|over|attach, id, paymentId, invoiceId, invoiceNo, returnNo, method, amount, slipName, slipPhone, detail, proof}
 let lastDetail = null;      // chi tiết phiếu đang mở (bổ sung chứng từ lấy khoản hoàn từ đây)
@@ -1866,7 +1980,7 @@ function methodText(code) { return code === "CASH" ? "Tiền mặt" : "Chuyển 
     Tra theo SĐT khách chỉ ở ô "Tra cứu khoản đã hoàn" (tab Chờ hoàn tiền). */
 function priorInfo(rows) {
     const sum = rows.reduce((n, p) => n + Number(p.amount), 0);
-    return `<div class="rf-prior-info"><i class="bi bi-info-circle"></i> Đơn này đã hoàn ${money(sum)}: `
+    return `<div class="rf-prior-info"><i class="bi bi-info-circle"></i> Đơn / tài khoản này đã hoàn ${money(sum)}: `
         + rows.map(p => `${esc(p.returnNo || "thu dư")} · ${esc(p.methodName).toLowerCase()} · ${money(p.amount)}`
             + (p.hasProof ? "" : " · chưa có chứng từ")).join("; ") + `</div>`;
 }
@@ -2018,7 +2132,7 @@ async function submitRefund() {
     const need = (cond, text, id) => { if (cond) return false; msg("rfMsg", text); if (id) document.getElementById(id).focus(); return true; };
     if (need(v("rfName"), "Nhập tên người nhận tiền", "rfName")) return;
     if (need(PHONE_RE.test(v("rfPhone")), "Số điện thoại người nhận không hợp lệ (VD 0912345678)", "rfPhone")) return;
-    if (need(document.getElementById("rfOtherBox").hidden || v("rfOther"), "Người nhận khác khách trên phiếu: ghi rõ lý do, quan hệ", "rfOther")) return;
+    // 10/12: khách đã xác thực OTP lúc lập phiếu -> người nhận hộ không bắt buộc ghi lý do
     if (!cash) {
         if (need(v("rfBank"), "Nhập ngân hàng nhận tiền", "rfBank")) return;
         if (need(/^[0-9]{4}$/.test(v("rfLast4")), "Nhập đúng 4 số cuối tài khoản nhận", "rfLast4")) return;
@@ -2185,12 +2299,15 @@ async function loadCounts() {
 /* ---------- Sự kiện ---------- */
 function bindEvents() {
     document.querySelectorAll(".rt-tabs .btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
-    document.getElementById("btnFind").addEventListener("click", () => {
-        const no = document.getElementById("invNo").value.trim();
-        if (no) findInvoice({ no: no });
+    document.getElementById("btnSendOtp").addEventListener("click", sendOtp);
+    document.getElementById("custPhone").addEventListener("keydown", e => {
+        if (e.key === "Enter" && !document.getElementById("btnSendOtp").disabled) sendOtp();
     });
-    document.getElementById("invNo").addEventListener("keydown", e => {
-        if (e.key === "Enter") document.getElementById("btnFind").click();
+    document.getElementById("btnVerifyOtp").addEventListener("click", verifyOtp);
+    document.getElementById("otpCode").addEventListener("keydown", e => { if (e.key === "Enter") verifyOtp(); });
+    document.getElementById("custOrders").addEventListener("click", e => {
+        const b = e.target.closest("[data-pick]");
+        if (b) findInvoice({ id: b.dataset.pick });
     });
     document.getElementById("fType").addEventListener("change", updateForm);
     document.getElementById("itemRows").addEventListener("input", updateForm);
@@ -2212,7 +2329,7 @@ function bindEvents() {
     document.getElementById("qrClose").addEventListener("click", () => stopQrScan(true));
     document.getElementById("fReasonCode").addEventListener("change", updateForm);
     document.getElementById("fRefundPref").addEventListener("change", updateForm);
-    ["fCustomerName", "fCustomerPhone", "fManualReason"].forEach(id => document.getElementById(id).addEventListener("input", updateForm));
+    document.getElementById("fManualReason").addEventListener("input", updateForm);
 
     // Hộp hoàn tiền + chứng từ
     document.getElementById("rfOk").addEventListener("click", submitRefund);
@@ -2384,7 +2501,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     // Mở từ trang hóa đơn: ?invoice=<id>  |  mở thẳng phiếu: ?return=<id>
     const params = new URLSearchParams(location.search);
-    if (params.get("invoice")) findInvoice({ id: params.get("invoice") });
+    if (params.get("invoice")) pendingInvoiceId = params.get("invoice");   // mở sau khi khách xác thực OTP
+    loadUnlock();
     if (params.get("return")) { showTab("tabList"); openDetail(params.get("return")); }
     // Màn bán hàng vừa xác nhận đơn đổi còn dư tiền hàng trả: làm phiếu chi hoàn tiền mặt ngay
     if (params.get("refund")) {

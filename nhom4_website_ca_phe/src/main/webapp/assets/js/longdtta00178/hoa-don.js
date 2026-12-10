@@ -356,6 +356,20 @@ function slipMoneyHtml(slip) {
         `<tr><td>${k}</td><td class="num">${v}</td></tr>`).join("")}</tbody></table>`;
 }
 
+/* 10/12: khách thành viên của đơn (tên, SĐT, hạng lấy từ tài khoản). Chưa gắn = không đổi / trả được */
+function customerText(g) {
+    if (!g.customerId) {
+        return g.orderStatus === "COMPLETED"
+            ? '<span class="text-danger">Chưa gắn tài khoản · không đổi / trả được</span>' : "Chưa gắn tài khoản";
+    }
+    const how = g.customerLinkMethod === "QR_CLAIM" ? "khách tự quét QR" : "gắn tại quầy";
+    const tier = g.customerTier
+        ? ` <span class="badge" style="background:${esc(g.customerTierColor || "#78716C")}">${esc(g.customerTier)}</span>` : "";
+    const state = g.customerStatus && g.customerStatus !== "ACTIVE" ? ' <span class="text-danger">(tài khoản bị khóa / đã xóa)</span>' : "";
+    return `<b>${esc(g.customerName || "")}</b> · ${esc(g.customerPhone || "")}${tier}${state}`
+        + `<div class="small text-muted">${how}${g.customerLinkedAt ? " · " + dateTimeText(g.customerLinkedAt) : ""}</div>`;
+}
+
 function renderDetail() {
     const g = detail.general;
     const inv = detail.order.invoice;
@@ -379,6 +393,7 @@ function renderDetail() {
         + kv("Tạo lúc", dateTimeText(g.createdAt))
         + (g.confirmedAt ? kv("Xác nhận lúc", dateTimeText(g.confirmedAt)) : "")
         + (g.returnDeadline ? kv("Hạn đổi/trả", dateTimeText(g.returnDeadline) + (deadlinePassed ? " · đã hết hạn" : "")) : "")
+        + kv("Khách", customerText(g))
         + kv("Số lần in", g.printCount)
         + kv("Tài khoản", esc(g.accountUsername))
         + kv("Người tạo đơn", esc(g.createdOperatorName || "—"))
@@ -505,7 +520,7 @@ function slipCard(slip) {
     const pays = detail.payments.filter(p => p.salesReturnId === slip.salesReturnId && p.paymentKind === "REFUND" && p.status === "SUCCESS");
     const row = (icon, title, body, state) => `<div class="ret-step ${state || ""}"><span class="ret-step-t"><i class="bi ${icon}"></i> ${title}</span><span class="ret-step-b">${body}</span></div>`;
     const rows = [];
-    rows.push(row("bi-person", "Người yêu cầu", slip.customerName
+    rows.push(row("bi-person", "Khách (tài khoản)", slip.customerName
         ? `${esc(slip.customerName)} · ${esc(slip.customerPhone || "")} · ${esc(slip.reason || "")}`
         : esc(slip.reason || "—")));
     rows.push(row("bi-pencil-square", "Lập phiếu", esc(slip.createdOperatorName || "—")));

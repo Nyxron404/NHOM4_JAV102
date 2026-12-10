@@ -3614,3 +3614,13 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
   .kh-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kh-detail { grid-template-columns: 1fr; }
 }
+
+/* ===== 10/12 Đổi / trả: khách thành viên đã xác thực OTP ===== */
+.rt-cust { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 12px; margin-bottom: 10px;
+    background: var(--c-bg); border: 1px solid var(--c-line); border-radius: 2px; font-size: 1.05rem; }
+.rt-cust .rt-cust-name { font-weight: 700; color: var(--c-ink); }
+.rt-cust .rt-cust-tier { color: #fff; padding: 2px 8px; border-radius: 2px; font-size: .85rem; }
+.rt-cust .rt-cust-until { color: var(--c-brand); font-size: .9rem; }
+.rt-cust .btn { margin-left: auto; }
+.rt-orders td.num { font-variant-numeric: tabular-nums; font-weight: 700; }
+.rt-orders tr.active td { background: var(--c-bg); }

@@ -53,9 +53,15 @@ public class InvoiceDetailDAO {
                              WHERE pc.sales_invoice_id = si.sales_invoice_id AND pc.status = 'SUCCESS'
                                AND pc.payment_kind = 'CHARGE' AND mc.method_code = 'EXCHANGE_CREDIT'), 0) AS exchange_credit_used,
                    (SELECT string_agg(n.invoice_no, ', ') FROM sales_returns r JOIN sales_invoices n ON n.sales_invoice_id = r.new_invoice_id
-                     WHERE r.sales_invoice_id = si.sales_invoice_id) AS child_invoice_nos
+                     WHERE r.sales_invoice_id = si.sales_invoice_id) AS child_invoice_nos,
+                   -- 10/12: khách thành viên gắn với đơn (đổi / trả chỉ nhận đơn đã gắn)
+                   si.customer_id, cu.display_name AS customer_name, cu.phone AS customer_phone, cu.status AS customer_status,
+                   mt.tier_name AS customer_tier, mt.color_hex AS customer_tier_color,
+                   si.customer_link_method, si.customer_linked_at
             FROM sales_invoices si
             JOIN users u ON u.user_id = si.created_by
+            LEFT JOIN customers cu ON cu.customer_id = si.customer_id
+            LEFT JOIN membership_tiers mt ON mt.tier_id = cu.tier_id
             LEFT JOIN operators oc  ON oc.operator_id  = si.created_operator_id
             LEFT JOIN operators ocf ON ocf.operator_id = si.confirmed_operator_id
             LEFT JOIN operators ocn ON ocn.operator_id = si.cancelled_operator_id
@@ -95,7 +101,7 @@ public class InvoiceDetailDAO {
     private static final String SQL_RETURNS = """
             SELECT sr.sales_return_id, sr.return_no, sr.request_type, sr.channel, sr.status, sr.reason, sr.review_note,
                    sr.created_at, sr.reviewed_at, ni.invoice_no AS new_invoice_no, sr.new_invoice_id,
-                   sr.customer_name, sr.customer_phone, sr.refund_pref, sr.pickup_status,
+                   (SELECT cu.display_name FROM customers cu WHERE cu.customer_id = sr.customer_id) AS customer_name, (SELECT cu.phone FROM customers cu WHERE cu.customer_id = sr.customer_id) AS customer_phone, sr.refund_pref, sr.pickup_status,
                    COALESCE(oc.operator_code || ' · ' || oc.full_name, (SELECT uu.full_name FROM users uu WHERE uu.user_id = sr.created_by)) AS created_operator_name,
                    COALESCE(orv.operator_code || ' · ' || orv.full_name, (SELECT uu.full_name FROM users uu WHERE uu.user_id = sr.reviewed_by)) AS reviewed_operator_name,
                    rl.return_line_id, pv.variant_code, pv.variant_name, lt.weight_g, lt.lot_code, rl.quantity,
@@ -140,7 +146,7 @@ public class InvoiceDetailDAO {
                    p.created_at, p.paid_at, p.cash_received, p.change_amount,
                    g.reference_code, g.gateway_txn_no, g.bank_code,
                    COALESCE(o.operator_code || ' · ' || o.full_name, (SELECT uu.full_name FROM users uu WHERE uu.user_id = p.confirmed_by)) AS operator_name, sr.return_no,
-                   sr.sales_return_id, sr.customer_name AS slip_name, sr.customer_phone AS slip_phone,
+                   sr.sales_return_id, (SELECT cu.display_name FROM customers cu WHERE cu.customer_id = sr.customer_id) AS slip_name, (SELECT cu.phone FROM customers cu WHERE cu.customer_id = sr.customer_id) AS slip_phone,
                    f.receiver_name, f.receiver_phone, f.receiver_note, f.bank_name, f.account_last4, f.account_holder,
                    f.bank_txn_ref, f.image_url AS proof_image, f.note AS proof_note, f.is_auto,
                    (f.payment_id IS NOT NULL) AS has_proof

@@ -27,6 +27,15 @@ import jakarta.servlet.http.Part;
  * API đổi / trả hàng (trang longdtta001785). Mọi POST gửi dạng multipart (FormData).
  *
  *   GET  ?action=me                                        -> quyền của người đang dùng
+ *
+ * 10/12: đổi / trả CHỈ cho khách có tài khoản, đơn đã gắn tài khoản. Phải mở chức năng bằng OTP của khách:
+ *   POST action=sendOtp    phone        -> gửi OTP về SĐT tài khoản {phone (che), waitSeconds, ttlSeconds}
+ *   POST action=verifyOtp  phone, code  -> đúng mã: mở đổi / trả cho tài khoản đó trong return.otp_unlock_minutes
+ *                                          phút (giữ trong phiên nhân viên) -> trả như unlockState
+ *   POST action=lock                    -> đóng (xong khách / đổi sang khách khác)
+ *   GET  ?action=unlockState            -> {unlocked, customer, orders: đơn đã gắn còn hạn, expiresAt}
+ *   invoice / voucher / create / reject chỉ chạy với đơn của khách đang mở.
+ *
  *   GET  ?action=invoice&id=5 | &no=HD261202-0001          -> [184] đơn + lô đã bán + lịch sử đổi/trả
  *   GET  ?action=list&status=&channel=&keyword=            -> [185] danh sách phiếu
  *   GET  ?action=detail&id=3                               -> [184][186] chi tiết phiếu
@@ -38,7 +47,6 @@ import jakarta.servlet.http.Part;
  *   POST action=uploadImage    image (1 file, chụp xong là gửi ngay)      -> {token, url}  [182]
  *   POST action=deleteImage    token                                      -> xóa ảnh chưa dùng
  *   POST action=create   invoiceId, channel=COUNTER|AFTER_LEAVE, requestType=RETURN|EXCHANGE, reason,
- *                        customerName, customerPhone,
  *                        EXCHANGE: lập luôn đơn đổi DRAFT gắn phiếu, trả newInvoiceId để mở ở màn bán hàng
  *                        bags = mỗi túi 1 dòng dạng query string:
  *                          a=<allocationId>&lot=<mã lô trên túi>&entry=SCAN|TYPED&<tiêu chí>=1|0&<tiêu chí>_note=...&<tiêu chí>_img=<token>
@@ -72,11 +80,16 @@ public class SalesReturnController extends HttpServlet {
 
     private static final String UPLOADS = "returnUploads";       // session: token -> ảnh đã upload chưa gắn phiếu
     private static final String PROOF_HASHES = "refundProofHashes";  // session: token ảnh chứng từ -> sha256
+    private static final String UNLOCK = "returnUnlock";             // session: khách đã xác thực OTP (Unlock)
+
+    /** Khách đang được mở đổi / trả trong phiên nhân viên này */
+    private record Unlock(long customerId, long expiresAt) implements java.io.Serializable {}
     private static final int MAX_PENDING_UPLOADS = 600;
 
     private final SalesReturnDAO dao = new SalesReturnDAO();
     private final dao.longdtta00178.RefundProofDAO proofDao = new dao.longdtta00178.RefundProofDAO();
     private final dao.longdtta00178.SalesInvoiceDAO invoiceDao = new dao.longdtta00178.SalesInvoiceDAO();
+    private final service.longdtta00178.OtpService otpService = new service.longdtta00178.OtpService();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -90,22 +103,32 @@ public class SalesReturnController extends HttpServlet {
             String action = req.getParameter("action");
             switch (action == null ? "" : action) {
                 case "me" -> write(resp, perms(session));
+                case "unlockState" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    write(resp, unlockState(session));
+                }
                 case "invoice" -> {
                     if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    long customerId = requireUnlock(session);
                     String id = blank(req.getParameter("id"));
                     Map<String, Object> data = dao.findInvoiceForReturn(id == null ? null : Long.valueOf(id), req.getParameter("no"));
                     @SuppressWarnings("unchecked")
-                    long invoiceId = ((Number) ((Map<String, Object>) data.get("invoice")).get("salesInvoiceId")).longValue();
-                    if (!SalesAccess.viewAll(session) && !invoiceDao.isVisibleToStaff(invoiceId)) {
-                        fail(resp, 403, SalesAccess.OUT_OF_SCOPE);
-                        return;
+                    Map<String, Object> inv = (Map<String, Object>) data.get("invoice");
+                    long invoiceId = ((Number) inv.get("salesInvoiceId")).longValue();
+                    Object owner = inv.get("customerId");
+                    if (owner == null) throw new IllegalArgumentException("Đơn chưa gắn tài khoản thành viên, không đổi / trả được");
+                    if (((Number) owner).longValue() != customerId) {
+                        throw new IllegalArgumentException("Đơn này không thuộc tài khoản khách vừa xác thực OTP");
                     }
-                    data.put("priorRefunds", proofDao.prior(invoiceId, null));   // đơn đã từng hoàn tiền
+                    // Khoản đã hoàn của đơn này + của cùng tài khoản (SĐT tài khoản)
+                    Object phone = ((Map<?, ?>) unlockState(session).get("customer")).get("phone");
+                    data.put("priorRefunds", proofDao.prior(invoiceId, phone == null ? null : phone.toString()));
                     write(resp, data);
                 }
                 case "voucher" -> {
                     // Voucher đơn gốc: phần giảm túi trả, cấn trừ, thu hồi, tiền hoàn / bù (VoucherService.computeReturn)
                     if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    requireUnlock(session);
                     write(resp, service.voucher.VoucherReads.returnPreview(Long.parseLong(req.getParameter("invoiceId")),
                             req.getParameter("bags"), req.getParameter("type"), req.getParameter("newLines")));
                 }
@@ -245,11 +268,66 @@ public class SalesReturnController extends HttpServlet {
                     if (s != null) storage.delete(s.publicId());
                     result.put("message", "Đã xóa ảnh");
                 }
+                case "sendOtp" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    String phone = util.longdtta00178.PhoneUtil.normalize(req.getParameter("phone"));
+                    if (phone == null) throw new IllegalArgumentException("Số điện thoại phải gồm 10 số, bắt đầu bằng 0");
+                    Map<String, Object> c = dao.customerByPhone(phone);
+                    if (c == null) {
+                        throw new IllegalArgumentException("SĐT " + phone + " chưa có tài khoản thành viên: không đổi / trả được");
+                    }
+                    if (!"ACTIVE".equals(c.get("status"))) {
+                        throw new IllegalArgumentException("Tài khoản khách đang bị khóa, không đổi / trả được");
+                    }
+                    service.longdtta00178.OtpService.SendResult sr =
+                            otpService.send(phone, service.longdtta00178.OtpService.RETURN, req.getRemoteAddr());
+                    switch (sr.status()) {
+                        case SENT -> { }
+                        case WAIT -> throw new IllegalArgumentException("Vừa gửi mã, chờ " + sr.waitSeconds() + " giây rồi gửi lại");
+                        case DAILY_LIMIT -> throw new IllegalArgumentException("SĐT này đã nhận quá số mã cho phép hôm nay");
+                        case SHOP_LIMIT -> throw new IllegalArgumentException("Cửa hàng đã hết lượt gửi SMS hôm nay, báo chủ cửa hàng");
+                        case SEND_FAILED -> throw new IllegalArgumentException("Không gửi được SMS, thử lại sau ít phút");
+                        default -> throw new IllegalArgumentException("Số điện thoại không hợp lệ");
+                    }
+                    result.put("phone", util.longdtta00178.PhoneUtil.mask(phone));
+                    result.put("waitSeconds", sr.waitSeconds());
+                    result.put("ttlSeconds", sr.ttlSeconds());
+                    result.put("message", "Đã gửi mã OTP tới " + util.longdtta00178.PhoneUtil.mask(phone)
+                            + ". Khách đọc mã 6 số cho nhân viên nhập");
+                }
+                case "verifyOtp" -> {
+                    if (!canView(session)) { fail(resp, 403, "Không có quyền đổi / trả hàng"); return; }
+                    String phone = util.longdtta00178.PhoneUtil.normalize(req.getParameter("phone"));
+                    dao.longdtta00178.CustomerOtpDAO.VerifyResult vr =
+                            otpService.verify(phone, service.longdtta00178.OtpService.RETURN, req.getParameter("code"));
+                    switch (vr.status()) {
+                        case OK -> { }
+                        case WRONG -> throw new IllegalArgumentException("Mã chưa đúng, còn " + vr.attemptsLeft() + " lần thử");
+                        case TOO_MANY_ATTEMPTS -> throw new IllegalArgumentException("Sai quá số lần, gửi mã mới");
+                        default -> throw new IllegalArgumentException("Mã đã hết hạn hoặc chưa gửi, bấm gửi mã mới");
+                    }
+                    Map<String, Object> c = dao.customerByPhone(phone);
+                    if (c == null || !"ACTIVE".equals(c.get("status"))) {
+                        throw new IllegalArgumentException("Tài khoản khách đang bị khóa, không đổi / trả được");
+                    }
+                    long customerId = ((Number) c.get("customerId")).longValue();
+                    long until = System.currentTimeMillis() + dao.unlockMinutes() * 60_000L;
+                    session.setAttribute(UNLOCK, new Unlock(customerId, until));
+                    dao.auditUnlock(userId, customerId, vr.otpId());
+                    result.putAll(unlockState(session));
+                    result.put("message", "Đã mở đổi / trả cho khách " + c.get("displayName"));
+                }
+                case "lock" -> {
+                    session.removeAttribute(UNLOCK);
+                    result.put("unlocked", false);
+                    result.put("message", "Đã đóng đổi / trả của khách");
+                }
                 case "create", "reject" -> {
                     Map<String, ReturnImageStorage.Stored> pending = pendingUploads(session);
                     SalesReturnDAO.CreateRequest r;
                     List<String> tokens = new ArrayList<>();
                     synchronized (pending) { r = readRequest(req, "reject".equals(action), pending, tokens); }
+                    r.customerId = requireUnlock(session);       // DAO kiểm đơn thuộc đúng khách này
                     String need = "COUNTER".equals(r.channel) && !r.reject ? PERM_COUNTER : PERM_REQUEST;
                     r.owner = AuthSession.can(session, PERM_APPROVE);
                     if (!AuthSession.can(session, need)) { fail(resp, 403, "Không có quyền thực hiện thao tác này"); return; }
@@ -450,8 +528,6 @@ public class SalesReturnController extends HttpServlet {
         r.reject = reject;
         r.reason = req.getParameter("reason");
         r.reasonCode = req.getParameter("reasonCode");
-        r.customerName = req.getParameter("customerName");
-        r.customerPhone = req.getParameter("customerPhone");
         r.refundPref = req.getParameter("refundPref");
         r.manualReason = req.getParameter("manualReason");
         String bags = req.getParameter("bags");
@@ -488,6 +564,35 @@ public class SalesReturnController extends HttpServlet {
             r.bags.add(bag);
         }
         return r;
+    }
+
+    /** Khách đang mở đổi / trả (chưa mở hoặc hết hạn -> lỗi để giao diện hiện ô SĐT + OTP) */
+    private static long requireUnlock(HttpSession session) {
+        Object o = session.getAttribute(UNLOCK);
+        if (o instanceof Unlock u && u.expiresAt() > System.currentTimeMillis()) return u.customerId();
+        session.removeAttribute(UNLOCK);
+        throw new IllegalArgumentException("Nhập SĐT khách và mã OTP để mở đổi / trả");
+    }
+
+    private Map<String, Object> unlockState(HttpSession session) throws java.sql.SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        Object o = session.getAttribute(UNLOCK);
+        if (!(o instanceof Unlock u) || u.expiresAt() <= System.currentTimeMillis()) {
+            session.removeAttribute(UNLOCK);
+            m.put("unlocked", false);
+            return m;
+        }
+        Map<String, Object> c = dao.customerOrders(u.customerId());
+        if (!"ACTIVE".equals(c.get("status"))) {          // vừa bị khóa trong lúc đang mở
+            session.removeAttribute(UNLOCK);
+            m.put("unlocked", false);
+            return m;
+        }
+        m.put("unlocked", true);
+        m.put("expiresAt", java.time.Instant.ofEpochMilli(u.expiresAt()).toString());
+        m.put("orders", c.remove("orders"));
+        m.put("customer", c);
+        return m;
     }
 
     private static Map<String, Object> perms(HttpSession s) {

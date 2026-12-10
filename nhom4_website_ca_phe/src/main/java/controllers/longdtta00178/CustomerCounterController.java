@@ -22,14 +22,14 @@ import jakarta.servlet.http.HttpServletRequest;
  * Khách hàng ở quầy (nhân viên, quyền CUSTOMER_LOOKUP – AuthFilter kiểm tra theo đường dẫn).
  * <pre>
  * GET  /api/khach-hang?action=lookup&amp;phone=0912345678     tra khách theo SĐT (tên + hạng)
- * GET  /api/khach-hang?action=ofInvoice&amp;invoiceId=5       khách đang gắn với đơn + còn gắn / gỡ được không
+ * GET  /api/khach-hang?action=ofInvoice&amp;invoiceId=5       khách đang gắn với đơn + còn gắn được không
  * POST /api/khach-hang action=link    invoiceId, customerId
- * POST /api/khach-hang action=unlink  invoiceId
  * POST /api/khach-hang action=claimQr invoiceId   lúc in hóa đơn: sinh QR nhận đơn (in lại = QR mới)
  *        -> {"qr":true,"url":".../hd/<token>","expiresAt":...,"png":"data:image/png;base64,..."}
  *        -> {"qr":false} khi đơn đã có khách / chưa xác nhận / quá hạn nhận: hóa đơn in không có QR
  * </pre>
- * Gắn / gỡ: đơn chờ, hoặc trong customer.counter_link_minutes phút sau xác nhận. Trả lại trạng thái ofInvoice.
+ * Gắn: đơn chờ, hoặc trong customer.counter_link_minutes phút sau xác nhận. Trả lại trạng thái ofInvoice.
+ * 10/12: bỏ gỡ khách, đã gắn là cố định.
  */
 @WebServlet("/api/khach-hang")
 public class CustomerCounterController extends BaseController {
@@ -54,7 +54,6 @@ public class CustomerCounterController extends BaseController {
         if ("claimQr".equals(action)) return claimQr(request, invoiceId);
         switch (action) {
             case "link" -> dao.link(invoiceId, requiredLong(request, "customerId"), userId);
-            case "unlink" -> dao.unlink(invoiceId, userId);
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         }
         return dao.ofInvoice(invoiceId);

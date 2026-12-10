@@ -116,7 +116,7 @@ async function vcShowDetail(id) {
             ${c.validDaysAfterIssue ? " · mã dùng trong " + c.validDaysAfterIssue + " ngày" : ""}
             ${c.requiresMember ? " · chỉ thành viên" : ""}
             ${c.perCustomerLimit ? " · " + c.perCustomerLimit + " lượt / khách" : ""}
-            ${c.promoNoticeNo ? " · TB KM số " + vcEsc(c.promoNoticeNo) : ""}</div>
+</div>
           ${targets}
           ${c.tiers.length ? `<div class="small mt-1">Quà của hạng: ${c.tiers.map(t => vcEsc(t.tierName) + " (" + t.quantity + " mã)").join(", ")}</div>` : ""}
         </div>
@@ -268,7 +268,7 @@ async function vcOpenForm(c) {
     document.getElementById("formTitle").textContent = c ? "Sửa chiến dịch" : "Tạo chiến dịch";
     if (c) {
         ["campaignId", "campaignCode", "campaignName", "codeType", "source", "discountType", "scope",
-         "validDaysAfterIssue", "totalLimit", "perCustomerLimit", "promoNoticeNo", "promoNoticeDate", "giftQuantity"]
+         "validDaysAfterIssue", "totalLimit", "perCustomerLimit", "giftQuantity"]
             .forEach(k => {
                 if (!f[k]) return;
                 // Chiến dịch cũ có giá trị đã bỏ khỏi form (mã chung, Chủ tạo, Tặng túi): thêm tạm lựa chọn để không mất
@@ -294,7 +294,7 @@ async function vcOpenForm(c) {
         f.endsAt.value = vcLocal(new Date(now.getTime() + 30 * 86400000));
     }
     f.querySelectorAll("input,select").forEach(el => {
-        const editable = ["campaignName", "endsAt", "totalLimit", "perCustomerLimit", "promoNoticeNo", "promoNoticeDate"];
+        const editable = ["campaignName", "endsAt", "totalLimit", "perCustomerLimit"];
         el.disabled = locked && el.name && !editable.includes(el.name) && el.type !== "hidden";
     });
     vcFormSync();
@@ -326,44 +326,37 @@ async function vcSave(e) {
 async function vcOpenTiers() {
     vcOptions = null;
     const opt = await vcLoadOptions();
-    const camps = (await vcCall({ action: "list" })).filter(c => c.codeType === "PERSONAL" && c.source === "TIER_REWARD" && c.status !== "ENDED");
     const body = document.getElementById("tierBody");
     body.innerHTML = `
       <table class="table table-sm align-middle">
-        <thead><tr><th>Hạng</th><th>Mốc chi tiêu</th><th>Quà đang gắn</th><th>Gắn thêm</th></tr></thead>
+        <thead><tr><th>Hạng</th><th>Mốc chi tiêu</th><th>Quà của hạng</th><th></th></tr></thead>
         <tbody>${opt.tiers.map(t => {
             const rewards = JSON.parse(t.rewards || "[]");
             return `<tr>
               <td><a href="#" class="cust-tier text-decoration-none" data-edit-tier="${t.tierId}" title="Sửa mốc chi tiêu và quà"
                      style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:2px 8px">${vcEsc(t.tierName)}
                      <i class="bi bi-pencil-square ms-1"></i></a></td>
-              <td>${vcMoney(t.minSpend)}</td>
+              <td style="font-variant-numeric:tabular-nums">${vcMoney(t.minSpend)}</td>
               <td>${rewards.length ? rewards.map(r => `<div>${vcEsc(r.campaignName)} × ${r.quantity}
-                   ${r.active ? "" : '<span class="text-muted">(tắt)</span>'}
+                   ${r.active ? "" : '<span class="text-muted small">đang tắt</span>'}
                    ${r.status !== "ACTIVE" ? `<span class="text-warning small">chiến dịch ${VC_STATUS[r.status] || r.status}</span>` : ""}
-                   <a href="#" class="small" data-toggle="${t.tierId}|${r.campaignId}|${r.quantity}|${r.active ? "false" : "true"}">${r.active ? "Tắt" : "Bật"}</a></div>`).join("")
+                   <a href="#" class="small ms-1" data-gift="${t.tierId}|${r.campaignId}"><i class="bi bi-pencil"></i> Sửa</a>
+                   <a href="#" class="small ms-1" data-toggle="${t.tierId}|${r.campaignId}|${r.quantity}|${r.active ? "false" : "true"}">${r.active ? "Tắt" : "Bật"}</a></div>`).join("")
                   : '<span class="text-muted">Chưa có</span>'}</td>
-              <td><div class="d-flex gap-1">
-                <select class="form-select form-select-sm" data-camp="${t.tierId}" style="max-width:220px">
-                  <option value="">Chọn chiến dịch</option>
-                  ${camps.map(c => `<option value="${c.campaignId}">${vcEsc(c.campaignName)}</option>`).join("")}
-                </select>
-                <input class="form-control form-control-sm" type="number" min="1" max="20" value="1" data-qty="${t.tierId}" style="width:70px" title="Số mã">
-                <button class="btn btn-sm btn-primary" data-add="${t.tierId}">Gắn</button></div></td>
+              <td class="text-end"><button class="btn btn-sm btn-primary text-nowrap" data-new-gift="${t.tierId}">
+                <i class="bi bi-plus-lg me-1"></i>Thêm quà</button></td>
             </tr>`;
         }).join("")}</tbody>
       </table>
-      ${camps.length ? "" : '<div class="alert alert-info py-2">Chưa có chiến dịch "Quà lên hạng". Tạo chiến dịch mã cá nhân, nguồn Quà lên hạng trước.</div>'}
       <div class="text-danger" id="tierErr"></div>`;
     const err = t => { document.getElementById("tierErr").textContent = t; };
-    body.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", async () => {
-        const tierId = b.dataset.add;
-        const id = body.querySelector(`[data-camp="${tierId}"]`).value;
-        if (!id) { err("Chọn chiến dịch"); return; }
-        try {
-            await vcCall({ action: "tierReward", tierId, id, quantity: body.querySelector(`[data-qty="${tierId}"]`).value, active: "true" }, true);
-            vcOpenTiers();
-        } catch (e) { err(e.message); }
+    const findTier = id => opt.tiers.find(t => String(t.tierId) === String(id));
+    body.querySelectorAll("[data-new-gift]").forEach(b => b.addEventListener("click", () => vcGiftForm(findTier(b.dataset.newGift), null)));
+    body.querySelectorAll("[data-gift]").forEach(a => a.addEventListener("click", e => {
+        e.preventDefault();
+        const [tierId, campId] = a.dataset.gift.split("|");
+        const t = findTier(tierId);
+        vcGiftForm(t, JSON.parse(t.rewards || "[]").find(r => String(r.campaignId) === campId));
     }));
     body.querySelectorAll("[data-toggle]").forEach(a => a.addEventListener("click", async e => {
         e.preventDefault();
@@ -378,6 +371,68 @@ async function vcOpenTiers() {
         vcEditTier(opt, opt.tiers.find(t => String(t.tierId) === a.dataset.editTier));
     }));
     bootstrap.Modal.getOrCreateInstance(document.getElementById("tierModal")).show();
+}
+
+/* Thêm quà cho hạng (r = null) hoặc sửa mức quà r đã gắn. Quà mới thuộc luôn hạng này, hạng khác không chọn được. */
+function vcGiftForm(t, r) {
+    const body = document.getElementById("tierBody");
+    const type = r ? r.discountType : "AMOUNT";
+    const num = v => v == null ? "" : Number(v).toLocaleString("vi-VN");
+    body.innerHTML = `
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <a href="#" class="btn btn-sm btn-outline-secondary" data-back><i class="bi bi-arrow-left"></i> Quay lại</a>
+        <span class="cust-tier" style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:4px 10px;font-size:1rem">${vcEsc(t.tierName)}</span>
+        <span class="fw-bold">${r ? "Sửa quà" : "Thêm quà"}</span>
+      </div>
+      ${r && r.used ? '<div class="alert alert-warning py-2">Quà này đã có khách dùng nên không sửa mức được. Hãy thêm quà mới cho hạng rồi tắt quà này.</div>' : ""}
+      <div class="row g-2 mb-3" id="giftForm">
+        <div class="col-md-4"><label class="form-label">Loại giảm</label>
+          <select class="form-select" name="discountType">
+            <option value="AMOUNT" ${type === "AMOUNT" ? "selected" : ""}>Giảm số tiền</option>
+            <option value="PERCENT" ${type === "PERCENT" ? "selected" : ""}>Giảm %</option>
+          </select></div>
+        <div class="col-md-4"><label class="form-label" data-value-label>Số tiền giảm đ</label>
+          <input class="form-control" name="discountValue" inputmode="decimal"
+                 value="${r ? (type === "PERCENT" ? Number(r.discountValue) : num(r.discountValue)) : ""}"></div>
+        <div class="col-md-4" data-max><label class="form-label">Giảm tối đa đ</label>
+          <input class="form-control" name="maxDiscount" inputmode="numeric" value="${r ? num(r.maxDiscount) : ""}"></div>
+        <div class="col-md-4"><label class="form-label">Đơn tối thiểu đ</label>
+          <input class="form-control" name="minOrder" inputmode="numeric" value="${r ? num(r.minOrder) : "0"}"></div>
+        <div class="col-md-4"><label class="form-label">Số mã mỗi lần lên hạng</label>
+          <input class="form-control" name="quantity" type="number" min="1" max="20" value="${r ? r.quantity : 1}"></div>
+        <div class="col-md-4"><label class="form-label">Số ngày dùng mã</label>
+          <input class="form-control" name="validDays" type="number" min="1" value="${r && r.validDays ? r.validDays : 90}"></div>
+      </div>
+      <div class="text-danger mb-2" id="giftErr"></div>
+      <div class="d-flex gap-2">
+        <button class="btn btn-primary" data-save ${r && r.used ? "disabled" : ""}><i class="bi bi-check2 me-1"></i>Lưu</button>
+        <a href="#" class="btn btn-outline-secondary" data-back>Hủy</a>
+      </div>`;
+    const box = document.getElementById("giftForm");
+    const sync = () => {
+        const pct = box.querySelector("[name=discountType]").value === "PERCENT";
+        box.querySelector("[data-max]").hidden = !pct;
+        box.querySelector("[data-value-label]").textContent = pct ? "Mức giảm %" : "Số tiền giảm đ";
+    };
+    box.querySelector("[name=discountType]").addEventListener("change", sync);
+    sync();
+    if (r && r.used) box.querySelectorAll("input,select").forEach(el => { el.disabled = true; });
+    body.querySelectorAll("[data-back]").forEach(b => b.addEventListener("click", e => {
+        e.preventDefault();
+        vcOpenTiers().catch(ex => alert(ex.message));
+    }));
+    body.querySelector("[data-save]").addEventListener("click", async () => {
+        const err = document.getElementById("giftErr");
+        err.textContent = "";
+        const params = { action: r ? "tierGiftUpdate" : "tierGiftCreate", tierId: t.tierId };
+        if (r) params.id = r.campaignId;
+        box.querySelectorAll("input,select").forEach(el => { params[el.name] = el.value; });
+        if (params.discountType !== "PERCENT") delete params.maxDiscount;
+        try {
+            await vcCall(params, true);
+            await vcOpenTiers();
+        } catch (ex) { err.textContent = ex.message; }
+    });
 }
 
 /* Bấm tên hạng: sửa mốc chi tiêu + số mã / bật tắt / bỏ gắn quà đang gắn (lưu 1 lần) */
