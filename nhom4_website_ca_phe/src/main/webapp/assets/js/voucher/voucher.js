@@ -323,33 +323,30 @@ async function vcSave(e) {
 }
 
 /* ---------- Quà theo hạng ---------- */
-/* Mỗi chiến dịch quà hạng chỉ gắn cho 1 hạng: danh sách "Gắn thêm" ẩn chiến dịch đã gắn cho hạng khác. */
 async function vcOpenTiers() {
     vcOptions = null;
     const opt = await vcLoadOptions();
     const camps = (await vcCall({ action: "list" })).filter(c => c.codeType === "PERSONAL" && c.source === "TIER_REWARD" && c.status !== "ENDED");
-    const owner = {};                                     // campaignId -> tierId đang gắn
-    opt.tiers.forEach(t => JSON.parse(t.rewards || "[]").forEach(r => { owner[r.campaignId] = t.tierId; }));
     const body = document.getElementById("tierBody");
     body.innerHTML = `
       <table class="table table-sm align-middle">
         <thead><tr><th>Hạng</th><th>Mốc chi tiêu</th><th>Quà đang gắn</th><th>Gắn thêm</th></tr></thead>
-        <tbody>${opt.tiers.map((t, i) => {
+        <tbody>${opt.tiers.map(t => {
             const rewards = JSON.parse(t.rewards || "[]");
-            const free = camps.filter(c => owner[c.campaignId] === undefined);
             return `<tr>
-              <td><span class="cust-tier" style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:2px 8px">${vcEsc(t.tierName)}</span></td>
-              <td class="text-nowrap" style="font-variant-numeric:tabular-nums">${vcMoney(t.minSpend)}
-                ${opt.canEditTier && i > 0 ? `<a href="#" class="ms-1" data-edit-spend="${t.tierId}" title="Sửa mốc chi tiêu"><i class="bi bi-pencil"></i></a>` : ""}</td>
+              <td><a href="#" class="cust-tier text-decoration-none" data-edit-tier="${t.tierId}" title="Sửa mốc chi tiêu và quà"
+                     style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:2px 8px">${vcEsc(t.tierName)}
+                     <i class="bi bi-pencil-square ms-1"></i></a></td>
+              <td>${vcMoney(t.minSpend)}</td>
               <td>${rewards.length ? rewards.map(r => `<div>${vcEsc(r.campaignName)} × ${r.quantity}
-                   ${r.active ? "" : '<span class="text-muted small">đang tắt</span>'}
-                   ${r.status !== "ACTIVE" ? `<span class="text-warning small">chiến dịch ${VC_STATUS[r.status] || r.status}</span>` : ""}</div>`).join("")
-                   + `<button class="btn btn-sm btn-outline-secondary mt-1" data-edit-gift="${t.tierId}"><i class="bi bi-pencil-square me-1"></i>Chỉnh sửa</button>`
+                   ${r.active ? "" : '<span class="text-muted">(tắt)</span>'}
+                   ${r.status !== "ACTIVE" ? `<span class="text-warning small">chiến dịch ${VC_STATUS[r.status] || r.status}</span>` : ""}
+                   <a href="#" class="small" data-toggle="${t.tierId}|${r.campaignId}|${r.quantity}|${r.active ? "false" : "true"}">${r.active ? "Tắt" : "Bật"}</a></div>`).join("")
                   : '<span class="text-muted">Chưa có</span>'}</td>
               <td><div class="d-flex gap-1">
                 <select class="form-select form-select-sm" data-camp="${t.tierId}" style="max-width:220px">
-                  <option value="">${free.length ? "Chọn chiến dịch" : "Không còn chiến dịch trống"}</option>
-                  ${free.map(c => `<option value="${c.campaignId}">${vcEsc(c.campaignName)}</option>`).join("")}
+                  <option value="">Chọn chiến dịch</option>
+                  ${camps.map(c => `<option value="${c.campaignId}">${vcEsc(c.campaignName)}</option>`).join("")}
                 </select>
                 <input class="form-control form-control-sm" type="number" min="1" max="20" value="1" data-qty="${t.tierId}" style="width:70px" title="Số mã">
                 <button class="btn btn-sm btn-primary" data-add="${t.tierId}">Gắn</button></div></td>
@@ -368,24 +365,55 @@ async function vcOpenTiers() {
             vcOpenTiers();
         } catch (e) { err(e.message); }
     }));
-    const find = id => opt.tiers.find(t => String(t.tierId) === id);
-    body.querySelectorAll("[data-edit-spend]").forEach(a => a.addEventListener("click", e => {
+    body.querySelectorAll("[data-toggle]").forEach(a => a.addEventListener("click", async e => {
         e.preventDefault();
-        vcEditSpend(opt, find(a.dataset.editSpend));
+        const [tierId, id, quantity, active] = a.dataset.toggle.split("|");
+        try {
+            await vcCall({ action: "tierReward", tierId, id, quantity, active }, true);
+            vcOpenTiers();
+        } catch (ex) { err(ex.message); }
     }));
-    body.querySelectorAll("[data-edit-gift]").forEach(b => b.addEventListener("click", () => vcEditGifts(find(b.dataset.editGift))));
+    body.querySelectorAll("[data-edit-tier]").forEach(a => a.addEventListener("click", e => {
+        e.preventDefault();
+        vcEditTier(opt, opt.tiers.find(t => String(t.tierId) === a.dataset.editTier));
+    }));
     bootstrap.Modal.getOrCreateInstance(document.getElementById("tierModal")).show();
 }
 
-/* Khung sửa dùng chung: tiêu đề hạng + nội dung + nút Lưu / Hủy */
-function vcTierPanel(t, inner, onSave) {
+/* Bấm tên hạng: sửa mốc chi tiêu + số mã / bật tắt / bỏ gắn quà đang gắn (lưu 1 lần) */
+function vcEditTier(opt, t) {
     const body = document.getElementById("tierBody");
+    const rewards = JSON.parse(t.rewards || "[]");
+    const idx = opt.tiers.indexOf(t);
+    const below = opt.tiers[idx - 1], above = opt.tiers[idx + 1];
+    const lowest = idx === 0;
+    const hint = lowest ? "Hạng thấp nhất luôn là 0đ"
+        : `Lớn hơn ${vcMoney(below.minSpend)} hạng ${vcEsc(below.tierName)}` + (above ? `, nhỏ hơn ${vcMoney(above.minSpend)} hạng ${vcEsc(above.tierName)}` : "");
     body.innerHTML = `
       <div class="d-flex align-items-center gap-2 mb-3">
         <a href="#" class="btn btn-sm btn-outline-secondary" data-back><i class="bi bi-arrow-left"></i> Quay lại</a>
         <span class="cust-tier" style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:4px 10px;font-size:1rem">${vcEsc(t.tierName)}</span>
       </div>
-      ${inner}
+      <div class="mb-3">
+        <div class="form-label fw-bold">Mốc chi tiêu 12 tháng</div>
+        <div class="input-group" style="max-width:280px">
+          <input class="form-control" id="tierMinSpend" inputmode="numeric" style="font-variant-numeric:tabular-nums"
+                 value="${Number(t.minSpend).toLocaleString("vi-VN")}" ${lowest || !opt.canEditTier ? "disabled" : ""}>
+          <span class="input-group-text">đ</span>
+        </div>
+        <div class="form-text">${opt.canEditTier ? hint : "Cần quyền quản lý hạng để sửa mốc"}</div>
+      </div>
+      <div class="form-label fw-bold">Quà đang gắn</div>
+      ${rewards.length ? `<table class="table table-sm align-middle">
+        <thead><tr><th>Chiến dịch</th><th style="width:90px">Số mã</th><th style="width:80px">Bật</th><th style="width:90px">Bỏ gắn</th></tr></thead>
+        <tbody>${rewards.map(r => `<tr data-reward="${r.campaignId}">
+            <td>${vcEsc(r.campaignName)}
+              ${r.status !== "ACTIVE" ? `<div class="text-warning small">Chiến dịch ${VC_STATUS[r.status] || r.status}</div>` : ""}</td>
+            <td><input class="form-control form-control-sm" type="number" min="1" max="20" value="${r.quantity}" data-q></td>
+            <td><div class="form-check form-switch"><input class="form-check-input" type="checkbox" data-on ${r.active ? "checked" : ""}></div></td>
+            <td><div class="form-check"><input class="form-check-input" type="checkbox" data-rm></div></td>
+          </tr>`).join("")}</tbody></table>`
+        : '<div class="text-muted mb-3">Chưa có quà. Quay lại để gắn chiến dịch.</div>'}
       <div class="text-danger mb-2" id="tierEditErr"></div>
       <div class="d-flex gap-2">
         <button class="btn btn-primary" data-save><i class="bi bi-check2 me-1"></i>Lưu</button>
@@ -395,61 +423,27 @@ function vcTierPanel(t, inner, onSave) {
         e.preventDefault();
         vcOpenTiers().catch(ex => alert(ex.message));
     }));
+    body.querySelectorAll("[data-rm]").forEach(c => c.addEventListener("change", () => {
+        c.closest("tr").style.opacity = c.checked ? ".5" : "";
+    }));
     body.querySelector("[data-save]").addEventListener("click", async () => {
         const err = document.getElementById("tierEditErr");
         err.textContent = "";
+        const params = { action: "tierSave", tierId: t.tierId };
+        const ms = document.getElementById("tierMinSpend");
+        if (!ms.disabled) {
+            const v = ms.value.replace(/\D/g, "");
+            if (!v) { err.textContent = "Nhập mốc chi tiêu"; return; }
+            if (Number(v) !== Number(t.minSpend)) params.minSpend = v;
+        }
+        params.rewards = [...body.querySelectorAll("[data-reward]")].map(tr =>
+            [tr.dataset.reward, tr.querySelector("[data-q]").value || "1",
+             tr.querySelector("[data-on]").checked ? 1 : 0, tr.querySelector("[data-rm]").checked ? 1 : 0].join(":")).join(",");
         try {
-            const params = onSave(body);
-            if (!params) return;
-            await vcCall({ action: "tierSave", tierId: t.tierId, ...params }, true);
+            await vcCall(params, true);
             await vcOpenTiers();
         } catch (ex) { err.textContent = ex.message; }
     });
-}
-
-/* Bút ở cột Mốc: sửa mốc chi tiêu (cần quyền quản lý hạng) */
-function vcEditSpend(opt, t) {
-    const idx = opt.tiers.indexOf(t);
-    const below = opt.tiers[idx - 1], above = opt.tiers[idx + 1];
-    const hint = `Lớn hơn ${vcMoney(below.minSpend)} hạng ${vcEsc(below.tierName)}`
-        + (above ? `, nhỏ hơn ${vcMoney(above.minSpend)} hạng ${vcEsc(above.tierName)}` : "");
-    vcTierPanel(t, `
-      <div class="mb-3">
-        <div class="form-label fw-bold">Mốc chi tiêu 12 tháng</div>
-        <div class="input-group" style="max-width:280px">
-          <input class="form-control" id="tierMinSpend" inputmode="numeric" style="font-variant-numeric:tabular-nums"
-                 value="${Number(t.minSpend).toLocaleString("vi-VN")}">
-          <span class="input-group-text">đ</span>
-        </div>
-        <div class="form-text">${hint}</div>
-      </div>`, () => {
-        const v = document.getElementById("tierMinSpend").value.replace(/\D/g, "");
-        if (!v) throw new Error("Nhập mốc chi tiêu");
-        return { minSpend: v };
-    });
-}
-
-/* Nút Chỉnh sửa ở cột Quà: số mã, bật / tắt, bỏ gắn các quà đã gắn (lưu 1 lần) */
-function vcEditGifts(t) {
-    const rewards = JSON.parse(t.rewards || "[]");
-    vcTierPanel(t, `
-      <div class="form-label fw-bold">Quà đang gắn</div>
-      <table class="table table-sm align-middle">
-        <thead><tr><th>Chiến dịch</th><th style="width:90px">Số mã</th><th style="width:80px">Bật</th><th style="width:90px">Bỏ gắn</th></tr></thead>
-        <tbody>${rewards.map(r => `<tr data-reward="${r.campaignId}">
-            <td>${vcEsc(r.campaignName)}
-              ${r.status !== "ACTIVE" ? `<div class="text-warning small">Chiến dịch ${VC_STATUS[r.status] || r.status}</div>` : ""}</td>
-            <td><input class="form-control form-control-sm" type="number" min="1" max="20" value="${r.quantity}" data-q></td>
-            <td><div class="form-check form-switch"><input class="form-check-input" type="checkbox" data-on ${r.active ? "checked" : ""}></div></td>
-            <td><div class="form-check"><input class="form-check-input" type="checkbox" data-rm></div></td>
-          </tr>`).join("")}</tbody></table>`, body => ({
-        rewards: [...body.querySelectorAll("[data-reward]")].map(tr =>
-            [tr.dataset.reward, tr.querySelector("[data-q]").value || "1",
-             tr.querySelector("[data-on]").checked ? 1 : 0, tr.querySelector("[data-rm]").checked ? 1 : 0].join(":")).join(",")
-    }));
-    document.querySelectorAll("#tierBody [data-rm]").forEach(c => c.addEventListener("change", () => {
-        c.closest("tr").style.opacity = c.checked ? ".5" : "";
-    }));
 }
 
 /* ---------- Khởi động ---------- */
