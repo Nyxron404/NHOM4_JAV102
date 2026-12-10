@@ -1,0 +1,21 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Build coffee website WAR",
+			"type": "shell",
+			"command": "C:\\Users\\SHIN\\Downloads\\apache-maven-3.10.0-bin\\apache-maven-3.10.0\\bin\\mvn.cmd",
+			"args": [
+				"-B",
+				"-ntp",
+				"clean",
+				"package",
+				"-DskipTests"
+			],
+			"isBackground": false,
+			"problemMatcher": [
+				"$gcc"
+			]
+		}
+	]
+}
