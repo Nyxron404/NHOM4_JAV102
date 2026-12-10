@@ -60,7 +60,8 @@ public class DBConnect {
             System.err.println("Không tìm thấy PostgreSQL JDBC Driver!");
             e.printStackTrace();
         } catch (SQLException e) {
-            System.err.println("Kết nối tới Supabase thất bại!");
+            System.err.println("Kết nối tới Supabase thất bại! SQLState=" + e.getSQLState()
+                    + ", message=" + e.getMessage());
             e.printStackTrace();
             if (con != null) {
                 try { con.close(); } catch (SQLException ignored) { }
@@ -81,8 +82,15 @@ public class DBConnect {
                 System.err.println("Chưa có thư viện HikariCP (chạy lại mvn compile): tạm mở kết nối từng lần, sẽ chậm");
                 return null;
             }
-            pool = Holder.create(url, user, password);
-            return pool;
+            try {
+                pool = Holder.create(url, user, password);
+                return pool;
+            } catch (RuntimeException e) {
+                poolUnavailable = true;
+                System.err.println("Không khởi tạo được HikariCP: " + e.getMessage());
+                e.printStackTrace();
+                return null;
+            }
         }
     }
 
