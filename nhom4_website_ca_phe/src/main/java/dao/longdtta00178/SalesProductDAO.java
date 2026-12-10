@@ -211,7 +211,7 @@ public class SalesProductDAO {
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         LEFT JOIN stock_movements m     ON m.lot_id = lo.lot_id
                         WHERE pil.variant_id = ANY (?) AND lo.lot_code ILIKE '%' || ? || '%'
-                          AND lo.sale_price IS NOT NULL
+                          AND lo.sale_price IS NOT NULL AND lo.expiry_date IS NOT NULL
                         GROUP BY pil.variant_id, lo.weight_g, lo.lot_id, lo.lot_code, lo.expiry_date
                         ORDER BY lo.expiry_date DESC
                         """;

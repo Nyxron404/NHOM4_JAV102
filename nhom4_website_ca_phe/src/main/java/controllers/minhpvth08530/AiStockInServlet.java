@@ -39,7 +39,7 @@ import uri.DBConnect;
 /**
  * Quét ảnh hóa đơn nhà cung cấp bằng AI (Ollama) rồi nhập kho.
  *
- *   GET                       -> trang tai-anh-nhap-hang.html
+ *   GET                       -> chuyển sang trang Nhập hàng (pages/longdtta00178/nhap-hang.html)
  *   GET  ?action=lookups      -> NCC (kèm SĐT, địa chỉ), biến thể, ánh xạ tên hàng NCC -> biến thể
  *   POST action=scan  image   -> gửi ảnh cho Ollama, trả nguyên JSON của Ollama (message.content là JSON hóa đơn)
  *   POST action=confirm       -> lưu ảnh + tạo NCC (nếu mới) + phiếu nhập AI + dòng + lô LOTddMM-nnn,
@@ -63,24 +63,27 @@ public class AiStockInServlet extends HttpServlet {
 
     /** Câu lệnh cho AI: đọc hóa đơn theo đúng mẫu Nhà cung cấp / Địa chỉ / SĐT / bảng STT-Tên-ĐVT-SL-Giá-Thành tiền / Tổng */
     static final String PROMPT = """
-            You read a photo of a Vietnamese supplier invoice (hóa đơn bán hàng / phiếu xuất kho) for coffee.
-            The photo may be tilted or handwritten. The invoice has this layout:
-              Nhà cung cấp: <supplier name>
-              Địa chỉ NCC: <supplier address>
-              SĐT NCC: <supplier phone>
-              Table columns: STT | Tên | ĐVT | SL | Giá | Thành tiền
-              Tổng: <total>
-              Tổng (viết chữ): <total in words>
+            You read a photo of a Vietnamese supplier invoice (hóa đơn bán hàng / phiếu xuất kho).
+            The photo may be tilted or handwritten. Typical layout:
+              Header: supplier (shop) name, address, phone (Sđt / Điện thoại)
+              Khách hàng / Địa chỉ / Số điện thoại: the BUYER (ignore, this is us)
+              Nhân viên bán hàng: <seller name>(<seller phone>)
+              Table columns: STT | Tên hàng | ĐVT | SL | Đơn giá | Chiết khấu | Thành tiền
+              Cộng / Tổng: <total>
+              Viết bằng chữ: <total in words>
               Ngày ... tháng ... năm ...: <invoice date>
             Return ONLY one JSON object, no markdown, with exactly these keys:
             {"supplierName":"","supplierAddress":"","supplierPhone":"","invoiceNo":"",
-             "items":[{"name":"","unit":"","quantity":1,"unitPrice":0}],
+             "sellerName":"","sellerPhone":"",
+             "items":[{"name":"","unit":"","quantity":1,"unitPrice":0,"discount":0,"lineTotal":0}],
              "total":0,"totalInWords":"","invoiceDate":"YYYY-MM-DD"}
             Rules:
-            - One item per table row, in the same order as STT. name = column Tên, unit = column ĐVT (gói, túi, kg...).
-            - quantity, unitPrice, total are plain integers: remove dots, commas and "đ" (34.000 -> 34000).
-            - supplierPhone: digits only, keep a leading 0 (e.g. 0912345678).
-            - invoiceDate: convert "ngày 7 tháng 12 năm 2026" to "2026-12-07".
+            - One item per table row, in the same order as STT. name = column Tên hàng exactly as printed
+              (keep things like "400g(20)"), unit = column ĐVT (gói, túi, kg...).
+            - quantity, unitPrice, discount, lineTotal, total are plain integers: remove dots, commas and "đ" (34.000 -> 34000).
+            - discount is money; if the column shows a percent, convert to money of that row; empty -> 0.
+            - supplierPhone, sellerPhone: digits only, keep a leading 0 (e.g. 0912345678).
+            - invoiceDate: convert "Ngày 04 tháng 11 năm 2026" to "2026-11-04".
             - invoiceNo: the invoice number (Số / No.) if printed, else "".
             - Copy Vietnamese text exactly, with diacritics.
             - If a value is not visible use "" for text and 0 for numbers (quantity at least 1).
@@ -98,7 +101,9 @@ public class AiStockInServlet extends HttpServlet {
             }
             return;
         }
-        req.getRequestDispatcher("/pages/minhpvth08530/tai-anh-nhap-hang.html").forward(req, resp);
+        // [Nhập hàng theo hóa đơn - longdtta00178, 10/12] trang nhập gộp (tay + AI) ở pages/longdtta00178/nhap-hang.html;
+        // servlet này chỉ còn dùng để đọc ảnh (action=scan)
+        resp.sendRedirect(req.getContextPath() + "/pages/longdtta00178/nhap-hang.html#nhap");
     }
 
     @Override

@@ -121,6 +121,9 @@ public class AuthFilter implements Filter {
         PATH_PERMISSIONS.put("/api/kho", "INVENTORY_MANAGE|INVENTORY_VIEW|INVENTORY_COUNT");   // [Quyền quầy]
         PATH_PERMISSIONS.put("/api/kiem-ke", "INVENTORY_MANAGE|INVENTORY_COUNT");               // [Quyền quầy]
         PATH_PERMISSIONS.put("/api/purchase-invoices", "INVENTORY_MANAGE");
+        // Nhập hàng theo hóa đơn (longdtta00178, 10/12): trang gộp nhập tay + quét AI, lô chờ bổ sung
+        PATH_PERMISSIONS.put("/pages/longdtta00178/nhap-hang.html", "INVENTORY_MANAGE");
+        PATH_PERMISSIONS.put("/api/nhap-hang", "INVENTORY_MANAGE");
         // Báo cáo
         PATH_PERMISSIONS.put("/pages/quangndth08631/bao-cao.html", "REPORT_VIEW");
         PATH_PERMISSIONS.put("/api/reports", "REPORT_VIEW");
