@@ -59,6 +59,8 @@ public class ProductVariant {
     private Integer unpricedLotCount;
     /** Giá của lô còn hàng sẽ bán trước (FIFO theo hạn dùng). */
     private java.math.BigDecimal currentPrice;
+    /** Giá quầy đang bán theo khối lượng, dạng "250:120000,500:230000" (lô bán trước của mỗi khối lượng). */
+    private String priceByWeight;
     private List<VariantBrewMethod> brewMethods = new ArrayList<>();
     private List<FlavorNote> flavorNotes = new ArrayList<>();
     private List<VariantImage> images = new ArrayList<>();
@@ -150,6 +152,8 @@ public class ProductVariant {
     public void setUnpricedLotCount(Integer unpricedLotCount) { this.unpricedLotCount = unpricedLotCount; }
     public java.math.BigDecimal getCurrentPrice() { return currentPrice; }
     public void setCurrentPrice(java.math.BigDecimal currentPrice) { this.currentPrice = currentPrice; }
+    public String getPriceByWeight() { return priceByWeight; }
+    public void setPriceByWeight(String priceByWeight) { this.priceByWeight = priceByWeight; }
 
     /**
      * Tên hiển thị = variant_name: đã là tên đầy đủ (tên gốc + giống + sơ chế), ghép sẵn khi lưu

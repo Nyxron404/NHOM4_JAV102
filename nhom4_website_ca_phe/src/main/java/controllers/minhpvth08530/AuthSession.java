@@ -74,8 +74,8 @@ public final class AuthSession {
     // ================================================================== khóa màn hình bằng PIN
 
     /**
-     * Phiên phải dùng PIN: mọi tài khoản không phải chủ cửa hàng (chủ có thể tự đặt PIN và bấm
-     * "Khóa màn hình", nhưng không bị bắt đặt PIN và không tự khóa khi rảnh tay).
+     * Phiên phải dùng PIN: mọi tài khoản không phải chủ cửa hàng. Chủ cửa hàng không dùng PIN
+     * (không đặt / đổi PIN, không khóa màn hình, không tự khóa khi rảnh tay) — Kai chốt 10/12.
      */
     public static boolean pinRequired(HttpSession session) {
         return !"OWNER".equals(session.getAttribute(ROLE_CODE));
@@ -100,6 +100,9 @@ public final class AuthSession {
      * thì chuyển sang khóa ngay tại đây (tính ở server, mở trang khác hay F5 cũng không thoát được).
      */
     public static boolean screenLocked(HttpSession session) {
+        if (!pinRequired(session)) {
+            return false;   // chủ cửa hàng không bao giờ bị khóa màn hình
+        }
         if (Boolean.TRUE.equals(session.getAttribute(SCREEN_LOCKED))) {
             return true;
         }

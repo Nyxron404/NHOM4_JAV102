@@ -48,6 +48,8 @@ public final class InvoiceImageStorage {
                     ObjectUtils.asMap("folder", FOLDER, "resource_type", "image"));
             return new Stored(String.valueOf(result.get("secure_url")), String.valueOf(result.get("public_id")));
         }
+        // Không có CLOUDINARY_URL: lưu tạm trên ổ máy chủ (chỉ hợp khi chạy trên máy cá nhân)
+        context.log("Chưa đặt CLOUDINARY_URL: ảnh hóa đơn lưu trên ổ máy chủ, sẽ mất khi deploy lại");
         String fileName = UUID.randomUUID() + "." + extension;
         Path folder = localFolder();
         Files.createDirectories(folder);
@@ -78,8 +80,30 @@ public final class InvoiceImageStorage {
     }
 
     private static Cloudinary cloudinary() {
+        String url = cloudinaryUrl();
+        return url == null ? null : new Cloudinary(url);
+    }
+
+    /**
+     * Đọc biến môi trường CLOUDINARY_URL (nhóm dùng chung, dạng cloudinary://API_KEY:API_SECRET@CLOUD_NAME).
+     * System property cùng tên được ưu tiên (chạy local: -DCLOUDINARY_URL=...). Chịu được lỗi dán hay gặp:
+     * có dấu nháy bao quanh, hoặc dán cả "CLOUDINARY_URL=cloudinary://..." vào ô giá trị trên Render.
+     * Không có / sai dạng -> null (lưu ảnh vào ổ máy chủ, sẽ MẤT khi deploy lại trên Render).
+     */
+    public static String cloudinaryUrl() {
         String url = System.getProperty("CLOUDINARY_URL");
         if (url == null || url.isBlank()) url = System.getenv("CLOUDINARY_URL");
-        return url == null || url.isBlank() ? null : new Cloudinary(url.strip());
+        if (url == null) return null;
+        url = url.strip();
+        if (url.startsWith("CLOUDINARY_URL=")) url = url.substring("CLOUDINARY_URL=".length()).strip();
+        if (url.length() > 1 && (url.startsWith("\"") && url.endsWith("\"") || url.startsWith("'") && url.endsWith("'"))) {
+            url = url.substring(1, url.length() - 1).strip();
+        }
+        if (url.isEmpty()) return null;
+        if (!url.startsWith("cloudinary://")) {
+            System.err.println("CLOUDINARY_URL không đúng dạng cloudinary://API_KEY:API_SECRET@CLOUD_NAME, ảnh hóa đơn sẽ lưu trên ổ máy chủ");
+            return null;
+        }
+        return url;
     }
 }

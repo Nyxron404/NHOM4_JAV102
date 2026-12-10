@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r">
     <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261208m">
-    <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261208m">
+    <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261210r">
     <title>Thông tin tài khoản - Quản lý bán hàng</title>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r">
 </head>
@@ -45,8 +45,12 @@
                     <div class="acc-field"><label>Điện thoại</label>
                         <input name="phone" maxlength="15" placeholder="Điện thoại"></div>
                     <div class="acc-field"><label>Vai trò</label>
-                        <input name="roleName" readonly>
-                        <div class="acc-perms" id="permList"></div></div>
+                        <div class="acc-role-row">
+                            <input name="roleName" readonly>
+                            <button type="button" class="acc-perm-toggle" id="permToggle" aria-expanded="false"
+                                    aria-controls="permList" hidden>Xem quyền</button>
+                        </div>
+                        <div class="acc-perms" id="permList" hidden></div></div>
                     <label class="acc-check"><input type="checkbox" id="chkActive" disabled> Cho phép đăng nhập?</label>
                     <label class="acc-check"><input type="checkbox" id="chkManager" disabled> Quyền admin/chủ cửa hàng?</label>
                     <div class="acc-hint" id="loginInfo"></div>
@@ -67,6 +71,6 @@
     <div id="modalRoot"></div>
     <div id="toastRoot" class="toast-root"></div>
     <script src="../../assets/js/shared.js?v=20261210q"></script>
-    <script src="../../assets/js/minhpvth08530-tai-khoan.js?v=20261210p"></script>
+    <script src="../../assets/js/minhpvth08530-tai-khoan.js?v=20261210r"></script>
 </body>
 </html>

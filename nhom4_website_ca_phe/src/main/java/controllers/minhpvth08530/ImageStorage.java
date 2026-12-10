@@ -94,10 +94,7 @@ final class ImageStorage {
     }
 
     private static Cloudinary cloudinary() {
-        String url = System.getProperty("CLOUDINARY_URL");
-        if (url == null || url.isBlank()) {
-            url = System.getenv("CLOUDINARY_URL");
-        }
-        return url == null || url.isBlank() ? null : new Cloudinary(url.strip());
+        String url = InvoiceImageStorage.cloudinaryUrl();   // cùng cách đọc CLOUDINARY_URL với ảnh hóa đơn
+        return url == null ? null : new Cloudinary(url);
     }
 }

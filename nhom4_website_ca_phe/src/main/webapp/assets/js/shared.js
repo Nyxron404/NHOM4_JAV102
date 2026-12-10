@@ -434,6 +434,6 @@ wrap.querySelector(".cms-confirm-msg").textContent = message;
  */
 if (document.getElementById("header")) {
     const pinLockScript = document.createElement("script");
-    pinLockScript.src = APP_ROOT + "assets/js/minhpvth08530-khoa-man-hinh.js?v=20261210q";
+    pinLockScript.src = APP_ROOT + "assets/js/minhpvth08530-khoa-man-hinh.js?v=20261210r";
     document.head.appendChild(pinLockScript);
 }

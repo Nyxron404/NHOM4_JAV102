@@ -13,7 +13,8 @@ import java.util.Map;
 /**
  * API sản phẩm — UC51..UC58.
  * <pre>
- * GET  /api/products?keyword=&amp;status=        danh sách / tìm kiếm / lọc (UC51, UC52, UC53)
+ * GET  /api/products?keyword=&amp;status=&amp;sort=  danh sách / tìm kiếm / lọc (UC51, UC52, UC53)
+ *      status = ACTIVE | INACTIVE | ISSUE (cần xử lý); sort = new (mặc định) | name | issue
  * GET  /api/products?id=                         chi tiết + biến thể (UC54)
  * POST /api/products action=create|update|delete|deactivate|activate  (UC55..UC58)
  * POST /api/products action=regenerate-qr &amp;id=      tạo lại qr_token (trang qr.html)
@@ -46,8 +47,12 @@ public class ProductController extends BaseController {
             body.put("variants", variantDAO.findByProduct(id, null));
             return body;
         }
+        // status: ACTIVE | INACTIVE | ISSUE (sản phẩm có việc cần xử lý) | rỗng = tất cả
+        String status = text(request, "status");
+        boolean issueOnly = "ISSUE".equalsIgnoreCase(status == null ? "" : status.strip());
         return productDAO.findAll(text(request, "keyword"),
-                enumValue(request, "status", ActiveStatus.class));
+                issueOnly ? null : enumValue(request, "status", ActiveStatus.class),
+                issueOnly, sort(text(request, "sort")));
     }
 
     @Override
@@ -85,6 +90,17 @@ public class ProductController extends BaseController {
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ: " + action);
         }
+    }
+
+    private static ProductDAO.Sort sort(String value) {
+        if (value == null) {
+            return ProductDAO.Sort.NEW;
+        }
+        return switch (value.strip().toLowerCase()) {
+            case "name" -> ProductDAO.Sort.NAME;
+            case "issue" -> ProductDAO.Sort.ISSUE;
+            default -> ProductDAO.Sort.NEW;
+        };
     }
 
     private static Product read(HttpServletRequest request) {

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r">
-    <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261208m">
+    <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261210p">
     <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261208m">
     <title>Quản lý sản phẩm - Quản lý bán hàng</title>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r">
@@ -27,14 +27,24 @@
                 <div class="search-box">
                     <span class="search-icon"><i class="bi bi-search"></i></span>
                     <input type="search" id="searchInput" autocomplete="off"
-                           placeholder="Tìm tên hoặc mã">
+                           placeholder="Tìm sản phẩm, mã biến thể, giống, rang..."
+                           title="Tìm theo tên / mã sản phẩm, hoặc mã / tên / giống / sơ chế / mức rang của biến thể (gõ không dấu được)">
                 </div>
                 <div class="seg" id="productStatusFilter">
                     <button type="button" class="active" data-status="">Tất cả</button>
-                    <button type="button" data-status="ACTIVE">Đang bán</button>
+                    <button type="button" data-status="ISSUE" title="Sản phẩm đang KD có biến thể hết hàng, tồn thấp, lô chưa giá hoặc biến thể nháp">Cần xử lý</button>
                     <button type="button" data-status="INACTIVE">Ngừng KD</button>
                 </div>
-                <div class="list-meta" id="productCount"></div>
+                <div class="list-tools">
+                    <div class="list-meta" id="productCount"></div>
+                    <label class="sort-box">Xếp
+                        <select id="productSort">
+                            <option value="new">Mới thêm</option>
+                            <option value="name">Tên A-Z</option>
+                            <option value="issue">Cần xử lý trước</option>
+                        </select>
+                    </label>
+                </div>
                 <div id="productList" class="product-list"></div>
             </aside>
 
@@ -47,6 +57,6 @@
     <div id="toastRoot" class="toast-root"></div>
 
     <script src="../../assets/js/shared.js?v=20261210w"></script>
-    <script src="../../assets/js/minhpvth08530.js?v=20261208i"></script>
+    <script src="../../assets/js/minhpvth08530.js?v=20261210p"></script>
 </body>
 </html>

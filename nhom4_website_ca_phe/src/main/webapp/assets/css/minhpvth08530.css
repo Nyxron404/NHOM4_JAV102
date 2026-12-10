@@ -186,6 +186,29 @@ table.grid.compact th, table.grid.compact td { padding: 10px 9px; }
 .product-item .name { font-weight: bold; font-size: 15px; }
 .product-item .code { font-size: 12px; color: var(--muted); margin-top: 3px; font-family: Consolas, monospace; }
 .product-item .counts { font-size: 12px; color: var(--brown); margin-top: 6px; }
+.product-item .counts b { font-size: 13px; }
+.product-item .warn-text { color: #b3261e; }
+.product-item.holding { border-style: dashed; background: #fffaf0; }
+.product-item.holding.selected { background: #fbf4ec; }
+
+/* Nhãn việc cần xử lý trên thẻ sản phẩm */
+.product-item .flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.flag { font-size: 11px; line-height: 1; padding: 4px 7px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; }
+.flag-bad { background: #fdecea; color: #b3261e; border-color: #f5c2bd; }
+.flag-warn { background: #fff4e0; color: #9a5b00; border-color: #f3d39b; }
+.flag-muted { background: #f1ede9; color: #6b5d52; border-color: #e2dad2; }
+
+/* Biến thể khớp từ khóa tìm */
+.product-item .matched { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.matched-variant { text-align: left; background: #faf7f4; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
+  font-size: 12px; cursor: pointer; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matched-variant:hover { border-color: var(--orange); background: #fff; }
+
+/* Đếm + sắp xếp phía trên danh sách */
+.list-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0 8px; }
+.list-tools .list-meta { margin: 0; }
+.sort-box { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.sort-box select { font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 
 /* ---------- Badge trạng thái ---------- */
 .badge {
@@ -477,3 +500,11 @@ tr.lot-panel-row > td { padding: 0 8px 12px; background: rgba(176, 124, 70, .06)
 .lot-empty-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; margin-left: auto; }
 .lot-table { width: 100%; }
 .lot-table tr.lot-empty td { opacity: .55; }
+/* Ý 7 (10/12): mức báo sắp hết Tự động | Tự đặt */
+.min-seg { margin: 0; display: inline-flex; vertical-align: middle; }
+.min-seg button { font-size: 12px; padding: 3px 10px; }
+.min-input { width: 70px; text-align: right; margin-left: 6px; vertical-align: middle; }
+.min-input[hidden], .min-input + span[hidden] { display: none; }
+.text-red { color: var(--red); }
+.lot-table .row-actions { flex-direction: column; align-items: flex-end; gap: 2px; width: auto; }
+table.grid.lot-table th, table.grid.lot-table td { padding-left: 7px; padding-right: 7px; }

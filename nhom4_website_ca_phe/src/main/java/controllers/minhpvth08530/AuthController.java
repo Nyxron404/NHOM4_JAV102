@@ -131,6 +131,9 @@ public class AuthController extends BaseController {
             }
             case "setPin" -> {
                 HttpSession session = requireSession(request);
+                if (!AuthSession.pinRequired(session)) {
+                    throw new IllegalStateException("Chủ cửa hàng không dùng mã PIN khóa màn hình");
+                }
                 if (AuthSession.screenLocked(session)) {
                     throw new ApiException(423, "Màn hình đang khóa, hãy nhập PIN để mở");
                 }
@@ -142,6 +145,9 @@ public class AuthController extends BaseController {
             }
             case "lockScreen" -> {
                 HttpSession session = requireSession(request);
+                if (!AuthSession.pinRequired(session)) {
+                    throw new IllegalStateException("Chủ cửa hàng không dùng khóa màn hình");
+                }
                 if (!AuthSession.pinSet(session)) {
                     throw new IllegalStateException("Bạn chưa đặt mã PIN, hãy đặt PIN ở Hồ sơ cá nhân trước");
                 }

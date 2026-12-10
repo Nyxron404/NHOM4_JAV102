@@ -67,8 +67,11 @@ public class LotPriceDAO {
         try (Connection connection = DaoSupport.openConnection();
              PreparedStatement statement = connection.prepareStatement("""
                      SELECT l.lot_id, l.lot_code, l.weight_g, pi.invoice_date, l.roast_date, l.expiry_date,
-                            s.quantity_on_hand, l.sale_price,
+                            s.quantity_on_hand, l.sale_price, pil.net_unit_cost, pil.unit,
                             l.expiry_date < CURRENT_DATE AS is_expired,
+                            -- quầy chỉ bán lô có giá, còn hàng, HSD sau mốc fn_sell_cutoff() (cùng điều kiện trang Bán hàng)
+                            (l.sale_price IS NOT NULL AND s.quantity_on_hand > 0
+                             AND l.expiry_date > fn_sell_cutoff()) AS is_sellable,
                             nx.sale_price AS pending_price, nx.changed_at AS pending_at
                      FROM lots l
                      JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
@@ -95,7 +98,10 @@ public class LotPriceDAO {
                     lot.put("expiryDate", rs.getObject("expiry_date", LocalDate.class));
                     lot.put("quantityOnHand", rs.getInt("quantity_on_hand"));
                     lot.put("salePrice", rs.getBigDecimal("sale_price"));
+                    lot.put("unitCost", rs.getBigDecimal("net_unit_cost"));   // giá vốn 1 đơn vị sau chiết khấu
+                    lot.put("unit", rs.getString("unit"));
                     lot.put("expired", rs.getBoolean("is_expired"));
+                    lot.put("sellable", rs.getBoolean("is_sellable"));
                     lot.put("pendingPrice", rs.getBigDecimal("pending_price"));
                     lot.put("pendingAt", DaoSupport.getTime(rs, "pending_at"));
                     lots.add(lot);
@@ -135,15 +141,24 @@ public class LotPriceDAO {
         try (Connection connection = DaoSupport.openConnection()) {
             return DaoSupport.inTransaction(connection, c -> {
                 BigDecimal current;
+                BigDecimal cost;
                 try (PreparedStatement ps = c.prepareStatement(
-                        "SELECT sale_price FROM lots WHERE lot_id = ? FOR UPDATE")) {
+                        "SELECT l.sale_price, pil.net_unit_cost FROM lots l"
+                        + " JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id"
+                        + " WHERE l.lot_id = ? FOR UPDATE OF l")) {
                     ps.setLong(1, lotId);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (!rs.next()) {
                             throw new IllegalArgumentException("Không tìm thấy lô");
                         }
                         current = rs.getBigDecimal(1);
+                        cost = rs.getBigDecimal(2);
                     }
+                }
+                // Giá bán không được thấp hơn giá vốn của lô (Kai chốt 10/12)
+                if (cost != null && price.compareTo(cost) < 0) {
+                    throw new IllegalArgumentException("Giá bán không được thấp hơn giá vốn "
+                            + String.format("%,d", cost.longValue()).replace(',', '.') + "đ của lô");
                 }
                 if (scheduled) {
                     if (DaoSupport.exists(c, """

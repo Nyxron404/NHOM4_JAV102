@@ -403,13 +403,20 @@ public class AccountDAO {
         }
         try (Connection connection = DaoSupport.openConnection()) {
             DaoSupport.inTransaction(connection, c -> {
-                int updated = exec(c, """
+                Map<String, Object> target = one(c, """
+                        SELECT r.role_code FROM users u JOIN roles r ON r.role_id = u.role_id
+                        WHERE u.user_id = ? FOR UPDATE OF u
+                        """, userId);
+                if (target == null) {
+                    throw new IllegalArgumentException("Không tìm thấy tài khoản");
+                }
+                if ("OWNER".equals(target.get("roleCode"))) {
+                    throw new IllegalArgumentException("Chủ cửa hàng không dùng mã PIN khóa màn hình");
+                }
+                exec(c, """
                         UPDATE users SET pin_hash = ?, pin_set_at = now(), pin_failed_count = 0
                         WHERE user_id = ?
                         """, PasswordHasher.hash(pin), userId);
-                if (updated != 1) {
-                    throw new IllegalArgumentException("Không tìm thấy tài khoản");
-                }
                 exec(c, """
                         INSERT INTO audit_logs (user_id, action, entity_type, entity_id)
                         VALUES (?, 'RESET_USER_PIN', 'users', ?)

@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261210a" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208r" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/nhap-hang.css?v=20261210a" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/nhap-hang.css?v=20261210q" />
     <title>Nhập hàng</title>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r">
   </head>
@@ -74,14 +74,31 @@
           <form id="formNhap" autocomplete="off">
             <div class="nh-grid">
               <!-- Ảnh hóa đơn + AI -->
+              <!-- Khung ảnh hóa đơn + đọc AI: bố cục làm lại theo yêu cầu Kai 10/12 (minhpvth08530) -->
               <aside class="inv-card nh-scan" id="scanBox">
-                <div class="section-title">Ảnh hóa đơn</div>
-                <label class="nh-drop" for="fileImage">
-                  <img id="preview" alt="" />
-                  <span id="dropText"><i class="bi bi-camera"></i> Chụp hoặc chọn ảnh hóa đơn</span>
-                </label>
+                <div class="nh-scan-head">
+                  <div class="section-title mb-0">Ảnh hóa đơn</div>
+                  <span class="nh-scan-badge"><i class="bi bi-stars"></i> AI đọc giúp</span>
+                </div>
+                <div class="nh-drop-wrap" id="dropWrap">
+                  <label class="nh-drop" for="fileImage" id="dropZone">
+                    <img id="preview" alt="Ảnh hóa đơn đã chọn" />
+                    <span id="dropText" class="nh-drop-empty">
+                      <i class="bi bi-camera"></i>
+                      <b>Chụp hoặc chọn ảnh hóa đơn</b>
+                      <small>Kéo thả ảnh vào đây · JPG, PNG, WEBP ≤ 10MB</small>
+                    </span>
+                  </label>
+                </div>
                 <input type="file" id="fileImage" accept="image/jpeg,image/png,image/webp" capture="environment" hidden />
-                <button type="button" class="btn btn-lg w-100 mt-2" id="btnScan" disabled><i class="bi bi-magic"></i> Đọc ảnh bằng AI</button>
+                <div class="nh-imgtools" id="imgTools" hidden>
+                  <button type="button" class="btn btn-outline-secondary" id="btnEditImg" title="Xoay, cắt ảnh trước khi đọc"><i class="bi bi-crop"></i> Xoay, cắt</button>
+                  <label class="btn btn-outline-secondary" for="fileImage" title="Chọn ảnh khác"><i class="bi bi-arrow-repeat"></i> Đổi ảnh</label>
+                </div>
+                <div class="nh-dup" id="dupWarn"></div>
+                <button type="button" class="btn btn-primary btn-lg w-100 mt-2 nh-scan-btn" id="btnScan" disabled><i class="bi bi-magic"></i> Đọc ảnh bằng AI</button>
+                <div id="scanProgress" hidden></div>
+                <button type="button" class="btn btn-outline-secondary w-100 mt-2" id="btnCancelScan" hidden><i class="bi bi-x-circle"></i> Hủy đọc ảnh</button>
                 <div class="nh-status" id="scanStatus">Có ảnh thì bấm đọc để điền sẵn form, hoặc nhập tay.</div>
               </aside>
 
@@ -107,10 +124,9 @@
                 <div class="inv-card mt-2">
                   <div class="section-title">Hóa đơn</div>
                   <div class="row g-2">
-                    <div class="col-md-3 field"><label>Số hóa đơn</label><input type="text" id="invoiceNo" maxlength="40" placeholder="Không có thì để trống" /></div>
-                    <div class="col-md-3 field"><label>Ngày hóa đơn</label><input type="date" id="invoiceDate" /></div>
-                    <div class="col-md-3 field"><label>Tổng tiền trên hóa đơn</label><input type="text" inputmode="numeric" id="paperTotal" class="num" /></div>
-                    <div class="col-md-3 field"><label>Ghi chú</label><input type="text" id="note" maxlength="500" /></div>
+                    <div class="col-md-4 field"><label>Số hóa đơn</label><input type="text" id="invoiceNo" maxlength="40" placeholder="Không có thì để trống" /></div>
+                    <div class="col-md-4 field"><label>Ngày hóa đơn</label><input type="date" id="invoiceDate" /></div>
+                    <div class="col-md-4 field"><label>Tổng tiền trên hóa đơn</label><input type="text" inputmode="numeric" id="paperTotal" class="num" /></div>
                   </div>
                 </div>
               </div>
@@ -120,7 +136,7 @@
             <div class="inv-card mt-2">
               <div class="section-title d-flex align-items-center">
                 Dòng hàng
-                <span class="nh-sub ms-2">Mỗi dòng thành 1 lô. Biến thể và hạn sử dụng để trống được, bổ sung sau.</span>
+                <span class="nh-sub ms-2">Mỗi dòng thành 1 lô. Giá vốn là giá nhập trên hóa đơn; giá bán đặt riêng ở dòng Lô, không thấp hơn giá vốn. Biến thể, HSD, giá bán để trống được, bổ sung sau.</span>
               </div>
               <div class="table-responsive">
                 <table class="table nh-lines">
@@ -130,8 +146,7 @@
                       <th class="c-name">Tên hàng</th>
                       <th class="c-unit">ĐVT</th>
                       <th class="c-qty num">SL</th>
-                      <th class="c-money num">Đơn giá</th>
-                      <th class="c-money num">Chiết khấu</th>
+                      <th class="c-money num" title="Giá nhập 1 đơn vị trên hóa đơn">Giá vốn / đơn vị</th>
                       <th class="c-money num">Thành tiền</th>
                       <th class="c-del"></th>
                     </tr>
@@ -141,7 +156,7 @@
                     <tr>
                       <td colspan="3"><button type="button" class="btn" id="btnAddLine"><i class="bi bi-plus-lg"></i> Thêm dòng</button></td>
                       <td class="num fw-bold" id="sumQty">0</td>
-                      <td colspan="2" class="num">Cộng</td>
+                      <td class="num">Cộng</td>
                       <td class="num fw-bold money" id="sumTotal">0</td>
                       <td></td>
                     </tr>
@@ -183,13 +198,16 @@
             </div>
           </div>
 
+          <!-- [Minh] Lô vừa bổ sung xong: đã có QR, in tem -->
+          <div class="nh-qr-ready" id="qrReady" hidden></div>
+
           <!-- Gán hàng loạt cho các lô đã tick -->
           <div class="nh-bulk" id="bulkBar">
             <div class="nh-bulk-info"><b id="bulkCount">0</b> lô đã chọn</div>
             <div class="field"><label>Biến thể</label><select id="bVariant"></select></div>
             <div class="field"><label>Hạn sử dụng</label><input type="date" id="bExpiry" /></div>
             <div class="field"><label>Ngày sản xuất</label><input type="date" id="bRoast" /></div>
-            <div class="field"><label>Giá bán</label><input type="text" inputmode="numeric" id="bPrice" class="num" /></div>
+            <div class="field"><label>Giá bán (≥ giá vốn)</label><input type="text" inputmode="numeric" id="bPrice" class="num" /></div>
             <button class="btn btn-primary btn-lg" id="btnBulk"><i class="bi bi-check2-all"></i> Gán cho lô đã chọn</button>
           </div>
 
@@ -198,7 +216,7 @@
               <tr>
                 <th><input type="checkbox" id="chkAll" /></th>
                 <th>Mã lô</th><th>Tên hàng trên hóa đơn</th><th>Nhà cung cấp</th><th class="num">Tồn</th>
-                <th>Biến thể</th><th>Hạn sử dụng</th><th class="num">Giá bán</th><th></th>
+                <th>Biến thể</th><th>Hạn sử dụng</th><th class="num">Giá vốn</th><th class="num">Giá bán</th><th></th>
               </tr>
             </thead>
             <tbody id="pendRows"></tbody>
@@ -216,12 +234,15 @@
           </div>
           <div class="nh-detail-grid">
             <div class="inv-card" id="dInfo"></div>
-            <a class="inv-card nh-detail-img" id="dImgLink" target="_blank" rel="noopener"><img id="dImg" alt="Ảnh hóa đơn" /></a>
+            <div class="inv-card nh-detail-img" id="dImgLink">
+              <img id="dImg" alt="Ảnh hóa đơn" />
+              <div class="nh-img-missing" id="dImgMissing" hidden><i class="bi bi-image"></i><span></span></div>
+            </div>
           </div>
           <table class="table table-sm mt-2">
             <thead>
-              <tr><th>STT</th><th>Tên hàng</th><th>ĐVT</th><th class="num">SL</th><th class="num">Đơn giá</th>
-                  <th class="num">Chiết khấu</th><th class="num">Thành tiền</th><th>Biến thể</th></tr>
+              <tr><th>STT</th><th>Tên hàng</th><th>ĐVT</th><th class="num">SL</th><th class="num">Giá vốn</th>
+                  <th class="num">Thành tiền</th><th>Biến thể</th></tr>
             </thead>
             <tbody id="dLines"></tbody>
           </table>
@@ -241,7 +262,11 @@
             <div class="col-6 field"><label>Hạn sử dụng</label><input type="date" id="eExpiry" /></div>
             <div class="col-6 field"><label>Ngày sản xuất</label><input type="date" id="eRoast" /></div>
           </div>
-          <div class="field mt-2"><label>Giá bán</label><input type="text" inputmode="numeric" id="ePrice" class="num" /></div>
+          <div class="row g-2 mt-1">
+            <div class="col-6 field"><label>Giá vốn</label><input type="text" id="eCost" class="num" readonly tabindex="-1" /></div>
+            <div class="col-6 field"><label>Giá bán</label><input type="text" inputmode="numeric" id="ePrice" class="num" /></div>
+          </div>
+          <div class="nh-sub mt-1" id="eMargin"></div>
           <div class="modal-actions">
             <a href="#" class="btn" data-close>Đóng</a>
             <button class="btn btn-primary btn-lg" id="btnSaveLot"><i class="bi bi-check2"></i> Lưu</button>
@@ -278,17 +303,17 @@
         <td class="c-unit"><input type="text" name="unit" maxlength="20" /></td>
         <td class="c-qty"><input type="number" name="quantity" min="1" class="num" /></td>
         <td class="c-money"><input type="text" inputmode="numeric" name="unitPrice" class="num" /></td>
-        <td class="c-money"><input type="text" inputmode="numeric" name="discount" class="num" /></td>
         <td class="c-money num fw-bold money lineTotal">0</td>
         <td class="c-del"><button type="button" class="icon-btn btnDel" title="Xóa dòng"><i class="bi bi-trash"></i></button></td>
       </tr>
       <tr class="nh-line-sub">
         <td></td>
-        <td colspan="7">
+        <td colspan="6">
           <div class="nh-lot">
             <span class="nh-lot-tag"><i class="bi bi-box"></i> Lô</span>
             <div class="field nh-f-variant"><label>Biến thể</label><select name="variantId"></select></div>
             <div class="field nh-f-weight"><label>Khối lượng g</label><input type="number" min="1" name="weightG" class="num" /></div>
+            <div class="field nh-f-price"><label>Giá bán / đơn vị</label><input type="text" inputmode="numeric" name="salePrice" class="num" placeholder="Trống = giá lô trước" /></div>
             <div class="field"><label>Hạn sử dụng</label><input type="date" name="expiryDate" /></div>
             <div class="field"><label>Ngày sản xuất</label><input type="date" name="roastDate" /></div>
             <span class="nh-lot-state"></span>
@@ -298,6 +323,8 @@
     </template>
 
     <script src="../../assets/js/shared.js?v=20261210w"></script>
-    <script src="../../assets/js/longdtta00178/nhap-hang.js?v=20261210a"></script>
+    <script src="../../assets/js/minhpvth08530-ai-quet-anh.js?v=20261210c"></script>
+    <script src="../../assets/js/minhpvth08530-chon-bien-the.js?v=20261210c"></script>
+    <script src="../../assets/js/longdtta00178/nhap-hang.js?v=20261210q"></script>
   </body>
 </html>

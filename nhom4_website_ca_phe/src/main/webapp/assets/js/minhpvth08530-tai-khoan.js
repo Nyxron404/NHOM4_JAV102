@@ -389,6 +389,20 @@
             $("#permList").innerHTML = perms.map((x) =>
                 `<span title="${esc(x.module)} · ${esc(x.permissionCode)}">${esc(x.permissionName)}</span>`).join("")
                 || '<span class="acc-hint">Vai trò chưa có quyền nào</span>';
+            // Danh sách quyền dài: mặc định ẩn, bấm nút để hiện / ẩn
+            const toggle = $("#permToggle");
+            const list = $("#permList");
+            const setOpen = (open) => {
+                list.hidden = !open;
+                toggle.setAttribute("aria-expanded", String(open));
+                toggle.innerHTML = open
+                    ? 'Ẩn quyền <span class="caret-up">▴</span>'
+                    : `Xem quyền (${perms.length}) <span>▾</span>`;
+            };
+            toggle.hidden = false;
+            setOpen(!list.hidden && list.dataset.ready === "1");
+            list.dataset.ready = "1";
+            toggle.onclick = () => setOpen(list.hidden);
             $("#chkActive").checked = p.status === "ACTIVE";
             $("#chkManager").checked = perms.some((x) => x.permissionCode === "USER_MANAGE");
             $("#loginInfo").textContent = `Tạo ngày ${dateTime(p.createdAt)} · Đăng nhập gần nhất ${dateTime(p.lastLoginAt)}`;
@@ -521,6 +535,7 @@
                 <th class="center">Quyền admin/chủ cửa hàng?</th><th class="center">Cho phép đăng nhập?</th>`;
             const rows = result.rows.map((u) => {
                 const self = u.userId === state.me.userId;
+                const owner = u.roleCode === "OWNER";   // chủ cửa hàng không dùng PIN khóa màn hình
                 const open = state.open === u.userId;
                 return `<tr class="row-main ${open ? "open" : ""}" data-id="${u.userId}">
                     <td class="caret"><span>▶</span></td>
@@ -539,12 +554,12 @@
                         <tr><th>Tên</th><td>${esc(u.fullName)}</td><th>Vai trò</th><td>${esc(u.roleName)}</td></tr>
                         <tr><th>Điện thoại</th><td>${esc(u.phone || "")}</td><th>Ngày tạo</th><td>${dateTime(u.createdAt)}</td></tr>
                         <tr><th>Email</th><td>${esc(u.email || "")}</td><th>Đăng nhập gần nhất</th><td>${dateTime(u.lastLoginAt)}</td></tr>
-                        <tr><th>Mã PIN</th><td colspan="3">${u.pinSet ? "Đã đặt " + dateTime(u.pinSetAt) : "Chưa đặt"}${u.pinFailedCount ? ` · nhập sai ${u.pinFailedCount} lần liên tiếp` : ""}</td></tr>
+                        ${owner ? "" : `<tr><th>Mã PIN</th><td colspan="3">${u.pinSet ? "Đã đặt " + dateTime(u.pinSetAt) : "Chưa đặt"}${u.pinFailedCount ? ` · nhập sai ${u.pinFailedCount} lần liên tiếp` : ""}</td></tr>`}
                       </table>
                       <div class="detail-buttons">
                         ${self ? "" : `<button type="button" class="btn-big warn" data-act="delete">
                           <svg viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-3 6h12l-1 12H7L6 9Zm4 2v8h1.5v-8H10Zm3.5 0v8H15v-8h-1.5Z"/></svg> Xoá</button>`}
-                        ${self ? "" : `<button type="button" class="btn-big" data-act="pin">
+                        ${self || owner ? "" : `<button type="button" class="btn-big outline" data-act="pin">
                           <i class="bi bi-shield-lock"></i> Đặt lại PIN</button>`}
                         <button type="button" class="btn-big primary" data-act="edit">
                           <svg viewBox="0 0 24 24"><path d="M4 17.2V20h2.8l8.3-8.3-2.8-2.8L4 17.2Zm13.7-7.5a1 1 0 0 0 0-1.4L15.7 6.3a1 1 0 0 0-1.4 0l-1.1 1.1 2.8 2.8 1.7-1.5ZM14 18h6v2h-6v-2Z"/></svg> Cập nhật</button>

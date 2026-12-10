@@ -43,7 +43,7 @@ public class PurchaseDAO {
 
     /** Một dòng hàng trên form. variantId / weightG / expiry / roast được để trống. */
     public record Line(String name, String unit, Integer variantId, int quantity, BigDecimal unitPrice,
-                       BigDecimal discount, Integer weightG, LocalDate expiry, LocalDate roast) {}
+                       BigDecimal discount, Integer weightG, LocalDate expiry, LocalDate roast, BigDecimal salePrice) {}
 
     /** Phần đầu hóa đơn. supplierId = null -> tìm theo SĐT / tên, không có thì tạo NCC mới. */
     public record Header(Integer supplierId, String supplierName, String supplierPhone, String supplierAddress,
@@ -97,9 +97,13 @@ public class PurchaseDAO {
                     """));
             m.put("variants", rows(con, """
                     SELECT v.variant_id AS id, v.variant_code AS code, v.variant_name AS name, v.weight_g, v.status,
-                           p.product_name
+                           p.product_name, rl.roast_name, g.grind_name, pm.process_name
                     FROM product_variants v JOIN products p ON p.product_id = v.product_id
-                    WHERE v.status <> 'INACTIVE' ORDER BY v.variant_name, v.weight_g
+                    LEFT JOIN roast_levels rl ON rl.roast_level_id = v.roast_level_id
+                    LEFT JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
+                    LEFT JOIN processing_methods pm ON pm.process_id = v.process_id
+                    -- (Minh 10/12) thêm cách rang / độ xay / sơ chế để ô chọn biến thể hiện rõ, lọc được
+                    WHERE v.status <> 'INACTIVE' ORDER BY p.product_name, v.variant_name, rl.roast_name, g.grind_name
                     """));
             m.put("mappings", rows(con, """
                     SELECT m.mapping_id AS id, m.supplier_id, m.supplier_item_code AS item_key, m.variant_id
@@ -253,8 +257,13 @@ public class PurchaseDAO {
                     if (weight == null && line.variantId() != null) weight = variantWeight(con, line.variantId());
                     String code = String.format("LOT%s-%03d", day, ++seq);
                     long lotId = insertLot(con, lineId, code, weight, line.roast(), line.expiry(), null);
+                    if (line.salePrice() != null) {
+                        // Giá bán nhập ngay trên form (Minh 10/12): đã kiểm tra >= giá vốn ở checkLine
+                        exec(con, "UPDATE lots SET sale_price = ? WHERE lot_id = ?", line.salePrice(), lotId);
+                        priceHistory(con, lotId, line.salePrice(), userId, "Đặt giá khi nhập hàng");
+                    }
                     if (line.variantId() != null) {
-                        inheritPrice(con, lotId, line.variantId(), weight, userId);
+                        if (line.salePrice() == null) inheritPrice(con, lotId, line.variantId(), weight, userId);
                         saveMapping(con, supplierId, line.name(), line.variantId());
                     }
                     movement(con, lotId, "IMPORT", line.quantity(), userId);
@@ -300,9 +309,18 @@ public class PurchaseDAO {
                 throw new IllegalArgumentException("Dòng " + n + ": khối lượng " + w + "g khác biến thể đã chọn (" + vw + "g)");
             }
         }
+        if (l.salePrice() != null) {
+            // Giá bán không được thấp hơn giá vốn 1 đơn vị (sau chiết khấu) - Kai chốt 10/12
+            BigDecimal cost = netUnitCost(l.unitPrice(), disc, l.quantity());
+            if (l.salePrice().compareTo(cost) < 0) {
+                throw new IllegalArgumentException("Dòng " + n + ": giá bán " + vnd(l.salePrice())
+                        + " thấp hơn giá vốn " + vnd(cost));
+            }
+        }
         String unit = nfc(l.unit());
         if (unit != null && unit.length() > 20) unit = unit.substring(0, 20);
-        return new Line(name, unit, l.variantId(), l.quantity(), l.unitPrice(), disc, l.weightG(), l.expiry(), l.roast());
+        return new Line(name, unit, l.variantId(), l.quantity(), l.unitPrice(), disc, l.weightG(), l.expiry(), l.roast(),
+                l.salePrice());
     }
 
     /** NCC chọn sẵn (bổ sung SĐT / địa chỉ nếu NCC chưa có), hoặc tìm theo SĐT rồi tên, không có thì tạo mới. */
@@ -414,6 +432,13 @@ public class PurchaseDAO {
                 """, variantId, lotId, weight);
         if (r.isEmpty()) return;
         BigDecimal price = (BigDecimal) r.get(0).get("salePrice");
+        // Giá lô trước thấp hơn giá vốn lô này (giá nhập tăng): không kế thừa, để lô chờ bổ sung giá bán
+        List<Map<String, Object>> c = rows(con, """
+                SELECT pl.net_unit_cost FROM lots lo JOIN purchase_invoice_lines pl ON pl.purchase_line_id = lo.purchase_line_id
+                WHERE lo.lot_id = ?
+                """, lotId);
+        BigDecimal cost = c.isEmpty() ? null : (BigDecimal) c.get(0).get("netUnitCost");
+        if (cost != null && price.compareTo(cost) < 0) return;
         try (PreparedStatement ps = con.prepareStatement(
                 "UPDATE lots SET sale_price = ? WHERE lot_id = ? AND sale_price IS NULL")) {
             ps.setBigDecimal(1, price);
@@ -449,6 +474,17 @@ public class PurchaseDAO {
     private Integer variantWeight(Connection con, int variantId) throws SQLException {
         List<Map<String, Object>> r = rows(con, "SELECT weight_g FROM product_variants WHERE variant_id = ?", variantId);
         return r.isEmpty() ? null : (Integer) r.get(0).get("weightG");
+    }
+
+    /** Giá vốn 1 đơn vị sau chiết khấu, làm tròn đồng (giống cột net_unit_cost). */
+    private static BigDecimal netUnitCost(BigDecimal unitPrice, BigDecimal discount, int quantity) {
+        BigDecimal d = discount == null ? BigDecimal.ZERO : discount;
+        return unitPrice.multiply(BigDecimal.valueOf(quantity)).subtract(d)
+                .divide(BigDecimal.valueOf(quantity), 0, java.math.RoundingMode.HALF_UP);
+    }
+
+    private static String vnd(BigDecimal v) {
+        return String.format("%,d", v.longValue()).replace(',', '.') + "đ";
     }
 
     private BigDecimal lotPrice(Connection con, long lotId) throws SQLException {
@@ -524,7 +560,8 @@ public class PurchaseDAO {
                 for (Long lotId : lotIds) {
                     List<Map<String, Object>> r = rows(con, """
                             SELECT lo.lot_code, lo.weight_g, lo.roast_date, lo.expiry_date, lo.sale_price,
-                                   l.purchase_line_id, l.variant_id, l.supplier_item_name, pi.supplier_id, pi.status
+                                   l.purchase_line_id, l.variant_id, l.supplier_item_name, pi.supplier_id, pi.status,
+                                   l.net_unit_cost
                             FROM lots lo
                             JOIN purchase_invoice_lines l ON l.purchase_line_id = lo.purchase_line_id
                             JOIN purchase_invoices pi ON pi.purchase_invoice_id = l.purchase_invoice_id
@@ -562,6 +599,11 @@ public class PurchaseDAO {
                         exec(con, "UPDATE lots SET expiry_date = ?, roast_date = ? WHERE lot_id = ?", newExp, newRoast, lotId);
                     }
                     if (salePrice != null) {
+                        BigDecimal cost = (BigDecimal) lot.get("netUnitCost");
+                        if (cost != null && salePrice.compareTo(cost) < 0) {
+                            throw new IllegalArgumentException("Lô " + code + ": giá bán " + vnd(salePrice)
+                                    + " thấp hơn giá vốn " + vnd(cost));
+                        }
                         BigDecimal old = (BigDecimal) lot.get("salePrice");
                         if (old == null || old.compareTo(salePrice) != 0) {
                             exec(con, "UPDATE lots SET sale_price = ? WHERE lot_id = ?", salePrice, lotId);

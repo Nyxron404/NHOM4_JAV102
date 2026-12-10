@@ -286,9 +286,13 @@ public final class LotQrService {
 
     private static final String LABEL_SQL = """
             SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.qr_url, lo.qr_public_id,
-                   COALESCE(v.variant_name || COALESCE(' ' || v.weight_g || 'g', ''), pil.supplier_item_name) AS sku
+                   COALESCE(v.variant_name || COALESCE(' · ' || g.grind_name, '')
+                            || COALESCE(' · ' || COALESCE(lo.weight_g, v.weight_g) || 'g', ''),
+                            pil.supplier_item_name) AS sku
             FROM lots lo
             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
+            -- [Minh 10/12] dòng 2 thêm độ xay (tên biến thể giống nhau giữa các độ xay), khối lượng lấy theo lô
+            LEFT JOIN grind_sizes g ON g.grind_size_id = (SELECT grind_size_id FROM product_variants WHERE variant_id = pil.variant_id)
             -- [3 lớp] bảng packages đã bỏ: dòng chữ thứ 2 trên tem = tên biến thể + khối lượng (thay SKU)
             -- [Nhập hàng theo hóa đơn - longdtta00178] lô chưa gán biến thể vẫn có tem: in tên hàng trên hóa đơn
             LEFT JOIN product_variants v ON v.variant_id = pil.variant_id
@@ -345,8 +349,75 @@ public final class LotQrService {
         return cloudinary() != null;
     }
 
+    /** [Minh 10/12] Lô đủ điều kiện bán = đã gán biến thể, có HSD và giá bán. Chỉ lô này mới tạo QR / in tem. */
+    private static final String READY_SQL = "pil.variant_id IS NOT NULL AND lo.expiry_date IS NOT NULL AND lo.sale_price IS NOT NULL";
+
+    /** Trong các lô truyền vào, lô nào đã đủ điều kiện bán (giữ thứ tự lot_id). */
+    public static List<Long> readyLotIds(List<Long> lotIds) throws SQLException {
+        List<Long> ids = new ArrayList<>();
+        if (lotIds == null || lotIds.isEmpty()) return ids;
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement("SELECT lo.lot_id FROM lots lo "
+                     + "JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id "
+                     + "WHERE lo.lot_id = ANY (CAST(? AS BIGINT[])) AND " + READY_SQL + " ORDER BY lo.lot_id")) {
+            ps.setArray(1, con.createArrayOf("bigint", lotIds.toArray(new Long[0])));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) ids.add(rs.getLong(1));
+            }
+        }
+        return ids;
+    }
+
+    /** Lô đủ điều kiện bán của 1 phiếu nhập (sau khi lưu phiếu: hiện nút In tem). */
+    public static List<Long> readyLotIdsOfInvoice(long purchaseInvoiceId) throws SQLException {
+        List<Long> ids = new ArrayList<>();
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement("SELECT lo.lot_id FROM lots lo "
+                     + "JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id "
+                     + "WHERE pil.purchase_invoice_id = ? AND " + READY_SQL + " ORDER BY lo.lot_id")) {
+            ps.setLong(1, purchaseInvoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) ids.add(rs.getLong(1));
+            }
+        }
+        return ids;
+    }
+
+    /** Tồn hiện tại của từng lô (số tem cần in = số túi). */
+    public static Map<Long, Integer> stockOf(List<Long> lotIds) throws SQLException {
+        Map<Long, Integer> stock = new java.util.HashMap<>();
+        if (lotIds == null || lotIds.isEmpty()) return stock;
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement(
+                     "SELECT lot_id, quantity_on_hand FROM v_lot_stock WHERE lot_id = ANY (CAST(? AS BIGINT[]))")) {
+            ps.setArray(1, con.createArrayOf("bigint", lotIds.toArray(new Long[0])));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) stock.put(rs.getLong(1), rs.getInt(2));
+            }
+        }
+        return stock;
+    }
+
+    /**
+     * Sau khi Bổ sung lô: tạo (hoặc vẽ lại vì tên / HSD trên tem đổi) QR cho các lô vừa đủ điều kiện bán.
+     * Lỗi mạng / Cloudinary chỉ ghi log. @return danh sách lô đủ điều kiện bán
+     */
+    public static List<Long> refreshLots(List<Long> lotIds) {
+        try {
+            List<Long> ready = readyLotIds(lotIds);
+            if (cloudinary() != null) {
+                for (LotLabel lot : findByIds(ready)) upload(lot);
+            }
+            return ready;
+        } catch (Exception e) {
+            System.err.println("[LotQrService] Không tạo được QR sau khi bổ sung lô: " + e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
     /**
      * Tạo + upload QR cho các lô CHƯA có qr_url. purchaseInvoiceId = null -> mọi lô.
+     * [Minh 10/12] Chỉ lô đủ điều kiện bán (có biến thể, HSD, giá bán); lô chờ bổ sung tạo QR khi bổ sung xong.
      * Gọi SAU khi commit phiếu nhập (upload mạng không nằm trong transaction).
      * @return số lô đã tạo QR (0 nếu chưa cấu hình Cloudinary)
      */
@@ -361,6 +432,7 @@ public final class LotQrService {
                      JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
                      WHERE lo.qr_url IS NULL
                        AND pi.status = 'CONFIRMED'
+                       AND pil.variant_id IS NOT NULL AND lo.expiry_date IS NOT NULL AND lo.sale_price IS NOT NULL
                        AND (CAST(? AS BIGINT) IS NULL OR pil.purchase_invoice_id = CAST(? AS BIGINT))
                      ORDER BY lo.lot_id
                      """)) {
@@ -464,9 +536,9 @@ public final class LotQrService {
     }
 
     private static Cloudinary cloudinary() {
-        String url = System.getProperty("CLOUDINARY_URL");
-        if (url == null || url.isBlank()) url = System.getenv("CLOUDINARY_URL");
-        return url == null || url.isBlank() ? null : new Cloudinary(url.strip());
+        // [Minh 10/12] đọc CLOUDINARY_URL chung với ảnh hóa đơn (bỏ tiền tố "CLOUDINARY_URL=", dấu nháy)
+        String url = controllers.minhpvth08530.InvoiceImageStorage.cloudinaryUrl();
+        return url == null ? null : new Cloudinary(url);
     }
 
     private static Connection connect() throws SQLException {

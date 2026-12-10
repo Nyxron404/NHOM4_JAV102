@@ -33,7 +33,7 @@ public class ProductVariantDAO {
                    COALESCE(vs.quantity_on_hand, 0) AS quantity_on_hand,
                    COALESCE(vs.is_low_stock, false) AS is_low_stock,
                    COALESCE(vs.is_out_of_stock, false) AS is_out_of_stock,
-                   lt.lot_count, lt.unpriced_lot_count, lt.current_price,
+                   lt.lot_count, lt.unpriced_lot_count, lt.current_price, pw.price_by_weight,
                    (EXISTS (SELECT 1 FROM purchase_invoice_lines x WHERE x.variant_id = v.variant_id)
                     OR EXISTS (SELECT 1 FROM sales_invoice_lines y WHERE y.variant_id = v.variant_id)) AS traded
             FROM product_variants v
@@ -44,17 +44,32 @@ public class ProductVariantDAO {
                        FROM v_variant_weight_stock GROUP BY variant_id) vs ON vs.variant_id = v.variant_id
             LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS lot_count,
-                       COUNT(*) FILTER (WHERE s.quantity_on_hand > 0 AND l.sale_price IS NULL) AS unpriced_lot_count,
-                       -- giá của lô còn hàng, còn hạn sẽ bán trước (FIFO theo hạn dùng)
+                       -- lô còn hàng, còn hạn bán (HSD sau fn_sell_cutoff()) nhưng chưa có giá: quầy không bán được
+                       COUNT(*) FILTER (WHERE s.quantity_on_hand > 0 AND l.sale_price IS NULL
+                                          AND l.expiry_date > fn_sell_cutoff()) AS unpriced_lot_count,
+                       -- giá của lô quầy sẽ bán trước (FIFO theo hạn dùng), cùng điều kiện trang Bán hàng
                        (ARRAY_AGG(l.sale_price ORDER BY l.expiry_date, l.lot_id)
                             FILTER (WHERE s.quantity_on_hand > 0 AND l.sale_price IS NOT NULL
-                                      AND l.expiry_date >= CURRENT_DATE))[1] AS current_price
+                                      AND l.expiry_date > fn_sell_cutoff()))[1] AS current_price
                 FROM lots l
                 JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                 JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
                 JOIN v_lot_stock s ON s.lot_id = l.lot_id
                 WHERE pil.variant_id = v.variant_id AND pi.status <> 'CANCELLED'
             ) lt ON true
+            LEFT JOIN LATERAL (
+                -- giá quầy đang bán theo từng khối lượng: "250:120000,500:230000"
+                SELECT string_agg(w.weight_g || ':' || w.sale_price, ',' ORDER BY w.weight_g) AS price_by_weight
+                FROM (SELECT DISTINCT ON (l.weight_g) l.weight_g, l.sale_price
+                      FROM lots l
+                      JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
+                      JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
+                      JOIN v_lot_stock s ON s.lot_id = l.lot_id
+                      WHERE pil.variant_id = v.variant_id AND pi.status <> 'CANCELLED'
+                        AND l.weight_g IS NOT NULL AND s.quantity_on_hand > 0
+                        AND l.sale_price IS NOT NULL AND l.expiry_date > fn_sell_cutoff()
+                      ORDER BY l.weight_g, l.expiry_date, l.lot_id) w
+            ) pw ON true
             LEFT JOIN growing_regions r ON r.region_id = v.region_id
             LEFT JOIN coffee_varieties cv ON cv.variety_id = v.variety_id
             LEFT JOIN processing_methods pm ON pm.process_id = v.process_id
@@ -122,9 +137,10 @@ public class ProductVariantDAO {
                     SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND status = 'ACTIVE')
                     """, variant.getProductId());
             String status = productActive && variant.isComplete() ? "ACTIVE" : "DRAFT";
-            // Mã để trống -> tự tạo theo tên hiển thị (codeHint = tên + giống + sơ chế), thêm -2, -3... nếu trùng
-            String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), codeSource(variant, name),
-                    "Mã biến thể", "SP", "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ?)");
+            // Mã để trống -> mã theo quy tắc CD-BW-12 (đủ giống, sơ chế, rang, xay); chưa đủ thì theo tên hiển thị
+            String code = autoOrInput(connection, variant.getVariantCode(), null, codeSource(variant, name),
+                    VariantCodes.base(connection, variant.getProductId(), variant.getVarietyId(),
+                            variant.getProcessId(), variant.getRoastLevelId(), variant.getGrindSizeId()));
             String sql = """
                     INSERT INTO product_variants
                         (product_id, variant_code, variant_name, region_id, variety_id, process_id,
@@ -163,12 +179,10 @@ public class ProductVariantDAO {
     public boolean update(ProductVariant variant) throws SQLException {
         String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
         try (Connection connection = DaoSupport.openConnection()) {
-            String code = DaoSupport.codeOrAuto(connection, variant.getVariantCode(), codeSource(variant, name),
-                    "Mã biến thể", "SP", "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ? AND variant_id <> "
-                            + variant.getVariantId() + ")");
             checkTargetProduct(connection, variant.getProductId());
             Integer targetProduct = variant.getProductId() != null ? variant.getProductId()
                     : currentProductId(connection, variant.getVariantId());
+            String code = updateCode(connection, variant, targetProduct, name);
             Integer targetRegion = productOrigin(connection, targetProduct)[1];
             checkLocked(connection, variant.getVariantId(), false, "grind_size_id", variant.getGrindSizeId());
             checkLocked(connection, variant.getVariantId(), false, "region_id", targetRegion);
@@ -245,6 +259,58 @@ public class ProductVariantDAO {
                 """, productId, varietyId)) {
             throw new IllegalArgumentException("Giống cà phê không thuộc loài của sản phẩm");
         }
+    }
+
+    /**
+     * Mã nhập tay thì kiểm tra định dạng; để trống thì lấy mã theo quy tắc (ruleBase, VD CD-BW-12),
+     * chưa đủ thuộc tính (ruleBase null) thì sinh theo tên như cũ. Trùng thì thêm -2, -3...
+     */
+    private static String autoOrInput(Connection connection, String input, Integer variantId, String nameSource,
+                                      String ruleBase) throws SQLException {
+        if (input != null && !input.isBlank()) {
+            return DaoSupport.code(input, "Mã biến thể");
+        }
+        if (ruleBase != null) {
+            return VariantCodes.unique(connection, ruleBase, variantId);
+        }
+        return DaoSupport.codeOrAuto(connection, null, nameSource, "Mã biến thể", "SP",
+                "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ?"
+                        + (variantId == null ? "" : " AND variant_id <> " + variantId) + ")");
+    }
+
+    /**
+     * Mã khi sửa biến thể: để trống -> mã theo quy tắc; giữ nguyên mã cũ mà mã cũ đang là mã theo quy tắc
+     * (VD CD-BW-12) và đổi độ xay / sản phẩm -> sinh lại cho khớp (CD-BW-13). Mã tự đặt thì giữ nguyên.
+     */
+    private static String updateCode(Connection connection, ProductVariant variant, Integer targetProduct,
+                                     String name) throws SQLException {
+        int id = variant.getVariantId();
+        String input = variant.getVariantCode();
+        String current = null;
+        Integer varietyId = null, processId = null, roastId = null;
+        try (PreparedStatement ps = connection.prepareStatement("""
+                SELECT variant_code, variety_id, process_id, roast_level_id
+                FROM product_variants WHERE variant_id = ?
+                """)) {
+            ps.setInt(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    current = rs.getString(1);
+                    varietyId = DaoSupport.getNullableInt(rs, "variety_id");
+                    processId = DaoSupport.getNullableInt(rs, "process_id");
+                    roastId = DaoSupport.getNullableInt(rs, "roast_level_id");
+                }
+            }
+        }
+        String newBase = VariantCodes.base(connection, targetProduct, varietyId, processId, roastId,
+                variant.getGrindSizeId());
+        boolean keepsRuleCode = input != null && input.strip().equalsIgnoreCase(current == null ? "" : current)
+                && VariantCodes.matches(current, VariantCodes.baseOf(connection, id));
+        if (keepsRuleCode && newBase != null) {
+            return VariantCodes.matches(current, newBase) ? DaoSupport.code(input, "Mã biến thể")
+                    : VariantCodes.unique(connection, newBase, id);
+        }
+        return autoOrInput(connection, input, id, codeSource(variant, name), newBase);
     }
 
     /** Nguồn sinh mã khi để trống: tên hiển thị do giao diện gửi (codeHint), không có thì dùng tên. */
@@ -358,9 +424,9 @@ public class ProductVariantDAO {
                     "region_id", variant.getRegionId(), "variety_id", variant.getVarietyId(),
                     "process_id", variant.getProcessId(), "roast_level_id", variant.getRoastLevelId(),
                     "grind_size_id", variant.getGrindSizeId());
-            String code = DaoSupport.codeOrAuto(connection, input, codeSource(variant, name), "Mã biến thể", "SP",
-                    "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ? AND variant_id <> "
-                            + variant.getVariantId() + ")");
+            String code = autoOrInput(connection, input, variant.getVariantId(), codeSource(variant, name),
+                    VariantCodes.base(connection, targetProduct, variant.getVarietyId(), variant.getProcessId(),
+                            variant.getRoastLevelId(), variant.getGrindSizeId()));
             checkTargetProduct(connection, variant.getProductId());
             try (PreparedStatement statement = connection.prepareStatement("""
                      UPDATE product_variants
@@ -584,10 +650,14 @@ public class ProductVariantDAO {
             return DaoSupport.inTransaction(connection, c -> {
                 boolean nameColumn = "variety_id".equals(column) || "process_id".equals(column);
                 String[] before = nameColumn ? nameInfo(c, variantId) : null;
+                String ruleBefore = VariantCodes.baseOf(c, variantId);
                 int changed = DaoSupport.update(c,
                         "UPDATE product_variants SET " + column + " = ? WHERE variant_id = ?", value, variantId);
                 if (changed == 1 && before != null) {
                     regenerateName(c, variantId, before);
+                }
+                if (changed == 1) {
+                    regenerateRuleCode(c, variantId, ruleBefore);
                 }
                 return changed == 1;
             });
@@ -637,6 +707,21 @@ public class ProductVariantDAO {
         DaoSupport.update(connection,
                 "UPDATE product_variants SET variant_name = ?, variant_code = ? WHERE variant_id = ?",
                 newName, newCode, variantId);
+    }
+
+    /** Mã đang là mã theo quy tắc (VD CD-BW-12) thì sinh lại sau khi đổi giống / sơ chế / mức rang. */
+    private static void regenerateRuleCode(Connection connection, int variantId, String ruleBefore)
+            throws SQLException {
+        String ruleAfter = VariantCodes.baseOf(connection, variantId);
+        if (ruleBefore == null || ruleAfter == null || ruleAfter.equals(ruleBefore)) {
+            return;
+        }
+        String[] info = nameInfo(connection, variantId);
+        if (info == null || !VariantCodes.matches(info[1], ruleBefore)) {
+            return;
+        }
+        DaoSupport.update(connection, "UPDATE product_variants SET variant_code = ? WHERE variant_id = ?",
+                VariantCodes.unique(connection, ruleAfter, variantId), variantId);
     }
 
     /**
@@ -822,6 +907,7 @@ public class ProductVariantDAO {
         variant.setLotCount(resultSet.getInt("lot_count"));
         variant.setUnpricedLotCount(resultSet.getInt("unpriced_lot_count"));
         variant.setCurrentPrice(resultSet.getBigDecimal("current_price"));
+        variant.setPriceByWeight(resultSet.getString("price_by_weight"));
         variant.setTraded(resultSet.getBoolean("traded"));
         return variant;
     }

@@ -3,7 +3,7 @@
  * Gọi API: ../api/products, ../api/variants, ../api/variant-images,
  *          ../api/product-lookups
  * Mô hình 3 lớp: Sản phẩm → Biến thể (= 1 loại túi: thuộc tính + độ xay + khối lượng) → Lô.
- * Giá bán chỉ nằm ở lô (lots.sale_price), đổi giá ở tab "Lô & giá bán" của biến thể.
+ * Giá bán chỉ nằm ở lô (lots.sale_price), đổi giá ở tab "Giá bán theo lô" của biến thể.
  * ===================================================================== */
 (function () {
     "use strict";
@@ -21,7 +21,8 @@
     const PACK_ATTRS = [
         { key: "grindSizeId", list: "grindSizes", label: "Độ xay", allowKey: "grindSizeIds" },
     ];
-    const STATUS_TEXT = { ACTIVE: "Đang bán", INACTIVE: "Ngừng KD", DRAFT: "Nháp" };
+    // "Đang KD" = trạng thái kinh doanh; chữ "Đang bán" để dành cho lô / biến thể quầy bán được thật.
+    const STATUS_TEXT = { ACTIVE: "Đang KD", INACTIVE: "Ngừng KD", DRAFT: "Nháp" };
     const ATTRS = [
         { field: "region", key: "regionId", list: "regions", label: "Vùng trồng", uc: "UC66", allowKey: "regionIds" },
         { field: "variety", key: "varietyId", list: "varieties", label: "Giống cà phê", uc: "UC67", allowKey: "varietyIds" },
@@ -34,7 +35,8 @@
     const state = {
         lookups: null,
         keyword: "",
-        productStatus: "",
+        productStatus: "",     // "" | "ISSUE" (cần xử lý) | "INACTIVE"
+        productSort: "new",    // "new" | "name" | "issue"
         products: [],
         productId: null,
         product: null,
@@ -46,8 +48,7 @@
         // Lô của biến thể đang chọn (giá bán theo lô)
         lots: [],
         weightStock: [],   // tồn theo khối lượng của biến thể đang chọn
-        lotSort: "new",        // "new" | "old" (FIFO)
-        lotShowEmpty: false,
+        lotSort: "sell",       // "sell" (thứ tự quầy bán: HSD sớm trước) | "new" (mới nhập trên cùng)
     };
 
     const $ = (selector, root = document) => root.querySelector(selector);
@@ -360,6 +361,29 @@
             .slice(0, 40).replace(/-+$/, "");
     }
 
+    /**
+     * Mã biến thể theo quy tắc (Kai chốt 10/12): <SP>-<giống><sơ chế>-<R><X>, VD "CD-BW-12".
+     * SP = chữ đầu mỗi phần mã sản phẩm; giống = chữ đầu mỗi từ, giữ số (TR4 -> T4); sơ chế = chữ đầu;
+     * R = mức rang (đếm từ 1 theo danh mục), X = độ xay (đếm từ 0: 0 nguyên hạt ... 3 xay mịn).
+     * Cùng thuật toán với dao/minhpvth08530/VariantCodes.java. Chưa đủ thông tin -> "".
+     */
+    function initials(text, max) {
+        return String(text || "")
+            .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "D").toUpperCase()
+            .split(/[^A-Z0-9]+/).filter(Boolean)
+            .map((w) => w[0] + w.slice(1).replace(/[^0-9]/g, "")).join("").slice(0, max);
+    }
+
+    function ruleCode(productCode, v) {
+        const rank = (list, id) => (state.lookups[list] || []).findIndex((x) => String(x.id) === String(id ?? ""));
+        const r = rank("roastLevels", v.roastLevelId);
+        const x = rank("grindSizes", v.grindSizeId);
+        const sp = initials(productCode, 4);
+        const attrs = initials(lookupName("varieties", v.varietyId), 3) + initials(lookupName("processes", v.processId), 1);
+        if (!sp || !v.varietyId || !v.processId || r < 0 || x < 0) return "";
+        return `${sp}-${attrs}-${r + 1}${x}`;
+    }
+
     /** Ô mã tự điền theo ô tên cho đến khi người dùng tự sửa mã. */
     function bindAutoCode(form, nameField, codeField, build) {
         const name = $(`[name=${nameField}]`, form);
@@ -383,6 +407,38 @@
 
     // ------------------------------------------------------------------ sản phẩm (UC51–UC58)
 
+    /** Nhãn việc cần xử lý của một sản phẩm (chỉ sản phẩm đang kinh doanh). */
+    function productFlags(p) {
+        if (p.holding) {
+            return p.variantCount ? `<span class="flag flag-warn" title="Biến thể chờ chuyển sang đúng sản phẩm">${p.variantCount} chờ phân loại</span>` : "";
+        }
+        if (p.status !== "ACTIVE") return "";
+        return [
+            [p.outOfStockCount, "flag-bad", "hết hàng", "Biến thể đang KD có khối lượng đã hết hàng"],
+            [p.lowStockCount, "flag-warn", "tồn thấp", "Biến thể đang KD có khối lượng dưới mức Báo khi còn ≤"],
+            [p.unpricedLotCount, "flag-bad", "lô chưa giá", "Lô còn hàng, còn hạn bán nhưng chưa có giá: quầy không bán được"],
+            [p.draftVariantCount, "flag-muted", "nháp", "Biến thể còn nháp, chưa mở bán"],
+        ].filter(([n]) => n > 0)
+            .map(([n, cls, label, title]) => `<span class="flag ${cls}" title="${title}">${n} ${label}</span>`).join("");
+    }
+
+    /** Dòng đếm: số biến thể quầy bán được thật / tổng biến thể, và tổng túi còn hạn. */
+    function productCounts(p) {
+        if (p.holding || p.status !== "ACTIVE") return `${p.variantCount} biến thể · ${p.quantityOnHand ?? 0} túi`;
+        const none = p.activeVariantCount > 0 && !p.sellableVariantCount;
+        return `<span class="${none ? "warn-text" : ""}" title="Biến thể quầy bán được: đang KD, có lô có giá, còn hàng, chưa tới hạn chặn bán">`
+            + `<b>${p.sellableVariantCount}</b>/${p.variantCount} biến thể bán được</span> · ${p.quantityOnHand ?? 0} túi`;
+    }
+
+    /** Biến thể khớp từ khóa (khi tìm theo mã / giống / sơ chế / rang của biến thể). */
+    function matchedVariants(p) {
+        if (!p.matchedVariants || !p.matchedVariants.length) return "";
+        return `<div class="matched">${p.matchedVariants.map((v) => `
+            <button type="button" class="matched-variant" data-product="${p.productId}" data-variant="${v.variantId}"
+                    title="Mở biến thể này"><span class="chip-code">${esc(v.variantCode)}</span> ${esc(v.variantName || "")}</button>`).join("")}
+          </div>`;
+    }
+
     async function loadProducts() {
         const list = $("#productList");
         if (!state.products || !state.products.length) {
@@ -391,7 +447,7 @@
         }
         try {
             state.products = await api("products", {
-                params: { keyword: state.keyword, status: state.productStatus },
+                params: { keyword: state.keyword, status: state.productStatus, sort: state.productSort },
             });
         } catch (e) {
             list.innerHTML = `<div class="empty error"><i class="bi bi-exclamation-triangle"></i> ${esc(e.message)}
@@ -399,19 +455,33 @@
             $("#btnRetryProducts").onclick = () => loadProducts();
             return;
         }
-        $("#productCount").textContent = `${state.products.length} sản phẩm`;
+        const normal = state.products.filter((p) => !p.holding).length;
+        $("#productCount").textContent = `${normal} sản phẩm${state.productStatus === "ISSUE" ? " cần xử lý" : ""}`;
         if (!state.products.length) {
-            list.innerHTML = `<div class="empty"><div class="big"><i class="bi bi-cup-hot"></i></div>Không có sản phẩm phù hợp</div>`;
+            list.innerHTML = `<div class="empty"><div class="big"><i class="bi bi-cup-hot"></i></div>${state.productStatus === "ISSUE" && !state.keyword
+                ? "Không có sản phẩm nào cần xử lý" : "Không có sản phẩm phù hợp"}</div>`;
             return;
         }
         list.innerHTML = state.products.map((p) => `
-            <div class="product-item ${p.productId === state.productId ? "selected" : ""}" data-id="${p.productId}">
-              <div class="row"><span class="name">${esc(p.productName)}</span>${badge(p.status)}</div>
+            <div class="product-item ${p.productId === state.productId ? "selected" : ""} ${p.holding ? "holding" : ""}" data-id="${p.productId}">
+              <div class="row"><span class="name">${p.holding ? '<i class="bi bi-inbox"></i> ' : ""}${esc(p.productName)}</span>
+                ${p.holding ? '<span class="badge badge-DRAFT">Chờ phân loại</span>' : badge(p.status)}</div>
               <div class="code">${esc(p.productCode)}</div>
-              <div class="counts">${p.variantCount} biến thể · ${p.activeVariantCount} đang bán</div>
+              <div class="counts">${productCounts(p)}</div>
+              ${productFlags(p) ? `<div class="flags">${productFlags(p)}</div>` : ""}
+              ${matchedVariants(p)}
             </div>`).join("");
         $$(".product-item", list).forEach((el) => {
             el.onclick = () => selectProduct(Number(el.dataset.id));
+        });
+        $$(".matched-variant", list).forEach((el) => {
+            el.onclick = (e) => {
+                e.stopPropagation();
+                state.variantId = Number(el.dataset.variant);
+                state.variant = null;
+                state.tab = "info";
+                selectProduct(Number(el.dataset.product), true);
+            };
         });
     }
 
@@ -601,7 +671,8 @@
                 <div class="field"><label>Tên gốc <span class="req">*</span></label>
                   <input name="baseName" maxlength="200" value="${esc(p.productName)}"></div>
                 <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40"></div>
+                  <input name="variantCode" maxlength="40">
+                  <span class="hint">Để trống = mã theo quy tắc, VD CD-BW-12 (rang 1-4, xay 0 nguyên hạt … 3 mịn)</span></div>
                 <div class="field full" style="border:1px dashed #d9b98f;background:#fffaf3;border-radius:10px;padding:10px 14px">
                   <label>Tên biến thể sẽ lưu <span class="muted small">(POS, hóa đơn, kho, báo cáo hiện đúng tên này)</span></label>
                   <div id="pvName" style="font-size:17px;font-weight:700"></div>
@@ -615,7 +686,7 @@
                 fields.productId = state.productId;
                 fields.variantName = storedName(current());
                 if (!fields.variantName) throw new Error("Tên gốc không được để trống");
-                if (!codeTouched) fields.variantCode = "";   // server sinh mã từ tên, trùng thì thêm -2, -3
+                if (!codeTouched) fields.variantCode = "";   // server sinh mã theo quy tắc CD-BW-12, trùng thì thêm -2, -3
                 const result = await post("variants", "create", fields);
                 state.variantId = result.id;
                 state.tab = "info";
@@ -639,7 +710,7 @@
             const v = current();
             $("#pvName", form).textContent = storedName(v) || "—";
             $("#pvSub", form).textContent = subLine(v) || "(chưa đủ thông tin)";
-            if (!codeTouched) field("variantCode").value = autoCode(storedName(v));
+            if (!codeTouched) field("variantCode").value = ruleCode(p.productCode, v) || autoCode(storedName(v));
             const ready = VATTRS.concat(PACK_ATTRS).every((a) => v[a.key]) && p.regionId && p.status === "ACTIVE";
             $("#pvStatus", form).innerHTML = `Khi lưu: ${badge(ready ? "ACTIVE" : "DRAFT")}`;
         };
@@ -693,7 +764,8 @@
               ${locked ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
               <div class="form-grid">
                 <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40" value="${esc(v.variantCode)}"></div>
+                  <input name="variantCode" maxlength="40" value="${esc(v.variantCode)}">
+                  <span class="hint">Xóa trống = mã theo quy tắc${ruleCode(productCodeOf(v.productId), v) ? ` (${esc(ruleCode(productCodeOf(v.productId), v))})` : ""}</span></div>
                 <div class="field"><label>Tên biến thể <span class="req">*</span></label>
                   <input name="variantName" maxlength="200" value="${esc(v.variantName)}">
                   <div id="nameWarn"></div></div>
@@ -755,7 +827,8 @@
                   <select name="productId">${state.products.map((p) =>
                       `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select></div>
                 <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40" value="${/^(VAR_)?DRAFT/i.test(v.variantCode) ? "" : esc(v.variantCode)}"></div>
+                  <input name="variantCode" maxlength="40" value="${/^(VAR_)?DRAFT/i.test(v.variantCode) ? "" : esc(v.variantCode)}">
+                  <span class="hint">Để trống = mã theo quy tắc: <b id="pvDraftCode"></b></span></div>
                 ${VATTRS.map((a) => `
                   <div class="field"><label>${a.label} <span class="req">*</span></label>
                     <select name="${a.key}" ${lockOf(a.key)}>${options(a.key === "varietyId"
@@ -791,10 +864,19 @@
             const val = (k) => $(`[name=${k}]`, form).value || v[k];
             $("#pvDraftName", form).textContent =
                 draftName($("[name=baseName]", form).value, val("varietyId"), val("processId")) || "—";
+            const draft = {};
+            ["varietyId", "processId", "roastLevelId", "grindSizeId"].forEach((k) => { draft[k] = val(k); });
+            $("#pvDraftCode", form).textContent =
+                ruleCode(productCodeOf(Number(productSelect.value)), draft) || "(chọn đủ giống, sơ chế, rang, xay)";
         };
         form.addEventListener("input", preview);
         form.addEventListener("change", preview);
         preview();
+    }
+
+    function productCodeOf(productId) {
+        const p = (state.products || []).find((x) => x.productId === Number(productId));
+        return p ? p.productCode : "";
     }
 
     function regenPreview(v) {
@@ -880,6 +962,7 @@
             submitText: "Cập nhật giá",
             body: `
               <div class="callout">${esc(fullName(v))} · giá hiện tại của lô: <b>${money(lot.salePrice)}</b>.
+                ${lot.unitCost != null ? `<br>Giá vốn (giá nhập 1 ${esc(lot.unit || "đơn vị")}): <b>${money(lot.unitCost)}</b>. Giá bán không được thấp hơn giá vốn.` : ""}
                 Giá cũ được lưu trong lịch sử, không ghi đè.
                 ${lot.pendingPrice != null ? `<br>Đang có giá hẹn giờ: <b>${money(lot.pendingPrice)}</b> từ ${dateTime(lot.pendingAt)}.` : ""}</div>
               <div class="form-grid">
@@ -901,6 +984,9 @@
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
                 if (!fields.reason) throw new Error("Chọn lý do đổi giá");
+                if (lot.unitCost != null && Number(fields.salePrice) < Number(lot.unitCost)) {
+                    throw new Error(`Giá bán không được thấp hơn giá vốn ${money(lot.unitCost)}`);
+                }
                 if (fields.reason === "Khác" && !fields.note) throw new Error("Lý do \"Khác\" cần ghi chú cụ thể");
                 if (later) {
                     if (!fields.effectiveAt) throw new Error("Chọn ngày giờ áp dụng");
@@ -1017,6 +1103,24 @@
         bindMain();
     }
 
+    /** "250:235000,500:410000" -> [{w:250, price:235000}, ...] (giá quầy đang bán theo khối lượng). */
+    function pricesByWeight(v) {
+        if (!v.priceByWeight) return [];
+        return v.priceByWeight.split(",").map((part) => {
+            const [w, price] = part.split(":");
+            return { w: Number(w), price: Number(price) };
+        });
+    }
+
+    /** Giá quầy đang bán: một dòng mỗi khối lượng; không có lô bán được thì "—". */
+    function priceCell(v, sep = "<br>") {
+        const list = pricesByWeight(v);
+        if (!list.length) {
+            return v.currentPrice != null ? money(v.currentPrice) : '<span class="muted">—</span>';
+        }
+        return list.map((x) => `<span class="muted small">${weightLabel(x.w)}</span> ${money(x.price)}`).join(sep);
+    }
+
     function renderProductHead() {
         const p = state.product;
         return `
@@ -1030,7 +1134,8 @@
               ${p.description ? `<div class="desc">${esc(p.description)}</div>` : ""}
               <div class="stats">
                 <div class="stat"><b>${p.variantCount}</b><span>biến thể</span></div>
-                <div class="stat"><b>${p.activeVariantCount}</b><span>đang bán</span></div>
+                <div class="stat"><b>${p.activeVariantCount}</b><span>đang KD</span></div>
+                <div class="stat" title="Đang KD, có lô có giá, còn hàng, chưa tới hạn chặn bán"><b>${p.sellableVariantCount ?? 0}</b><span>quầy bán được</span></div>
               </div>
             </div>
             <div class="actions">
@@ -1046,7 +1151,7 @@
     function renderVariantTable() {
         const list = state.variantStatus
             ? state.variants.filter((v) => v.status === state.variantStatus) : state.variants;
-        const seg = [["", "Tất cả"], ["DRAFT", "Nháp"], ["ACTIVE", "Đang bán"], ["INACTIVE", "Ngừng KD"]]
+        const seg = [["", "Tất cả"], ["DRAFT", "Nháp"], ["ACTIVE", "Đang KD"], ["INACTIVE", "Ngừng KD"]]
             .map(([value, label]) => `<button type="button" data-vstatus="${value}" class="${state.variantStatus === value ? "active" : ""}">${label}</button>`).join("");
         const rows = list.map((v) => {
             const sub = subLine(v);
@@ -1057,7 +1162,7 @@
                 ${nameMismatch(v) ? '<div class="small" style="color:#b26a00"><i class="bi bi-exclamation-triangle"></i> tên không khớp giống / sơ chế</div>' : ""}</td>
               <td class="nowrap"><span class="chip-code">${esc(v.variantCode)}</span></td>
               <td class="num nowrap">${stockBadge(v)}<b>${esc(v.quantityOnHand ?? 0)}</b></td>
-              <td class="num nowrap">${v.currentPrice != null ? money(v.currentPrice) : '<span class="muted">—</span>'}</td>
+              <td class="num nowrap">${priceCell(v)}</td>
               <td class="nowrap">${badge(v.status)}</td>
             </tr>`;
         }).join("");
@@ -1069,7 +1174,7 @@
             </div>
             ${list.length ? `
               <div class="table-wrap"><table class="grid grid-compact">
-                <thead><tr><th>Biến thể <span class="muted small">(vùng · rang · độ xay)</span></th><th>Mã</th><th class="num" title="Tổng túi còn bán được (mọi khối lượng); chi tiết ở tab Lô &amp; giá bán">Tồn</th><th class="num" title="Giá của lô còn hàng sẽ bán trước (FIFO theo hạn dùng)">Giá bán</th><th>Trạng thái</th></tr></thead>
+                <thead><tr><th>Biến thể <span class="muted small">(vùng · rang · độ xay)</span></th><th>Mã</th><th class="num" title="Tổng túi còn bán được (mọi khối lượng); chi tiết ở tab Lô &amp; giá bán">Tồn</th><th class="num" title="Giá quầy đang bán theo từng khối lượng: lô còn hàng, có giá, chưa tới hạn chặn bán, hạn sớm nhất bán trước">Giá bán</th><th>Trạng thái</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>`
             : `<div class="empty">Chưa có biến thể${state.variantStatus ? " ở trạng thái này" : ""}.</div>`}
           </div>`;
@@ -1082,7 +1187,7 @@
             ["flavor", "Hương vị"],
             ["brew", "Phương pháp pha", v.brewMethods.length],
             ["images", "Ảnh", v.images.length],
-            ["lots", "Lô & giá bán", state.lots.length],
+            ["lots", "Giá bán theo lô", state.lots.length],
         ].map(([key, label, count]) => `<button type="button" data-tab="${key}" class="${state.tab === key ? "active" : ""}">${label}${count !== undefined ? `<span class="count">${count}</span>` : ""}</button>`).join("");
 
         const required = ATTRS.concat(PACK_ATTRS);
@@ -1150,7 +1255,7 @@
           <div class="info-list">
             <div><span>Độ xay</span><b>${v.grindName ? esc(v.grindName) : '<span class="missing">chưa có độ xay</span>'}</b></div>
             <div><span>Tồn (mọi khối lượng)</span><b>${esc(v.quantityOnHand ?? 0)} túi</b> ${stockBadge(v)}</div>
-            <div><span>Giá bán hiện tại</span><b>${v.currentPrice != null ? money(v.currentPrice) : "—"}</b></div>
+            <div><span>Giá quầy đang bán</span><b>${priceCell(v, " · ")}</b></div>
             <div><span>Ngày tạo</span><b>${dateTime(v.createdAt)}</b></div>
           </div>`;
     }
@@ -1259,23 +1364,42 @@
     function renderLotTab() {
         const v = state.variant;
         const all = state.lots;
-        let lots = all.filter((l) => state.lotShowEmpty || l.quantityOnHand > 0);
-        lots = lots.slice().sort((a, b) => {
-            const diff = String(a.importDate).localeCompare(String(b.importDate)) || (a.lotId - b.lotId);
-            return state.lotSort === "old" ? diff : -diff;
+        // Chỉ hiện lô còn hàng (bỏ ô "Hiện lô đã hết" theo yêu cầu Kai 10/12)
+        let lots = all.filter((l) => l.quantityOnHand > 0);
+        // Thứ tự quầy bán (trang Bán hàng): HSD sớm nhất trước, cùng HSD thì lô nhập trước
+        const sellOrder = (a, b) => String(a.expiryDate || "9999").localeCompare(String(b.expiryDate || "9999")) || (a.lotId - b.lotId);
+        lots = lots.slice().sort(state.lotSort === "new"
+            ? (a, b) => String(b.importDate).localeCompare(String(a.importDate)) || (b.lotId - a.lotId)
+            : sellOrder);
+        // Lô quầy đang bán = lô bán được đầu tiên của mỗi khối lượng theo thứ tự trên
+        const selling = new Set();
+        const seenWeight = new Set();
+        lots.filter((l) => l.sellable).sort(sellOrder).forEach((l) => {
+            const key = String(l.weightG ?? "");
+            if (!seenWeight.has(key)) { seenWeight.add(key); selling.add(l.lotId); }
         });
-        const hidden = all.filter((l) => l.quantityOnHand <= 0).length;
+        const lotState = (l) => selling.has(l.lotId) ? '<span class="badge badge-ACTIVE">Đang bán</span>'
+            : l.sellable ? '<span class="badge badge-INACTIVE">Bán sau</span>'
+            : l.salePrice == null ? '<span class="badge badge-DRAFT">Chưa có giá</span>'
+            : '<span class="badge badge-LOW" title="Hết hạn hoặc sát hạn: quầy không bán, chờ xuất hủy">Sát hạn, ngừng bán</span>';
+        const profit = (l) => {
+            if (l.salePrice == null || l.unitCost == null) return '<span class="muted">—</span>';
+            const gain = Number(l.salePrice) - Number(l.unitCost);
+            const pct = Number(l.salePrice) > 0 ? Math.round(gain * 100 / Number(l.salePrice)) : 0;
+            return `<b class="${gain < 0 ? "text-red" : ""}">${money(gain)}</b><div class="muted small" title="Lãi so với giá bán">${pct}%</div>`;
+        };
         const unpriced = all.filter((l) => l.quantityOnHand > 0 && l.salePrice == null).length;
         const rows = lots.map((l) => `
             <tr class="${l.quantityOnHand <= 0 ? "lot-empty" : ""}">
-              <td><span class="chip-code">${esc(l.lotCode)}</span>${l.expired ? ' <span class="badge badge-LOW">hết hạn</span>' : ""}</td>
+              <td class="nowrap"><span class="chip-code">${esc(l.lotCode)}</span><div style="margin-top:4px">${l.expired ? '<span class="badge badge-LOW">Hết hạn</span>' : lotState(l)}</div></td>
               <td class="nowrap"><b>${weightLabel(l.weightG)}</b></td>
-              <td class="nowrap">${shortDate(l.importDate)}</td>
-              <td class="nowrap">${shortDate(l.roastDate)}</td>
+              <td class="nowrap">${shortDate(l.importDate)}<div class="muted small">rang ${shortDate(l.roastDate)}</div></td>
               <td class="nowrap">${shortDate(l.expiryDate)}</td>
               <td class="num"><b>${esc(l.quantityOnHand)}</b></td>
-              <td class="num">${l.salePrice != null ? `<b>${money(l.salePrice)}</b>` : '<span class="missing">chưa có giá</span>'}
-                ${l.pendingPrice != null ? `<div class="muted small" title="Giá hẹn giờ"><i class="bi bi-alarm"></i> ${money(l.pendingPrice)} từ ${dateTime(l.pendingAt)}</div>` : ""}</td>
+              <td class="num nowrap">${l.unitCost != null ? money(l.unitCost) : '<span class="muted">—</span>'}</td>
+              <td class="num nowrap">${l.salePrice != null ? `<b>${money(l.salePrice)}</b>` : '<span class="missing">chưa có giá</span>'}
+                ${l.pendingPrice != null ? `<div class="muted small" title="Giá hẹn giờ" style="white-space:normal;min-width:120px"><i class="bi bi-alarm"></i> ${money(l.pendingPrice)} từ ${dateTime(l.pendingAt)}</div>` : ""}</td>
+              <td class="num nowrap">${profit(l)}</td>
               <td><div class="row-actions">
                 <button class="btn-link" data-lot="price" data-id="${l.lotId}">Đổi giá</button>
                 <button class="btn-link" data-lot="history" data-id="${l.lotId}">Lịch sử</button>
@@ -1284,40 +1408,44 @@
         const ws = state.weightStock || [];
         const stockRows = ws.map((w) => {
             const status = w.outOfStock ? '<span class="badge badge-LOW">Hết hàng</span>'
-                : w.lowStock ? '<span class="badge badge-LOW">Tồn thấp</span>'
+                : w.lowStock ? '<span class="badge badge-DRAFT">Sắp hết</span>'
                 : '<span class="badge badge-ACTIVE">Đủ hàng</span>';
             return `
             <tr>
               <td><b>${weightLabel(w.weightG)}</b></td>
               <td class="muted small">${esc(w.lotBreakdown || "—")}</td>
               <td class="num"><b>${esc(w.quantityOnHand)}</b></td>
-              <td class="num nowrap"><input class="min-input" type="number" min="0" data-wmin="${w.weightG}" value="${esc(w.minStockLevel)}" style="width:70px;text-align:right">
-                <div class="muted small">${w.isAutoMin ? "tự động"
-                    : `đã sửa · <a href="#" data-wreset="${w.weightG}"><i class="bi bi-arrow-counterclockwise"></i> tự động (${esc(w.autoMin)})</a>`}</div></td>
+              <td class="nowrap">
+                <div class="seg min-seg">
+                  <button type="button" class="${w.isAutoMin ? "active" : ""}" ${w.isAutoMin ? "" : `data-wreset="${w.weightG}"`}
+                    title="Hệ thống tự tính theo khối lượng túi">Tự động (${esc(w.autoMin)})</button>
+                  <button type="button" class="${w.isAutoMin ? "" : "active"}" data-wcustom="${w.weightG}">Tự đặt</button>
+                </div>
+                <input class="min-input" type="number" min="0" data-wmin="${w.weightG}" value="${esc(w.minStockLevel)}"
+                  ${w.isAutoMin ? "hidden" : ""} aria-label="Báo khi còn ≤ (túi)"><span class="muted small" ${w.isAutoMin ? "hidden" : ""}> túi</span></td>
               <td>${status}</td>
             </tr>`;
         }).join("");
         return `
-          <h4 style="margin:4px 0 8px">Tồn theo khối lượng</h4>
+          <h4 style="margin:4px 0 2px">Tồn kho &amp; mức báo sắp hết</h4>
+          <div class="muted small" style="margin-bottom:8px">Còn ít hơn hoặc bằng mức này thì hệ thống báo <b>Sắp hết</b> để nhập thêm.</div>
           ${ws.length ? `
             <div class="table-wrap"><table class="grid compact">
-              <thead><tr><th>Khối lượng</th><th>Các lô còn hàng</th><th class="num">Tồn</th><th class="num">Tối thiểu</th><th>Trạng thái</th></tr></thead>
+              <thead><tr><th>Khối lượng</th><th>Các lô còn hàng</th><th class="num">Tồn</th><th>Báo khi còn ≤</th><th>Trạng thái</th></tr></thead>
               <tbody>${stockRows}</tbody></table></div>`
             : '<div class="empty">Chưa có lô nào.</div>'}
-          <h4 style="margin:16px 0 8px">Lô &amp; giá bán</h4>
+          <h4 style="margin:18px 0 2px">Giá bán theo từng lô</h4>
+          <div class="muted small" style="margin-bottom:8px">Mỗi lô có giá riêng. Quầy bán lô <b>hết hạn sớm nhất</b> trước (nhãn <b>Đang bán</b>); lô sát hạn không được bán.</div>
           ${unpriced ? `<div class="callout">Có <b>${unpriced}</b> lô còn hàng <b>chưa có giá</b> — lô chưa có giá thì quầy không bán được.</div>` : ""}
           <div class="lot-panel-head">
-            <b>Lô của ${esc(fullName(v))}</b>
             <div class="seg">
-              <button type="button" data-lotsort="new" class="${state.lotSort === "new" ? "active" : ""}">Mới nhất trên cùng</button>
-              <button type="button" data-lotsort="old" class="${state.lotSort === "old" ? "active" : ""}">Cũ nhất trên cùng (FIFO)</button>
+              <button type="button" data-lotsort="sell" class="${state.lotSort !== "new" ? "active" : ""}">Theo thứ tự quầy bán</button>
+              <button type="button" data-lotsort="new" class="${state.lotSort === "new" ? "active" : ""}">Mới nhập trên cùng</button>
             </div>
-            <label class="lot-empty-toggle"><input type="checkbox" data-lotempty ${state.lotShowEmpty ? "checked" : ""}>
-              Hiện lô đã hết${hidden ? ` (${hidden})` : ""}</label>
           </div>
           ${lots.length ? `
             <div class="table-wrap"><table class="grid compact lot-table">
-              <thead><tr><th>Mã lô</th><th>Khối lượng</th><th>Ngày nhập</th><th>Ngày rang</th><th>HSD</th><th class="num">Còn</th><th class="num">Giá bán</th><th></th></tr></thead>
+              <thead><tr><th>Lô · trạng thái</th><th>Khối lượng</th><th>Ngày nhập</th><th>HSD</th><th class="num">Còn</th><th class="num">Giá vốn</th><th class="num">Giá bán</th><th class="num">Lãi / túi</th><th></th></tr></thead>
               <tbody>${rows}</tbody></table></div>`
             : `<div class="empty">${all.length ? "Các lô của biến thể đã bán hết." : "Biến thể chưa có lô nào. Lô được tạo khi nhập kho."}</div>`}`;
     }
@@ -1459,6 +1587,19 @@
                 return result;
             }, "Đã lưu tồn tối thiểu");
         });
+        // "Tự đặt": hiện ô nhập (điền sẵn mức hiện tại), lưu khi đổi số
+        $$("[data-wcustom]", body).forEach((btn) => {
+            btn.onclick = () => {
+                const input = $(`[data-wmin="${btn.dataset.wcustom}"]`, body);
+                if (!input) return;
+                input.hidden = false;
+                if (input.nextElementSibling) input.nextElementSibling.hidden = false;
+                btn.classList.add("active");
+                if (btn.previousElementSibling) btn.previousElementSibling.classList.remove("active");
+                input.focus();
+                input.select();
+            };
+        });
         $$("[data-wreset]", body).forEach((link) => {
             link.onclick = (e) => {
                 e.preventDefault();
@@ -1467,12 +1608,6 @@
                     await afterVariantChange();
                     return result;
                 }, "Đã về mức tự động");
-            };
-        });
-        $$("[data-lotempty]", body).forEach((box) => {
-            box.onchange = () => {
-                state.lotShowEmpty = box.checked;
-                renderMain();
             };
         });
     }
@@ -1497,6 +1632,10 @@
                 loadProducts();
             };
         });
+        $("#productSort").onchange = (e) => {
+            state.productSort = e.target.value;
+            loadProducts();
+        };
         document.addEventListener("keydown", (e) => {
             if (e.key === "Escape") $("#modalRoot").innerHTML = "";
         });

@@ -228,7 +228,23 @@ public class LotQrController extends HttpServlet {
                   }
                 </style></head><body>
                 """);
-        out.println("<div class=\"bar\"><b>In tem QR: " + lots.size() + " lô — "
+        // [Minh 10/12] copies=stock: mỗi lô in số tem = số túi đang tồn (tối đa 600 tem / lần)
+        int lotCount = lots.size();
+        if ("stock".equals(req.getParameter("copies"))) {
+            Map<Long, Integer> stock;
+            try {
+                stock = LotQrService.stockOf(lots.stream().map(LotLabel::lotId).toList());
+            } catch (java.sql.SQLException e) {
+                throw new IOException("Không đọc được tồn lô", e);
+            }
+            List<LotLabel> copies = new ArrayList<>();
+            for (LotLabel lot : lots) {
+                int n = Math.max(1, stock.getOrDefault(lot.lotId(), 1));
+                for (int k = 0; k < n && copies.size() < 600; k++) copies.add(lot);
+            }
+            lots = copies;
+        }
+        out.println("<div class=\"bar\"><b>In tem QR: " + lotCount + " lô, " + lots.size() + " tem — "
                 + (int) Math.ceil(lots.size() / 12.0) + " trang A4</b>"
                 + "<button onclick=\"window.print()\">In tem</button>"
                 + "<button onclick=\"window.close()\">Đóng</button></div>");

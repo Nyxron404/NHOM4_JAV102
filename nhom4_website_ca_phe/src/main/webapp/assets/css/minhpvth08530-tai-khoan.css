@@ -130,6 +130,8 @@
 .btn-big svg { width: 18px; height: 18px; fill: currentColor; }
 .btn-big.primary { background: var(--brown); }
 .btn-big.warn { background: var(--orange); }
+.btn-big.outline { background: #fff; color: var(--brown); border: 1px solid var(--brown); }
+.btn-big.outline:hover { background: #f6efe8; filter: none; }
 .btn-big:hover { filter: brightness(1.08); }
 .btn-big:disabled { filter: grayscale(.4); cursor: wait; }
 
@@ -155,7 +157,13 @@
 .acc-check input { width: 22px; height: 22px; accent-color: var(--brown); }
 .acc-hint { font-size: 13px; color: var(--muted); }
 .acc-actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 28px; }
-.acc-perms { display: flex; flex-wrap: wrap; gap: 6px; }
+.acc-perms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.acc-perms[hidden] { display: none; }
+.acc-role-row { display: flex; gap: 8px; align-items: stretch; }
+.acc-role-row input { flex: 1 1 auto; min-width: 0; }
+.acc-perm-toggle { flex: 0 0 auto; min-width: 140px; padding: 0 14px; border: 1px solid var(--line); border-radius: 4px; background: #fff;
+  color: var(--brown); font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.acc-perm-toggle:hover { background: #f6efe8; }
 .acc-perms span { background: var(--gray-bg); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
 .acc-error { background: var(--red-bg); color: var(--red); padding: 10px 12px; margin-bottom: 18px; display: none; font-size: 14px; }
 .acc-error.show { display: block; }

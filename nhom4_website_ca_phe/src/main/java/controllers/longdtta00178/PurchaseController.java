@@ -1,8 +1,10 @@
 package controllers.longdtta00178;
 
+import controllers.minhpvth08530.ApiException;
 import controllers.minhpvth08530.BaseController;
 import controllers.minhpvth08530.InvoiceImageStorage;
 import dao.longdtta00178.PurchaseDAO;
+import dao.minhpvth08530.InvoiceImageHashDAO;
 import jakarta.servlet.annotation.MultipartConfig;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,7 +30,8 @@ import java.util.Map;
  * GET  /api/nhap-hang?action=similar&amp;supplierId=&amp;date=&amp;total=  hóa đơn giống (cảnh báo nhập trùng)
  * GET  /api/nhap-hang?action=pending&amp;q=&amp;supplierId=&amp;missing=VARIANT|EXPIRY|PRICE
  * POST action=create   (multipart) phần đầu + các dòng itemName[], unit[], variantId[], quantity[], unitPrice[],
- *                      discount[], weightG[], expiryDate[], roastDate[] + image
+ *                      discount[] (form đã bỏ, vẫn nhận), salePrice[] (>= giá vốn), weightG[], expiryDate[], roastDate[] + image
+ *                      Ảnh đã dùng cho phiếu khác -> 409 "Ảnh hóa đơn này đã dùng..." (gửi lại force=1 để vẫn nhập)
  * POST action=updateLots  lotIds=1,2,3 variantId expiryDate roastDate salePrice (bỏ trống = giữ nguyên)
  * POST action=split       lotId quantity expiryDate roastDate
  * </pre>
@@ -71,15 +74,16 @@ public class PurchaseController extends BaseController {
                 }
                 int n = dao.updateLots(ids, optionalInt(request, "variantId"), day(request, "expiryDate"),
                         day(request, "roastDate"), amount(request, "salePrice"), userId);
+                // [Minh 10/12] lô vừa đủ điều kiện bán: tạo / vẽ lại QR (tên, HSD trên tem có thể đổi), trả về để in tem
+                List<Long> ready;
                 LotQrService.useRequest(request);
                 try {
-                    LotQrService.ensureForPurchaseInvoice(null);   // lô vừa có biến thể: tạo QR nếu chưa có
-                } catch (Exception e) {
-                    log("Không tạo được QR sau khi bổ sung lô: " + e.getMessage());
+                    ready = LotQrService.refreshLots(ids);
                 } finally {
                     LotQrService.clearRequest();
                 }
-                return ok("Đã cập nhật " + n + " lô");
+                return ok("Đã cập nhật " + n + " lô" + (ready.isEmpty() ? "" : ", " + ready.size() + " lô đủ điều kiện bán đã có QR"),
+                        "readyLotIds", ready);
             }
             case "split" -> {
                 LocalDate exp = day(request, "expiryDate");
@@ -105,15 +109,25 @@ public class PurchaseController extends BaseController {
         // Ảnh hóa đơn lưu trước (ngoài transaction); lỗi DB thì xóa lại ảnh
         InvoiceImageStorage storage = new InvoiceImageStorage(getServletContext());
         InvoiceImageStorage.Stored stored = null;
+        String imageHash = null;   // SHA-256 ảnh gốc (phần Minh): cảnh báo nhập lại ảnh hóa đơn cũ
         Part image = request.getPart("image");
         if (image != null && image.getSize() > 0) {
             String ext = InvoiceImageStorage.extension(image.getContentType());
             if (ext == null || image.getSize() > InvoiceImageStorage.MAX_BYTES) {
                 throw new IllegalArgumentException("Ảnh hóa đơn phải là JPG, PNG hoặc WEBP, tối đa 10MB");
             }
+            byte[] bytes;
             try (InputStream in = image.getInputStream()) {
-                stored = storage.save(in.readAllBytes(), ext, request.getContextPath());
+                bytes = in.readAllBytes();
             }
+            imageHash = InvoiceImageHashDAO.sha256(bytes);
+            if (!"1".equals(text(request, "force"))) {
+                String duplicate = InvoiceImageHashDAO.duplicateMessage(imageHash);
+                if (duplicate != null) {
+                    throw new ApiException(409, duplicate);
+                }
+            }
+            stored = storage.save(bytes, ext, request.getContextPath());
         }
         PurchaseDAO.Created c;
         try {
@@ -121,6 +135,11 @@ public class PurchaseController extends BaseController {
         } catch (Exception e) {
             if (stored != null) storage.delete(stored.publicId());
             throw e;
+        }
+        try {
+            InvoiceImageHashDAO.save(c.invoiceId(), imageHash);
+        } catch (Exception e) {
+            log("Không lưu được mã ảnh hóa đơn: " + e.getMessage());   // phiếu đã lưu, chỉ mất cảnh báo trùng
         }
         LotQrService.afterPurchaseConfirmed(c.invoiceId(), request);
 
@@ -133,6 +152,11 @@ public class PurchaseController extends BaseController {
         r.put("newSupplier", c.newSupplier());
         r.put("lotCodes", c.lotCodes());
         r.put("pendingLots", c.pendingLots());
+        try {
+            r.put("qrLotIds", LotQrService.readyLotIdsOfInvoice(c.invoiceId()));   // [Minh] lô có QR, in tem ngay
+        } catch (Exception e) {
+            r.put("qrLotIds", List.of());
+        }
         body.put("result", r);
         return body;
     }
@@ -149,6 +173,7 @@ public class PurchaseController extends BaseController {
         String[] weights = request.getParameterValues("weightG");
         String[] expiries = request.getParameterValues("expiryDate");
         String[] roasts = request.getParameterValues("roastDate");
+        String[] sales = request.getParameterValues("salePrice");   // giá bán / đơn vị (Minh 10/12), trống = bổ sung sau
         List<PurchaseDAO.Line> lines = new ArrayList<>();
         for (int i = 0; i < names.length; i++) {
             String n = "dòng " + (i + 1);
@@ -161,7 +186,8 @@ public class PurchaseController extends BaseController {
                     Integer.parseInt(q.replaceAll("[^0-9-]", "")),
                     price, parseAmount(at(discounts, i), "chiết khấu " + n),
                     w == null ? null : Integer.valueOf(w.replaceAll("[^0-9]", "")),
-                    parseDay(at(expiries, i), "hạn sử dụng " + n), parseDay(at(roasts, i), "ngày sản xuất " + n)));
+                    parseDay(at(expiries, i), "hạn sử dụng " + n), parseDay(at(roasts, i), "ngày sản xuất " + n),
+                    parseAmount(at(sales, i), "giá bán " + n)));
         }
         return lines;
     }

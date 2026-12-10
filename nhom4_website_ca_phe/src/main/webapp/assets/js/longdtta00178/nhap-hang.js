@@ -2,9 +2,16 @@
    TRANG NHẬP HÀNG THEO HÓA ĐƠN - longdtta00178 (10/12/2026)
    API: ../../api/nhap-hang (PurchaseController)
    Đọc ảnh AI: ../../minhpvth08530/ai-stock-in (action=scan, phần Minh)
+   Thanh %, nút Hủy, xoay/cắt ảnh, tô vàng ô AI không chắc, cảnh báo ảnh trùng: dùng
+   window.MinhAiScan (assets/js/minhpvth08530-ai-quet-anh.js, phần Minh, 10/12/2026)
    Tab theo hash: #phieu, #nhap, #cho. Modal: #m-phieu, #m-lo, #m-tach
+   Sửa 10/12 (minhpvth08530, theo yêu cầu Kai): ô chọn biến thể có lọc (window.MinhVariantPicker),
+   nút phóng to ảnh, bỏ Ghi chú + Chiết khấu, tách Giá vốn / Giá bán (giá bán không thấp hơn giá vốn).
    ===================================================================== */
 const API = "../../api/nhap-hang";
+/** [Minh 10/12] Trang in tem QR lô: mỗi lô in số tem = số túi đang tồn */
+const QR_PRINT = "../../api/lot-qr";
+function qrPrintUrl(ids) { return `${QR_PRINT}?print=1&copies=stock&lotIds=${ids.join(",")}`; }
 const AI_URL = "../../minhpvth08530/ai-stock-in";
 const TABS = ["phieu", "nhap", "cho"];
 /** Trang Quản lý nhà cung cấp của Hiếu (danh mục, quyền CATALOG_MANAGE) */
@@ -13,7 +20,10 @@ function nccLink(s) { return `${NCC_PAGE}#nha-cung-cap?q=${encodeURIComponent(s.
 const METHOD = { AI: "Quét ảnh AI", MANUAL: "Nhập tay", QR: "Quét QR", LOOKUP: "Tra cứu", OPENING: "Tồn đầu kỳ" };
 
 const st = { suppliers: [], variants: [], mappings: [], file: null, busy: false, tab: "phieu",
-             pending: [], editLots: [], splitLot: null };
+             pending: [], editLots: [], splitLot: null,
+             edited: null, edit: null, dup: null, scanJob: null };   // ảnh đã xoay/cắt (chỉ gửi AI), ảnh trùng, lần quét đang chạy
+/** Server trả 409 với câu bắt đầu như này khi ảnh hóa đơn đã dùng cho phiếu khác (PurchaseController) */
+const DUP_PREFIX = "Ảnh hóa đơn này đã dùng";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -46,7 +56,15 @@ function parseWeight(s) {
     v = Math.round(v);
     return v > 0 ? v : null;
 }
-function variantLabel(v) { return v.name + (v.weightG ? ` · ${v.weightG}g` : "") + ` · ${v.code}`; }
+function variantLabel(v) {
+    return [v.name, v.roastName, v.grindName, v.weightG ? v.weightG + "g" : null].filter(Boolean).join(" · ") + ` · ${v.code}`;
+}
+/** <option> biến thể: có đủ data-* cho ô chọn có lọc của Minh; không có module đó thì là option thường */
+function variantOptions() {
+    return st.variants.map((v) => window.MinhVariantPicker ? MinhVariantPicker.option(v)
+        : `<option value="${v.id}">${esc(variantLabel(v))}</option>`).join("");
+}
+function pickVariant(sel, hint) { if (window.MinhVariantPicker) MinhVariantPicker.enhance(sel, { hint }); }
 function variantById(id) { return st.variants.find((v) => String(v.id) === String(id)); }
 
 async function call(params, post) {
@@ -90,11 +108,10 @@ async function loadLookups() {
     const keep = $("#supplierId").value;
     $("#supplierId").innerHTML = `<option value="NEW">Chưa có, nhập thông tin bên dưới</option>` + sup;
     $("#supplierId").value = st.suppliers.some((s) => String(s.id) === keep) ? keep : "NEW";
-    const opts = `<option value="">Chưa chọn, bổ sung sau</option>`
-        + st.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v))}</option>`).join("");
+    const list = variantOptions();
+    const opts = `<option value="">Chưa chọn, bổ sung sau</option>` + list;
     $$("select[name=variantId]").forEach((sel) => { const k = sel.value; sel.innerHTML = opts; sel.value = k; });
-    $("#bVariant").innerHTML = `<option value="">Giữ nguyên</option>` + st.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v))}</option>`).join("");
-    $("#eVariant").innerHTML = `<option value="">Chưa chọn</option>` + st.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v))}</option>`).join("");
+    ["#bVariant", "#eVariant"].forEach((id) => { const k = $(id).value; $(id).innerHTML = `<option value="">${id === "#bVariant" ? "Giữ nguyên" : "Chưa chọn"}</option>` + list; $(id).value = k; });
     updateSupplierHint();
 }
 
@@ -138,13 +155,19 @@ async function openInvoice(id) {
             + (p.paperTotal != null ? kv("Tổng trên hóa đơn", `<span class="money ${Number(p.paperTotal) !== sum ? "nh-bad" : ""}">${money(p.paperTotal)}</span>`) : "")
             + kv("Cách nhập", esc(METHOD[p.inputMethod] || p.inputMethod))
             + kv("Người nhập", esc(p.createdByName)) + kv("Ghi chú", esc(p.note));
-        $("#dImgLink").hidden = !p.invoiceImageUrl;
-        if (p.invoiceImageUrl) { $("#dImg").src = p.invoiceImageUrl; $("#dImgLink").href = p.invoiceImageUrl; }
+        showDetailImage(p.invoiceImageUrl);
+        // [Minh] Tóm tắt QR: lô đủ điều kiện bán đã có QR, lô thiếu thông tin tạo QR khi bổ sung xong
+        const allLots = p.lines.flatMap((l) => l.lots.map((lo) => ({ lo, ready: !lotMissing(lo, l.variantId).length })));
+        const readyIds = allLots.filter((x) => x.ready).map((x) => x.lo.lotId);
+        const waiting = allLots.length - readyIds.length;
+        $("#dInfo").insertAdjacentHTML("beforeend", allLots.length ? `<div class="nh-qr-sum">
+            <i class="bi bi-qr-code"></i> <span>QR: <b>${readyIds.length}</b> lô đã có tem${waiting ? `, <b>${waiting}</b> lô chờ bổ sung (tạo QR khi đủ biến thể, HSD, giá bán)` : ""}</span>
+            ${readyIds.length ? `<a class="btn btn-sm btn-primary" href="${qrPrintUrl(readyIds)}" target="_blank" rel="noopener"><i class="bi bi-printer"></i> In tất cả tem</a>` : ""}
+          </div>` : "");
         $("#dLines").innerHTML = p.lines.map((l) => `
             <tr>
               <td>${l.lineNo}</td><td><b>${esc(l.itemName)}</b></td><td>${esc(l.unit || "")}</td>
-              <td class="num">${l.quantity}</td><td class="num money">${money(l.unitPrice)}</td>
-              <td class="num money">${Number(l.discountAmount) ? money(l.discountAmount) : ""}</td>
+              <td class="num">${l.quantity}</td><td class="num money">${money(l.netUnitCost ?? l.unitPrice)}</td>
               <td class="num money fw-bold">${money(l.lineTotal)}</td>
               <td>${l.variantName ? esc(l.variantName) + (l.variantWeightG ? ` ${l.variantWeightG}g` : "") : `<span class="nh-tag-wait">Chưa gán</span>`}</td>
             </tr>
@@ -166,14 +189,15 @@ function lotRow(lo, line) {
     const miss = lotMissing(lo, line.variantId);
     return `<tr class="nh-lotrow">
         <td></td>
-        <td colspan="5"><i class="bi bi-arrow-return-right"></i> <span class="mono fw-bold">${esc(lo.lotCode)}</span>
+        <td colspan="4"><i class="bi bi-arrow-return-right"></i> <span class="mono fw-bold">${esc(lo.lotCode)}</span>
           ${lo.weightG ? ` · ${lo.weightG}g` : ""} · tồn <b>${lo.quantityOnHand}</b>
           · HSD ${lo.expiryDate ? day(lo.expiryDate) : "<i>chưa có</i>"}
           ${lo.salePrice != null ? ` · giá bán <span class="money">${money(lo.salePrice)}</span>` : ""}
           ${lo.splitFromLotId ? ` · <span class="muted">tách từ lô khác</span>` : ""}</td>
         <td colspan="2" class="text-end">
-          ${miss.length ? `<span class="nh-tag-wait">Thiếu ${miss.join(", ")}</span>` : `<span class="nh-tag-ok">Bán được</span>`}
-          <button class="btn btn-sm" data-edit="${lo.lotId}" data-line='${esc(JSON.stringify({ itemName: line.itemName, variantId: line.variantId }))}'
+          ${miss.length ? `<span class="nh-tag-wait">Thiếu ${miss.join(", ")}</span>` : `<span class="nh-tag-ok">Bán được</span>
+            <a class="btn btn-sm" href="${qrPrintUrl([lo.lotId])}" target="_blank" rel="noopener" title="In tem QR (số tem = số túi đang tồn)"><i class="bi bi-qr-code"></i> In tem</a>`}
+          <button class="btn btn-sm" data-edit="${lo.lotId}" data-line='${esc(JSON.stringify({ itemName: line.itemName, variantId: line.variantId, unitCost: line.netUnitCost ?? line.unitPrice }))}'
                   data-lot='${esc(JSON.stringify(lo))}'><i class="bi bi-pencil"></i> Bổ sung</button>
           ${lo.quantityOnHand > 1 ? `<button class="btn btn-sm" data-split='${esc(JSON.stringify(lo))}'><i class="bi bi-scissors"></i> Tách</button>` : ""}
         </td></tr>`;
@@ -189,13 +213,15 @@ function addLine(it = {}) {
     const [tr, sub] = frag.querySelectorAll("tr");
     $("#lineRows").appendChild(frag);
     const sel = sub.querySelector("[name=variantId]");
-    sel.innerHTML = `<option value="">Chưa chọn, bổ sung sau</option>`
-        + st.variants.map((v) => `<option value="${v.id}">${esc(variantLabel(v))}</option>`).join("");
+    sel.innerHTML = `<option value="">Chưa chọn, bổ sung sau</option>` + variantOptions();
+    pickVariant(sel, () => f(tr, "itemName").value);   // gợi ý biến thể theo tên hàng trên hóa đơn
     f(tr, "itemName").value = it.name || "";
     f(tr, "unit").value = it.unit || "";
     f(tr, "quantity").value = it.quantity || "";
-    f(tr, "unitPrice").value = num(it.unitPrice) ? num(it.unitPrice).toLocaleString("vi-VN") : "";
-    f(tr, "discount").value = num(it.discount) ? num(it.discount).toLocaleString("vi-VN") : "";
+    // Hóa đơn có chiết khấu dòng: tính luôn vào giá vốn / đơn vị (form không còn ô chiết khấu)
+    const q = num(it.quantity), d = num(it.discount);
+    const cost = num(it.unitPrice) && q && d ? Math.round((num(it.unitPrice) * q - d) / q) : num(it.unitPrice);
+    f(tr, "unitPrice").value = cost ? cost.toLocaleString("vi-VN") : "";
     onNameChange(tr);
     renumber();
     recalc();
@@ -233,18 +259,26 @@ function lotState(tr) {
         box.innerHTML = `<span class="nh-bad"><i class="bi bi-exclamation-triangle"></i> Khối lượng ${w}g khác biến thể ${v.weightG}g</span>`;
         return;
     }
+    const cost = num(f(tr, "unitPrice").value), price = num(f(tr, "salePrice").value);
+    const priceInput = f(tr, "salePrice");
+    priceInput.classList.toggle("nh-invalid", !!(price && cost && price < cost));
+    if (price && cost && price < cost) {
+        box.innerHTML = `<span class="nh-bad"><i class="bi bi-exclamation-triangle"></i> Giá bán ${money(price)} thấp hơn giá vốn ${money(cost)}</span>`;
+        return;
+    }
     const miss = [];
     if (!v) miss.push("biến thể");
     if (!f(tr, "expiryDate").value) miss.push("HSD");
     box.innerHTML = (f(tr, "variantId").dataset.auto === "1" ? `<span class="nh-tag-map">Tự khớp lần nhập trước</span> ` : "")
-        + (miss.length ? `<span class="nh-tag-wait">Chờ bổ sung ${miss.join(", ")}</span>` : `<span class="nh-tag-ok">Đủ biến thể và HSD</span>`);
+        + (miss.length ? `<span class="nh-tag-wait">Chờ bổ sung ${miss.join(", ")}</span>` : `<span class="nh-tag-ok">Đủ biến thể và HSD</span>`)
+        + (price && cost ? ` <span class="nh-margin">Lãi ${money(price - cost)} (${Math.round((price - cost) * 100 / cost)}%)</span>` : "");
 }
 
 function recalc() {
     let qty = 0, total = 0;
     lineRows().forEach((tr) => {
-        const q = num(f(tr, "quantity").value), p = num(f(tr, "unitPrice").value), d = num(f(tr, "discount").value);
-        const t = q * p - d;
+        const q = num(f(tr, "quantity").value), p = num(f(tr, "unitPrice").value);
+        const t = q * p;
         tr.querySelector(".lineTotal").textContent = money(t);
         tr.querySelector(".lineTotal").classList.toggle("nh-bad", t < 0);
         qty += q;
@@ -254,7 +288,7 @@ function recalc() {
     $("#sumTotal").textContent = money(total);
     const paper = num($("#paperTotal").value);
     $("#totalWarn").innerHTML = paper && paper !== total
-        ? `<i class="bi bi-exclamation-triangle"></i> Tổng các dòng ${money(total)} khác tổng trên hóa đơn ${money(paper)}. Kiểm tra lại số lượng, đơn giá, chiết khấu.`
+        ? `<i class="bi bi-exclamation-triangle"></i> Tổng các dòng ${money(total)} khác tổng trên hóa đơn ${money(paper)}. Kiểm tra lại số lượng, giá vốn.`
         : "";
     return total;
 }
@@ -299,9 +333,14 @@ function resetForm() {
     $("#invoiceDate").value = today();
     $("#supplierId").value = "NEW";
     st.file = null;
-    $("#preview").removeAttribute("src");
-    $("#preview").style.display = "none";
-    $("#dropText").style.display = "";
+    st.edited = null;
+    st.edit = null;
+    st.dup = null;
+    showPreview(null);
+    $("#imgTools").hidden = true;
+    $("#scanBox").classList.remove("has-image");
+    $("#dupWarn").textContent = "";
+    if (window.MinhAiScan) MinhAiScan.clearUnsure();
     $("#btnScan").disabled = true;
     setStatus("Có ảnh thì bấm đọc để điền sẵn form, hoặc nhập tay.");
     addLine();
@@ -311,16 +350,61 @@ function resetForm() {
 
 /* --- ảnh + AI --- */
 function setStatus(t, cls) { const el = $("#scanStatus"); el.textContent = t; el.className = "nh-status " + (cls || ""); }
+function showPreview(blob) {
+    const img = $("#preview");
+    if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+    if (!blob) {
+        delete img.dataset.url;
+        img.removeAttribute("src");
+        img.style.display = "none";
+        $("#dropText").style.display = "";
+        return;
+    }
+    img.dataset.url = URL.createObjectURL(blob);
+    img.src = img.dataset.url;
+    img.style.display = "block";
+    $("#dropText").style.display = "none";
+    $("#scanBox").classList.add("has-image");
+}
 function setFile(file) {
     if (!file) return;
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { setStatus("Chỉ nhận ảnh JPG, PNG hoặc WEBP.", "nh-bad"); return; }
     if (file.size > 10 * 1024 * 1024) { setStatus("Ảnh lớn hơn 10MB.", "nh-bad"); return; }
     st.file = file;
-    $("#preview").src = URL.createObjectURL(file);
-    $("#preview").style.display = "block";
-    $("#dropText").style.display = "none";
+    st.edited = null;
+    st.edit = null;
+    showPreview(file);
+    $("#imgTools").hidden = false;
     $("#btnScan").disabled = false;
-    setStatus("Bấm Đọc ảnh bằng AI để điền form, hoặc nhập tay.");
+    setStatus("Ảnh nghiêng hoặc thừa viền thì bấm Chỉnh ảnh, rồi bấm Đọc ảnh bằng AI. Hoặc nhập tay.");
+    checkDuplicate(file);
+}
+/** Cảnh báo ngay khi chọn ảnh đã dùng cho phiếu nhập khác (server vẫn kiểm tra lại lúc nhập) */
+async function checkDuplicate(file) {
+    st.dup = null;
+    $("#dupWarn").textContent = "";
+    if (!window.MinhAiScan) return;
+    try {
+        const hash = await MinhAiScan.sha256Hex(file);
+        const d = await MinhAiScan.checkImage(AI_URL, hash);
+        if (!d || st.file !== file) return;
+        st.dup = d;
+        $("#dupWarn").innerHTML = `<i class="bi bi-exclamation-triangle-fill"></i><span>${esc(MinhAiScan.duplicateText(d))} Kiểm tra kỹ để không nhập hàng 2 lần.</span>`;
+    } catch (e) { /* bỏ qua */ }
+}
+/** Xoay / cắt: chỉ đổi ảnh gửi cho AI, ảnh lưu kèm phiếu vẫn là ảnh gốc */
+async function editImage() {
+    if (!st.file || st.busy || !window.MinhAiScan) return;
+    try {
+        const r = await MinhAiScan.editImage(st.file, st.edit);
+        if (!r) return;   // bấm Hủy
+        st.edited = r.file;
+        st.edit = r.edit;
+        showPreview(st.edited || st.file);
+        setStatus(st.edited ? "Đã chỉnh ảnh. Bấm Đọc ảnh bằng AI. Ảnh gốc vẫn được lưu kèm phiếu." : "Đang dùng ảnh gốc.");
+    } catch (e) {
+        setStatus(e.message, "nh-bad");
+    }
 }
 function parseModel(data) {
     let t = String(data?.message?.content ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
@@ -332,25 +416,64 @@ async function scan() {
     if (!st.file || st.busy) return;
     st.busy = true;
     $("#btnScan").disabled = true;
-    const t0 = Date.now();
-    const timer = setInterval(() => setStatus(`Đang đọc ảnh… ${Math.round((Date.now() - t0) / 1000)} giây`), 500);
+    $("#btnEditImg").disabled = true;
+    $("#btnCancelScan").hidden = false;
+    $("#scanBox").classList.add("scanning");
+    setStatus("");
     try {
         const fd = new FormData();
         fd.append("action", "scan");
-        fd.append("image", st.file);
-        const res = await fetch(AI_URL, { method: "POST", body: fd });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || "Không đọc được ảnh");
-        fillForm(parseModel(data));
+        fd.append("image", await MinhAiScan.scaledForAi(st.edited || st.file));
+        st.scanJob = MinhAiScan.scan(AI_URL, fd, $("#scanProgress"));
+        const data = await st.scanJob.promise;
+        const inv = parseModel(data);
+        fillForm(inv);
         st.ai = true;
-        setStatus("Đã điền form. Kiểm tra từng dòng rồi bấm Nhập hàng.", "nh-ok");
+        const unsure = markUnsureFields(inv);
+        setStatus(unsure
+            ? `Đã điền form. ${unsure} ô tô vàng là chỗ AI để trống hoặc đọc không chắc, kiểm tra kỹ các ô đó rồi bấm Nhập hàng.`
+            : "Đã điền form. Kiểm tra từng dòng rồi bấm Nhập hàng.", "nh-ok");
     } catch (e) {
-        setStatus("Lỗi: " + e.message + ". Bạn có thể nhập tay.", "nh-bad");
+        if (e.cancelled) setStatus("Đã hủy đọc ảnh. Bạn có thể chỉnh ảnh rồi đọc lại, hoặc nhập tay.");
+        else setStatus("Lỗi: " + e.message + ". Bạn có thể nhập tay.", "nh-bad");
     } finally {
-        clearInterval(timer);
+        st.scanJob = null;
         st.busy = false;
+        $("#scanBox").classList.remove("scanning");
+        $("#btnCancelScan").hidden = true;
+        $("#btnEditImg").disabled = false;
         $("#btnScan").disabled = !st.file;
     }
+}
+function validDate(v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || "") && !isNaN(Date.parse(v)) ? v : null; }
+/** Tô vàng ô AI để trống / đọc không chắc; người dùng sửa ô nào thì ô đó hết vàng. Trả số ô tô vàng. */
+function markUnsureFields(inv) {
+    MinhAiScan.clearUnsure();
+    let count = 0;
+    const mark = (el, why) => { MinhAiScan.markUnsure(el, why); count++; };
+    if (!String(inv.supplierName || "").trim()) mark($("#supplierName"), "AI không đọc được tên nhà cung cấp");
+    const phone = digits(inv.supplierPhone);
+    if (phone && !/^0\d{9,10}$/.test(phone)) mark($("#supplierPhone"), "Số điện thoại AI đọc không đúng dạng");
+    const date = validDate(inv.invoiceDate);
+    const days = date ? (Date.parse(today()) - Date.parse(date)) / 86400000 : null;
+    if (!date) mark($("#invoiceDate"), "AI không đọc được ngày, đang để ngày hôm nay");
+    else if (days < 0) mark($("#invoiceDate"), "Ngày hóa đơn ở tương lai");
+    else if (days > 60) mark($("#invoiceDate"), "Ngày hóa đơn cách đây hơn 60 ngày");
+    if (!num(inv.total)) mark($("#paperTotal"), "AI không đọc được tổng tiền");
+    const items = Array.isArray(inv.items) ? inv.items : [];
+    lineRows().forEach((tr, i) => {
+        const it = items[i] || {};
+        if (!String(it.name || "").trim()) mark(f(tr, "itemName"), "AI không đọc được tên hàng");
+        if (!String(it.unit || "").trim()) mark(f(tr, "unit"), "AI không đọc được đơn vị tính");
+        if (!(num(it.quantity) > 0)) mark(f(tr, "quantity"), "AI không đọc được số lượng");
+        if (!(num(it.unitPrice) > 0)) mark(f(tr, "unitPrice"), "AI không đọc được đơn giá");
+    });
+    // Tổng các dòng khác tổng trên hóa đơn: tô ô tổng để kiểm tra
+    const paper = num(inv.total);
+    if (paper && items.length && recalc() !== paper && !$("#paperTotal").classList.contains("ai-unsure")) {
+        mark($("#paperTotal"), "Tổng các dòng khác tổng AI đọc trên hóa đơn");
+    }
+    return count;
 }
 function fillForm(inv) {
     $("#supplierName").value = inv.supplierName || "";
@@ -380,7 +503,9 @@ async function submit(e) {
     for (const [i, tr] of rows.entries()) {
         if (!f(tr, "itemName").value.trim()) return bad(f(tr, "itemName"), `Dòng ${i + 1}: nhập tên hàng`);
         if (num(f(tr, "quantity").value) <= 0) return bad(f(tr, "quantity"), `Dòng ${i + 1}: số lượng phải lớn hơn 0`);
-        if (f(tr, "unitPrice").value.trim() === "") return bad(f(tr, "unitPrice"), `Dòng ${i + 1}: nhập đơn giá`);
+        if (f(tr, "unitPrice").value.trim() === "") return bad(f(tr, "unitPrice"), `Dòng ${i + 1}: nhập giá vốn`);
+        const cost = num(f(tr, "unitPrice").value), price = num(f(tr, "salePrice").value);
+        if (price && price < cost) return bad(f(tr, "salePrice"), `Dòng ${i + 1}: giá bán ${money(price)} thấp hơn giá vốn ${money(cost)}`);
         const v = variantById(f(tr, "variantId").value), w = num(f(tr, "weightG").value);
         if (v && v.weightG && w && v.weightG !== w) return bad(f(tr, "weightG"), `Dòng ${i + 1}: khối lượng khác biến thể`);
         if (!v || !f(tr, "expiryDate").value) pending++;
@@ -390,6 +515,7 @@ async function submit(e) {
     if (paper && paper !== total) msg += `\nTổng trên hóa đơn là ${money(paper)}, khác tổng các dòng.`;
     if (pending) msg += `\n${pending} lô thiếu biến thể hoặc HSD sẽ ở trạng thái chờ bổ sung, chưa bán được.`;
     if (!st.file) msg += "\nKhông có ảnh hóa đơn đính kèm.";
+    if (st.dup && window.MinhAiScan) msg += "\n⚠ " + MinhAiScan.duplicateText(st.dup) + " Vẫn nhập thì bấm đồng ý.";
     if (sid !== "NEW" && paper) {
         try {
             const same = await call({ action: "similar", supplierId: sid, date: $("#invoiceDate").value, total: paper });
@@ -401,19 +527,27 @@ async function submit(e) {
     const fd = new FormData();
     fd.append("action", "create");
     ["supplierId", "supplierName", "supplierPhone", "supplierAddress", "sellerName", "sellerPhone",
-     "invoiceNo", "invoiceDate", "paperTotal", "note"].forEach((id) => fd.append(id, $("#" + id).value.trim()));
+     "invoiceNo", "invoiceDate", "paperTotal"].forEach((id) => fd.append(id, $("#" + id).value.trim()));
     fd.append("ai", st.ai ? "1" : "0");
     rows.forEach((tr) => {
-        ["itemName", "unit", "variantId", "quantity", "unitPrice", "discount", "weightG", "expiryDate", "roastDate"]
+        ["itemName", "unit", "variantId", "quantity", "unitPrice", "salePrice", "weightG", "expiryDate", "roastDate"]
             .forEach((n) => fd.append(n, f(tr, n).value.trim()));
     });
-    if (st.file) fd.append("image", st.file);
+    if (st.file) fd.append("image", st.file);   // lưu ảnh gốc, không phải ảnh đã xoay / cắt
+    if (st.dup) fd.append("force", "1");         // đã hỏi ở hộp xác nhận trên
 
     st.busy = true;
     $("#btnSubmit").disabled = true;
     try {
-        const res = await fetch(API, { method: "POST", body: fd });
-        const d = await res.json().catch(() => ({}));
+        let res = await fetch(API, { method: "POST", body: fd });
+        let d = await res.json().catch(() => ({}));
+        if (res.status === 409 && String(d.error || "").startsWith(DUP_PREFIX)) {
+            // Trình duyệt chưa kiểm tra được ảnh trùng trước (trang không HTTPS...): server báo thì hỏi lại
+            if (!(await ask("⚠ " + d.error + "\nVẫn nhập phiếu này?"))) return;
+            fd.append("force", "1");
+            res = await fetch(API, { method: "POST", body: fd });
+            d = await res.json().catch(() => ({}));
+        }
         if (!res.ok || d.ok === false) throw new Error(d.error || "Lỗi " + res.status);
         toast(d.message + (d.result.newSupplier ? " Đã tạo nhà cung cấp mới, bổ sung thông tin ở trang Quản lý nhà cung cấp." : ""), "success");
         st.ai = false;
@@ -432,7 +566,7 @@ function bad(el, msg) { toast(msg, "error"); el.focus(); return false; }
 
 /* ============================== LÔ CHỜ BỔ SUNG ============================== */
 async function loadPending() {
-    $("#pendRows").innerHTML = `<tr><td colspan="9" class="muted">Đang tải…</td></tr>`;
+    $("#pendRows").innerHTML = `<tr><td colspan="10" class="muted">Đang tải…</td></tr>`;
     try {
         st.pending = await call({ action: "pending", q: $("#pQ").value.trim(), supplierId: $("#pSupplier").value,
                                   missing: $("#pMissing").value });
@@ -446,16 +580,17 @@ async function loadPending() {
               <td class="num fw-bold">${p.quantityOnHand}${p.unit ? ` <span class="muted small">${esc(p.unit)}</span>` : ""}</td>
               <td>${p.variantName ? esc(p.variantName) : `<span class="nh-tag-wait">Thiếu</span>`}</td>
               <td>${p.expiryDate ? day(p.expiryDate) : `<span class="nh-tag-wait">Thiếu</span>`}</td>
+              <td class="num muted">${p.unitCost != null ? money(p.unitCost) : ""}</td>
               <td class="num">${p.salePrice != null ? `<span class="money">${money(p.salePrice)}</span>` : `<span class="nh-tag-wait">Thiếu</span>`}</td>
               <td class="text-end text-nowrap">
                 <button class="btn btn-sm" data-pedit="${p.lotId}"><i class="bi bi-pencil"></i> Bổ sung</button>
                 ${p.quantityOnHand > 1 ? `<button class="btn btn-sm" data-psplit="${p.lotId}"><i class="bi bi-scissors"></i> Tách</button>` : ""}
               </td>
-            </tr>`).join("") : `<tr><td colspan="9" class="muted">Không có lô nào chờ bổ sung</td></tr>`;
+            </tr>`).join("") : `<tr><td colspan="10" class="muted">Không có lô nào chờ bổ sung</td></tr>`;
         $("#chkAll").checked = false;
         updateBulk();
     } catch (e) {
-        $("#pendRows").innerHTML = `<tr><td colspan="9" class="nh-bad">${esc(e.message)}</td></tr>`;
+        $("#pendRows").innerHTML = `<tr><td colspan="10" class="nh-bad">${esc(e.message)}</td></tr>`;
     }
 }
 function checkedLots() { return $$(".chkLot:checked").map((c) => c.value); }
@@ -470,9 +605,14 @@ async function bulkSave() {
     const p = { action: "updateLots", lotIds: ids.join(","), variantId: $("#bVariant").value,
                 expiryDate: $("#bExpiry").value, roastDate: $("#bRoast").value, salePrice: digits($("#bPrice").value) };
     if (!p.variantId && !p.expiryDate && !p.roastDate && !p.salePrice) return toast("Nhập ít nhất một thông tin để gán", "error");
+    if (p.salePrice) {
+        const low = st.pending.filter((x) => ids.includes(String(x.lotId)) && x.unitCost != null && Number(p.salePrice) < Number(x.unitCost));
+        if (low.length) return toast(`Giá bán thấp hơn giá vốn của lô ${low.map((x) => x.lotCode).join(", ")}`, "error");
+    }
     try {
         const d = await call(p, true);
         toast(d.message, "success");
+        showQrReady(d.readyLotIds, st.pending);
         ["#bVariant", "#bExpiry", "#bRoast", "#bPrice"].forEach((s) => { $(s).value = ""; });
         await loadLookups();
         loadPending();
@@ -480,7 +620,9 @@ async function bulkSave() {
 }
 
 /* --- sửa 1 lô (dùng ở tab chờ bổ sung và chi tiết phiếu) --- */
-function openEdit(lot, itemName, variantId) {
+function openEdit(lot, itemName, variantId, unitCost) {
+    st.editCost = unitCost != null ? Number(unitCost) : (lot.unitCost != null ? Number(lot.unitCost) : null);
+    $("#eCost").value = st.editCost != null ? money(st.editCost) : "";
     st.editLots = [lot.lotId];
     st.editBack = location.hash;
     $("#eCode").textContent = lot.lotCode;
@@ -489,14 +631,28 @@ function openEdit(lot, itemName, variantId) {
     $("#eExpiry").value = lot.expiryDate || "";
     $("#eRoast").value = lot.roastDate || "";
     $("#ePrice").value = lot.salePrice != null ? Number(lot.salePrice).toLocaleString("vi-VN") : "";
+    editMargin();
     location.hash = "#m-lo";
 }
+/** Lãi / cảnh báo giá bán thấp hơn giá vốn ở hộp Bổ sung lô */
+function editMargin() {
+    const price = num($("#ePrice").value), cost = st.editCost;
+    const el = $("#eMargin");
+    if (!price || cost == null) { el.textContent = ""; el.className = "nh-sub mt-1"; return true; }
+    const ok = price >= cost;
+    el.className = "nh-sub mt-1 " + (ok ? "nh-ok" : "nh-bad");
+    el.textContent = ok ? `Lãi ${money(price - cost)} / đơn vị (${cost ? Math.round((price - cost) * 100 / cost) : 0}%)`
+        : `Giá bán thấp hơn giá vốn ${money(cost)}`;
+    return ok;
+}
 async function saveEdit() {
+    if (!editMargin()) return toast("Giá bán không được thấp hơn giá vốn", "error");
     try {
         const d = await call({ action: "updateLots", lotIds: st.editLots.join(","), variantId: $("#eVariant").value,
                                expiryDate: $("#eExpiry").value, roastDate: $("#eRoast").value,
                                salePrice: digits($("#ePrice").value) }, true);
         toast(d.message, "success");
+        if (st.editBack !== "#m-phieu") showQrReady(d.readyLotIds, st.pending);
         await afterLotChange();
     } catch (e) { toast(e.message, "error"); }
 }
@@ -518,6 +674,19 @@ async function doSplit() {
         toast(d.message, "success");
         await afterLotChange();
     } catch (e) { toast(e.message, "error"); }
+}
+/** [Minh 10/12] Tab Chờ bổ sung: lô vừa đủ điều kiện bán -> thanh "đã có QR" + nút In tem (bấm tay nên không bị chặn popup) */
+function showQrReady(ids, lots) {
+    const box = $("#qrReady");
+    if (!box) return;
+    if (!ids || !ids.length) { box.hidden = true; return; }
+    const codes = ids.map((id) => (lots || []).find((x) => String(x.lotId) === String(id))?.lotCode).filter(Boolean);
+    box.innerHTML = `<i class="bi bi-qr-code"></i>
+        <span><b>${ids.length}</b> lô vừa đủ điều kiện bán, đã có QR${codes.length ? `: <span class="mono">${esc(codes.join(", "))}</span>` : ""}.
+        Lô này đã sang mục Sản phẩm để quầy bán.</span>
+        <a class="btn btn-sm btn-primary" href="${qrPrintUrl(ids)}" target="_blank" rel="noopener"><i class="bi bi-printer"></i> In tem</a>
+        <button type="button" class="btn btn-sm" aria-label="Đóng" onclick="this.parentElement.hidden = true">×</button>`;
+    box.hidden = false;
 }
 async function afterLotChange() {
     await loadLookups();
@@ -545,7 +714,7 @@ function bind() {
     });
     $("#dLines").addEventListener("click", (e) => {
         const ed = e.target.closest("[data-edit]"), sp = e.target.closest("[data-split]");
-        if (ed) { const line = JSON.parse(ed.dataset.line); openEdit(JSON.parse(ed.dataset.lot), line.itemName, line.variantId); }
+        if (ed) { const line = JSON.parse(ed.dataset.line); openEdit(JSON.parse(ed.dataset.lot), line.itemName, line.variantId, line.unitCost); }
         if (sp) openSplit(JSON.parse(sp.dataset.split));
     });
 
@@ -554,6 +723,8 @@ function bind() {
     $("#scanBox").addEventListener("dragover", (e) => e.preventDefault());
     $("#scanBox").addEventListener("drop", (e) => { e.preventDefault(); setFile(e.dataTransfer.files[0]); });
     $("#btnScan").addEventListener("click", scan);
+    $("#btnEditImg").addEventListener("click", editImage);
+    $("#btnCancelScan").addEventListener("click", () => st.scanJob?.abort());
     $("#btnAddLine").addEventListener("click", () => f(addLine(), "itemName").focus());
     $("#btnReset").addEventListener("click", async () => { if (await ask("Xóa hết thông tin đang nhập?")) { st.ai = false; resetForm(); } });
     $("#formNhap").addEventListener("submit", submit);
@@ -566,7 +737,7 @@ function bind() {
         if (!tr) return;
         if (e.target.name === "itemName") onNameChange(tr);
         if (e.target.name === "weightG") { e.target.dataset.manual = e.target.value ? "1" : ""; lotState(tr); }
-        if (e.target.name === "expiryDate") lotState(tr);
+        if (["expiryDate", "salePrice", "unitPrice"].includes(e.target.name)) lotState(tr);
         recalc();
     });
     $("#lineRows").addEventListener("change", (e) => {
@@ -579,7 +750,7 @@ function bind() {
         }
     });
     $("#lineRows").addEventListener("focusout", (e) => {
-        if (["unitPrice", "discount"].includes(e.target.name) && e.target.value.trim()) {
+        if (["unitPrice", "salePrice"].includes(e.target.name) && e.target.value.trim()) {
             e.target.value = num(e.target.value).toLocaleString("vi-VN");
         }
     });
@@ -605,20 +776,55 @@ function bind() {
         const p = (ed || sp) && st.pending.find((x) => String(x.lotId) === (ed || sp).dataset[ed ? "pedit" : "psplit"]);
         if (!p) return;
         st.detailId = null;
-        if (ed) openEdit(p, p.itemName, p.variantId);
+        if (ed) openEdit(p, p.itemName, p.variantId, p.unitCost);
         else openSplit(p);
     });
     $("#btnBulk").addEventListener("click", bulkSave);
     $("#btnSaveLot").addEventListener("click", saveEdit);
+    $("#ePrice").addEventListener("input", editMargin);
+    $("#ePrice").addEventListener("blur", (e) => { if (e.target.value.trim()) e.target.value = num(e.target.value).toLocaleString("vi-VN"); });
+    $("#bPrice").addEventListener("blur", (e) => { if (e.target.value.trim()) e.target.value = num(e.target.value).toLocaleString("vi-VN"); });
+    // Ô chọn biến thể có lọc (gán hàng loạt + bổ sung 1 lô)
+    pickVariant($("#bVariant"));
+    pickVariant($("#eVariant"), () => $("#eItem").textContent);
+    // Nút phóng to ảnh (góc trên bên phải): ảnh đang chọn ở form nhập và ảnh trong chi tiết phiếu
+    if (window.MinhAiScan && MinhAiScan.addZoomButton) {
+        MinhAiScan.addZoomButton($("#dropWrap"), () => st.edited || st.file, "Ảnh hóa đơn đang nhập");
+        MinhAiScan.addZoomButton($("#dImgLink"), () => $("#dImg").dataset.src, "Ảnh hóa đơn của phiếu");
+    }
     $("#btnSplit").addEventListener("click", doSplit);
 
 }
 
 (async function init() {
     bind();
+    if (window.MinhAiScan) MinhAiScan.warmup(AI_URL);   // nạp sẵn model AI để lần quét đầu không chậm / lỗi kết nối
     $("#invoiceDate").value = today();
     try { await loadLookups(); } catch (e) { toast(e.message, "error"); }
     addLine();
     route();
     loadInvoices();
 })();
+
+/* Ảnh hóa đơn trong chi tiết phiếu: bấm ảnh hoặc nút góc phải để phóng to; ảnh không tải được thì báo rõ
+   (thường do phiếu nhập trên máy chưa đặt CLOUDINARY_URL nên ảnh nằm trên ổ máy đó) - minhpvth08530 10/12 */
+function showDetailImage(url) {
+    const box = $("#dImgLink"), img = $("#dImg"), miss = $("#dImgMissing");
+    box.hidden = !url;
+    miss.hidden = true;
+    img.hidden = false;
+    img.dataset.src = url || "";
+    const zoom = box.querySelector(".mai-zoom-btn");
+    if (zoom) zoom.hidden = false;
+    if (!url) { img.removeAttribute("src"); return; }
+    img.onerror = () => {
+        img.hidden = true;
+        if (zoom) zoom.hidden = true;
+        miss.hidden = false;
+        miss.querySelector("span").textContent = /^https?:\/\/res\.cloudinary\.com\//.test(url)
+            ? "Không tải được ảnh từ Cloudinary (ảnh có thể đã bị xóa)."
+            : "Không tìm thấy ảnh. Phiếu này lưu ảnh trên ổ của máy chủ (lúc đó chưa đặt CLOUDINARY_URL) nên ảnh đã mất khi chạy lại / deploy.";
+    };
+    img.onclick = () => { if (window.MinhAiScan && MinhAiScan.viewImage) MinhAiScan.viewImage(url, "Ảnh hóa đơn của phiếu"); else window.open(url, "_blank", "noopener"); };
+    img.src = url;
+}

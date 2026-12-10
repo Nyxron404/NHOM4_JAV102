@@ -10,8 +10,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Truy cập bảng products — UC51..UC58.
@@ -22,49 +26,168 @@ public class ProductDAO {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /**
+     * Tổng hợp mỗi sản phẩm cho danh sách bên trái: số biến thể theo trạng thái, số biến thể
+     * quầy bán được thật (cùng điều kiện trang Bán hàng: lô có giá, còn hàng, HSD sau fn_sell_cutoff()),
+     * số biến thể hết hàng / tồn thấp và số lô còn hàng nhưng chưa có giá.
+     */
     private static final String SELECT = """
             SELECT p.product_id, p.product_code, p.product_name, p.description, p.qr_token,
                    p.status, p.created_at, p.species_id, p.region_id,
                    MIN(cs.species_name) AS species_name, MIN(gr.region_name) AS region_name,
                    COUNT(v.variant_id) AS variant_count,
-                   COUNT(v.variant_id) FILTER (WHERE v.status = 'ACTIVE') AS active_variant_count
+                   COUNT(v.variant_id) FILTER (WHERE v.status = 'ACTIVE') AS active_variant_count,
+                   COUNT(v.variant_id) FILTER (WHERE v.status = 'DRAFT') AS draft_variant_count,
+                   COUNT(v.variant_id) FILTER (WHERE v.status = 'ACTIVE' AND ls.sellable) AS sellable_variant_count,
+                   COUNT(v.variant_id) FILTER (WHERE v.status = 'ACTIVE' AND ws.out_of_stock) AS out_of_stock_count,
+                   COUNT(v.variant_id) FILTER (WHERE v.status = 'ACTIVE' AND ws.low_stock
+                                                 AND NOT ws.out_of_stock) AS low_stock_count,
+                   COALESCE(SUM(ls.unpriced_lot_count) FILTER (WHERE v.status <> 'INACTIVE'), 0) AS unpriced_lot_count,
+                   COALESCE(SUM(ws.quantity_on_hand), 0) AS quantity_on_hand
             FROM products p
             LEFT JOIN coffee_species cs ON cs.species_id = p.species_id
             LEFT JOIN growing_regions gr ON gr.region_id = p.region_id
             LEFT JOIN product_variants v ON v.product_id = p.product_id
+            LEFT JOIN (SELECT variant_id, SUM(quantity_on_hand) AS quantity_on_hand,
+                              BOOL_OR(is_low_stock) AS low_stock, BOOL_OR(is_out_of_stock) AS out_of_stock
+                       FROM v_variant_weight_stock GROUP BY variant_id) ws ON ws.variant_id = v.variant_id
+            LEFT JOIN (SELECT pil.variant_id,
+                              COUNT(*) FILTER (WHERE s.quantity_on_hand > 0 AND l.sale_price IS NULL
+                                                 AND l.expiry_date > fn_sell_cutoff()) AS unpriced_lot_count,
+                              BOOL_OR(l.sale_price IS NOT NULL AND s.quantity_on_hand > 0
+                                      AND l.expiry_date > fn_sell_cutoff()) AS sellable
+                       FROM lots l
+                       JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
+                       JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
+                       JOIN v_lot_stock s ON s.lot_id = l.lot_id
+                       WHERE pi.status <> 'CANCELLED'
+                       GROUP BY pil.variant_id) ls ON ls.variant_id = v.variant_id
             """;
 
+    /** Tên / mã sản phẩm khớp từ khóa k.key (gõ không dấu vẫn khớp). */
+    private static final String PRODUCT_MATCH = """
+            (f_search_key(p.product_name) LIKE '%' || f_search_key(k.key) || '%'
+             OR p.product_code ILIKE '%' || k.key || '%')
+            """;
+
+    /** Biến thể mv khớp từ khóa k.key: mã (CD-BW-12), tên, giống, sơ chế, mức rang. */
+    private static final String VARIANT_MATCH = """
+            (mv.variant_code ILIKE '%' || k.key || '%'
+             OR f_search_key(COALESCE(mv.variant_name, '') || ' ' || COALESCE(cv.variety_name, '') || ' '
+                             || COALESCE(pm.process_name, '') || ' ' || COALESCE(rl.roast_name, ''))
+                LIKE '%' || f_search_key(k.key) || '%')
+            """;
+
+    private static final String VARIANT_MATCH_JOINS = """
+            LEFT JOIN coffee_varieties cv ON cv.variety_id = mv.variety_id
+            LEFT JOIN processing_methods pm ON pm.process_id = mv.process_id
+            LEFT JOIN roast_levels rl ON rl.roast_level_id = mv.roast_level_id
+            """;
+
+    /** Kiểu sắp xếp danh sách. */
+    public enum Sort { NEW, NAME, ISSUE }
+
+    /** Số biến thể tối đa hiện dưới mỗi sản phẩm khi tìm theo biến thể. */
+    private static final int MAX_MATCHED_VARIANTS = 5;
+
     /**
-     * UC51 + UC52 + UC53 - Danh sách sản phẩm, tìm theo từ khóa và lọc theo trạng thái.
-     * <p>Tên so khớp qua f_search_key nên gõ không dấu ("ca phe") vẫn ra "Cà phê";
-     * từ khóa cũng khớp theo mã sản phẩm. Tham số null = không lọc.</p>
+     * UC51 + UC52 + UC53 - Danh sách sản phẩm, tìm theo từ khóa, lọc theo trạng thái và sắp xếp.
+     * <ul>
+     *   <li>Từ khóa khớp tên (không dấu) / mã sản phẩm, hoặc mã / tên / giống / sơ chế / mức rang của biến thể.
+     *       Sản phẩm chỉ khớp nhờ biến thể sẽ kèm danh sách biến thể khớp (matchedVariants).</li>
+     *   <li>issueOnly = chỉ sản phẩm đang kinh doanh có việc cần xử lý (hết hàng, tồn thấp, lô chưa giá, biến thể nháp).</li>
+     *   <li>"Hàng chờ phân loại" luôn ở đầu và chỉ hiện khi có biến thể chờ phân loại.</li>
+     * </ul>
      */
-    public List<Product> findAll(String keyword, ActiveStatus status) throws SQLException {
+    public List<Product> findAll(String keyword, ActiveStatus status, boolean issueOnly, Sort sort)
+            throws SQLException {
         String key = keyword == null || keyword.isBlank() ? null : keyword.strip();
         String statusValue = status == null ? null : status.name();
-        String sql = SELECT + """
-                WHERE (CAST(? AS text) IS NULL
-                       OR f_search_key(p.product_name) LIKE '%' || f_search_key(?) || '%'
-                       OR p.product_code ILIKE '%' || ? || '%')
+        Sort order = sort == null ? Sort.NEW : sort;
+        String sql = "WITH k AS (SELECT CAST(? AS text) AS key)\n" + SELECT + """
+                CROSS JOIN k
+                WHERE (k.key IS NULL OR %s
+                       OR EXISTS (SELECT 1 FROM product_variants mv
+                                  %s
+                                  WHERE mv.product_id = p.product_id AND %s))
                   AND (CAST(? AS text) IS NULL OR p.status = ?)
                 GROUP BY p.product_id
-                ORDER BY p.created_at DESC, p.product_id DESC   -- sản phẩm mới thêm lên đầu
-                """;
-        try (Connection connection = DaoSupport.openConnection();
-             PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, key);
-            statement.setString(2, key);
-            statement.setString(3, key);
-            statement.setString(4, statusValue);
-            statement.setString(5, statusValue);
-            try (ResultSet resultSet = statement.executeQuery()) {
-                List<Product> products = new ArrayList<>();
-                while (resultSet.next()) {
-                    products.add(map(resultSet));
+                ORDER BY (p.product_code = '%s') DESC,   -- "Hàng chờ phân loại" ghim đầu
+                         %s
+                """.formatted(PRODUCT_MATCH, VARIANT_MATCH_JOINS, VARIANT_MATCH,
+                ProductVariantDAO.HOLDING_PRODUCT_CODE,
+                order == Sort.NAME ? "f_search_key(p.product_name), p.product_id"
+                        : "p.created_at DESC, p.product_id DESC");   // mặc định: mới thêm lên đầu
+        List<Product> products = new ArrayList<>();
+        try (Connection connection = DaoSupport.openConnection()) {
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setString(1, key);
+                statement.setString(2, statusValue);
+                statement.setString(3, statusValue);
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    while (resultSet.next()) {
+                        Product product = map(resultSet);
+                        if (Boolean.TRUE.equals(product.getHolding()) && product.getVariantCount() == 0) {
+                            continue;   // không có hàng chờ phân loại thì ẩn
+                        }
+                        if (issueOnly && product.getIssueCount() == 0) {
+                            continue;
+                        }
+                        products.add(product);
+                    }
                 }
-                return products;
+            }
+            if (key != null && !products.isEmpty()) {
+                attachMatchedVariants(connection, key, products);
             }
         }
+        if (order == Sort.ISSUE) {
+            products.sort(Comparator
+                    .comparing((Product p) -> !Boolean.TRUE.equals(p.getHolding()))
+                    .thenComparing(Product::getIssueCount, Comparator.reverseOrder())
+                    .thenComparing(p -> p.getProductName().toLowerCase()));
+        }
+        return products;
+    }
+
+    /** Gắn các biến thể khớp từ khóa cho sản phẩm mà tên / mã sản phẩm không khớp. */
+    private static void attachMatchedVariants(Connection connection, String key, List<Product> products)
+            throws SQLException {
+        Map<Integer, Product> byId = new HashMap<>();
+        for (Product product : products) {
+            byId.put(product.getProductId(), product);
+        }
+        String sql = "WITH k AS (SELECT CAST(? AS text) AS key)\n" + """
+                SELECT mv.product_id, mv.variant_id, mv.variant_code, mv.variant_name, mv.status
+                FROM product_variants mv
+                JOIN products p ON p.product_id = mv.product_id
+                %s
+                CROSS JOIN k
+                WHERE NOT %s AND %s
+                ORDER BY mv.product_id, mv.display_order, mv.variant_id
+                """.formatted(VARIANT_MATCH_JOINS, PRODUCT_MATCH, VARIANT_MATCH);
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, key);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    Product product = byId.get(resultSet.getInt("product_id"));
+                    if (product == null || product.getMatchedVariants().size() >= MAX_MATCHED_VARIANTS) {
+                        continue;
+                    }
+                    Map<String, Object> variant = new LinkedHashMap<>();
+                    variant.put("variantId", resultSet.getInt("variant_id"));
+                    variant.put("variantCode", resultSet.getString("variant_code"));
+                    variant.put("variantName", resultSet.getString("variant_name"));
+                    variant.put("status", resultSet.getString("status"));
+                    product.getMatchedVariants().add(variant);
+                }
+            }
+        }
+    }
+
+    /** Giữ chữ ký cũ: danh sách, tìm, lọc theo trạng thái, mới thêm lên đầu. */
+    public List<Product> findAll(String keyword, ActiveStatus status) throws SQLException {
+        return findAll(keyword, status, false, Sort.NEW);
     }
 
     /** UC51 - Xem danh sách sản phẩm. */
@@ -256,6 +379,13 @@ public class ProductDAO {
         product.setRegionName(resultSet.getString("region_name"));
         product.setVariantCount(resultSet.getInt("variant_count"));
         product.setActiveVariantCount(resultSet.getInt("active_variant_count"));
+        product.setDraftVariantCount(resultSet.getInt("draft_variant_count"));
+        product.setSellableVariantCount(resultSet.getInt("sellable_variant_count"));
+        product.setOutOfStockCount(resultSet.getInt("out_of_stock_count"));
+        product.setLowStockCount(resultSet.getInt("low_stock_count"));
+        product.setUnpricedLotCount(resultSet.getInt("unpriced_lot_count"));
+        product.setQuantityOnHand(resultSet.getInt("quantity_on_hand"));
+        product.setHolding(ProductVariantDAO.HOLDING_PRODUCT_CODE.equals(product.getProductCode()));
         return product;
     }
 }

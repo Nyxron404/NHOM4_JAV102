@@ -1,6 +1,7 @@
 /* =====================================================================
    KHÓA MÀN HÌNH BẰNG PIN CÁ NHÂN — Phạm Văn Minh (minhpvth08530), 10/12/2026
    - Nhân viên (không phải chủ) phải đặt PIN 4-6 số ngay lần đầu đăng nhập.
+   - Chủ cửa hàng KHÔNG dùng PIN: không có nút khóa, không có mục Đổi mã PIN (Kai chốt 10/12).
    - Không thao tác quá pos.lock_idle_minutes phút (mặc định 15) thì khóa màn hình, nhập PIN để mở.
    - Nút "Khóa màn hình" trên thanh trên: khóa ngay khi rời quầy.
    - Sai PIN 5 lần liên tiếp: server khóa tài khoản, chỉ chủ cửa hàng mở lại.
@@ -252,7 +253,8 @@
 
     // ------------------------------------------------------------------ nút "Khóa màn hình" trên thanh trên
     function addLockButton() {
-        if (!me || !me.pinSet || document.getElementById("cmsLockBtn")) return;
+        // Chủ cửa hàng không dùng khóa màn hình (Kai chốt 10/12): không có nút khóa
+        if (!me || !me.pinRequired || !me.pinSet || document.getElementById("cmsLockBtn")) return;
         const right = document.querySelector(".header .header-right");
         if (!right) return;
         injectStyle();
@@ -268,6 +270,7 @@
 
     /* Mục "Đổi mã PIN" trong menu tài khoản (góc phải), dẫn tới khung PIN ở Hồ sơ cá nhân */
     function addPinMenuItem() {
+        if (!me || !me.pinRequired) return;   // chủ cửa hàng không cần PIN
         const menu = document.getElementById("accountMenu");
         if (!menu || document.getElementById("cmsPinMenuItem")) return;
         const item = document.createElement("a");
@@ -284,6 +287,11 @@
     function renderPinPanel() {
         const panel = document.getElementById("pinPanel");
         if (!panel || !me) return;
+        if (!me.pinRequired) {   // chủ cửa hàng: không đặt / đổi PIN
+            panel.hidden = true;
+            panel.innerHTML = "";
+            return;
+        }
         panel.hidden = false;
         panel.classList.add("acc-panel", "pin-panel");
         panel.innerHTML = `
@@ -335,6 +343,10 @@
     function apply(info) {
         me = info;
         if (!me) return;
+        if (!me.pinRequired) {
+            // Chủ cửa hàng: gỡ mọi thứ liên quan PIN (phòng khi trang vẽ trước lúc biết vai trò)
+            ["cmsLockBtn", "cmsPinMenuItem"].forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
+        }
         addLockButton();
         addPinMenuItem();
         renderPinPanel();
