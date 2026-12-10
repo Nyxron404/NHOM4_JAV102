@@ -106,7 +106,13 @@ public final class VoucherAdmin {
         m.put("tiers", rows(con, """
                 SELECT t.tier_id, t.tier_name, t.color_hex, t.min_spend, t.sort_order,
                        COALESCE((SELECT json_agg(json_build_object('campaignId', c.campaign_id, 'campaignName', c.campaign_name,
-                                   'quantity', tr.quantity, 'active', tr.is_active, 'status', c.status) ORDER BY c.campaign_id)::text
+                                   'quantity', tr.quantity, 'active', tr.is_active, 'status', c.status,
+                                   'discountType', c.discount_type, 'discountValue', c.discount_value,
+                                   'maxDiscount', c.max_discount, 'minOrder', c.min_order,
+                                   'validDays', c.valid_days_after_issue,
+                                   'used', EXISTS (SELECT 1 FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+                                                   WHERE v.campaign_id = c.campaign_id AND vr.status IN ('HELD','APPLIED','RETURNED'))
+                                   ) ORDER BY c.campaign_id)::text
                                  FROM tier_rewards tr JOIN voucher_campaigns c ON c.campaign_id = tr.campaign_id
                                  WHERE tr.tier_id = t.tier_id), '[]') AS rewards
                 FROM membership_tiers t WHERE t.is_active ORDER BY t.sort_order
@@ -306,6 +312,14 @@ public final class VoucherAdmin {
             throw new IllegalArgumentException("Quà hạng phải là chiến dịch mã cá nhân, nguồn Quà lên hạng");
         }
         if (quantity < 1 || quantity > 20) throw new IllegalArgumentException("Số mã mỗi lần từ 1 đến 20");
+        // Quà gắn chặt với hạng tạo ra nó: hạng khác (vd Đồng) không gắn được quà của hạng Kim Cương
+        Map<String, Object> other = one(con, """
+                SELECT t.tier_name FROM tier_rewards tr JOIN membership_tiers t ON t.tier_id = tr.tier_id
+                WHERE tr.campaign_id = ? AND tr.tier_id <> ?::smallint LIMIT 1
+                """, campaignId, tierId);
+        if (other != null) {
+            throw new IllegalArgumentException("Đây là quà của hạng " + other.get("tierName") + ", hạng khác không gắn được");
+        }
         exec(con, """
                 INSERT INTO tier_rewards (tier_id, campaign_id, quantity, is_active) VALUES (?::smallint, ?, ?::smallint, ?)
                 ON CONFLICT (tier_id, campaign_id) DO UPDATE SET quantity = EXCLUDED.quantity, is_active = EXCLUDED.is_active
@@ -369,5 +383,97 @@ public final class VoucherAdmin {
 
     private static String money(BigDecimal v) {
         return String.format("%,d", v.longValue()).replace(',', '.') + "đ";
+    }
+
+    /* =====================================================================
+       QUÀ THEO HẠNG: tạo / sửa quà ngay tại dòng hạng (mỗi quà = 1 chiến dịch thuộc đúng 1 hạng)
+       ===================================================================== */
+
+    /** Mức quà: giảm số tiền hoặc %, đơn tối thiểu, số mã phát mỗi lần lên hạng, số ngày dùng mã */
+    public record TierGift(String discountType, BigDecimal discountValue, BigDecimal maxDiscount, BigDecimal minOrder,
+                           int quantity, Integer validDays) {}
+
+    private static void checkGift(TierGift g) {
+        if (!in(g.discountType(), "AMOUNT", "PERCENT")) throw new IllegalArgumentException("Chọn Giảm số tiền hoặc Giảm %");
+        if (g.discountValue() == null || g.discountValue().signum() <= 0) throw new IllegalArgumentException("Nhập mức giảm");
+        if ("PERCENT".equals(g.discountType())) {
+            if (g.discountValue().compareTo(BigDecimal.valueOf(100)) > 0) throw new IllegalArgumentException("Phần trăm giảm từ 1 đến 100");
+            if (g.maxDiscount() == null || g.maxDiscount().signum() <= 0) throw new IllegalArgumentException("Giảm theo % phải có mức giảm tối đa");
+        }
+        if (g.minOrder() != null && g.minOrder().signum() < 0) throw new IllegalArgumentException("Đơn tối thiểu không được âm");
+        if (g.quantity() < 1 || g.quantity() > 20) throw new IllegalArgumentException("Số mã mỗi lần từ 1 đến 20");
+        if (g.validDays() != null && (g.validDays() < 1 || g.validDays() > 3650)) throw new IllegalArgumentException("Số ngày dùng mã không hợp lệ");
+    }
+
+    /** "Quà hạng Đồng: giảm 20.000đ cho đơn từ 200.000đ" / "Quà hạng Vàng: giảm 8%, tối đa 80.000đ" */
+    private static String giftName(String tierName, TierGift g) {
+        String v = "PERCENT".equals(g.discountType())
+                ? "giảm " + g.discountValue().stripTrailingZeros().toPlainString() + "%, tối đa " + money(g.maxDiscount())
+                : "giảm " + money(g.discountValue());
+        if (g.minOrder() != null && g.minOrder().signum() > 0) v += " cho đơn từ " + money(g.minOrder());
+        return "Quà hạng " + tierName + ": " + v;
+    }
+
+    /** Thêm quà cho 1 hạng: tạo chiến dịch mã cá nhân, nguồn Quà lên hạng, đang chạy 12 tháng, gắn luôn vào hạng. */
+    public static int createTierGift(Connection con, int tierId, TierGift g, int userId) throws SQLException {
+        checkGift(g);
+        Map<String, Object> t = one(con, "SELECT tier_code, tier_name FROM membership_tiers WHERE tier_id = ?::smallint AND is_active",
+                tierId);
+        if (t == null) throw new IllegalArgumentException("Không tìm thấy hạng");
+        String base = ("QUA_" + t.get("tierCode")).toUpperCase().replaceAll("[^A-Z0-9_-]", "_");
+        if (base.length() > 24) base = base.substring(0, 24);
+        String code = base;
+        for (int n = 2; one(con, "SELECT 1 FROM voucher_campaigns WHERE campaign_code = ?", code) != null; n++) {
+            code = base + "_" + n;
+        }
+        Form f = new Form();
+        f.campaignCode = code;
+        f.campaignName = giftName((String) t.get("tierName"), g);
+        f.source = "TIER_REWARD";
+        f.discountType = g.discountType();
+        f.discountValue = g.discountValue();
+        f.maxDiscount = g.maxDiscount();
+        f.minOrder = g.minOrder();
+        f.validDaysAfterIssue = g.validDays() == null ? 90 : g.validDays();
+        f.startsAt = OffsetDateTime.now();
+        f.endsAt = f.startsAt.plusMonths(12);
+        int id = save(con, f, userId);
+        setStatus(con, id, "ACTIVE");
+        setTierReward(con, tierId, id, g.quantity(), true);
+        return id;
+    }
+
+    /**
+     * Sửa mức quà của 1 hạng. Chưa có khách dùng thì sửa thẳng (mã đã phát mà chưa dùng cũng theo mức mới);
+     * đã có khách dùng thì giữ nguyên để đối soát, chủ tạo quà mới rồi tắt / bỏ quà cũ.
+     */
+    public static void updateTierGift(Connection con, int tierId, int campaignId, TierGift g) throws SQLException {
+        checkGift(g);
+        Map<String, Object> c = one(con, """
+                SELECT t.tier_name, c.status,
+                       EXISTS (SELECT 1 FROM tier_rewards o WHERE o.campaign_id = c.campaign_id AND o.tier_id <> tr.tier_id) AS shared,
+                       EXISTS (SELECT 1 FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
+                               WHERE v.campaign_id = c.campaign_id AND vr.status IN ('HELD','APPLIED','RETURNED')) AS used
+                FROM tier_rewards tr
+                JOIN voucher_campaigns c ON c.campaign_id = tr.campaign_id
+                JOIN membership_tiers t  ON t.tier_id = tr.tier_id
+                WHERE tr.tier_id = ?::smallint AND tr.campaign_id = ?
+                FOR UPDATE OF c
+                """, tierId, campaignId);
+        if (c == null) throw new IllegalArgumentException("Quà này không thuộc hạng đã chọn");
+        if ("ENDED".equals(c.get("status"))) throw new IllegalArgumentException("Quà đã kết thúc, không sửa được");
+        if (Boolean.TRUE.equals(c.get("shared"))) throw new IllegalArgumentException("Quà đang gắn cho nhiều hạng, hãy tạo quà mới cho hạng này");
+        if (Boolean.TRUE.equals(c.get("used"))) {
+            throw new IllegalArgumentException("Quà đã có khách dùng nên giữ nguyên mức cũ. Thêm quà mới cho hạng rồi tắt quà này");
+        }
+        exec(con, """
+                UPDATE voucher_campaigns SET campaign_name = ?, discount_type = ?, discount_value = ?, max_discount = ?,
+                       min_order = ?, valid_days_after_issue = COALESCE(?::smallint, valid_days_after_issue), updated_at = now()
+                WHERE campaign_id = ?
+                """, giftName((String) c.get("tierName"), g), g.discountType(), g.discountValue(),
+                "PERCENT".equals(g.discountType()) ? g.maxDiscount() : null,
+                g.minOrder() == null ? BigDecimal.ZERO : g.minOrder(), g.validDays(), campaignId);
+        exec(con, "UPDATE tier_rewards SET quantity = ?::smallint WHERE tier_id = ?::smallint AND campaign_id = ?",
+                g.quantity(), tierId, campaignId);
     }
 }
