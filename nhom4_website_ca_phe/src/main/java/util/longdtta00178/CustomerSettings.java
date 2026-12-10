@@ -12,7 +12,7 @@ import java.util.logging.Logger;
 import uri.DBConnect;
 
 /**
- * Đọc system_settings cho phần khách hàng (customer.*, tier.*), nhớ tạm 60 giây.
+ * Đọc system_settings cho phần khách hàng (otp.*, customer.*, tier.*), nhớ tạm 60 giây.
  * Tách riêng, không dùng OperatorContext vì phần PIN / quầy đang được bỏ (10/12).
  */
 public final class CustomerSettings {
@@ -54,7 +54,7 @@ public final class CustomerSettings {
         try (Connection con = DBConnect.getConnection();
              PreparedStatement ps = con.prepareStatement("""
                      SELECT setting_key, setting_value FROM system_settings
-                     WHERE setting_key LIKE 'customer.%' OR setting_key LIKE 'tier.%'
+                     WHERE setting_key LIKE 'otp.%' OR setting_key LIKE 'customer.%' OR setting_key LIKE 'tier.%'
                         OR setting_key LIKE 'voucher.%'
                      """);
              ResultSet rs = ps.executeQuery()) {
