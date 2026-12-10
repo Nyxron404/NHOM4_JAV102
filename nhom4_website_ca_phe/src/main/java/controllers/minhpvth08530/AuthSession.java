@@ -29,6 +29,17 @@ public final class AuthSession {
     public static final String ROLE_NAME = "roleName";
     public static final String PERMISSIONS = "permissions";
     public static final String LOGIN_AT = "loginAt";
+    /** Đã đặt PIN cá nhân chưa (Boolean). Thiếu = phiên cũ trước khi có PIN, chưa biết. */
+    public static final String PIN_SET = "pinSet";
+    /** Màn hình đang khóa (Boolean): bấm "Khóa màn hình" hoặc quá {@link #idleMinutes()} phút không thao tác. */
+    public static final String SCREEN_LOCKED = "screenLocked";
+    /** Lần thao tác gần nhất (Long, ms): mở trang, gửi dữ liệu, hoặc ping khi người dùng bấm phím / chuột. */
+    public static final String LAST_ACTIVITY = "lastActivity";
+
+    /** Số phút không thao tác thì khóa màn hình khi chưa cấu hình pos.lock_idle_minutes. */
+    public static final int LOCK_IDLE_MINUTES = 15;
+    /** Nhập sai PIN liên tiếp bao nhiêu lần thì khóa tài khoản. */
+    public static final int PIN_MAX_FAILED = 5;
 
     /**
      * Thời điểm tài khoản bị khóa / đổi vai trò / đặt lại mật khẩu. Phiên đăng nhập trước thời điểm này
@@ -55,6 +66,74 @@ public final class AuthSession {
         Collection<String> permissions = (Collection<String>) user.get("permissions");
         session.setAttribute(PERMISSIONS, Set.copyOf(permissions));
         session.setAttribute(LOGIN_AT, System.currentTimeMillis());
+        session.setAttribute(LAST_ACTIVITY, System.currentTimeMillis());
+        session.setAttribute(SCREEN_LOCKED, Boolean.FALSE);
+        session.setAttribute(PIN_SET, Boolean.TRUE.equals(user.get("pinSet")));
+    }
+
+    // ================================================================== khóa màn hình bằng PIN
+
+    /**
+     * Phiên phải dùng PIN: mọi tài khoản không phải chủ cửa hàng (chủ có thể tự đặt PIN và bấm
+     * "Khóa màn hình", nhưng không bị bắt đặt PIN và không tự khóa khi rảnh tay).
+     */
+    public static boolean pinRequired(HttpSession session) {
+        return !"OWNER".equals(session.getAttribute(ROLE_CODE));
+    }
+
+    public static boolean pinSet(HttpSession session) {
+        return Boolean.TRUE.equals(session.getAttribute(PIN_SET));
+    }
+
+    /** Nhân viên đăng nhập nhưng chưa đặt PIN: phải đặt trước khi làm việc. */
+    public static boolean needsPin(HttpSession session) {
+        return pinRequired(session) && Boolean.FALSE.equals(session.getAttribute(PIN_SET));
+    }
+
+    public static int idleMinutes() {
+        int minutes = util.longdtta00178.OperatorContext.settingInt("pos.lock_idle_minutes", LOCK_IDLE_MINUTES);
+        return Math.max(1, minutes);
+    }
+
+    /**
+     * Màn hình có đang khóa không. Nhân viên đã đặt PIN mà quá {@link #idleMinutes()} phút không thao tác
+     * thì chuyển sang khóa ngay tại đây (tính ở server, mở trang khác hay F5 cũng không thoát được).
+     */
+    public static boolean screenLocked(HttpSession session) {
+        if (Boolean.TRUE.equals(session.getAttribute(SCREEN_LOCKED))) {
+            return true;
+        }
+        if (pinRequired(session) && pinSet(session)
+                && session.getAttribute(LAST_ACTIVITY) instanceof Long last
+                && System.currentTimeMillis() - last > idleMinutes() * 60_000L) {
+            session.setAttribute(SCREEN_LOCKED, Boolean.TRUE);
+            return true;
+        }
+        return false;
+    }
+
+    /** Ghi nhận người dùng vừa thao tác (chỉ khi màn hình không khóa). */
+    public static void touch(HttpSession session) {
+        if (!screenLocked(session)) {
+            session.setAttribute(LAST_ACTIVITY, System.currentTimeMillis());
+        }
+    }
+
+    public static void lockScreen(HttpSession session) {
+        session.setAttribute(SCREEN_LOCKED, Boolean.TRUE);
+    }
+
+    public static void unlockScreen(HttpSession session) {
+        session.setAttribute(SCREEN_LOCKED, Boolean.FALSE);
+        session.setAttribute(LAST_ACTIVITY, System.currentTimeMillis());
+    }
+
+    /** Số giây còn lại trước khi tự khóa (null nếu phiên không tự khóa). */
+    private static Long idleSecondsLeft(HttpSession session) {
+        if (!pinRequired(session) || !pinSet(session) || !(session.getAttribute(LAST_ACTIVITY) instanceof Long last)) {
+            return null;
+        }
+        return Math.max(0, (last + idleMinutes() * 60_000L - System.currentTimeMillis()) / 1000);
     }
 
     /** Phiên hợp lệ hiện tại, hoặc null nếu chưa đăng nhập / phiên đã bị thu hồi. */
@@ -69,8 +148,28 @@ public final class AuthSession {
             session.invalidate();
             return null;
         }
+        if (shiftExpired(session, loginAt)) {
+            session.invalidate();
+            return null;
+        }
         return session;
     }
+
+    /**
+     * Nhân viên (không phải chủ): phiên tối đa {@code session.counter_timeout_hours} giờ tính từ lúc đăng nhập
+     * (mặc định 8 = 1 ca), kể cả khi trang vẫn mở và tự gọi API. Rời quầy ngắn (đi WC, việc đột xuất) không bị
+     * đăng xuất; hết ca thì phải đăng nhập lại, người ca sau không dùng nhầm tài khoản người ca trước.
+     */
+    private static boolean shiftExpired(HttpSession session, Object loginAt) {
+        if ("OWNER".equals(session.getAttribute(ROLE_CODE)) || !(loginAt instanceof Long time)) {
+            return false;
+        }
+        int hours = util.longdtta00178.OperatorContext.settingInt("session.counter_timeout_hours", SHIFT_HOURS);
+        return System.currentTimeMillis() - time > Math.max(1, hours) * 3_600_000L;
+    }
+
+    /** Độ dài 1 ca làm việc của nhân viên (giờ) khi chưa cấu hình session.counter_timeout_hours. */
+    public static final int SHIFT_HOURS = 8;
 
     public static Integer userId(HttpServletRequest request) {
         HttpSession session = current(request);
@@ -107,6 +206,12 @@ public final class AuthSession {
         Object permissions = session.getAttribute(PERMISSIONS);
         me.put("permissions", permissions instanceof Set<?> set ? List.copyOf(set) : List.of());
         me.put("canManageAccounts", can(session, managePermission));
+        // Khóa màn hình bằng PIN cá nhân
+        me.put("pinRequired", pinRequired(session));
+        me.put("pinSet", pinSet(session));
+        me.put("screenLocked", screenLocked(session));
+        me.put("lockIdleMinutes", idleMinutes());
+        me.put("idleSecondsLeft", idleSecondsLeft(session));
         return me;
     }
 }

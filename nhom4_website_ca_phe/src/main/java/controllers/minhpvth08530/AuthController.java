@@ -23,6 +23,10 @@ import java.util.Map;
  *      reset token, newPassword, confirmPassword  (UC4)
  *      changePassword currentPassword, newPassword, confirmPassword (UC5)
  *      updateProfile fullName, email, phone       (UC7)
+ *      setPin pin, confirmPin [, currentPassword]  đặt / đổi PIN cá nhân 4-6 số (đổi thì cần mật khẩu)
+ *      lockScreen                                  khóa màn hình ngay (nút "Khóa màn hình")
+ *      unlock pin                                  mở khóa màn hình; sai 5 lần liên tiếp thì khóa tài khoản
+ *      ping                                        trình duyệt báo người dùng đang thao tác (bấm phím / chuột)
  * </pre>
  * Bộ lọc AuthFilter cho phép gọi /api/auth khi chưa đăng nhập; các thao tác cần phiên tự kiểm tra ở đây.
  */
@@ -45,6 +49,11 @@ public class AuthController extends BaseController {
         if ("profile".equals(action)) {
             return found(accountDAO.profile((Integer) session.getAttribute(AuthSession.USER_ID)), "tài khoản");
         }
+        if (session.getAttribute(AuthSession.PIN_SET) == null) {
+            // Phiên mở từ trước khi có PIN cá nhân: hỏi DB một lần rồi nhớ trong phiên
+            session.setAttribute(AuthSession.PIN_SET,
+                    accountDAO.hasPin((Integer) session.getAttribute(AuthSession.USER_ID)));
+        }
         return AuthSession.describe(session, AccountDAO.MANAGE_PERMISSION);
     }
 
@@ -61,8 +70,9 @@ public class AuthController extends BaseController {
                 if ("OWNER".equals(user.get("roleCode"))) {
                     util.longdtta00178.OperatorContext.onLogin(request.getSession(false));
                 } else {
-                    // Giữ thời hạn phiên nhân viên theo cấu hình cũ, nhưng không tạo trạng thái khóa PIN.
-                    int hours = util.longdtta00178.OperatorContext.settingInt("session.counter_timeout_hours", 24);
+                    // Nhân viên: phiên dài tối đa 1 ca (session.counter_timeout_hours, mặc định 8 giờ), xem AuthSession.
+                    int hours = util.longdtta00178.OperatorContext.settingInt("session.counter_timeout_hours",
+                            AuthSession.SHIFT_HOURS);
                     request.getSession(false).setMaxInactiveInterval(hours * 3600);
                 }
                 Map<String, Object> body = ok("Đăng nhập thành công");
@@ -118,6 +128,62 @@ public class AuthController extends BaseController {
                         java.text.Normalizer.normalize(request.getParameter("fullName"),
                                 java.text.Normalizer.Form.NFC).strip());
                 return ok("Đã cập nhật thông tin cá nhân");
+            }
+            case "setPin" -> {
+                HttpSession session = requireSession(request);
+                if (AuthSession.screenLocked(session)) {
+                    throw new ApiException(423, "Màn hình đang khóa, hãy nhập PIN để mở");
+                }
+                accountDAO.setPin((Integer) session.getAttribute(AuthSession.USER_ID), request.getParameter("pin"),
+                        request.getParameter("confirmPin"), request.getParameter("currentPassword"));
+                session.setAttribute(AuthSession.PIN_SET, Boolean.TRUE);
+                AuthSession.unlockScreen(session);
+                return ok("Đã lưu mã PIN");
+            }
+            case "lockScreen" -> {
+                HttpSession session = requireSession(request);
+                if (!AuthSession.pinSet(session)) {
+                    throw new IllegalStateException("Bạn chưa đặt mã PIN, hãy đặt PIN ở Hồ sơ cá nhân trước");
+                }
+                AuthSession.lockScreen(session);
+                return ok("Đã khóa màn hình");
+            }
+            case "unlock" -> {
+                HttpSession session = requireSession(request);
+                if (!AuthSession.screenLocked(session)) {
+                    return ok("Màn hình không bị khóa");
+                }
+                int userId = (Integer) session.getAttribute(AuthSession.USER_ID);
+                AccountDAO.PinCheck check = accountDAO.checkPin(userId, request.getParameter("pin"),
+                        clientIp(request), request.getHeader("User-Agent"), AuthSession.PIN_MAX_FAILED,
+                        AuthSession.pinRequired(session));
+                if (check.ok()) {
+                    AuthSession.unlockScreen(session);
+                    return ok("Đã mở khóa");
+                }
+                if (check.accountLocked()) {
+                    boolean staff = AuthSession.pinRequired(session);
+                    Object loginId = session.getAttribute(AuthSession.LOGIN_ID);
+                    if (loginId instanceof Number id) {
+                        accountDAO.logout(id.longValue(), userId);
+                    }
+                    if (staff) {
+                        AuthSession.revoke(userId);   // đóng cả phiên ở máy khác của tài khoản này
+                    }
+                    session.invalidate();
+                    throw new ApiException(403, staff
+                            ? "Nhập sai PIN " + AuthSession.PIN_MAX_FAILED
+                                    + " lần, tài khoản đã bị khóa. Hãy liên hệ chủ cửa hàng để mở lại"
+                            : "Nhập sai PIN quá nhiều lần, hãy đăng nhập lại bằng mật khẩu");
+                }
+                throw new IllegalArgumentException("PIN không đúng, còn " + check.remaining() + " lần thử");
+            }
+            case "ping" -> {
+                HttpSession session = requireSession(request);
+                AuthSession.touch(session);
+                Map<String, Object> body = ok("ok");
+                body.put("screenLocked", AuthSession.screenLocked(session));
+                return body;
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ: " + action);
         }

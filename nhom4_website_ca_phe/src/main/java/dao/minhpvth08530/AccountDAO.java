@@ -44,7 +44,7 @@ public class AccountDAO {
         try (Connection connection = DaoSupport.openConnection()) {
             Map<String, Object> user = one(connection, """
                     SELECT u.user_id, u.username, u.password_hash, u.full_name, u.email, u.status,
-                           u.role_id, r.role_code, r.role_name
+                           u.role_id, r.role_code, r.role_name, (u.pin_hash IS NOT NULL) AS pin_set
                     FROM users u
                     JOIN roles r ON r.role_id = u.role_id
                     WHERE u.username = ?
@@ -85,7 +85,8 @@ public class AccountDAO {
                         id = resultSet.getLong(1);
                     }
                 }
-                exec(c, "UPDATE users SET last_login_at = now() WHERE user_id = ?", userId);
+                // Đăng nhập đúng mật khẩu = xác minh lại chính chủ, xóa số lần nhập sai PIN
+                exec(c, "UPDATE users SET last_login_at = now(), pin_failed_count = 0 WHERE user_id = ?", userId);
                 return id;
             });
             user.put("loginId", loginId);
@@ -258,7 +259,8 @@ public class AccountDAO {
         try (Connection connection = DaoSupport.openConnection()) {
             Map<String, Object> user = one(connection, """
                     SELECT u.user_id, u.username, u.full_name, u.email, u.phone, u.status,
-                           u.created_at, u.last_login_at, u.role_id, r.role_code, r.role_name
+                           u.created_at, u.last_login_at, u.role_id, r.role_code, r.role_name,
+                           (u.pin_hash IS NOT NULL) AS pin_set, u.pin_set_at
                     FROM users u
                     JOIN roles r ON r.role_id = u.role_id
                     WHERE u.user_id = ?
@@ -284,6 +286,117 @@ public class AccountDAO {
      */
     public void updateProfile(int userId, String fullName, String email, String phone) throws SQLException {
         updateContact(userId, fullName, email, phone, userId);
+    }
+
+    // ================================================================== PIN cá nhân mở khóa màn hình
+
+    /** Kết quả kiểm tra PIN: OK, SAI (còn {@code remaining} lần), hoặc tài khoản vừa bị khóa / không còn hoạt động. */
+    public record PinCheck(boolean ok, boolean accountLocked, int remaining) {}
+
+    /** Tài khoản đã đặt PIN chưa. */
+    public boolean hasPin(int userId) throws SQLException {
+        try (Connection connection = DaoSupport.openConnection()) {
+            return DaoSupport.exists(connection,
+                    "SELECT EXISTS (SELECT 1 FROM users WHERE user_id = ? AND pin_hash IS NOT NULL)", userId);
+        }
+    }
+
+    /**
+     * Đặt / đổi PIN 4-6 chữ số. Lần đầu (chưa có PIN, ngay sau khi đăng nhập) không cần mật khẩu;
+     * đã có PIN thì phải nhập đúng mật khẩu hiện tại (quên PIN: đăng nhập lại bằng mật khẩu rồi đặt PIN mới).
+     */
+    public void setPin(int userId, String pin, String confirmPin, String currentPassword) throws SQLException {
+        validatePin(pin);
+        if (!pin.equals(confirmPin)) {
+            throw new IllegalArgumentException("PIN nhập lại không khớp");
+        }
+        try (Connection connection = DaoSupport.openConnection()) {
+            DaoSupport.inTransaction(connection, c -> {
+                Map<String, Object> row = one(c, """
+                        SELECT password_hash, (pin_hash IS NOT NULL) AS pin_set
+                        FROM users WHERE user_id = ? AND status = 'ACTIVE' FOR UPDATE
+                        """, userId);
+                if (row == null) {
+                    throw new IllegalStateException("Tài khoản không còn hoạt động");
+                }
+                if (Boolean.TRUE.equals(row.get("pinSet"))) {
+                    if (currentPassword == null || currentPassword.isEmpty()) {
+                        throw new IllegalArgumentException("Nhập mật khẩu hiện tại để đổi PIN");
+                    }
+                    if (!PasswordHasher.verify(currentPassword, (String) row.get("passwordHash"))) {
+                        throw new IllegalArgumentException("Mật khẩu hiện tại không đúng");
+                    }
+                }
+                exec(c, """
+                        UPDATE users SET pin_hash = ?, pin_set_at = now(), pin_failed_count = 0
+                        WHERE user_id = ?
+                        """, PasswordHasher.hash(pin), userId);
+                exec(c, """
+                        INSERT INTO audit_logs (user_id, action, entity_type, entity_id)
+                        VALUES (?, 'SET_PIN', 'users', ?)
+                        """, userId, userId);
+                return null;
+            });
+        }
+    }
+
+    /**
+     * Mở khóa màn hình bằng PIN. Sai thì tăng pin_failed_count và ghi login_histories (login_method = PIN);
+     * sai đủ {@code maxFailed} lần liên tiếp thì khóa tài khoản (status = LOCKED, chỉ chủ cửa hàng mở lại)
+     * nếu {@code lockAccount}, còn chủ cửa hàng (lockAccount = false) thì chỉ bị đăng xuất.
+     */
+    public PinCheck checkPin(int userId, String pin, String ip, String userAgent, int maxFailed,
+                             boolean lockAccount) throws SQLException {
+        if (pin == null || !pin.matches("\\d{4,6}")) {
+            throw new IllegalArgumentException("PIN gồm 4 đến 6 chữ số");
+        }
+        try (Connection connection = DaoSupport.openConnection()) {
+            Map<String, Object> row = one(connection,
+                    "SELECT pin_hash, status FROM users WHERE user_id = ?", userId);
+            if (row == null || !"ACTIVE".equals(row.get("status"))) {
+                return new PinCheck(false, true, 0);
+            }
+            if (row.get("pinHash") == null) {
+                throw new IllegalStateException("Tài khoản chưa đặt PIN, hãy đăng xuất rồi đăng nhập lại");
+            }
+            boolean ok = PasswordHasher.verify(pin, (String) row.get("pinHash"));
+            return DaoSupport.inTransaction(connection, c -> {
+                if (ok) {
+                    exec(c, "UPDATE users SET pin_failed_count = 0 WHERE user_id = ?", userId);
+                    return new PinCheck(true, false, maxFailed);
+                }
+                Map<String, Object> counted = one(c, """
+                        UPDATE users SET pin_failed_count = LEAST(pin_failed_count + 1, 100)
+                        WHERE user_id = ? AND status = 'ACTIVE'
+                        RETURNING pin_failed_count
+                        """, userId);
+                exec(c, """
+                        INSERT INTO login_histories (user_id, is_success, ip_address, user_agent, login_method)
+                        VALUES (?, false, CAST(? AS INET), ?, 'PIN')
+                        """, userId, ip, truncate(userAgent, 255));
+                int failed = counted == null ? maxFailed : ((Number) counted.get("pinFailedCount")).intValue();
+                if (failed < maxFailed) {
+                    return new PinCheck(false, false, maxFailed - failed);
+                }
+                if (lockAccount) {
+                    exec(c, "UPDATE users SET status = 'LOCKED' WHERE user_id = ? AND status = 'ACTIVE'", userId);
+                    exec(c, """
+                            INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
+                            VALUES (?, 'LOCK_USER', 'users', ?, jsonb_build_object('reason', CAST(? AS TEXT)))
+                            """, userId, userId, "Nhập sai PIN " + maxFailed + " lần khi mở khóa màn hình");
+                } else {
+                    exec(c, "UPDATE users SET pin_failed_count = 0 WHERE user_id = ?", userId);
+                }
+                return new PinCheck(false, true, 0);
+            });
+        }
+    }
+
+    /** PIN 4-6 chữ số. Không chặn PIN "dễ đoán" (0000, 1234...): nhân viên tự chọn, Kai chốt 10/12. */
+    private static void validatePin(String pin) {
+        if (pin == null || !pin.matches("\\d{4,6}")) {
+            throw new IllegalArgumentException("PIN gồm 4 đến 6 chữ số");
+        }
     }
 
     // ================================================================== UC8..UC15 quản lý tài khoản
@@ -433,7 +546,7 @@ public class AccountDAO {
         try (Connection connection = DaoSupport.openConnection()) {
             Map<String, Object> row = one(connection, """
                     WITH u AS (
-                        UPDATE users SET status = 'ACTIVE'
+                        UPDATE users SET status = 'ACTIVE', pin_failed_count = 0
                         WHERE user_id = ? AND status = 'LOCKED'
                         RETURNING user_id
                     )
@@ -565,6 +678,9 @@ public class AccountDAO {
                         INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
                         VALUES (?, 'UPDATE_USER', 'users', ?, jsonb_build_object('username', CAST(? AS TEXT)))
                         """, adminId, userId, old.get("username"));
+                if (active) {
+                    exec(c, "UPDATE users SET pin_failed_count = 0 WHERE user_id = ?", userId);   // mở lại sau khi sai PIN
+                }
                 boolean statusChanged = !status.equals(old.get("status"));
                 boolean roleChanged = roleId != (Integer) old.get("roleId");
                 if (statusChanged) {
@@ -672,7 +788,7 @@ public class AccountDAO {
             List<Map<String, Object>> rows = list(connection, """
                     SELECT h.login_id,
                            COALESCE(u.username, h.attempted_username) AS username,
-                           u.full_name, h.is_success,
+                           u.full_name, h.is_success, h.login_method,
                            host(h.ip_address) AS ip_address,
                            h.user_agent, h.logged_in_at, h.logged_out_at,
                            CAST(EXTRACT(EPOCH FROM (h.logged_out_at - h.logged_in_at)) AS BIGINT) AS session_seconds,
