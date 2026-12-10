@@ -34,7 +34,7 @@ import util.longdtta00178.CustomerSettings;
  *      consent         purpose (PROMOTION | ZALO_MESSAGE), granted (true/false)
  *      deleteAccount   password, confirm=XOA      ẩn danh hóa tài khoản, đăng xuất
  * </pre>
- * Đổi SĐT (OTP CHANGE_PHONE) để sau, hiện khách liên hệ cửa hàng.
+ * Đổi SĐT để sau, hiện khách liên hệ cửa hàng.
  */
 @WebServlet("/api/thanh-vien/tai-khoan")
 public class CustomerPortalController extends BaseController {
