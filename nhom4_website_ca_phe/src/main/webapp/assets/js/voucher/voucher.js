@@ -116,7 +116,7 @@ async function vcShowDetail(id) {
             ${c.validDaysAfterIssue ? " · mã dùng trong " + c.validDaysAfterIssue + " ngày" : ""}
             ${c.requiresMember ? " · chỉ thành viên" : ""}
             ${c.perCustomerLimit ? " · " + c.perCustomerLimit + " lượt / khách" : ""}
-            ${c.promoNoticeNo ? " · TB KM số " + vcEsc(c.promoNoticeNo) : ""}</div>
+</div>
           ${targets}
           ${c.tiers.length ? `<div class="small mt-1">Quà của hạng: ${c.tiers.map(t => vcEsc(t.tierName) + " (" + t.quantity + " mã)").join(", ")}</div>` : ""}
         </div>
@@ -268,7 +268,7 @@ async function vcOpenForm(c) {
     document.getElementById("formTitle").textContent = c ? "Sửa chiến dịch" : "Tạo chiến dịch";
     if (c) {
         ["campaignId", "campaignCode", "campaignName", "codeType", "source", "discountType", "scope",
-         "validDaysAfterIssue", "totalLimit", "perCustomerLimit", "promoNoticeNo", "promoNoticeDate", "giftQuantity"]
+         "validDaysAfterIssue", "totalLimit", "perCustomerLimit", "giftQuantity"]
             .forEach(k => {
                 if (!f[k]) return;
                 // Chiến dịch cũ có giá trị đã bỏ khỏi form (mã chung, Chủ tạo, Tặng túi): thêm tạm lựa chọn để không mất
@@ -294,7 +294,7 @@ async function vcOpenForm(c) {
         f.endsAt.value = vcLocal(new Date(now.getTime() + 30 * 86400000));
     }
     f.querySelectorAll("input,select").forEach(el => {
-        const editable = ["campaignName", "endsAt", "totalLimit", "perCustomerLimit", "promoNoticeNo", "promoNoticeDate"];
+        const editable = ["campaignName", "endsAt", "totalLimit", "perCustomerLimit"];
         el.disabled = locked && el.name && !editable.includes(el.name) && el.type !== "hidden";
     });
     vcFormSync();
