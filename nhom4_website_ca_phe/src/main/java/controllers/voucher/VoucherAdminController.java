@@ -27,6 +27,8 @@ import service.voucher.VoucherService;
  * POST /api/voucher action=issue   id, phone, quantity     phát mã cá nhân cho khách
  * POST /api/voucher action=revoke  voucherId, note         thu hồi mã chưa dùng
  * POST /api/voucher action=tierReward tierId, id, quantity, active
+ * POST /api/voucher action=tierGiftCreate tierId, discountType, discountValue, maxDiscount, minOrder, quantity, validDays
+ * POST /api/voucher action=tierGiftUpdate tierId, id, (các ô như trên)  sửa mức quà chưa có khách dùng
  * POST /api/voucher action=tierSave tierId, [minSpend], rewards=campaignId:soMa:1/0:xoa(1/0),...
  *                                    sửa mốc cần thêm quyền TIER_MANAGE
  * </pre>
@@ -101,6 +103,19 @@ public class VoucherAdminController extends BaseController {
                 Tx.run(con -> { VoucherAdmin.setTierReward(con, tierId, id, q == null ? 1 : q, active); return null; });
                 return ok("Đã lưu quà hạng");
             }
+            case "tierGiftCreate" -> {
+                int tierId = requiredInt(request, "tierId", "hạng");
+                VoucherAdmin.TierGift g = gift(request);
+                int id = Tx.run(con -> VoucherAdmin.createTierGift(con, tierId, g, userId));
+                return ok("Đã thêm quà cho hạng", "campaignId", id);
+            }
+            case "tierGiftUpdate" -> {
+                int tierId = requiredInt(request, "tierId", "hạng");
+                int id = requiredInt(request, "id", "quà");
+                VoucherAdmin.TierGift g = gift(request);
+                Tx.run(con -> { VoucherAdmin.updateTierGift(con, tierId, id, g); return null; });
+                return ok("Đã lưu quà");
+            }
             case "tierSave" -> {
                 int tierId = requiredInt(request, "tierId", "hạng");
                 BigDecimal minSpend = decimal(request, "minSpend");
@@ -121,6 +136,12 @@ public class VoucherAdminController extends BaseController {
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         }
+    }
+
+    private static VoucherAdmin.TierGift gift(HttpServletRequest r) {
+        Integer q = optionalInt(r, "quantity");
+        return new VoucherAdmin.TierGift(text(r, "discountType"), decimal(r, "discountValue"), decimal(r, "maxDiscount"),
+                decimal(r, "minOrder"), q == null ? 1 : q, optionalInt(r, "validDays"));
     }
 
     private static VoucherAdmin.Form form(HttpServletRequest r) {
