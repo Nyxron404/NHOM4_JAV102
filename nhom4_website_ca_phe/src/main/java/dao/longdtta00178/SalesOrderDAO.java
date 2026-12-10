@@ -1,5 +1,7 @@
 package dao.longdtta00178;
 
+import service.longdtta00178.TierService;
+
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -488,6 +490,7 @@ public class SalesOrderDAO {
             try {
                 confirmInTransaction(con, invoiceId, userId, cashGiven);
                 con.commit();
+                TierService.afterInvoice(invoiceId);      // khách thành viên: cộng chi tiêu, lên hạng ngay
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 // Trigger no_negative_stock báo "không đủ tồn" khi 2 quầy bán cùng lô cùng lúc

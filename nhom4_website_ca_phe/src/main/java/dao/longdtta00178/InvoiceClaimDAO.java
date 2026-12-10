@@ -1,5 +1,7 @@
 package dao.longdtta00178;
 
+import service.longdtta00178.TierService;
+
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -137,6 +139,7 @@ public class InvoiceClaimDAO {
                 }
                 propagate(con, invoiceId, customerId);
                 con.commit();
+                TierService.afterCustomer(customerId);    // đơn vừa nhận được cộng chi tiêu ngay
                 return ClaimStatus.CLAIMED;
             } catch (SQLException | RuntimeException e) {
                 con.rollback();

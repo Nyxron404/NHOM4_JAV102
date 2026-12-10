@@ -6,6 +6,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
@@ -15,12 +16,17 @@ import uri.DBConnect;
 import util.longdtta00178.CustomerSettings;
 
 /**
- * Xét hạng thành viên (bước 7). Quy tắc:
+ * Xét hạng thành viên. Quy tắc (chốt 10/12):
  * <ul>
- *   <li>Chi tiêu = v_customer_spend.spend_12m: tiền thực thu - hoàn, đơn đã qua tier.count_after_days (7) ngày,
- *       trong tier.window_months (12) tháng, không còn phiếu đổi trả chờ.</li>
+ *   <li>Chi tiêu = v_customer_spend.spend_12m, tính NGAY khi chốt đơn: tiền thực thu - tiền đã hoàn
+ *       - giá trị phiếu trả đang chờ / đã duyệt mà chưa hoàn, trong tier.window_months (12) tháng.</li>
  *   <li>Hạng đạt được = hạng có min_spend lớn nhất &lt;= chi tiêu.</li>
- *   <li>LÊN (UP): đạt hạng cao hơn -> lên ngay, giữ hạng tier.hold_months (12) tháng, phát thưởng hạng mới.</li>
+ *   <li>LÊN (UP): đạt hạng cao hơn -> lên ngay, giữ hạng tier.hold_months (12) tháng.
+ *       Thưởng hạng chỉ dùng được sau tier.reward_delay_days (7) ngày (hết hạn đổi trả),
+ *       mỗi hạng chỉ thưởng 1 lần trong 12 tháng (không tính lần lên hạng đã bị hoàn lại).</li>
+ *   <li>HOÀN LẠI (REVERT): trong 7 ngày sau lần lên hạng mà trả hàng làm chi tiêu thiếu mốc -> về lại hạng cũ
+ *       đúng như trước khi lên (kể cả hạn giữ hạng cũ), voucher thưởng của lần lên đó bị thu hồi.
+ *       Không áp quy tắc giữ hạng 12 tháng cho trường hợp này.</li>
  *   <li>Hết hạn giữ (tier_until &lt;= now):
  *       vẫn đạt -> GIỮ (KEEP) thêm 12 tháng; không đạt -> XUỐNG (DOWN) tối đa 1 bậc, giữ 12 tháng ở bậc mới.</li>
  *   <li>Hạng thấp nhất (Sắt) không hết hạn (tier_until NULL).</li>
@@ -64,18 +70,22 @@ public class TierService {
     }
 
     /**
-     * Xét 1 khách. Trả UP / KEEP / DOWN, hoặc null nếu không đổi gì.
-     * Gọi được riêng (vd ngay sau khi khách nhận đơn) nhưng thường chỉ job đêm gọi.
+     * Xét 1 khách. Trả UP / KEEP / DOWN / REVERT, hoặc null nếu không đổi gì.
+     * Gọi ngay sau mỗi thay đổi tiền của khách (chốt đơn, gắn / gỡ khách, nhận đơn QR, đổi trả, hoàn tiền)
+     * qua {@link #afterInvoice}, {@link #afterReturn}, {@link #afterCustomer}; job đêm xét hết hạn giữ hạng.
      */
     public String evaluate(long customerId) throws SQLException {
         int hold = CustomerSettings.getInt("tier.hold_months", 12);
+        int delay = CustomerSettings.getInt("tier.reward_delay_days", 7);
         try (Connection con = connect()) {
             con.setAutoCommit(false);
             try {
                 Integer curId = null, curOrder = null;
                 boolean holdExpired;
+                OffsetDateTime curSince, curUntil;
                 try (PreparedStatement ps = con.prepareStatement("""
-                        SELECT c.tier_id, t.sort_order, (c.tier_until IS NOT NULL AND c.tier_until <= now()) AS expired
+                        SELECT c.tier_id, t.sort_order, (c.tier_until IS NOT NULL AND c.tier_until <= now()) AS expired,
+                               c.tier_since, c.tier_until
                         FROM customers c LEFT JOIN membership_tiers t ON t.tier_id = c.tier_id
                         WHERE c.customer_id = ? AND c.status = 'ACTIVE'
                         FOR UPDATE OF c
@@ -86,6 +96,8 @@ public class TierService {
                         int t = rs.getInt(1);
                         if (!rs.wasNull()) { curId = t; curOrder = rs.getInt(2); }
                         holdExpired = rs.getBoolean(3);
+                        curSince = rs.getObject(4, OffsetDateTime.class);
+                        curUntil = rs.getObject(5, OffsetDateTime.class);
                     }
                 }
                 BigDecimal spend = BigDecimal.ZERO;
@@ -99,6 +111,19 @@ public class TierService {
                 int[] target = tierFor(con, spend);            // {tier_id, sort_order}
                 if (target == null) { con.rollback(); return null; }
 
+                // Trả hàng ngay sau khi lên hạng làm thiếu mốc: hoàn lại từng lần lên hạng gần đây (mới nhất trước).
+                boolean reverted = false;
+                while (curId != null && target[1] < curOrder) {
+                    Reverted r = revertLastUp(con, customerId, curId, spend, delay);
+                    if (r == null) break;
+                    reverted = true;
+                    curId = r.tierId();
+                    curOrder = r.sortOrder();
+                    curSince = r.since();
+                    curUntil = r.until();
+                    holdExpired = curUntil != null && !curUntil.isAfter(OffsetDateTime.now());
+                }
+
                 String reason;
                 int toId, toOrder;
                 if (curId == null || target[1] > curOrder) {
@@ -106,6 +131,7 @@ public class TierService {
                     toId = target[0];
                     toOrder = target[1];
                 } else if (!holdExpired) {
+                    if (reverted) { con.commit(); return "REVERT"; }
                     con.rollback();
                     return null;                                // đang trong thời gian giữ hạng
                 } else if (target[1] >= curOrder) {
@@ -136,21 +162,26 @@ public class TierService {
                 }
                 long historyId;
                 try (PreparedStatement ps = con.prepareStatement("""
-                        INSERT INTO customer_tier_history (customer_id, from_tier_id, to_tier_id, spend_12m, reason)
-                        VALUES (?, ?, ?, ?, ?) RETURNING history_id
+                        INSERT INTO customer_tier_history
+                            (customer_id, from_tier_id, to_tier_id, spend_12m, reason, prev_tier_since, prev_tier_until)
+                        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING history_id
                         """)) {
                     ps.setLong(1, customerId);
                     if (curId == null) ps.setNull(2, Types.SMALLINT); else ps.setInt(2, curId);
                     ps.setInt(3, toId);
                     ps.setBigDecimal(4, spend);
                     ps.setString(5, reason);
+                    ps.setObject(6, curSince);
+                    ps.setObject(7, curUntil);
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         historyId = rs.getLong(1);
                     }
                 }
                 TierRewardHandler h = rewardHandler;
-                if ("UP".equals(reason) && h != null) h.onTierUp(con, customerId, toId, historyId);
+                if ("UP".equals(reason) && h != null && !rewardedRecently(con, customerId, toId, historyId)) {
+                    h.onTierUp(con, customerId, toId, historyId, OffsetDateTime.now().plusDays(delay));
+                }
                 con.commit();
                 return reason;
             } catch (SQLException | RuntimeException e) {
@@ -158,6 +189,140 @@ public class TierService {
                 throw e;
             }
         }
+    }
+
+    private record Reverted(int tierId, int sortOrder, OffsetDateTime since, OffsetDateTime until) {}
+
+    /**
+     * Hoàn lại lần lên hạng gần nhất tới hạng hiện tại nếu còn trong delay ngày và chưa hoàn:
+     * trả khách về hạng cũ với đúng tier_since / tier_until cũ, thu hồi voucher thưởng chưa dùng của lần đó.
+     */
+    private static Reverted revertLastUp(Connection con, long customerId, int curId, BigDecimal spend, int delay)
+            throws SQLException {
+        long upId;
+        Integer fromId;
+        OffsetDateTime since, until;
+        try (PreparedStatement ps = con.prepareStatement("""
+                SELECT history_id, from_tier_id, prev_tier_since, prev_tier_until
+                FROM customer_tier_history
+                WHERE customer_id = ? AND to_tier_id = ? AND reason = 'UP' AND reverted_at IS NULL
+                  AND created_at > now() - make_interval(days => ?)
+                ORDER BY created_at DESC LIMIT 1
+                """)) {
+            ps.setLong(1, customerId);
+            ps.setInt(2, curId);
+            ps.setInt(3, delay);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                upId = rs.getLong(1);
+                int f = rs.getInt(2);
+                fromId = rs.wasNull() ? null : f;
+                since = rs.getObject(3, OffsetDateTime.class);
+                until = rs.getObject(4, OffsetDateTime.class);
+            }
+        }
+        if (fromId == null) return null;                        // lần đầu vào hạng thấp nhất: không có gì để về
+        int fromOrder;
+        try (PreparedStatement ps = con.prepareStatement("SELECT sort_order FROM membership_tiers WHERE tier_id = ?")) {
+            ps.setInt(1, fromId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                fromOrder = rs.getInt(1);
+            }
+        }
+        try (PreparedStatement ps = con.prepareStatement("""
+                UPDATE customers SET tier_id = ?, tier_since = COALESCE(?, tier_since), tier_until = ?, updated_at = now()
+                WHERE customer_id = ?
+                """)) {
+            ps.setInt(1, fromId);
+            ps.setObject(2, since);
+            ps.setObject(3, until);
+            ps.setLong(4, customerId);
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = con.prepareStatement(
+                "UPDATE customer_tier_history SET reverted_at = now() WHERE history_id = ?")) {
+            ps.setLong(1, upId);
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = con.prepareStatement("""
+                INSERT INTO customer_tier_history (customer_id, from_tier_id, to_tier_id, spend_12m, reason)
+                VALUES (?, ?, ?, ?, 'REVERT')
+                """)) {
+            ps.setLong(1, customerId);
+            ps.setInt(2, curId);
+            ps.setInt(3, fromId);
+            ps.setBigDecimal(4, spend);
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = con.prepareStatement("""
+                UPDATE vouchers SET status = 'REVOKED', revoked_at = now(),
+                       revoke_note = 'Trả hàng làm tụt hạng trong thời gian đổi trả'
+                WHERE tier_history_id = ? AND status = 'ACTIVE'
+                """)) {
+            ps.setLong(1, upId);
+            ps.executeUpdate();
+        }
+        return new Reverted(fromId, fromOrder, since, until);
+    }
+
+    /** Đã có lần lên hạng này (chưa bị hoàn lại) trong 12 tháng thì không thưởng nữa. */
+    private static boolean rewardedRecently(Connection con, long customerId, int tierId, long exceptHistoryId)
+            throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement("""
+                SELECT 1 FROM customer_tier_history
+                WHERE customer_id = ? AND to_tier_id = ? AND reason = 'UP' AND reverted_at IS NULL
+                  AND history_id <> ? AND created_at > now() - interval '12 months'
+                LIMIT 1
+                """)) {
+            ps.setLong(1, customerId);
+            ps.setInt(2, tierId);
+            ps.setLong(3, exceptHistoryId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    /* ---------------------------------------------------------------- xét ngay sau khi tiền của khách đổi */
+    /** Sau khi chốt đơn / hoàn thu dư / gắn khách: xét khách đang gắn với đơn. Lỗi chỉ ghi log. */
+    public static void afterInvoice(long invoiceId) {
+        afterQuery("SELECT customer_id FROM sales_invoices WHERE sales_invoice_id = ?", invoiceId);
+    }
+
+    /** Sau khi tạo / duyệt / từ chối phiếu đổi trả hoặc hoàn tiền phiếu. */
+    public static void afterReturn(long returnId) {
+        afterQuery("""
+                SELECT COALESCE(r.customer_id, si.customer_id) FROM sales_returns r
+                JOIN sales_invoices si ON si.sales_invoice_id = r.sales_invoice_id
+                WHERE r.sales_return_id = ?
+                """, returnId);
+    }
+
+    public static void afterCustomer(Long customerId) {
+        if (customerId == null) return;
+        try {
+            new TierService().evaluate(customerId);
+        } catch (SQLException | RuntimeException e) {
+            LOG.log(Level.WARNING, "Xét hạng ngay cho khách " + customerId + " lỗi, job đêm sẽ xét lại", e);
+        }
+    }
+
+    private static void afterQuery(String sql, long id) {
+        Long customerId = null;
+        try (Connection con = connect(); PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    long c = rs.getLong(1);
+                    if (!rs.wasNull()) customerId = c;
+                }
+            }
+        } catch (SQLException | RuntimeException e) {
+            LOG.log(Level.WARNING, "Không tìm được khách để xét hạng (id " + id + ")", e);
+            return;
+        }
+        afterCustomer(customerId);
     }
 
     private static int[] tierFor(Connection con, BigDecimal spend) throws SQLException {

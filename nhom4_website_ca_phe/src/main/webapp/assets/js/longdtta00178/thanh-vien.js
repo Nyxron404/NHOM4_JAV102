@@ -43,8 +43,8 @@ async function loadTier() {
     try {
         const [t, tiers] = await Promise.all([tvApi(ACC, { action: "tier" }), tvApi(ACC, { action: "tiers" })]);
         document.getElementById("tierSpend").textContent = tvMoney(t.spend12m);
-        document.getElementById("tierPending").textContent = Number(t.pendingSpend) > 0
-            ? "Thêm " + tvMoney(t.pendingSpend) + " sẽ được tính sau " + t.countAfterDays + " ngày kể từ ngày mua"
+        document.getElementById("tierPending").textContent = t.rewardFrom
+            ? "Ưu đãi lên hạng " + t.rewardTier + " dùng được từ " + tvDate(t.rewardFrom, true)
             : "";
         const next = document.getElementById("tierNext");
         if (t.next) {

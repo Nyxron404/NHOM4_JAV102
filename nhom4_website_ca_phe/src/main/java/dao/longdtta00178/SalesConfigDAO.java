@@ -1,5 +1,7 @@
 package dao.longdtta00178;
 
+import service.longdtta00178.TierService;
+
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -506,6 +508,7 @@ public class SalesConfigDAO {
                 }
                 audit(con, userId, "REFUND_OVERPAID", "sales_invoices", invoiceId, methodCode);
                 con.commit();
+                TierService.afterInvoice(invoiceId);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;

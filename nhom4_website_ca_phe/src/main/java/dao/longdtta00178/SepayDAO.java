@@ -1,5 +1,7 @@
 package dao.longdtta00178;
 
+import service.longdtta00178.TierService;
+
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -238,6 +240,7 @@ public class SepayDAO {
                 }
 
                 con.commit();
+                TierService.afterInvoice(invoiceId);      // đơn vừa tự xác nhận qua SePay (nếu có khách)
                 return result;
             } catch (SQLException | RuntimeException e) {
                 con.rollback();

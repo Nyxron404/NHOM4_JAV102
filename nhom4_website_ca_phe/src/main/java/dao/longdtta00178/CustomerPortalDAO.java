@@ -111,10 +111,11 @@ public class CustomerPortalDAO {
 
     /* =========================================================
        TIẾN ĐỘ HẠNG
-       spend = đã tính (đơn qua 7 ngày, trong 12 tháng); pending = đơn chưa đủ 7 ngày (sẽ được cộng).
+       spend = chi tiêu 12 tháng, cộng ngay khi mua, trừ ngay khi trả (v_customer_spend).
+       rewardFrom = lần lên hạng gần nhất còn trong thời gian đổi trả: ưu đãi hạng dùng được từ lúc này.
        ========================================================= */
     public Map<String, Object> tier(long customerId) throws SQLException {
-        int days = CustomerSettings.getInt("tier.count_after_days", 7);
+        int delay = CustomerSettings.getInt("tier.reward_delay_days", 7);
         try (Connection con = connect()) {
             Map<String, Object> m = rows(con, """
                     SELECT c.tier_since, c.tier_until, t.tier_code, t.tier_name, t.color_hex, t.min_spend, t.sort_order,
@@ -124,16 +125,17 @@ public class CustomerPortalDAO {
                     LEFT JOIN v_customer_spend s ON s.customer_id = c.customer_id
                     WHERE c.customer_id = ?
                     """, customerId).get(0);
-            BigDecimal pending = (BigDecimal) rows(con, """
-                    SELECT COALESCE(SUM(CASE WHEN p.payment_kind = 'CHARGE' THEN p.amount ELSE -p.amount END), 0) AS v
-                    FROM sales_invoices si
-                    JOIN payments p ON p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS'
-                    JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
-                    WHERE si.customer_id = ? AND si.order_status = 'COMPLETED' AND pm.method_code <> 'EXCHANGE_CREDIT'
-                      AND si.confirmed_at > now() - make_interval(days => ?)
-                    """, customerId, days).get(0).get("v");
-            m.put("pendingSpend", pending);
-            m.put("countAfterDays", days);
+            List<Map<String, Object>> up = rows(con, """
+                    SELECT h.created_at + make_interval(days => ?) AS reward_from, t.tier_name
+                    FROM customer_tier_history h JOIN membership_tiers t ON t.tier_id = h.to_tier_id
+                    WHERE h.customer_id = ? AND h.reason = 'UP' AND h.reverted_at IS NULL
+                      AND h.created_at > now() - make_interval(days => ?)
+                    ORDER BY h.created_at DESC LIMIT 1
+                    """, delay, customerId, delay);
+            if (!up.isEmpty()) {
+                m.put("rewardFrom", up.get(0).get("rewardFrom"));
+                m.put("rewardTier", up.get(0).get("tierName"));
+            }
             BigDecimal spend = (BigDecimal) m.get("spend12m");
             List<Map<String, Object>> next = rows(con, """
                     SELECT tier_code, tier_name, color_hex, min_spend FROM membership_tiers

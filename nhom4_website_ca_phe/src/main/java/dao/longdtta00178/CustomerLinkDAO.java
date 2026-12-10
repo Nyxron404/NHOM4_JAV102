@@ -1,5 +1,7 @@
 package dao.longdtta00178;
 
+import service.longdtta00178.TierService;
+
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -144,6 +146,7 @@ public class CustomerLinkDAO {
                 audit(con, userId, "CUSTOMER_LINK", "sales_invoices", invoiceId,
                         "{\"customerId\":" + customerId + "}");
                 con.commit();
+                TierService.afterCustomer(customerId);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -190,6 +193,7 @@ public class CustomerLinkDAO {
                 audit(con, userId, "CUSTOMER_UNLINK", "sales_invoices", invoiceId,
                         "{\"customerId\":" + s.customerId + "}");
                 con.commit();
+                TierService.afterCustomer(s.customerId);   // gỡ nhầm khách: trừ lại chi tiêu
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;

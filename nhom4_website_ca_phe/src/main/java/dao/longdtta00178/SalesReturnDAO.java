@@ -1,5 +1,7 @@
 package dao.longdtta00178;
 
+import service.longdtta00178.TierService;
+
 import service.LotQrService;
 
 import java.math.BigDecimal;
@@ -518,6 +520,7 @@ public class SalesReturnDAO {
                             newInvoiceId).get("invoiceNo");
                 }
                 con.commit();
+                TierService.afterReturn(returnId);        // trả hàng: trừ chi tiêu, tụt hạng nếu vừa lên
                 return new Created(returnId, newInvoiceId, newInvoiceNo, status, "PENDING".equals(status) ? pendingNote : null);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
@@ -812,6 +815,7 @@ public class SalesReturnDAO {
                 markNotificationsRead(con, returnId, "RETURN_REQ", userId);
                 audit(con, userId, "APPROVE_RETURN", returnId, null);
                 con.commit();
+                TierService.afterReturn(returnId);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -841,6 +845,7 @@ public class SalesReturnDAO {
                 markNotificationsRead(con, returnId, "RETURN_REQ", userId);
                 audit(con, userId, "REJECT_RETURN_REQUEST", returnId, null);
                 con.commit();
+                TierService.afterReturn(returnId);        // từ chối: cộng lại chi tiêu
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
                 throw e;
@@ -970,6 +975,7 @@ public class SalesReturnDAO {
                 audit(con, userId, "REFUND_RETURN", returnId,
                         "{\"method\":\"" + methodCode + "\",\"amount\":" + amount.toPlainString() + "}");
                 con.commit();
+                TierService.afterReturn(returnId);
                 return amount;
             } catch (SQLException | RuntimeException e) {
                 con.rollback();

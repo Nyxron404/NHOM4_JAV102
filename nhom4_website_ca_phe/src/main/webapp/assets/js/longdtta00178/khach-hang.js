@@ -8,7 +8,7 @@ let page = 0, total = 0, tier = "";
 let current = null;        // khách đang mở chi tiết
 
 const STATUS = { ACTIVE: ["Hoạt động", "ok"], LOCKED: ["Đang khóa", "bad"] };
-const REASON = { UP: "Lên hạng", DOWN: "Xuống hạng", KEEP: "Giữ hạng", MANUAL: "Chủ chỉnh" };
+const REASON = { UP: "Lên hạng", DOWN: "Xuống hạng", KEEP: "Giữ hạng", MANUAL: "Chủ chỉnh", REVERT: "Hoàn hạng do trả hàng" };
 const LINK = { COUNTER: "Tại quầy", QR_CLAIM: "Khách quét QR" };
 
 function esc(v) { return cmsEsc(v); }
