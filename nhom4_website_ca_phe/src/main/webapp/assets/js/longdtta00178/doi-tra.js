@@ -964,7 +964,7 @@ function updateForm(e) {
     submit.innerHTML = exchange ? '<i class="bi bi-arrow-left-right"></i> Lập đơn đổi'
         : afterLeave ? (me.canApprove ? "Duyệt luôn và hoàn hàng về kho" : "Gửi yêu cầu cho chủ duyệt")
         : counterWait ? "Gửi chủ duyệt" : "Xác nhận hoàn tại quầy";
-    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || s.uploading > 0 || s.unverified > 0 || !custOk || !manualOk;
+    submit.disabled = !canAct || s.bags === 0 || s.blocked > 0 || s.checked < s.bags || s.uploading > 0 || s.unverified > 0 || !manualOk;
     submit.title = s.unverified ? "Còn túi chưa quét / nhập mã lô ở bước 2"
         : s.blocked ? "Có túi đã mở: không nhận đổi / trả, bỏ túi đó hoặc ghi nhận từ chối"
         : s.uploading ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
