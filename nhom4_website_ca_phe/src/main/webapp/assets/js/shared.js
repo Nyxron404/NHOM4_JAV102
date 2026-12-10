@@ -426,9 +426,14 @@ wrap.querySelector(".cms-confirm-msg").textContent = message;
     };
 })();
 
-/* ================= MÀN KHÓA PIN: ĐÃ BỎ (10/12) =================
- * Chuyển sang mỗi nhân viên đăng nhập bằng tài khoản riêng (báo cáo phối hợp 10/12, mục II):
- * bỏ màn khóa PIN, bỏ bọc fetch chuyển HTTP 423 thành màn khóa, bỏ nút "Khóa / Đổi người",
- * bỏ ping /api/operator và huy hiệu người đang thao tác. Header, menu, tài khoản, đăng xuất giữ nguyên.
- * Phải deploy CÙNG lúc với OperatorFilter đã bỏ trả 423 (phần của Long, mục I.1).
+/* ================= MÀN KHÓA PIN CÁ NHÂN (Phạm Văn Minh, 10/12) =================
+ * Bản cũ (tài khoản quầy dùng chung + PIN theo người thao tác, bọc fetch 423 của /api/operator) đã bỏ.
+ * Bản mới: mỗi nhân viên 1 tài khoản + PIN riêng 4-6 số; rảnh tay 15 phút thì khóa màn hình, có nút
+ * "Khóa màn hình", sai PIN 5 lần thì khóa tài khoản. Toàn bộ giao diện nằm trong file riêng của Minh:
+ * assets/js/minhpvth08530-khoa-man-hinh.js — ở đây chỉ nạp file đó cho mọi trang có thanh trên.
  */
+if (document.getElementById("header")) {
+    const pinLockScript = document.createElement("script");
+    pinLockScript.src = APP_ROOT + "assets/js/minhpvth08530-khoa-man-hinh.js?v=20261210p";
+    document.head.appendChild(pinLockScript);
+}

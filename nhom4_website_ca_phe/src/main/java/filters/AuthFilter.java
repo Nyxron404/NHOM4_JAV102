@@ -50,6 +50,19 @@ public class AuthFilter implements Filter {
             }
             return;
         }
+        // Khóa màn hình bằng PIN cá nhân (Phạm Văn Minh): màn hình đang khóa / nhân viên chưa đặt PIN thì chỉ
+        // cho mở trang (trang tự hiện màn khóa), mọi API khác trả 423 cho tới khi nhập đúng PIN qua /api/auth.
+        boolean needPin = AuthSession.needsPin(session);
+        if (needPin || AuthSession.screenLocked(session)) {
+            if (!isPageView(request, path)) {
+                response.setHeader("X-Screen-Lock", needPin ? "need-pin" : "locked");
+                json(response, 423, needPin ? "Hãy đặt mã PIN trước khi làm việc"
+                        : "Màn hình đang khóa, hãy nhập PIN để mở");
+                return;
+            }
+        } else if (!api || !"GET".equals(request.getMethod())) {
+            AuthSession.touch(session);   // mở trang / gửi dữ liệu = đang thao tác (GET API tự động không tính)
+        }
         if (isManagerOnly(path) && !AuthSession.can(session, AccountDAO.MANAGE_PERMISSION)) {
             if (api) {
                 json(response, 403, "Chỉ chủ cửa hàng mới quản lý được tài khoản");
@@ -179,6 +192,12 @@ public class AuthFilter implements Filter {
                 && request.getParameter("code") != null
                 && request.getParameter("lotIds") == null
                 && request.getParameter("lotId") == null;
+    }
+
+    /** Người dùng mở một trang (HTML) bằng trình duyệt. */
+    private static boolean isPageView(HttpServletRequest request, String path) {
+        return "GET".equals(request.getMethod())
+                && (path.isEmpty() || path.endsWith("/") || path.endsWith(".html"));
     }
 
     private static boolean isManagerOnly(String path) {

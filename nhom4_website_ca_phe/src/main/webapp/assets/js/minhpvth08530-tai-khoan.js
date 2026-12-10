@@ -662,7 +662,7 @@
                 <td>${dateTime(h.loggedInAt)}</td>
                 <td>${esc(h.username)}</td>
                 <td>${esc(h.fullName || "(không tồn tại)")}</td>
-                <td>${h.isSuccess ? '<span class="badge badge-OK">Thành công</span>' : '<span class="badge badge-FAILED">Thất bại</span>'}</td>
+                <td>${h.isSuccess ? '<span class="badge badge-OK">Thành công</span>' : '<span class="badge badge-FAILED">Thất bại</span>'}${h.loginMethod === "PIN" ? ' <span class="badge">Sai PIN</span>' : ""}</td>
                 <td>${esc(h.ipAddress || "—")}</td>
                 <td class="ua" title="${esc(h.userAgent)}">${esc(browserName(h.userAgent))}</td>
                 <td>${h.isSuccess ? dateTime(h.loggedOutAt) : "—"}</td>
