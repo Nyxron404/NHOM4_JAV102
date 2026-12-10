@@ -124,9 +124,10 @@ public class AuthFilter implements Filter {
         // Nhập hàng theo hóa đơn (longdtta00178, 10/12): trang gộp nhập tay + quét AI, lô chờ bổ sung
         PATH_PERMISSIONS.put("/pages/longdtta00178/nhap-hang.html", "INVENTORY_MANAGE");
         PATH_PERMISSIONS.put("/api/nhap-hang", "INVENTORY_MANAGE");
-        // Báo cáo
-        PATH_PERMISSIONS.put("/pages/quangndth08631/bao-cao.html", "REPORT_VIEW");
-        PATH_PERMISSIONS.put("/api/reports", "REPORT_VIEW");
+        // Báo cáo: trang thống kê nay là trang Tổng quan (index.html, ai đăng nhập cũng vào được);
+        // bao-cao.html chỉ còn chuyển hướng về index.html. Nhân viên quầy (SALES_POS) gọi được API
+        // nhưng ReportController chỉ trả số liệu bán hàng của hôm nay; báo cáo đầy đủ cần REPORT_VIEW.
+        PATH_PERMISSIONS.put("/api/reports", "REPORT_VIEW|SALES_POS");
         // Bán hàng (tên trang đúng theo thư mục pages/longdtta00178 và menu shared.js; trước đây trỏ vào
         // longdtta00178.html / longdtta001782.html / longdtta001784.html không còn tồn tại nên các trang này
         // không được kiểm tra quyền ở cấp trang). API bán hàng vẫn do controller tự kiểm tra.

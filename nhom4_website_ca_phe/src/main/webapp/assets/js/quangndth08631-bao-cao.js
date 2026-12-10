@@ -1,12 +1,14 @@
-// --- THỐNG KÊ & BÁO CÁO ---
-// Trang: pages/quangndth08631/bao-cao.html. API: ../../api/reports/* (ReportController).
+// --- TỔNG QUAN (THỐNG KÊ & BÁO CÁO) ---
+// Trang: index.html. API: api/reports/* (ReportController).
 // Mỗi bảng vẽ bằng renderTable() và được ghi lại trong TABLES để nút "Xuất Excel" xuất đúng số liệu đang xem.
+// Chủ (REPORT_VIEW) xem đủ; nhân viên quầy chỉ xem doanh thu hôm nay: API trả full=false,
+// các phần tử .rp-full (bộ lọc, tab, biểu đồ xu hướng, nút Xuất Excel) giữ ẩn.
 
-const REPORT_API = '../../api/reports';
+const REPORT_API = new URL('../../api/reports', document.currentScript.src).href;
 const TABS = ['ban-hang', 'san-pham', 'kho', 'nhap-hang', 'khach-hang'];
 const DIM_NAMES = { region: 'vùng trồng', variety: 'giống', process: 'cách sơ chế', roast: 'mức rang' };
 
-const state = { tab: 'ban-hang', group: 'day', by: 'hour', sort: 'revenue', dim: 'region', loaded: {} };
+const state = { full: false, tab: 'ban-hang', group: 'day', by: 'hour', sort: 'revenue', dim: 'region', loaded: {} };
 const TABLES = {};
 const CHARTS = {};
 
@@ -31,7 +33,6 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => exportTable(btn.dataset.export)));
 
     window.addEventListener('hashchange', () => showTabFromHash(true));
-    showTabFromHash(false);
     refreshAll();
 });
 
@@ -64,7 +65,7 @@ function setPreset(preset) {
 }
 
 function showTabFromHash(load) {
-    const tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'ban-hang';
+    const tab = state.full && TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'ban-hang';
     state.tab = tab;
     TABS.forEach(t => { document.getElementById(`tab-${t}`).hidden = t !== tab; });
     document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
@@ -79,14 +80,22 @@ async function refreshAll() {
         return;
     }
     state.loaded = {};
-    await Promise.all([loadSummary(), loadTab(state.tab)]);
+    if (!await loadSummary()) return;
+    showTabFromHash(false);
+    await loadTab(state.tab);
+}
+
+/** Bật giao diện đầy đủ cho chủ cửa hàng; nhân viên quầy giữ nguyên bản rút gọn. */
+function applyMode(full) {
+    state.full = full;
+    document.querySelectorAll('.rp-full').forEach(el => { el.hidden = !full; });
 }
 
 async function loadTab(tab) {
     if (state.loaded[tab]) return;
     state.loaded[tab] = true;
     try {
-        if (tab === 'ban-hang') await Promise.all([loadTrend(), loadByTime(), loadPayments(), loadTopProducts(), loadReturns()]);
+        if (tab === 'ban-hang') await Promise.all([state.full ? loadTrend() : null, loadByTime(), loadPayments(), loadTopProducts(), loadReturns()]);
         else if (tab === 'san-pham') await loadDimension();
         else if (tab === 'kho') await Promise.all([loadNearExpiry(), loadStock(), loadDisposals()]);
         else if (tab === 'nhap-hang') await Promise.all([loadSuppliers(), loadPurchases()]);
@@ -104,6 +113,11 @@ async function loadSummary() {
     const box = document.getElementById('stats');
     try {
         const s = await api('/summary');
+        applyMode(s.full === true);
+        if (!s.full) {
+            renderStaffSummary(s);
+            return true;
+        }
         const c = s.current, p = s.previous, k = s.stock;
         setText('periodText', `Kỳ ${fmtDate(s.from)} đến ${fmtDate(s.to)}, so với ${fmtDate(s.prevFrom)} đến ${fmtDate(s.prevTo)}`);
         box.innerHTML = [
@@ -123,10 +137,27 @@ async function loadSummary() {
                 `${num(k.expiredLots)} lô quá hạn · ${num(k.lowStockVariants)} sản phẩm sắp hết · Tồn ${money(k.stockValue)}`,
                 k.nearExpiryLots + k.expiredLots + k.lowStockVariants > 0),
         ].join('');
+        return true;
     } catch (e) {
         console.error(e);
-        box.innerHTML = `<div class="rp-stat warn"><div class="rp-stat-label">Không tải được số liệu</div><div class="rp-stat-sub">${esc(e.message)}</div></div>`;
+        applyMode(false);
+        document.getElementById('tab-ban-hang').hidden = true;
+        setText('periodText', 'Chào mừng bạn quay lại');
+        box.innerHTML = `<div class="rp-stat warn"><div class="rp-stat-label">Không xem được số liệu</div><div class="rp-stat-sub">${esc(e.message)}</div></div>`;
+        return false;
     }
+}
+
+/** Nhân viên quầy: chỉ doanh thu bán hàng của hôm nay. */
+function renderStaffSummary(s) {
+    const c = s.current;
+    setText('periodText', `Hôm nay ${fmtDate(s.from)} · số liệu bán hàng tại quầy`);
+    document.getElementById('stats').innerHTML = [
+        stat('bi-cash-coin', 'Doanh thu thuần hôm nay', money(c.netRevenue), `Bán ra ${money(c.sales)}`),
+        stat('bi-receipt', 'Số hóa đơn đã thu', num(c.invoices), `${num(c.items)} túi bán ra`),
+        stat('bi-calculator', 'Trung bình mỗi hóa đơn', money(c.avgInvoice), `Giảm giá voucher ${money(c.discounts)}`),
+        stat('bi-arrow-counterclockwise', 'Hàng khách trả hôm nay', money(c.returns), `${num(c.returnCount)} phiếu đổi trả đã duyệt`),
+    ].join('');
 }
 
 function stat(icon, label, value, sub, warn = false) {
@@ -187,7 +218,7 @@ async function loadPayments() {
 
 async function loadTopProducts() {
     const rows = await api('/top-products', { sort: state.sort });
-    renderTable('tblTop', 'San pham ban chay', [
+    const cols = [
         { key: '#', label: '#', type: 'rank' },
         { key: 'variantCode', label: 'Mã' },
         { key: 'name', label: 'Sản phẩm' },
@@ -195,7 +226,8 @@ async function loadTopProducts() {
         { key: 'revenue', label: 'Doanh thu thuần', type: 'money' },
         { key: 'profit', label: 'Tiền lãi', type: 'money' },
         { key: 'margin', label: 'Biên lãi', type: 'pct' },
-    ], rows);
+    ].filter(c => state.full || !['profit', 'margin'].includes(c.key));
+    renderTable('tblTop', 'San pham ban chay', cols, rows);
 }
 
 async function loadReturns() {
@@ -396,7 +428,7 @@ function sumCol(rows, key) {
 /** Xuất bảng ra .xlsx: số tiền giữ dạng số để cộng trừ tiếp trong Excel. */
 function exportTable(id) {
     const t = TABLES[id];
-    if (!t) return;
+    if (!t || !state.full) return;
     if (!window.XLSX) {
         alertBox('Không tải được thư viện xuất Excel. Kiểm tra kết nối mạng rồi thử lại.');
         return;
