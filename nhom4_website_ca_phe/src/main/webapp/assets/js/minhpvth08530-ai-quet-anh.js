@@ -114,9 +114,10 @@
             + `${d.createdBy ? ", " + d.createdBy : ""}${d.createdAt ? " lúc " + d.createdAt : ""}).`;
     }
 
-    /** Ảnh điện thoại 3000–4000px: thu về tối đa 2000px cho AI đọc nhanh, gửi nhẹ hơn */
+    /** Ảnh điện thoại 3000–4000px: thu về tối đa 1600px cho AI đọc nhanh, gửi nhẹ hơn
+        (10/12: 2000 -> 1600, số điểm ảnh AI phải xử lý giảm ~36%, chữ hóa đơn vẫn đọc rõ) */
     async function scaledForAi(file) {
-        const MAX = 2000;
+        const MAX = 1600;
         try {
             const bitmap = await createImageBitmap(file);
             const scale = Math.min(1, MAX / Math.max(bitmap.width, bitmap.height));
@@ -126,7 +127,7 @@
             canvas.height = Math.round(bitmap.height * scale);
             canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
             bitmap.close?.();
-            const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.9));
+            const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.88));
             return blob && blob.size < file.size ? new File([blob], "hoa-don.jpg", { type: "image/jpeg" }) : file;
         } catch (e) {
             return file;
@@ -194,11 +195,54 @@
         };
     }
 
-    /** Gửi ảnh cho AI bằng XHR (có % tải lên thật và hủy được) */
+    /** Gửi ảnh cho AI (10/12: chạy nền để tránh lỗi 524).
+        Bước 1: XHR gửi ảnh kèm async=1 (có % tải lên thật) -> server trả ngay {jobId}.
+        Bước 2: hỏi ?action=scanStatus&job=... mỗi 2 giây tới khi DONE / ERROR. Không request nào phải chờ AI
+        quá vài giây nên proxy (Cloudflare, giới hạn ~100 giây) không cắt nữa.
+        Kết quả resolve giống trước (nguyên JSON của Ollama) nên trang gọi không phải sửa. */
+    const POLL_MS = 2000;
+    const POLL_LIMIT_MS = 6 * 60 * 1000;   // server tự dừng AI sau 240 giây, đây chỉ là chặn phòng hờ
+
     function scan(url, fd, progressBox) {
         const xhr = new XMLHttpRequest();
         const prog = progressBox ? makeProgress(progressBox) : null;
+        const st = { jobId: null, timer: 0, aborted: false, rejectFn: null };
+        fd.set("async", "1");
+        const cancelled = () => Object.assign(new Error("Đã hủy đọc ảnh"), { cancelled: true });
+
         const promise = new Promise((resolve, reject) => {
+            st.rejectFn = reject;
+            const fail = (xhrStatus, data) => {
+                if (xhrStatus === 423) return new Error("Màn hình đang khóa, nhập PIN rồi bấm Đọc ảnh lại");
+                if (xhrStatus === 524 || xhrStatus === 504) {
+                    return new Error("Máy chủ phản hồi quá lâu (lỗi " + xhrStatus + "). Bấm Đọc ảnh lại");
+                }
+                return new Error(data.error || "Không đọc được ảnh (lỗi " + xhrStatus + ")");
+            };
+            const started = Date.now();
+            const poll = async () => {
+                if (st.aborted) return;
+                if (Date.now() - started > POLL_LIMIT_MS) { reject(new Error("AI đọc ảnh quá lâu. Bấm Đọc ảnh lại, hoặc nhập tay")); return; }
+                let res, data = {};
+                try {
+                    res = await fetch(url + "?action=scanStatus&job=" + encodeURIComponent(st.jobId), { cache: "no-store" });
+                    data = await res.json().catch(() => ({}));
+                } catch (e) {
+                    st.timer = setTimeout(poll, POLL_MS * 2);   // rớt mạng 1 lần: hỏi lại, AI vẫn đang đọc trên server
+                    return;
+                }
+                if (st.aborted) return;
+                if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 524) {
+                    st.timer = setTimeout(poll, POLL_MS * 2);   // proxy chập chờn: hỏi lại
+                    return;
+                }
+                if (!res.ok) { reject(fail(res.status, data)); return; }
+                if (data.state === "DONE") { resolve(data.result || {}); return; }
+                if (data.state === "CANCELLED") { reject(cancelled()); return; }
+                if (data.state === "ERROR") { reject(new Error(data.error || "Không đọc được ảnh")); return; }
+                st.timer = setTimeout(poll, POLL_MS);
+            };
+
             xhr.open("POST", url);
             xhr.responseType = "text";
             xhr.upload.onprogress = (e) => { if (e.lengthComputable && prog) prog.uploaded(e.loaded / e.total); };
@@ -206,16 +250,33 @@
             xhr.onload = () => {
                 let data = {};
                 try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { data = {}; }
-                if (xhr.status === 423) { reject(new Error("Màn hình đang khóa, nhập PIN rồi bấm Đọc ảnh lại")); return; }
-                if (xhr.status < 200 || xhr.status >= 300) { reject(new Error(data.error || "Không đọc được ảnh (lỗi " + xhr.status + ")")); return; }
-                resolve(data);
+                if (xhr.status < 200 || xhr.status >= 300) { reject(fail(xhr.status, data)); return; }
+                if (!data.jobId) { resolve(data); return; }   // server bản cũ (chưa có chạy nền) trả thẳng kết quả
+                st.jobId = data.jobId;
+                prog?.sent();
+                st.timer = setTimeout(poll, POLL_MS);
             };
             xhr.onerror = () => reject(new Error("Không gửi được ảnh lên máy chủ, kiểm tra mạng rồi thử lại"));
-            xhr.onabort = () => reject(Object.assign(new Error("Đã hủy đọc ảnh"), { cancelled: true }));
+            xhr.onabort = () => reject(cancelled());
             xhr.send(fd);
         });
         promise.then(() => prog?.done(true), () => prog?.done(false));
-        return { promise, abort: () => xhr.abort() };
+
+        const abort = () => {
+            if (st.aborted) return;
+            st.aborted = true;
+            clearTimeout(st.timer);
+            if (st.jobId) {
+                const c = new FormData();
+                c.append("action", "scanCancel");
+                c.append("job", st.jobId);
+                fetch(url, { method: "POST", body: c }).catch(() => {});
+                st.rejectFn?.(cancelled());
+            } else {
+                xhr.abort();
+            }
+        };
+        return { promise, abort };
     }
 
     /* ------------------------------ tô vàng ô không chắc ------------------------------ */

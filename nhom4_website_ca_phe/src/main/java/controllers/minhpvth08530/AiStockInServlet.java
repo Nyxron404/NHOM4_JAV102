@@ -32,6 +32,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import uri.DBConnect;
@@ -42,6 +48,12 @@ import uri.DBConnect;
  *   GET                       -> chuyển sang trang Nhập hàng (pages/longdtta00178/nhap-hang.html)
  *   GET  ?action=lookups      -> NCC (kèm SĐT, địa chỉ), biến thể, ánh xạ tên hàng NCC -> biến thể
  *   POST action=scan  image   -> gửi ảnh cho Ollama, trả nguyên JSON của Ollama (message.content là JSON hóa đơn)
+ *   POST action=scan  image, async=1 -> (10/12) KHÔNG chờ AI: nhận ảnh, chạy nền, trả ngay {jobId}
+ *   GET  ?action=scanStatus&job=<jobId> -> {state:RUNNING, seconds} | {state:DONE, result:<JSON Ollama>}
+ *                                          | {state:ERROR, error, detail}; job lạ / đã hết hạn -> 404
+ *   POST action=scanCancel job        -> hủy lần đọc đang chạy (nút Hủy)
+ *        Lý do: 1 request chờ AI quá ~100 giây bị proxy (Cloudflare trước Render / đường hầm) cắt, trình duyệt
+ *        nhận lỗi 524 dù AI vẫn đang đọc. Chạy nền + hỏi trạng thái mỗi 2 giây thì không request nào dài.
  *   GET  ?action=checkImage&hash=<sha256> -> ảnh này đã nhập kho ở phiếu nào chưa (cảnh báo quét lại ảnh cũ)
  *   POST action=warmup        -> nạp sẵn model vào RAM khi mở trang (không chờ), để lần quét đầu không bị chậm / lỗi
  *   POST action=confirm       -> lưu ảnh + tạo NCC (nếu mới) + phiếu nhập AI + dòng + lô LOTddMM-nnn,
@@ -75,6 +87,37 @@ public class AiStockInServlet extends HttpServlet {
     /** Lỗi xảy ra trong khoảng này kể từ lúc gửi mới coi là lỗi kết nối để thử lại (không lặp lại cả 1 lần đọc dài). */
     private static final long RETRY_WINDOW_MS = 20_000;
     private static volatile long lastWarmup;
+
+    /* ---------------- Đọc ảnh chạy nền (async=1): tránh lỗi 524 khi AI đọc lâu hơn ~100 giây ---------------- */
+    /** Ollama đọc lần lượt từng ảnh, 2 luồng là đủ (1 đang đọc + 1 chờ) */
+    private static final ExecutorService SCAN_POOL = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "ai-scan");
+        t.setDaemon(true);
+        return t;
+    });
+    /** jobId -> lần đọc; giữ tối đa JOB_KEEP_MS sau khi tạo (người dùng đóng trang thì tự dọn) */
+    private static final Map<String, ScanJob> JOBS = new ConcurrentHashMap<>();
+    private static final long JOB_KEEP_MS = 15 * 60_000L;
+    private static final int MAX_JOBS_PER_SESSION = 3;
+
+    /** Một lần đọc ảnh chạy nền, gắn với phiên đăng nhập đã gửi ảnh (phiên khác không xem / hủy được) */
+    private static final class ScanJob {
+        final String owner;
+        final long createdAt = System.currentTimeMillis();
+        volatile Future<?> future;
+        volatile String result;      // JSON Ollama khi xong
+        volatile String error;       // câu báo lỗi khi hỏng
+        volatile String detail;
+        volatile boolean cancelled;
+
+        ScanJob(String owner) {
+            this.owner = owner;
+        }
+
+        boolean finished() {
+            return result != null || error != null || cancelled;
+        }
+    }
 
     /** Câu lệnh cho AI: đọc hóa đơn theo đúng mẫu Nhà cung cấp / Địa chỉ / SĐT / bảng STT-Tên-ĐVT-SL-Giá-Thành tiền / Tổng */
     static final String PROMPT = """
@@ -122,6 +165,12 @@ public class AiStockInServlet extends HttpServlet {
             }
             return;
         }
+        if ("scanStatus".equals(req.getParameter("action"))) {
+            resp.setContentType("application/json; charset=UTF-8");
+            resp.setHeader("Cache-Control", "no-store");
+            writeScanStatus(req, resp);
+            return;
+        }
         if ("lookups".equals(req.getParameter("action"))) {
             resp.setContentType("application/json; charset=UTF-8");
             try {
@@ -145,7 +194,19 @@ public class AiStockInServlet extends HttpServlet {
         if ("confirm".equals(action)) {
             handleConfirm(req, resp);
         } else if ("scan".equals(action)) {
-            handleScan(req, resp);
+            if ("1".equals(req.getParameter("async"))) {
+                handleScanAsync(req, resp);
+            } else {
+                handleScan(req, resp);
+            }
+        } else if ("scanCancel".equals(action)) {
+            ScanJob job = ownJob(req);
+            if (job != null && !job.finished()) {
+                job.cancelled = true;
+                Future<?> f = job.future;
+                if (f != null) f.cancel(true);   // ngắt luồng đang chờ Ollama
+            }
+            resp.getWriter().write("{\"ok\":true}");
         } else if ("warmup".equals(action)) {
             resp.getWriter().write("{\"ok\":true,\"started\":" + warmup() + "}");
         } else {
@@ -156,28 +217,123 @@ public class AiStockInServlet extends HttpServlet {
 
     // ------------------------------------------------------------------ Quét ảnh
 
-    private void handleScan(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-        String ollamaUrl = config("OLLAMA_URL");
-        if (ollamaUrl == null) {
+    /** Kiểm tra cấu hình + ảnh gửi lên; lỗi thì ghi luôn câu báo lỗi và trả null */
+    private String readScanImage(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        if (config("OLLAMA_URL") == null) {
             resp.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             resp.getWriter().write("{\"error\":\"Chưa cấu hình OLLAMA_URL. Bạn có thể nhập tay vào form.\"}");
-            return;
+            return null;
         }
         Part image = req.getPart("image");
         if (image == null || image.getSize() == 0) {
             resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             resp.getWriter().write("{\"error\":\"Vui lòng chọn hoặc chụp ảnh hóa đơn\"}");
-            return;
+            return null;
         }
         if (InvoiceImageStorage.extension(image.getContentType()) == null) {
             resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             resp.getWriter().write("{\"error\":\"Chỉ nhận ảnh JPG, PNG hoặc WEBP\"}");
+            return null;
+        }
+        try (InputStream in = image.getInputStream()) {
+            return Base64.getEncoder().encodeToString(in.readAllBytes());
+        }
+    }
+
+    /** Đọc ảnh chạy nền: trả {jobId} ngay, trình duyệt hỏi scanStatus mỗi 2 giây (không request nào chờ quá vài giây) */
+    private void handleScanAsync(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        HttpSession session = req.getSession(false);
+        if (session == null) {
+            resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            resp.getWriter().write("{\"error\":\"Phiên đăng nhập đã hết, đăng nhập lại\"}");
             return;
         }
-        String base64;
-        try (InputStream in = image.getInputStream()) {
-            base64 = Base64.getEncoder().encodeToString(in.readAllBytes());
+        String base64 = readScanImage(req, resp);
+        if (base64 == null) return;
+        String owner = session.getId();
+        long now = System.currentTimeMillis();
+        JOBS.entrySet().removeIf(e -> now - e.getValue().createdAt > JOB_KEEP_MS);
+        long running = JOBS.values().stream().filter(j -> j.owner.equals(owner) && !j.finished()).count();
+        if (running >= MAX_JOBS_PER_SESSION) {
+            resp.setStatus(429);
+            resp.getWriter().write("{\"error\":\"Đang có ảnh khác chờ AI đọc, đợi xong hoặc bấm Hủy rồi đọc lại\"}");
+            return;
         }
+        String ollamaUrl = config("OLLAMA_URL");
+        ScanJob job = new ScanJob(owner);
+        String jobId = UUID.randomUUID().toString();
+        JOBS.put(jobId, job);
+        job.future = SCAN_POOL.submit(() -> {
+            if (job.cancelled) return;
+            try {
+                String body = callOllama(ollamaUrl, base64);
+                try {
+                    com.google.gson.JsonParser.parseString(body);   // trả nguyên văn vào JSON trạng thái: phải là JSON hợp lệ
+                    job.result = body;
+                } catch (RuntimeException bad) {
+                    job.detail = body.length() > 300 ? body.substring(0, 300) : body;
+                    job.error = "AI trả về dữ liệu không đọc được. Bấm Đọc ảnh lại, hoặc nhập tay.";
+                }
+            } catch (InterruptedException e) {
+                job.cancelled = true;
+            } catch (Exception e) {
+                if (job.cancelled) return;
+                log("AiStockIn: gọi Ollama lỗi (chạy nền): " + e);
+                job.detail = String.valueOf(e.getMessage());
+                job.error = friendlyError(e);
+            } catch (Throwable t) {           // OutOfMemoryError... vẫn phải báo cho trình duyệt thôi chờ
+                job.detail = String.valueOf(t);
+                job.error = "Máy chủ lỗi khi đọc ảnh. Bấm Đọc ảnh lại, hoặc nhập tay.";
+            }
+        });
+        resp.setStatus(HttpServletResponse.SC_ACCEPTED);
+        resp.getWriter().write("{\"jobId\":" + json(jobId) + "}");
+    }
+
+    /** Lần đọc của đúng phiên đang gửi (phiên khác hỏi thì coi như không có) */
+    private static ScanJob ownJob(HttpServletRequest req) {
+        String id = req.getParameter("job");
+        HttpSession session = req.getSession(false);
+        if (id == null || session == null) return null;
+        ScanJob job = JOBS.get(id);
+        return job != null && job.owner.equals(session.getId()) ? job : null;
+    }
+
+    private void writeScanStatus(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        ScanJob job = ownJob(req);
+        if (job == null) {
+            resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            resp.getWriter().write("{\"error\":\"Không còn lần đọc ảnh này (máy chủ vừa khởi động lại hoặc đã quá lâu). "
+                    + "Bấm Đọc ảnh lại.\"}");
+            return;
+        }
+        String id = req.getParameter("job");
+        if (job.result != null) {
+            JOBS.remove(id);
+            resp.getWriter().write("{\"state\":\"DONE\",\"result\":" + job.result + "}");
+        } else if (job.error != null) {
+            JOBS.remove(id);
+            resp.getWriter().write("{\"state\":\"ERROR\",\"error\":" + json(job.error)
+                    + ",\"detail\":" + json(job.detail) + "}");
+        } else if (job.cancelled) {
+            JOBS.remove(id);
+            resp.getWriter().write("{\"state\":\"CANCELLED\",\"error\":\"Đã hủy đọc ảnh\"}");
+        } else {
+            long sec = (System.currentTimeMillis() - job.createdAt) / 1000;
+            resp.getWriter().write("{\"state\":\"RUNNING\",\"seconds\":" + sec + "}");
+        }
+    }
+
+    @Override
+    public void destroy() {
+        SCAN_POOL.shutdownNow();
+        JOBS.clear();
+    }
+
+    private void handleScan(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        String base64 = readScanImage(req, resp);
+        if (base64 == null) return;
+        String ollamaUrl = config("OLLAMA_URL");
         try {
             resp.getWriter().write(callOllama(ollamaUrl, base64));
         } catch (Exception e) {
@@ -201,7 +357,7 @@ public class AiStockInServlet extends HttpServlet {
                 + "\"stream\":false,"
                 + "\"format\":\"json\","
                 + "\"keep_alive\":-1,"
-                + "\"options\":{\"temperature\":0},"
+                + "\"options\":{\"temperature\":0,\"num_predict\":2048},"   // chặn AI lặp chữ vô tận làm treo lâu
                 + "\"messages\":[{\"role\":\"user\",\"content\":" + json(PROMPT) + ","
                 + "\"images\":[" + json(base64Image) + "]}]}";
 
