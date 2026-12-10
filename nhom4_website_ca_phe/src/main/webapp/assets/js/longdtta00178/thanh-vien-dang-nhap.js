@@ -41,7 +41,7 @@ function otpBlock(holder, purpose, onVerified) {
       <div class="mb-3" data-code-box hidden>
         <label class="form-label">Mã xác thực</label>
         <div class="input-group">
-          <input class="form-control tv-dev" data-code inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+          <input class="form-control tv-code" data-code inputmode="numeric" autocomplete="one-time-code" maxlength="6">
           <button class="btn btn-tv" type="button" data-verify><i class="bi bi-check2 me-1"></i>Xác nhận</button>
         </div>
         <div class="form-text" data-resend></div>
@@ -82,9 +82,7 @@ function otpBlock(holder, purpose, onVerified) {
             codeBox.hidden = false;
             code.value = "";
             code.focus();
-            let text = tvEsc(r.message);
-            if (r.devCode) text += `<div class="mt-2">Chế độ thử nghiệm, mã là <span class="tv-dev fw-bold">${tvEsc(r.devCode)}</span></div>`;
-            tvMsg(msg, "info", text);
+            tvMsg(msg, "info", tvEsc(r.message));
             setTimeout(() => countdown(r.resendSeconds || 60), 0);
         } catch (e) {
             tvMsg(msg, "bad", tvEsc(e.message));

@@ -94,7 +94,6 @@ public class CustomerAuthController extends BaseController {
                 Map<String, Object> body = ok("Đã gửi mã xác thực tới " + PhoneUtil.mask(phone));
                 body.put("resendSeconds", r.waitSeconds());
                 body.put("ttlSeconds", r.ttlSeconds());
-                if (r.devCode() != null) body.put("devCode", r.devCode());   // chỉ kênh DEV
                 yield body;
             }
             case WAIT -> throw new ApiException(429, "Vui lòng đợi " + r.waitSeconds() + " giây rồi gửi lại");

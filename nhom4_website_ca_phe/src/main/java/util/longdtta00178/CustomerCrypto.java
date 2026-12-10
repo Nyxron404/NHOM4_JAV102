@@ -13,8 +13,7 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * Băm cho phần khách hàng, không phụ thuộc PIN nhân viên (đang bỏ 10/12).
  * <ul>
- *   <li>OTP: HMAC-SHA256 với khóa OTP_PEPPER (biến môi trường / -D, ≥ 32 ký tự).
- *       Chưa đặt OTP_PEPPER thì tạm dùng PIN_PEPPER cũ để máy đang chạy không hỏng.</li>
+ *   <li>OTP: HMAC-SHA256 với khóa OTP_PEPPER (biến môi trường / -D, ≥ 32 ký tự).</li>
  *   <li>Token QR hóa đơn: SHA-256 thường (token ngẫu nhiên 256 bit, không cần khóa).</li>
  * </ul>
  */
@@ -25,11 +24,9 @@ public final class CustomerCrypto {
     private CustomerCrypto() {}
 
     private static byte[] pepper() {
-        for (String key : new String[] {"OTP_PEPPER", "PIN_PEPPER"}) {
-            String p = System.getProperty(key);
-            if (p == null || p.isBlank()) p = System.getenv(key);
-            if (p != null && p.strip().length() >= 32) return p.strip().getBytes(StandardCharsets.UTF_8);
-        }
+        String p = System.getProperty("OTP_PEPPER");
+        if (p == null || p.isBlank()) p = System.getenv("OTP_PEPPER");
+        if (p != null && p.strip().length() >= 32) return p.strip().getBytes(StandardCharsets.UTF_8);
         throw new IllegalStateException("Chưa cấu hình OTP_PEPPER (chuỗi bí mật >= 32 ký tự)");
     }
 

@@ -1,6 +1,6 @@
 package service.longdtta00178;
 
-/** Kênh gửi OTP. Chọn theo system_settings otp.channel (SMS | DEV). */
+/** Kênh gửi OTP. Hiện chỉ có SMS qua TextBee (TextBeeSmsSender). */
 public interface OtpSender {
 
     /** Mã kênh, khớp cột customer_otps.channel. */

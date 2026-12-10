@@ -21,13 +21,14 @@ import com.google.gson.JsonParser;
  * <pre>
  *   TEXTBEE_API_KEY     khóa API tạo trong dashboard textbee.dev
  *   TEXTBEE_DEVICE_ID   mã điện thoại gửi (không bắt buộc, bỏ trống thì dùng máy mặc định)
+ *   TEXTBEE_BASE_URL    không bắt buộc, mặc định https://api.textbee.dev/api/v1 (TextBee tự cài trên máy chủ riêng)
  * </pre>
  * <p>TextBee trả 200 khi đã nhận lệnh vào hàng đợi; điện thoại tắt mạng thì tin gửi trễ hoặc không đi.</p>
  */
 public class TextBeeSmsSender implements OtpSender {
 
     public static final String CHANNEL = "SMS";
-    private static final String URL = "https://api.textbee.dev/api/v1/gateway/send-sms";
+    private static final String DEFAULT_BASE = "https://api.textbee.dev/api/v1";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private static final Gson GSON = new Gson();
 
@@ -47,7 +48,9 @@ public class TextBeeSmsSender implements OtpSender {
         String deviceId = env("TEXTBEE_DEVICE_ID");
         if (!deviceId.isEmpty()) body.put("deviceId", deviceId);
 
-        HttpResponse<String> res = HTTP.send(HttpRequest.newBuilder(URI.create(URL))
+        String base = env("TEXTBEE_BASE_URL");
+        if (base.isEmpty()) base = DEFAULT_BASE;
+        HttpResponse<String> res = HTTP.send(HttpRequest.newBuilder(URI.create(base.replaceAll("/+$", "") + "/gateway/send-sms"))
                         .timeout(Duration.ofSeconds(10))
                         .header("x-api-key", apiKey)
                         .header("Content-Type", "application/json")

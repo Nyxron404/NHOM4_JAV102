@@ -5,7 +5,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
-import java.time.OffsetDateTime;
 
 import uri.DBConnect;
 
@@ -200,19 +199,6 @@ public class CustomerOtpDAO {
             ps.setInt(4, withinMinutes);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
-            }
-        }
-    }
-
-    /** Thời điểm sent_at gần nhất (cho màn hình đếm ngược). */
-    public OffsetDateTime lastSentAt(String phone, String purpose) throws SQLException {
-        try (Connection con = connect();
-             PreparedStatement ps = con.prepareStatement(
-                     "SELECT MAX(sent_at) FROM customer_otps WHERE phone = ? AND purpose = ?")) {
-            ps.setString(1, phone);
-            ps.setString(2, purpose);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getObject(1, OffsetDateTime.class) : null;
             }
         }
     }
