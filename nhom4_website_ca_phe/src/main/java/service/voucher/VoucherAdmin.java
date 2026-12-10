@@ -27,10 +27,8 @@ public final class VoucherAdmin {
         public BigDecimal discountValue, maxDiscount, minOrder;
         public Integer giftVariantId, giftQuantity, validDaysAfterIssue, totalLimit, perCustomerLimit;
         public boolean requiresMember;
-        /** Tạo mới chiến dịch Quà lên hạng: hạng nhận quà (gắn luôn vào tier_rewards, 1 mã mỗi lần lên hạng) */
+        /** Tạo mới Voucher lên hạng (mã chung theo hạng, 11/12): hạng của voucher, khách hạng này trở lên dùng được */
         public Integer tierId;
-        /** Số mã phát cho khách mỗi lần lên hạng (mặc định 1), tính vào trần "số mã tối đa" của hạng */
-        public Integer tierQuantity;
         public OffsetDateTime startsAt, endsAt;
         public String promoNoticeNo;
         public java.time.LocalDate promoNoticeDate;
@@ -111,7 +109,7 @@ public final class VoucherAdmin {
                 SELECT t.tier_id, t.tier_name, t.color_hex, t.min_spend, t.sort_order,
                        (to_jsonb(t) ->> 'max_discount_percent')::numeric AS max_percent,
                        (to_jsonb(t) ->> 'max_discount_amount')::numeric  AS max_amount,
-                       (to_jsonb(t) ->> 'max_codes')::int                AS max_codes,
+                       (to_jsonb(t) ->> 'reset_drop')::int AS reset_drop,
                        COALESCE((SELECT json_agg(json_build_object('campaignId', c.campaign_id, 'campaignName', c.campaign_name,
                                    'quantity', tr.quantity, 'active', tr.is_active, 'status', c.status,
                                    'discountType', c.discount_type, 'discountValue', c.discount_value,
@@ -147,10 +145,15 @@ public final class VoucherAdmin {
                     f.validDaysAfterIssue, f.totalLimit, f.perCustomerLimit, f.requiresMember, f.promoNoticeNo,
                     f.promoNoticeDate, userId);
             writeTargets(con, id, f);
-            // Quà lên hạng tạo từ form: gắn luôn vào hạng đã chọn, không để chiến dịch "mồ côi" không ai nhận
+            // Voucher lên hạng: gắn luôn vào hạng đã chọn và tạo sẵn 1 mã chung (= mã chiến dịch bỏ ký tự - _)
             if ("TIER_REWARD".equals(f.source)) {
                 checkGiftCaps(con, f.tierId, f.discountType, f.discountValue, f.maxDiscount);
-                setTierReward(con, f.tierId, id, f.tierQuantity == null ? 1 : f.tierQuantity, true);
+                setTierReward(con, f.tierId, id, 1, true);
+                String shared = f.campaignCode.replaceAll("[^A-Z0-9]", "");
+                if (shared.length() > 20) shared = shared.substring(0, 20);
+                if (shared.length() >= 4 && one(con, "SELECT 1 FROM vouchers WHERE code = ?", shared) == null) {
+                    createShared(con, id, shared, userId);
+                }
             }
             return id;
         }
@@ -197,28 +200,31 @@ public final class VoucherAdmin {
         }
         if (f.campaignName == null || f.campaignName.isBlank()) throw new IllegalArgumentException("Nhập tên chiến dịch");
         if (f.campaignId == null) {
-            // Từ 10/12: chiến dịch mới chỉ là quà lên hạng / quà đăng ký, mã riêng từng khách, giảm tiền hoặc %, cả đơn,
-            // không giới hạn lượt (mỗi mã dùng 1 lần, số mã do màn Quà khi lên hạng quyết định)
-            f.codeType = "PERSONAL";
+            // Từ 11/12: Voucher lên hạng = MÃ CHUNG gắn 1 hạng (khách hạng đó trở lên nhập mã, mỗi khách
+            // perCustomerLimit lượt mỗi kỳ 6 tháng, mặc định 1). Voucher thường = mã riêng từng khách (phát tay / khi đăng ký).
+            // Giảm tiền hoặc %, cả đơn.
+            f.codeType = "TIER_REWARD".equals(f.source) ? "SHARED" : "PERSONAL";
             f.scope = "ALL";
             f.totalLimit = null;
-            f.perCustomerLimit = null;
+            if ("TIER_REWARD".equals(f.source)) {
+                if (f.perCustomerLimit == null) f.perCustomerLimit = 1;
+                if (f.perCustomerLimit < 1 || f.perCustomerLimit > 100) throw new IllegalArgumentException("Lượt dùng mỗi khách từ 1 đến 100");
+                f.validDaysAfterIssue = null;
+            } else {
+                f.perCustomerLimit = null;
+            }
             // Voucher lên hạng (TIER_REWARD) | Voucher thường: chủ phát tay (MANUAL) hoặc tự phát khi đăng ký (WELCOME)
             if (!in(f.source, "TIER_REWARD", "MANUAL", "WELCOME")) {
                 throw new IllegalArgumentException("Nguồn chỉ là Voucher lên hạng hoặc Voucher thường");
             }
             if (!in(f.discountType, "AMOUNT", "PERCENT")) throw new IllegalArgumentException("Loại giảm chỉ là Giảm số tiền hoặc Giảm %");
-            f.requiresMember = true;                       // mã cá nhân luôn gắn thành viên
-            if ("TIER_REWARD".equals(f.source)) {
-                if (f.tierId == null) throw new IllegalArgumentException("Chọn hạng nhận quà");
-                // Cùng mặc định với nút "Thêm quà" ở màn Quà khi lên hạng
-                if (f.validDaysAfterIssue == null) f.validDaysAfterIssue = 90;
-            }
+            f.requiresMember = true;                       // voucher hạng / mã cá nhân luôn gắn thành viên
+            if ("TIER_REWARD".equals(f.source) && f.tierId == null) throw new IllegalArgumentException("Chọn hạng của voucher");
         }
         if (!in(f.codeType, "SHARED", "PERSONAL")) throw new IllegalArgumentException("Chọn loại mã");
         if (!in(f.source, "MANUAL", "TIER_REWARD", "WELCOME")) throw new IllegalArgumentException("Chọn nguồn");
-        if (!"MANUAL".equals(f.source) && !"PERSONAL".equals(f.codeType)) {
-            throw new IllegalArgumentException("Voucher lên hạng / voucher tự phát khi đăng ký phải là mã cá nhân");
+        if ("WELCOME".equals(f.source) && !"PERSONAL".equals(f.codeType)) {
+            throw new IllegalArgumentException("Voucher tự phát khi đăng ký phải là mã cá nhân");
         }
         if (!in(f.scope, "ALL", "PRODUCT", "VARIANT")) f.scope = "ALL";
         if (f.minOrder == null) f.minOrder = BigDecimal.ZERO;
@@ -338,10 +344,10 @@ public final class VoucherAdmin {
             throws SQLException {
         Map<String, Object> c = one(con, "SELECT code_type, source FROM voucher_campaigns WHERE campaign_id = ?", campaignId);
         if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
-        if (!"PERSONAL".equals(c.get("codeType")) || !"TIER_REWARD".equals(c.get("source"))) {
-            throw new IllegalArgumentException("Quà hạng phải là chiến dịch mã cá nhân, nguồn Voucher lên hạng");
+        if (!"TIER_REWARD".equals(c.get("source"))) {
+            throw new IllegalArgumentException("Chỉ gắn hạng cho chiến dịch nguồn Voucher lên hạng");
         }
-        if (quantity < 1 || quantity > 20) throw new IllegalArgumentException("Số mã mỗi lần từ 1 đến 20");
+        if (quantity < 1 || quantity > 20) quantity = 1;
         if (active && isLowestTier(con, tierId)) {
             throw new IllegalArgumentException("Hạng thấp nhất là hạng khi mới đăng ký: dùng voucher thường tự phát khi đăng ký, không gắn quà lên hạng");
         }
@@ -353,7 +359,6 @@ public final class VoucherAdmin {
         if (other != null) {
             throw new IllegalArgumentException("Đây là quà của hạng " + other.get("tierName") + ", hạng khác không gắn được");
         }
-        if (active) checkCodesCap(con, tierId, campaignId, quantity);
         exec(con, """
                 INSERT INTO tier_rewards (tier_id, campaign_id, quantity, is_active) VALUES (?::smallint, ?, ?::smallint, ?)
                 ON CONFLICT (tier_id, campaign_id) DO UPDATE SET quantity = EXCLUDED.quantity, is_active = EXCLUDED.is_active
@@ -368,20 +373,20 @@ public final class VoucherAdmin {
     }
 
     /* =====================================================================
-       QUYỀN LỢI HẠNG: trần giảm của từng hạng (membership_tiers.max_discount_percent / max_discount_amount / max_codes)
+       QUYỀN LỢI HẠNG: trần giảm của từng hạng (membership_tiers.max_discount_percent / max_discount_amount; 11/12 bỏ max_codes)
        - null = chưa đặt trần (hoặc chưa chạy SQL bước 8): không giới hạn
        - Trần tăng dần theo hạng; quà của hạng không được vượt trần (kiểm tra khi thêm / sửa / bật quà)
        - Hạ trần thấp hơn quà đang có: chỉ cảnh báo đỏ ở màn Quyền lợi hạng, không tự sửa quà / mã đã phát
        ===================================================================== */
 
-    /** Trần quyền lợi 1 hạng: % giảm tối đa, số tiền giảm tối đa mỗi mã, tổng số mã mỗi lần lên hạng */
-    public record TierCaps(BigDecimal maxPercent, BigDecimal maxAmount, Integer maxCodes) {}
+    /** Mức của hạng (11/12: bỏ số mã): % giảm tối đa, số tiền giảm tối đa (áp cả voucher % lẫn voucher tiền) */
+    public record TierCaps(BigDecimal maxPercent, BigDecimal maxAmount) {}
 
     /** Đã chạy SQL bước 8 (3 cột trần trên membership_tiers) chưa */
     static boolean hasCapColumns(Connection con) throws SQLException {
         return one(con, """
                 SELECT 1 FROM information_schema.columns
-                WHERE table_schema = current_schema() AND table_name = 'membership_tiers' AND column_name = 'max_codes'
+                WHERE table_schema = current_schema() AND table_name = 'membership_tiers' AND column_name = 'max_discount_percent'
                 """) != null;
     }
 
@@ -389,8 +394,7 @@ public final class VoucherAdmin {
         Map<String, Object> t = one(con, """
                 SELECT tier_name,
                        (to_jsonb(t) ->> 'max_discount_percent')::numeric AS max_percent,
-                       (to_jsonb(t) ->> 'max_discount_amount')::numeric  AS max_amount,
-                       (to_jsonb(t) ->> 'max_codes')::int                AS max_codes
+                       (to_jsonb(t) ->> 'max_discount_amount')::numeric  AS max_amount
                 FROM membership_tiers t WHERE tier_id = ?::smallint
                 """, tierId);
         if (t == null) throw new IllegalArgumentException("Không tìm thấy hạng");
@@ -412,6 +416,10 @@ public final class VoucherAdmin {
             if (capPct != null && value != null && value.compareTo(capPct) > 0) {
                 throw new IllegalArgumentException("Hạng " + name + " giảm tối đa " + pct(capPct) + " (Mức của hạng)");
             }
+            if (capAmt != null && maxDiscount == null) {
+                // Tiền tối đa của hạng áp cho cả voucher %: phải nhập "Giảm tối đa" để không vượt mức
+                throw new IllegalArgumentException("Hạng " + name + ": nhập Giảm tối đa (không quá " + money(capAmt) + ", Mức của hạng)");
+            }
             if (capAmt != null && maxDiscount != null && maxDiscount.compareTo(capAmt) > 0) {
                 throw new IllegalArgumentException("Hạng " + name + ": mức giảm tối đa mỗi mã không quá " + money(capAmt) + " (Mức của hạng)");
             }
@@ -423,62 +431,38 @@ public final class VoucherAdmin {
     }
 
     /**
-     * Tổng số mã phát mỗi lần lên hạng (cộng số mã các quà đang bật của hạng) không vượt trần.
-     * Chỉ chặn khi thay đổi làm tổng TĂNG: hạng đang vượt trần (do hạ trần sau) vẫn giảm / tắt quà được.
-     */
-    private static void checkCodesCap(Connection con, int tierId, int campaignId, int quantity) throws SQLException {
-        Map<String, Object> t = capsRow(con, tierId);
-        Integer cap = t.get("maxCodes") == null ? null : ((Number) t.get("maxCodes")).intValue();
-        if (cap == null) return;
-        Map<String, Object> s = one(con, """
-                SELECT COALESCE(SUM(tr.quantity) FILTER (WHERE tr.is_active AND tr.campaign_id <> ?), 0) AS others,
-                       COALESCE(SUM(tr.quantity) FILTER (WHERE tr.is_active AND tr.campaign_id = ?), 0)  AS mine
-                FROM tier_rewards tr JOIN voucher_campaigns c ON c.campaign_id = tr.campaign_id
-                WHERE tr.tier_id = ?::smallint AND c.status <> 'ENDED'
-                """, campaignId, campaignId, tierId);
-        int others = ((Number) s.get("others")).intValue();
-        int mine = ((Number) s.get("mine")).intValue();
-        if (others + quantity > cap && quantity > mine) {
-            throw new IllegalArgumentException("Hạng " + t.get("tierName") + " phát tối đa " + cap
-                    + " mã mỗi lần lên hạng (các voucher lên hạng khác của hạng này đã có " + others + " mã)");
-        }
-    }
-
-    /**
      * Lưu trần quyền lợi 1 hạng. Hạng thấp nhất không có quà lên hạng nên không có trần.
      * Trần phải tăng dần theo hạng: không thấp hơn trần của hạng dưới, không cao hơn trần của hạng trên
      * (bỏ qua hạng chưa đặt trần ô đó).
      */
     private static void saveCaps(Connection con, List<Map<String, Object>> tiers, int pos, TierCaps caps) throws SQLException {
         if (!hasCapColumns(con)) {
-            throw new IllegalArgumentException("Chưa chạy SQL bước 8 (thêm 3 cột mức của hạng vào membership_tiers) trên Supabase");
+            throw new IllegalArgumentException("Chưa chạy SQL bước 8 (thêm cột mức của hạng vào membership_tiers) trên Supabase");
         }
         int tierId = ((Number) tiers.get(pos).get("tierId")).intValue();
         if (pos == 0) {
-            if (caps.maxPercent() != null || caps.maxAmount() != null || caps.maxCodes() != null) {
+            if (caps.maxPercent() != null || caps.maxAmount() != null) {
                 throw new IllegalArgumentException("Hạng thấp nhất không có quà lên hạng nên không đặt mức");
             }
             return;
         }
         BigDecimal p = caps.maxPercent(), a = caps.maxAmount();
-        Integer c = caps.maxCodes();
         if (p != null && (p.signum() <= 0 || p.compareTo(BigDecimal.valueOf(100)) > 0 || p.stripTrailingZeros().scale() > 2)) {
             throw new IllegalArgumentException("% giảm tối đa từ 0,01 đến 100");
         }
         if (a != null && (a.signum() <= 0 || a.stripTrailingZeros().scale() > 0)) {
             throw new IllegalArgumentException("Số tiền giảm tối đa là số đồng chẵn lớn hơn 0");
         }
-        if (c != null && (c < 1 || c > 20)) throw new IllegalArgumentException("Số mã tối đa mỗi lần lên hạng từ 1 đến 20");
 
         Map<String, Map<String, Object>> caps0 = new LinkedHashMap<>();
         for (Map<String, Object> r : rows(con, """
-                SELECT tier_id::text AS id, max_discount_percent, max_discount_amount, max_codes
+                SELECT tier_id::text AS id, max_discount_percent, max_discount_amount
                 FROM membership_tiers WHERE is_active
                 """)) caps0.put((String) r.get("id"), r);
-        String[] cols = {"maxDiscountPercent", "maxDiscountAmount", "maxCodes"};
-        String[] labels = {"% giảm tối đa", "Số tiền giảm tối đa", "Số mã tối đa"};
-        Object[] vals = {p, a, c};
-        for (int k = 0; k < 3; k++) {
+        String[] cols = {"maxDiscountPercent", "maxDiscountAmount"};
+        String[] labels = {"% giảm tối đa", "Số tiền giảm tối đa"};
+        Object[] vals = {p, a};
+        for (int k = 0; k < 2; k++) {
             if (vals[k] == null) continue;
             BigDecimal v = new BigDecimal(vals[k].toString());
             for (int i = 0; i < tiers.size(); i++) {
@@ -486,7 +470,7 @@ public final class VoucherAdmin {
                 Object o = caps0.get(String.valueOf(tiers.get(i).get("tierId"))).get(cols[k]);
                 if (o == null) continue;
                 BigDecimal other = new BigDecimal(o.toString());
-                String fmt = k == 0 ? pct(other) : k == 1 ? money(other) : other.toPlainString() + " mã";
+                String fmt = k == 0 ? pct(other) : money(other);
                 if (i < pos && v.compareTo(other) < 0) {
                     throw new IllegalArgumentException(labels[k] + " không được thấp hơn hạng " + tiers.get(i).get("tierName") + " (" + fmt + ")");
                 }
@@ -496,9 +480,9 @@ public final class VoucherAdmin {
             }
         }
         exec(con, """
-                UPDATE membership_tiers SET max_discount_percent = ?, max_discount_amount = ?, max_codes = ?::smallint
+                UPDATE membership_tiers SET max_discount_percent = ?, max_discount_amount = ?
                 WHERE tier_id = ?::smallint
-                """, p, a, c, tierId);
+                """, p, a, tierId);
     }
 
     /** 1 dòng quà trong hộp sửa hạng: remove = bỏ gắn hẳn */

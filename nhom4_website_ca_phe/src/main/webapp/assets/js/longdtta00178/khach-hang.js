@@ -8,7 +8,7 @@ let page = 0, total = 0, tier = "";
 let current = null;        // khách đang mở chi tiết
 
 const STATUS = { ACTIVE: ["Hoạt động", "ok"], LOCKED: ["Đang khóa", "bad"] };
-const REASON = { UP: "Lên hạng", DOWN: "Xuống hạng", KEEP: "Giữ hạng", MANUAL: "Chủ chỉnh", REVERT: "Hoàn hạng do trả hàng" };
+const REASON = { UP: "Lên hạng", DOWN: "Xuống hạng", KEEP: "Giữ hạng", MANUAL: "Chủ chỉnh", REVERT: "Hoàn hạng do trả hàng", RESET: "Reset 6 tháng" };
 const LINK = { COUNTER: "Tại quầy", QR_CLAIM: "Khách quét QR" };
 
 function esc(v) { return cmsEsc(v); }
@@ -99,8 +99,8 @@ async function openDetail(id) {
             + kv("Ngày sinh", dt(c.birthDate))
             + kv("Tham gia", dt(c.createdAt))
             + kv("Đăng nhập gần nhất", dt(c.lastLoginAt, true))
-            + kv("Chi tiêu 12 tháng", `<b class="num">${money(c.spend12m)}</b>`)
-            + kv("Giữ hạng đến", c.tierUntil ? dt(c.tierUntil) : "Không hết hạn")
+            + kv("Chi tiêu kỳ này", `<b class="num">${money(c.spend12m)}</b>`)
+            + kv("Reset hạng ngày", c.tierUntil ? dt(c.tierUntil) : "Không (hạng thấp nhất)")
             + kv("Nhận khuyến mãi", consent("PROMOTION"))
             + kv("Nhận tin Zalo", consent("ZALO_MESSAGE"));
         document.getElementById("dLock").innerHTML = c.status === "LOCKED"

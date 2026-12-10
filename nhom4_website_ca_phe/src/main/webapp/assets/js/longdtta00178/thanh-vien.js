@@ -60,7 +60,7 @@ async function loadTier() {
             next.innerHTML = '<div class="tv-msg ok"><i class="bi bi-trophy me-1"></i>Bạn đang ở hạng cao nhất</div>';
         }
         document.getElementById("tierUntil").textContent = t.tierUntil
-            ? "Hạng hiện tại được giữ đến " + tvDate(t.tierUntil) : "";
+            ? "Hạng được tính lại (reset 6 tháng) vào ngày " + tvDate(t.tierUntil) : "";
         document.getElementById("ladder").innerHTML = tiers.slice().reverse().map(x => `
           <li class="${x.tierCode === t.tierCode ? "me" : ""}">
             <span class="dot" style="background:${tvEsc(x.colorHex || "#78716C")}"></span>

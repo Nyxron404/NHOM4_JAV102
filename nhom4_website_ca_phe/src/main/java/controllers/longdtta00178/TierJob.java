@@ -53,10 +53,11 @@ public class TierJob implements ServletContextListener {
             if (!tryLock(con)) return;
             try {
                 if (today.equals(lastRun(con))) return;           // máy khác vừa chạy xong
+                TierService.ResetResult rs = new TierService().resetIfDue();   // 11/12: reset 6 tháng (nếu tới kỳ)
+                if (rs.due()) LOG.info("Reset hạng kỳ mới: " + rs.reset() + " khách" + (rs.failed() > 0 ? ", lỗi " + rs.failed() : ""));
                 TierService.Result r = new TierService().evaluateAll();
                 markRun(con, today);
-                LOG.info("Xét hạng " + today + ": " + r.checked() + " khách, lên " + r.up() + ", giữ " + r.keep()
-                        + ", xuống " + r.down() + (r.failed() > 0 ? ", lỗi " + r.failed() : ""));
+                LOG.info("Xét hạng " + today + ": " + r.checked() + " khách, lên " + r.up() + (r.failed() > 0 ? ", lỗi " + r.failed() : ""));
             } finally {
                 unlock(con);
             }
@@ -67,6 +68,7 @@ public class TierJob implements ServletContextListener {
 
     /** Chủ bấm "Xét hạng ngay" (trang quản lý khách, giai đoạn giao diện) có thể gọi trực tiếp. */
     public static TierService.Result runNow() throws Exception {
+        new TierService().resetIfDue();
         TierService.Result r = new TierService().evaluateAll();
         try (Connection con = DBConnect.getConnection()) {
             if (con != null) markRun(con, LocalDate.now(VN).toString());

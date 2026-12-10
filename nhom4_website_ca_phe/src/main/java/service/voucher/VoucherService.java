@@ -89,7 +89,7 @@ public final class VoucherService {
         // của chiến dịch cũ (thường đã kết thúc)
         boolean compensate = "COMPENSATE".equals(v.get("issueReason"));
         Map<String, Object> c = one(con, """
-                SELECT campaign_name, code_type, status, total_limit, per_customer_limit, requires_member,
+                SELECT campaign_name, code_type, source, status, total_limit, per_customer_limit, requires_member,
                        now() >= starts_at AS started, now() < ends_at AS not_ended
                 FROM voucher_campaigns WHERE campaign_id = ? FOR UPDATE
                 """, campaignId);
@@ -125,6 +125,13 @@ public final class VoucherService {
         if (Boolean.TRUE.equals(c.get("requiresMember")) && customerId == null && !compensate) {
             throw new IllegalArgumentException("Chương trình chỉ dành cho thành viên, hãy gắn SĐT khách");
         }
+        // 4b. Voucher lên hạng (mã chung theo hạng, Kai chốt 11/12): khách đạt hạng của voucher trở lên,
+        //     ưu đãi hạng mới dùng được sau tier.reward_delay_days ngày kể từ lúc lên hạng (hết hạn đổi trả)
+        boolean tierVoucher = !compensate && "TIER_REWARD".equals(c.get("source")) && "SHARED".equals(c.get("codeType"));
+        if (tierVoucher) {
+            if (customerId == null) throw new IllegalArgumentException("Voucher hạng chỉ dành cho thành viên, hãy gắn SĐT khách");
+            requireTier(con, customerId, campaignId);
+        }
         // 5. Giới hạn lượt
         Integer totalLimit = compensate ? null : (Integer) c.get("totalLimit");
         if (totalLimit != null && countUses(con, campaignId, null, invoiceId) >= totalLimit) {
@@ -133,8 +140,10 @@ public final class VoucherService {
         Integer perCustomer = compensate ? null : (Integer) c.get("perCustomerLimit");
         if (perCustomer != null) {
             if (customerId == null) throw new IllegalArgumentException("Chương trình giới hạn lượt theo khách, hãy gắn SĐT");
-            if (countUses(con, campaignId, customerId, invoiceId) >= perCustomer) {
-                throw new IllegalArgumentException("Khách đã dùng hết lượt của chương trình này");
+            if (countUses(con, campaignId, customerId, invoiceId, tierVoucher) >= perCustomer) {
+                throw new IllegalArgumentException(tierVoucher
+                        ? "Khách đã dùng hết " + perCustomer + " lượt của voucher hạng này trong kỳ 6 tháng"
+                        : "Khách đã dùng hết lượt của chương trình này");
             }
         }
         // 6. Đơn đã có mã khác
@@ -676,6 +685,8 @@ public final class VoucherService {
      * <p>Mỗi hạng không phát lại nếu 12 tháng qua khách đã nhận quà hạng đó từ một lần lên hạng chưa bị hoàn lại
      * (lần bị hoàn lại không tính); gọi lại cùng historyId cũng không phát trùng.</p>
      */
+    /** @deprecated 11/12: lên hạng không phát mã riêng nữa (voucher hạng là mã chung), TierService không gọi hàm này. */
+    @Deprecated
     public static void onTierUp(Connection con, long customerId, int toTierId, long historyId,
                                 OffsetDateTime usableFrom) throws SQLException {
         if (usableFrom == null) usableFrom = OffsetDateTime.now();
@@ -774,13 +785,34 @@ public final class VoucherService {
                   AND (v.issue_reason = 'COMPENSATE' OR (c.status = 'ACTIVE' AND now() BETWEEN c.starts_at AND c.ends_at))
                   AND NOT EXISTS (SELECT 1 FROM voucher_redemptions vr WHERE vr.voucher_id = v.voucher_id
                                   AND vr.status IN ('HELD','APPLIED') AND vr.sales_invoice_id <> si.sales_invoice_id)
-                ORDER BY (v.valid_from > now()), v.valid_until, v.voucher_id
-                """, invoiceId);
+                UNION ALL
+                -- Voucher hạng (mã chung): khách đã hưởng hạng của voucher trở lên, còn lượt trong kỳ 6 tháng
+                SELECT v.code, c.campaign_name, c.discount_type, c.discount_value, c.max_discount, c.min_order,
+                       v.valid_from, v.valid_until, false AS locked, NULL AS from_text
+                FROM sales_invoices si
+                JOIN voucher_campaigns c ON c.source = 'TIER_REWARD' AND c.code_type = 'SHARED' AND c.status = 'ACTIVE'
+                                        AND now() BETWEEN c.starts_at AND c.ends_at
+                JOIN vouchers v          ON v.campaign_id = c.campaign_id AND v.customer_id IS NULL AND v.status = 'ACTIVE'
+                                        AND now() BETWEEN v.valid_from AND v.valid_until
+                WHERE si.sales_invoice_id = ? AND si.customer_id IS NOT NULL
+                  AND fn_customer_benefit_order(si.customer_id) >= (SELECT MIN(t.sort_order) FROM tier_rewards tr
+                        JOIN membership_tiers t ON t.tier_id = tr.tier_id WHERE tr.campaign_id = c.campaign_id)
+                  AND (c.per_customer_limit IS NULL OR c.per_customer_limit > (
+                        SELECT COUNT(*) FROM voucher_redemptions vr JOIN vouchers v2 ON v2.voucher_id = vr.voucher_id
+                        WHERE v2.campaign_id = c.campaign_id AND vr.customer_id = si.customer_id
+                          AND vr.status IN ('HELD','APPLIED') AND vr.sales_invoice_id <> si.sales_invoice_id
+                          AND vr.created_at >= COALESCE(fn_tier_period_start(), '-infinity'::timestamptz)))
+                ORDER BY 9, 8, 1
+                """, invoiceId, invoiceId);
     }
 
-    /** Trang thành viên: "Ưu đãi của tôi" */
+    /**
+     * Trang thành viên: "Ưu đãi của tôi" = mã riêng của khách + voucher hạng (mã chung) khách đủ hạng dùng.
+     * Voucher hạng: hạng hiện tại đủ nhưng chưa qua thời hạn đổi trả -> LOCKED, dùng được từ tier_since + reward_delay_days.
+     */
     public static List<Map<String, Object>> customerVouchers(Connection con, long customerId) throws SQLException {
         return rows(con, """
+                SELECT * FROM (
                 SELECT v.code, c.campaign_name, c.discount_type, c.discount_value, c.max_discount, c.min_order,
                        c.scope, gv.variant_name AS gift_variant_name, c.gift_quantity,
                        v.valid_from, v.valid_until, v.issue_reason, v.revoke_note,
@@ -790,14 +822,46 @@ public final class VoucherService {
                             ELSE v.status END AS status,
                        (SELECT si.invoice_no FROM voucher_redemptions vr JOIN sales_invoices si
                           ON si.sales_invoice_id = vr.sales_invoice_id
-                         WHERE vr.voucher_id = v.voucher_id AND vr.status = 'APPLIED' LIMIT 1) AS used_invoice_no
+                         WHERE vr.voucher_id = v.voucher_id AND vr.status = 'APPLIED' LIMIT 1) AS used_invoice_no,
+                       NULL::varchar AS tier_name, NULL::int AS uses_left, v.voucher_id AS sort_id
                 FROM vouchers v
                 JOIN voucher_campaigns c ON c.campaign_id = v.campaign_id
                 LEFT JOIN product_variants gv ON gv.variant_id = c.gift_variant_id
                 WHERE v.customer_id = ?
-                ORDER BY (v.status = 'ACTIVE' AND v.valid_until > now()) DESC, (v.valid_from > now()),
-                         v.valid_until, v.voucher_id DESC
-                """, customerId);
+                UNION ALL
+                SELECT v.code, c.campaign_name, c.discount_type, c.discount_value, c.max_discount, c.min_order,
+                       c.scope, gv.variant_name, c.gift_quantity,
+                       CASE WHEN x.benefit >= x.need THEN v.valid_from
+                            ELSE cu.tier_since + make_interval(days => x.delay) END,
+                       LEAST(v.valid_until, c.ends_at), 'TIER' AS issue_reason, NULL,
+                       CASE WHEN x.benefit >= x.need THEN 'ACTIVE' ELSE 'LOCKED' END,
+                       NULL, x.need_name,
+                       CASE WHEN c.per_customer_limit IS NULL THEN NULL ELSE GREATEST(c.per_customer_limit - (
+                            SELECT COUNT(*) FROM voucher_redemptions vr JOIN vouchers v2 ON v2.voucher_id = vr.voucher_id
+                            WHERE v2.campaign_id = c.campaign_id AND vr.customer_id = cu.customer_id
+                              AND vr.status IN ('HELD','APPLIED')
+                              AND vr.created_at >= COALESCE(fn_tier_period_start(), '-infinity'::timestamptz)), 0)::int END,
+                       v.voucher_id
+                FROM customers cu
+                LEFT JOIN membership_tiers ct ON ct.tier_id = cu.tier_id
+                JOIN voucher_campaigns c ON c.source = 'TIER_REWARD' AND c.code_type = 'SHARED' AND c.status = 'ACTIVE'
+                                        AND now() BETWEEN c.starts_at AND c.ends_at
+                JOIN vouchers v ON v.campaign_id = c.campaign_id AND v.customer_id IS NULL AND v.status = 'ACTIVE'
+                               AND now() BETWEEN v.valid_from AND v.valid_until
+                LEFT JOIN product_variants gv ON gv.variant_id = c.gift_variant_id
+                CROSS JOIN LATERAL (
+                    SELECT fn_customer_benefit_order(cu.customer_id) AS benefit,
+                           (SELECT MIN(nt.sort_order) FROM tier_rewards tr JOIN membership_tiers nt ON nt.tier_id = tr.tier_id
+                             WHERE tr.campaign_id = c.campaign_id) AS need,
+                           (SELECT nt.tier_name FROM tier_rewards tr JOIN membership_tiers nt ON nt.tier_id = tr.tier_id
+                             WHERE tr.campaign_id = c.campaign_id ORDER BY nt.sort_order LIMIT 1) AS need_name,
+                           COALESCE((SELECT NULLIF(setting_value, '')::int FROM system_settings
+                                     WHERE setting_key = 'tier.reward_delay_days'), 7) AS delay) x
+                WHERE cu.customer_id = ? AND x.need IS NOT NULL AND ct.sort_order >= x.need
+                ) q
+                ORDER BY (q.status IN ('ACTIVE','LOCKED') AND q.valid_until > now()) DESC, (q.valid_from > now()),
+                         q.valid_until, q.sort_id DESC
+                """, customerId, customerId);
     }
 
     /* =====================================================================
@@ -1031,12 +1095,48 @@ public final class VoucherService {
     }
 
     private static int countUses(Connection con, int campaignId, Long customerId, long exceptInvoice) throws SQLException {
+        return countUses(con, campaignId, customerId, exceptInvoice, false);
+    }
+
+    /** thisPeriod = chỉ đếm lượt từ đầu kỳ hạng hiện tại (voucher hạng: lượt mỗi khách tính lại sau mỗi lần reset 6 tháng) */
+    private static int countUses(Connection con, int campaignId, Long customerId, long exceptInvoice, boolean thisPeriod)
+            throws SQLException {
         Map<String, Object> m = one(con, """
                 SELECT COUNT(*)::int AS n FROM voucher_redemptions vr JOIN vouchers v ON v.voucher_id = vr.voucher_id
                 WHERE v.campaign_id = ? AND vr.status IN ('HELD','APPLIED') AND vr.sales_invoice_id <> ?
                   AND (?::bigint IS NULL OR vr.customer_id = ?::bigint)
-                """, campaignId, exceptInvoice, customerId, customerId);
+                  AND (NOT ? OR vr.created_at >= COALESCE(fn_tier_period_start(), '-infinity'::timestamptz))
+                """, campaignId, exceptInvoice, customerId, customerId, thisPeriod);
         return (Integer) m.get("n");
+    }
+
+    /**
+     * Voucher hạng: hạng hưởng ưu đãi của khách (fn_customer_benefit_order: hạng đã giữ đủ tier.reward_delay_days ngày)
+     * phải từ hạng của voucher trở lên. Hạng cao dùng được voucher của mọi hạng thấp hơn.
+     */
+    private static void requireTier(Connection con, long customerId, int campaignId) throws SQLException {
+        Map<String, Object> e = one(con, """
+                SELECT fn_customer_benefit_order(c.customer_id) AS benefit, t.sort_order AS cur, t.tier_name AS cur_name,
+                       to_char((c.tier_since + make_interval(days => COALESCE((SELECT NULLIF(setting_value, '')::int
+                               FROM system_settings WHERE setting_key = 'tier.reward_delay_days'), 7)))
+                               AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM HH24:MI') AS usable_text,
+                       (SELECT MIN(nt.sort_order) FROM tier_rewards tr JOIN membership_tiers nt ON nt.tier_id = tr.tier_id
+                         WHERE tr.campaign_id = ?) AS need,
+                       (SELECT nt.tier_name FROM tier_rewards tr JOIN membership_tiers nt ON nt.tier_id = tr.tier_id
+                         WHERE tr.campaign_id = ? ORDER BY nt.sort_order LIMIT 1) AS need_name
+                FROM customers c LEFT JOIN membership_tiers t ON t.tier_id = c.tier_id
+                WHERE c.customer_id = ?
+                """, campaignId, campaignId, customerId);
+        if (e == null || e.get("need") == null) throw new IllegalArgumentException("Voucher hạng chưa gắn hạng nào");
+        int need = ((Number) e.get("need")).intValue();
+        Number benefit = (Number) e.get("benefit");
+        if (benefit != null && benefit.intValue() >= need) return;
+        Number cur = (Number) e.get("cur");
+        if (cur != null && cur.intValue() >= need) {
+            throw new IllegalArgumentException("Khách vừa lên hạng " + e.get("curName") + ": ưu đãi của hạng dùng được từ "
+                    + e.get("usableText") + " (sau thời hạn đổi trả)");
+        }
+        throw new IllegalArgumentException("Voucher dành cho khách hạng " + e.get("needName") + " trở lên");
     }
 
     private static void writeAllocations(Connection con, long redemptionId, List<Line> basket, Result r)

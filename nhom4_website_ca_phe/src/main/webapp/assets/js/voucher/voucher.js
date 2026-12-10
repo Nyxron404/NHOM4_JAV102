@@ -118,7 +118,7 @@ async function vcShowDetail(id) {
             ${c.perCustomerLimit ? " · " + c.perCustomerLimit + " lượt / khách" : ""}
 </div>
           ${targets}
-          ${c.tiers.length ? `<div class="small mt-1">Quà của hạng: ${c.tiers.map(t => vcEsc(t.tierName) + " (" + t.quantity + " mã)").join(", ")}</div>` : ""}
+          ${c.tiers.length ? `<div class="small mt-1">Voucher theo hạng: khách hạng ${c.tiers.map(t => vcEsc(t.tierName)).join(", ")} trở lên dùng được</div>` : ""}
         </div>
         <div class="d-flex gap-1 flex-wrap">${actions.join("")}</div>
       </div>
@@ -225,27 +225,24 @@ function vcFormSync() {
     const type = f.discountType.value;
     f.querySelectorAll("[data-show]").forEach(el => { el.hidden = !el.dataset.show.split(" ").includes(type); });
     document.getElementById("valueLabel").textContent = type === "PERCENT" ? "Mức giảm (%)" : "Số tiền giảm (đ)";
-    const personal = f.codeType.value === "PERSONAL";
-    f.querySelector("[data-personal]").hidden = !personal;
-    // Mã cá nhân luôn gắn thành viên: ô "Chỉ thành viên" không có tác dụng
-    // Bootstrap .d-flex có !important nên thuộc tính hidden không ẩn được: dùng d-none / d-flex
-    const rm = document.getElementById("reqMemberBox");
-    rm.classList.toggle("d-none", personal);
-    rm.classList.toggle("d-flex", !personal);
     const isNew = !f.campaignId.value;
     const tierGift = f.source.value === "TIER_REWARD";
-    document.getElementById("tierBox").hidden = !(isNew && tierGift);
+    // 11/12: voucher theo hạng = MÃ CHUNG (khách đủ hạng nhập mã / chọn ở quầy); voucher thường = mã riêng từng khách
+    f.codeType.value = tierGift ? "SHARED" : "PERSONAL";
+    const personal = !tierGift;
+    f.querySelector("[data-personal]").hidden = !personal;
+    // Mã cá nhân luôn gắn thành viên, voucher hạng tự kiểm hạng: ô "Chỉ thành viên" không có tác dụng
+    // Bootstrap .d-flex có !important nên thuộc tính hidden không ẩn được: dùng d-none / d-flex
+    const rm = document.getElementById("reqMemberBox");
+    rm.classList.toggle("d-none", true);
+    rm.classList.toggle("d-flex", false);
+    document.getElementById("tierBox").hidden = !tierGift;
     f.tierId.disabled = !(isNew && tierGift);
-    f.validDaysAfterIssue.placeholder = tierGift ? "Mặc định 90 ngày" : "Đến hết chiến dịch";
+    f.validDaysAfterIssue.placeholder = "Đến hết chiến dịch";
     const capHint = document.getElementById("tierCapHint");
     const tier = vcOptions && vcOptions.tiers.find(t => String(t.tierId) === f.tierId.value);
-    capHint.hidden = !(isNew && tierGift && tier);
-    if (tier) {
-        const c = vcCaps(tier);
-        const left = c.codes == null ? null : Math.max(c.codes - vcCodesUsed(JSON.parse(tier.rewards || "[]")), 0);
-        capHint.innerHTML = "Mức của hạng " + vcEsc(tier.tierName) + ": " + vcCapsText(tier)
-            + (left == null ? "" : ` (còn ${left} mã cho voucher mới)`);
-    }
+    capHint.hidden = !(tierGift && tier);
+    if (tier) capHint.innerHTML = "Mức của hạng " + vcEsc(tier.tierName) + ": " + vcCapsText(tier);
     document.getElementById("welcomeBox").hidden = tierGift;
     vcEndsHint();
     const scope = type === "GIFT_ITEM" ? "ALL" : f.scope.value;
@@ -254,7 +251,7 @@ function vcFormSync() {
     vcRenderTargets();
 }
 
-/** Quà lên hạng: khách lên hạng sau (Kết thúc - số ngày khóa đổi trả) sẽ không được phát quà */
+/** Voucher theo hạng: khách vừa lên hạng chỉ dùng được sau số ngày đổi trả (tier.reward_delay_days) */
 function vcEndsHint() {
     const f = document.getElementById("form");
     const hint = document.getElementById("endsHint");
@@ -263,8 +260,8 @@ function vcEndsHint() {
     if (f.source.value !== "TIER_REWARD" || !ends) { hint.hidden = true; return; }
     const last = new Date(ends.getTime() - delay * 86400000);
     hint.hidden = false;
-    hint.className = "form-text" + (last.getTime() - Date.now() < 30 * 86400000 ? " text-danger" : "");
-    hint.textContent = `Khách lên hạng sau ${last.toLocaleDateString("vi-VN")} sẽ không nhận quà này (mã khóa ${delay} ngày đổi trả).`;
+    hint.className = "form-text" + (last.getTime() < Date.now() ? " text-danger" : "");
+    hint.textContent = `Khách vừa lên hạng dùng được ưu đãi hạng sau ${delay} ngày (hết hạn đổi trả): lên hạng sau ${last.toLocaleDateString("vi-VN")} sẽ không kịp dùng voucher này.`;
 }
 
 let vcChecked = { PRODUCT: new Set(), VARIANT: new Set() };
@@ -326,6 +323,13 @@ async function vcOpenForm(c) {
         f.maxDiscount.value = c.maxDiscount != null ? Number(c.maxDiscount) : "";
         f.minOrder.value = Number(c.minOrder || 0);
         f.giftVariantId.value = c.giftVariantId ?? "";
+        if (c.tiers && c.tiers.length) {
+            const tid = String(c.tiers[0].tierId);
+            if (![...f.tierId.options].some(o => o.value === tid)) {
+                f.tierId.insertAdjacentHTML("beforeend", `<option value="${vcEsc(tid)}" data-old>${vcEsc(c.tiers[0].tierName)}</option>`);
+            }
+            f.tierId.value = tid;
+        }
         f.requiresMember.checked = !!c.requiresMember;
         f.startsAt.value = vcLocal(c.startsAt);
         f.endsAt.value = vcLocal(c.endsAt);
@@ -337,7 +341,7 @@ async function vcOpenForm(c) {
         const now = new Date();
         f.startsAt.value = vcLocal(now);
         const ends = new Date(now);
-        ends.setMonth(ends.getMonth() + 12);              // cùng mặc định với nút "Thêm quà" (12 tháng)
+        ends.setMonth(ends.getMonth() + 6);               // mặc định 1 kỳ hạng (6 tháng)
         f.endsAt.value = vcLocal(ends);
     }
     f.querySelectorAll("input,select").forEach(el => {
@@ -375,26 +379,21 @@ async function vcSave(e) {
     }
 }
 
-/* ---------- Quà theo hạng ---------- */
-/* ---------- Quyền lợi hạng: trần % / số tiền / số mã của từng hạng (null = không giới hạn) ---------- */
+/* ---------- Mức của hạng: trần % và trần tiền giảm của voucher theo hạng (null = không giới hạn). 11/12 bỏ số mã ---------- */
 function vcPct(v) { return Number(v).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + "%"; }
 function vcCaps(t) {
     return {
         pct: t.maxPercent == null ? null : Number(t.maxPercent),
-        amt: t.maxAmount == null ? null : Number(t.maxAmount),
-        codes: t.maxCodes == null ? null : Number(t.maxCodes)
+        amt: t.maxAmount == null ? null : Number(t.maxAmount)
     };
 }
-/** "≤ 8% · ≤ 50.000đ/mã · 2 mã" */
+/** "giảm ≤ 8% · tối đa 50.000đ" (tiền tối đa áp cho cả voucher % lẫn voucher tiền) */
 function vcCapsText(t) {
     const c = vcCaps(t);
-    if (c.pct == null && c.amt == null && c.codes == null) return '<span class="text-muted">Chưa đặt trần</span>';
-    return [c.pct == null ? "% không giới hạn" : "≤ " + vcPct(c.pct),
-            c.amt == null ? "tiền không giới hạn" : "≤ " + vcMoney(c.amt) + "/mã",
-            c.codes == null ? "số mã không giới hạn" : c.codes + " mã/lần"].join(" · ");
+    if (c.pct == null && c.amt == null) return '<span class="text-muted">Chưa đặt mức</span>';
+    return [c.pct == null ? "% không giới hạn" : "giảm ≤ " + vcPct(c.pct),
+            c.amt == null ? "tiền không giới hạn" : "tối đa " + vcMoney(c.amt)].join(" · ");
 }
-/** Chi phí giảm tối đa mỗi lần 1 khách lên hạng này = trần tiền x trần số mã */
-function vcCapsCost(c) { return c.amt != null && c.codes != null ? c.amt * c.codes : null; }
 /** Quà vượt trần (do hạ trần sau khi tạo quà): chỉ cảnh báo, không tự sửa quà / mã đã phát */
 function vcGiftOver(c, r) {
     const out = [];
@@ -406,20 +405,20 @@ function vcGiftOver(c, r) {
     }
     return out;
 }
-function vcCodesUsed(rewards, exceptId) {
-    return rewards.filter(r => r.active && r.status !== "ENDED" && String(r.campaignId) !== String(exceptId))
-                  .reduce((s, r) => s + Number(r.quantity || 0), 0);
-}
 function vcTierBadge(t, big) {
     return `<span class="cust-tier" style="background:${vcEsc(t.colorHex || "#78716C")};color:#fff;padding:${big ? "4px 10px;font-size:1rem" : "2px 8px"}">${vcEsc(t.tierName)}</span>`;
 }
 
-/** Voucher lên hạng đang bật vượt mức của hạng: trả số voucher vượt và tổng mã mỗi lần lên hạng */
+/** Số voucher theo hạng đang bật vượt mức của hạng (do hạ mức sau khi tạo) */
 function vcTierOver(t) {
     const c = vcCaps(t);
     const rewards = JSON.parse(t.rewards || "[]").filter(r => r.active && r.status !== "ENDED");
-    return { gifts: rewards.filter(r => vcGiftOver(c, r).length).length, codes: vcCodesUsed(rewards),
-             codesOver: c.codes != null && vcCodesUsed(rewards) > c.codes };
+    return { gifts: rewards.filter(r => vcGiftOver(c, r).length).length };
+}
+function vcDropText(t, lowest) {
+    const d = t.resetDrop == null ? null : Number(t.resetDrop);
+    if (lowest || d === 0) return "giữ hạng";
+    return d == null ? "" : "hạ " + d + " bậc";
 }
 
 /* Mức của hạng: chỉ hiện mốc + mức tối đa, không liệt kê voucher. Tạo voucher cho hạng ở form Tạo chiến dịch. */
@@ -430,19 +429,18 @@ async function vcOpenTiers() {
     body.innerHTML = `
       ${opt.tierCapsReady ? "" : '<div class="alert alert-warning py-2 small">Chưa chạy SQL bước 8 trên Supabase nên chưa đặt được mức của hạng (voucher lên hạng chưa bị giới hạn).</div>'}
       <table class="table table-sm align-middle">
-        <thead><tr><th>Hạng</th><th>Mốc chi tiêu</th><th>Mức của hạng</th><th></th></tr></thead>
+        <thead><tr><th>Hạng</th><th>Mốc chi tiêu</th><th>Reset 6 tháng</th><th>Mức của hạng</th><th></th></tr></thead>
         <tbody>${opt.tiers.map((t, idx) => {
             const lowest = idx === 0;
             const c = vcCaps(t);
             const o = vcTierOver(t);
-            const cost = vcCapsCost(c);
-            const warn = [o.gifts ? `${o.gifts} voucher vượt mức` : "", o.codesOver ? `đang phát ${o.codes} mã/lần` : ""].filter(Boolean).join(", ");
+            const warn = o.gifts ? `${o.gifts} voucher vượt mức` : "";
             return `<tr>
               <td>${vcTierBadge(t)}</td>
               <td style="font-variant-numeric:tabular-nums">${vcMoney(t.minSpend)}</td>
+              <td class="small">${vcDropText(t, lowest)}</td>
               <td>${lowest ? '<span class="text-muted">Khách mới: dùng voucher thường tự phát khi đăng ký</span>'
                   : `<div>${vcCapsText(t)}</div>
-                     ${cost != null ? `<div class="small text-muted">Tối đa ${vcMoney(cost)} mỗi lần lên hạng</div>` : ""}
                      ${warn ? `<div class="small text-danger">${warn}</div>` : ""}`}</td>
               <td class="text-end"><button class="btn btn-sm btn-outline-secondary text-nowrap" data-benefit="${t.tierId}">
                 <i class="bi bi-sliders me-1"></i>Sửa mức</button></td>
@@ -455,7 +453,7 @@ async function vcOpenTiers() {
     bootstrap.Modal.getOrCreateInstance(document.getElementById("tierModal")).show();
 }
 
-/* Sửa mức của hạng: mốc chi tiêu + 3 mức tối đa (% / tiền mỗi mã / số mã mỗi lần lên hạng), lưu 1 lần.
+/* Sửa mức của hạng: mốc chi tiêu + 2 mức tối đa (% giảm / tiền giảm tối đa), lưu 1 lần.
    Mức tăng dần theo hạng. Hạ mức thấp hơn voucher đang có: chỉ cảnh báo đỏ, voucher và mã đã phát giữ nguyên. */
 function vcTierBenefit(opt, t) {
     const body = document.getElementById("tierBody");
@@ -472,7 +470,7 @@ function vcTierBenefit(opt, t) {
         let lo = null, hi = null;
         for (let i = idx - 1; i >= 1 && lo == null; i--) lo = vcCaps(opt.tiers[i])[key];
         for (let i = idx + 1; i < opt.tiers.length && hi == null; i++) hi = vcCaps(opt.tiers[i])[key];
-        const f = key === "pct" ? vcPct : key === "amt" ? vcMoney : v => v + " mã";
+        const f = key === "pct" ? vcPct : vcMoney;
         return [lo != null ? "từ " + f(lo) : "", hi != null ? "đến " + f(hi) : ""].filter(Boolean).join(" ") || "trống = không giới hạn";
     };
     const num = v => v == null ? "" : Number(v).toLocaleString("vi-VN");
@@ -482,7 +480,7 @@ function vcTierBenefit(opt, t) {
         ${vcTierBadge(t, true)}<span class="fw-bold">Mức của hạng</span>
       </div>
       <div class="mb-3">
-        <div class="form-label fw-bold">Mốc chi tiêu 12 tháng</div>
+        <div class="form-label fw-bold">Mốc chi tiêu (mỗi kỳ 6 tháng)</div>
         <div class="input-group" style="max-width:280px">
           <input class="form-control" id="tierMinSpend" inputmode="numeric" style="font-variant-numeric:tabular-nums"
                  value="${Number(t.minSpend).toLocaleString("vi-VN")}" ${lowest || !opt.canEditTier ? "disabled" : ""}>
@@ -490,22 +488,18 @@ function vcTierBenefit(opt, t) {
         </div>
         <div class="form-text">${opt.canEditTier ? hint : "Cần quyền quản lý hạng để sửa mốc"}</div>
       </div>
-      ${lowest ? '<div class="alert alert-light border py-2 small">Hạng thấp nhất là hạng khi mới đăng ký: không có quà lên hạng nên không có trần quyền lợi. Khách mới nhận voucher thường tự phát khi đăng ký.</div>' : `
-      <div class="form-label fw-bold">Mức tối đa của voucher lên hạng <span class="fw-normal text-muted small">(chặn khi tạo / sửa voucher của hạng này)</span></div>
+      ${lowest ? '<div class="alert alert-light border py-2 small">Hạng thấp nhất là hạng khi mới đăng ký: không có voucher theo hạng nên không có mức. Khách mới nhận voucher thường tự phát khi đăng ký.</div>' : `
+      <div class="form-label fw-bold">Mức tối đa của voucher theo hạng <span class="fw-normal text-muted small">(chặn khi tạo / sửa voucher của hạng này)</span></div>
       ${opt.tierCapsReady ? "" : '<div class="alert alert-warning py-2 small">Chưa chạy SQL bước 8 trên Supabase: chưa lưu được mức.</div>'}
       <div class="row g-2 mb-1" id="capBox">
-        <div class="col-md-4"><label class="form-label small">% giảm tối đa mỗi mã</label>
+        <div class="col-md-6"><label class="form-label small">% giảm tối đa</label>
           <div class="input-group input-group-sm"><input class="form-control" name="maxPercent" inputmode="decimal"
             value="${c.pct == null ? "" : String(c.pct).replace(".", ",")}" ${canCaps ? "" : "disabled"}><span class="input-group-text">%</span></div>
           <div class="form-text">${range("pct")}</div></div>
-        <div class="col-md-4"><label class="form-label small">Số tiền giảm tối đa mỗi mã</label>
+        <div class="col-md-6"><label class="form-label small">Số tiền giảm tối đa (cả voucher % lẫn voucher tiền)</label>
           <div class="input-group input-group-sm"><input class="form-control" name="maxAmount" inputmode="numeric"
             value="${num(c.amt)}" ${canCaps ? "" : "disabled"}><span class="input-group-text">đ</span></div>
           <div class="form-text">${range("amt")}</div></div>
-        <div class="col-md-4"><label class="form-label small">Số mã tối đa mỗi lần lên hạng</label>
-          <div class="input-group input-group-sm"><input class="form-control" name="maxCodes" type="number" min="1" max="20"
-            value="${c.codes ?? ""}" ${canCaps ? "" : "disabled"}><span class="input-group-text">mã</span></div>
-          <div class="form-text">${range("codes")}</div></div>
       </div>
       <div class="small mb-3" id="capCost"></div>`}
       <div class="text-danger mb-2" id="tierEditErr"></div>
@@ -515,35 +509,23 @@ function vcTierBenefit(opt, t) {
       </div>`;
     const capBox = document.getElementById("capBox");
     const readCaps = () => {
-        if (!capBox) return { pct: null, amt: null, codes: null };
+        if (!capBox) return { pct: null, amt: null };
         const v = n => capBox.querySelector(`[name=${n}]`).value.trim();
         return {
             pct: v("maxPercent") === "" ? null : Number(v("maxPercent").replace(",", ".")),
-            amt: v("maxAmount") === "" ? null : Number(v("maxAmount").replace(/\D/g, "")),
-            codes: v("maxCodes") === "" ? null : Number(v("maxCodes"))
+            amt: v("maxAmount") === "" ? null : Number(v("maxAmount").replace(/\D/g, ""))
         };
     };
-    // Cập nhật chi phí tối đa + cảnh báo quà vượt trần theo các ô đang nhập
+    // Cảnh báo voucher theo hạng đang bật vượt mức đang nhập
     const refresh = () => {
         const cc = readCaps();
         const cost = document.getElementById("capCost");
-        if (cost) {
-            const total = vcCapsCost(cc);
-            cost.innerHTML = total != null
-                ? `Chi phí giảm tối đa mỗi lần 1 khách lên hạng này: <b>${vcMoney(total)}</b> (${vcMoney(cc.amt)} x ${cc.codes} mã)`
-                : '<span class="text-muted">Đặt cả số tiền và số mã để thấy chi phí tối đa mỗi lần lên hạng.</span>';
-        }
-        if (cost) {
-            const over = rewards.filter(r => vcGiftOver(cc, r).length);
-            const codes = vcCodesUsed(rewards);
-            if (over.length) {
-                cost.innerHTML += `<div class="text-danger">${over.length} voucher đang bật vượt mức này: ${over.map(r => vcEsc(r.campaignName)).join("; ")}.
-                    Mã đã phát giữ nguyên; tạm dừng / kết thúc voucher đó ở danh sách chiến dịch nếu không muốn phát tiếp.</div>`;
-            }
-            if (cc.codes != null && codes > cc.codes) {
-                cost.innerHTML += `<div class="text-danger">Các voucher đang bật phát ${codes} mã mỗi lần, vượt ${cc.codes} mã.</div>`;
-            }
-        }
+        if (!cost) return;
+        const over = rewards.filter(r => vcGiftOver(cc, r).length);
+        cost.innerHTML = over.length
+            ? `<div class="text-danger">${over.length} voucher đang bật vượt mức này: ${over.map(r => vcEsc(r.campaignName)).join("; ")}.
+                Tạm dừng / kết thúc / sửa voucher đó ở danh sách chiến dịch.</div>`
+            : "";
     };
     body.querySelectorAll("#capBox input").forEach(el => el.addEventListener("input", refresh));
     refresh();
@@ -565,9 +547,8 @@ function vcTierBenefit(opt, t) {
             const cc = readCaps();
             if (cc.pct != null && !(cc.pct > 0 && cc.pct <= 100)) { err.textContent = "% giảm tối đa từ 0,01 đến 100"; return; }
             if (cc.amt != null && !(cc.amt > 0)) { err.textContent = "Số tiền giảm tối đa phải lớn hơn 0"; return; }
-            if (cc.codes != null && !(cc.codes >= 1 && cc.codes <= 20)) { err.textContent = "Số mã tối đa từ 1 đến 20"; return; }
-            if (cc.pct !== c.pct || cc.amt !== c.amt || cc.codes !== c.codes) {
-                Object.assign(params, { caps: 1, maxPercent: cc.pct ?? "", maxAmount: cc.amt ?? "", maxCodes: cc.codes ?? "" });
+            if (cc.pct !== c.pct || cc.amt !== c.amt) {
+                Object.assign(params, { caps: 1, maxPercent: cc.pct ?? "", maxAmount: cc.amt ?? "" });
             }
         }
         try {
@@ -577,21 +558,16 @@ function vcTierBenefit(opt, t) {
     });
 }
 
-/** Kiểm tra voucher lên hạng mới theo mức của hạng trước khi gửi (server kiểm tra lại) */
+/** Kiểm tra voucher theo hạng mới theo mức của hạng trước khi gửi (server kiểm tra lại) */
 function vcTierCapCheck(t, p) {
     const c = vcCaps(t);
     const n = v => Number(String(v ?? "").replace(/\./g, "").replace(",", "."));
     if (p.discountType === "PERCENT") {
         if (c.pct != null && n(p.discountValue) > c.pct) return `Hạng ${t.tierName} giảm tối đa ${vcPct(c.pct)}`;
+        if (c.amt != null && !String(p.maxDiscount ?? "").trim()) return `Hạng ${t.tierName}: nhập Giảm tối đa (không quá ${vcMoney(c.amt)})`;
         if (c.amt != null && n(p.maxDiscount) > c.amt) return `Hạng ${t.tierName}: mức giảm tối đa mỗi mã không quá ${vcMoney(c.amt)}`;
     } else if (p.discountType === "AMOUNT" && c.amt != null && n(p.discountValue) > c.amt) {
         return `Hạng ${t.tierName}: mỗi mã giảm không quá ${vcMoney(c.amt)}`;
-    }
-    if (c.codes != null) {
-        const others = vcCodesUsed(JSON.parse(t.rewards || "[]"));
-        if (others + Number(p.tierQuantity || 1) > c.codes) {
-            return `Hạng ${t.tierName} phát tối đa ${c.codes} mã mỗi lần lên hạng (các voucher khác của hạng đã có ${others} mã)`;
-        }
     }
     return "";
 }

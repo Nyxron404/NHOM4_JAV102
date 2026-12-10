@@ -62,7 +62,7 @@
                 <input class="form-control" name="campaignCode" placeholder="QUA_VANG_TET" required /></div>
               <div class="col-md-8"><label class="form-label">Tên chiến dịch</label>
                 <input class="form-control" name="campaignName" placeholder="Quà Tết hạng Vàng: giảm 8%, tối đa 80.000đ" required /></div>
-              <!-- Mỗi khách nhận mã riêng, áp cho cả đơn -->
+              <!-- Voucher lên hạng: mã chung theo hạng (SHARED); Voucher thường: mã riêng từng khách (PERSONAL). Áp cả đơn -->
               <input type="hidden" name="codeType" value="PERSONAL" />
               <input type="hidden" name="scope" value="ALL" />
               <div class="col-md-4"><label class="form-label">Nguồn</label>
@@ -72,12 +72,12 @@
                 </select></div>
               <div class="col-md-8" id="tierBox">
                 <div class="row g-2">
-                  <div class="col-7"><label class="form-label">Hạng nhận voucher</label>
+                  <div class="col-7"><label class="form-label">Hạng của voucher</label>
                     <select class="form-select" name="tierId"></select></div>
-                  <div class="col-5"><label class="form-label">Số mã mỗi lần lên hạng</label>
-                    <input class="form-control" name="tierQuantity" type="number" min="1" max="20" value="1"></div>
+                  <div class="col-5"><label class="form-label">Lượt mỗi khách / 6 tháng</label>
+                    <input class="form-control" name="perCustomerLimit" type="number" min="1" max="100" value="1"></div>
                 </div>
-                <div class="form-text">Khách lên hạng này (kể cả nhảy qua hạng này) nhận số mã trên, mỗi mã dùng 1 lần. Mức giảm không được vượt Mức của hạng.</div>
+                <div class="form-text">Mã chung: khách từ hạng này trở lên nhập mã ở quầy (tự tạo sẵn 1 mã = mã chiến dịch). Ưu đãi dùng được sau 7 ngày kể từ lúc khách lên hạng; lượt tính lại sau mỗi lần reset hạng. Mức giảm không được vượt Mức của hạng.</div>
                 <div class="form-text text-primary" id="tierCapHint" hidden></div></div>
               <div class="col-md-4"><label class="form-label">Loại giảm</label>
                 <select class="form-select" name="discountType">
@@ -131,9 +131,10 @@
           <div class="modal-header"><h5 class="modal-title">Mức của hạng</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
           <div class="modal-body">
-            <p class="text-muted small">Mỗi hạng có mốc chi tiêu 12 tháng và mức tối đa của voucher lên hạng: % giảm tối đa, số tiền giảm tối đa mỗi mã, số mã tối đa mỗi lần lên hạng.
-              Tạo voucher cho hạng ở nút <b>Tạo chiến dịch</b> (Nguồn = Voucher lên hạng, chọn hạng); mức giảm phải nằm trong mức của hạng.
-              Khách nhảy nhiều bậc nhận voucher của cả các hạng bỏ qua (mỗi hạng 1 lần trong 12 tháng). Hạng thấp nhất là khách mới: dùng voucher thường tự phát khi đăng ký.</p>
+            <p class="text-muted small">Hạng reset 6 tháng / lần cho cả cửa hàng (hạng cao hạ 2 bậc, còn lại hạ 1 bậc, chi tiêu tính lại từ mốc của hạng mới).
+              Đạt hạng = được dùng voucher lên hạng (mã chung) của hạng đó và mọi hạng thấp hơn, sau 7 ngày kể từ lúc lên hạng.
+              Mức của hạng giới hạn voucher của hạng: % giảm tối đa và số tiền giảm tối đa (áp cho cả voucher giảm % lẫn giảm tiền).
+              Tạo voucher cho hạng ở nút <b>Tạo chiến dịch</b> (Nguồn = Voucher lên hạng, chọn hạng). Hạng thấp nhất là khách mới: dùng voucher thường tự phát khi đăng ký.</p>
             <div id="tierBody"></div>
           </div>
         </div>
@@ -142,6 +143,6 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="../../assets/js/shared.js?v=20261210r2"></script>
-    <script src="../../assets/js/voucher/voucher.js?v=20261211d"></script>
+    <script src="../../assets/js/voucher/voucher.js?v=20261211e"></script>
   </body>
 </html>

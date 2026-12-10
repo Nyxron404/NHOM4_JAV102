@@ -30,7 +30,7 @@ import service.voucher.VoucherService;
  * POST /api/voucher action=tierGiftCreate tierId, discountType, discountValue, maxDiscount, minOrder, quantity, validDays
  * POST /api/voucher action=tierGiftUpdate tierId, id, (các ô như trên)  sửa mức quà
  *                                    (đã phát mã thì tạo quà mới, tắt quà cũ: mã đã phát giữ mức cũ)
- * POST /api/voucher action=tierSave tierId, [minSpend], [caps=1 maxPercent, maxAmount, maxCodes (trống = không giới hạn)],
+ * POST /api/voucher action=tierSave tierId, [minSpend], [caps=1 maxPercent, maxAmount (trống = không giới hạn)],
  *                                    rewards=campaignId:soMa:1/0:xoa(1/0),...
  *                                    sửa mốc / trần quyền lợi cần thêm quyền TIER_MANAGE
  * </pre>
@@ -131,8 +131,7 @@ public class VoucherAdminController extends BaseController {
                     if (!AuthSession.can(AuthSession.current(request), "TIER_MANAGE")) {
                         throw new ApiException(403, "Bạn không có quyền sửa quyền lợi hạng");
                     }
-                    caps = new VoucherAdmin.TierCaps(decimal(request, "maxPercent"), decimal(request, "maxAmount"),
-                            optionalInt(request, "maxCodes"));
+                    caps = new VoucherAdmin.TierCaps(decimal(request, "maxPercent"), decimal(request, "maxAmount"));
                 }
                 VoucherAdmin.TierCaps capsF = caps;
                 List<VoucherAdmin.TierRewardEdit> rewards = new ArrayList<>();
@@ -177,7 +176,6 @@ public class VoucherAdminController extends BaseController {
         f.perCustomerLimit = optionalInt(r, "perCustomerLimit");
         f.requiresMember = "true".equals(r.getParameter("requiresMember"));
         f.tierId = optionalInt(r, "tierId");
-        f.tierQuantity = optionalInt(r, "tierQuantity");
         f.startsAt = dateTime(r, "startsAt");
         f.endsAt = dateTime(r, "endsAt");
         f.promoNoticeNo = text(r, "promoNoticeNo");
