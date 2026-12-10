@@ -74,6 +74,10 @@ public class TextBeeSmsSender implements OtpSender {
 
     /** Không dấu để 1 tin chứa được 160 ký tự (có dấu chỉ 70 ký tự, dễ bị tách 2 tin). */
     static String message(String code, String purpose, int ttlSeconds) {
+        if (OtpService.RETURN.equals(purpose)) {
+            return "Ma xac nhan doi/tra hang Ca Phe Dac San: " + code + ". Het han sau " + Math.max(1, ttlSeconds / 60)
+                    + " phut. Chi doc ma nay cho nhan vien khi ban dang doi/tra tai cua hang.";
+        }
         String what = OtpService.RESET_PW.equals(purpose) ? "dat lai mat khau" : "tao tai khoan";
         return "Ma xac thuc " + what + " Ca Phe Dac San: " + code
                 + ". Het han sau " + Math.max(1, ttlSeconds / 60) + " phut. Khong chia se ma nay cho ai.";

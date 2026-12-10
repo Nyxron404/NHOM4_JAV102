@@ -1,6 +1,7 @@
 /* =====================================================================
    KHÁCH HÀNG Ở QUẦY (dùng chung trang Bán hàng + trang Hóa đơn) - longdtta00178
-   - Ô khách của đơn đang lập: nhập SĐT -> tra -> Gắn; đã gắn thì hiện tên, hạng, nút Gỡ.
+   - Ô khách của đơn đang lập: nhập SĐT -> tra -> khách xác nhận tên -> Gắn; đã gắn thì hiện tên, hạng.
+     10/12: không có gỡ khách (gắn là cố định). Đổi / trả chỉ nhận đơn đã gắn tài khoản.
    - Hộp "Đã xác nhận": còn gắn được trong 10 phút sau xác nhận.
    - In hóa đơn: đơn chưa có khách thì in QR để khách tự lưu đơn vào tài khoản (in lại = QR mới).
    API: ../../api/khach-hang (CustomerCounterController, quyền CUSTOMER_LOOKUP)
@@ -53,7 +54,6 @@ const posCustomer = (function () {
                 ${tier(s.tierName, s.tierColor)}
                 <span class="cust-phone">${esc(s.phone)}</span>
                 ${s.linkMethod === "QR_CLAIM" ? '<span class="cust-note">Khách tự nhận</span>' : ""}
-                ${s.canUnlink ? '<button type="button" class="btn btn-sm cust-btn-x" data-unlink title="Gỡ khách"><i class="bi bi-x-lg"></i></button>' : ""}
               </div>`;
         } else if (s.canLink) {
             box.innerHTML = `
@@ -63,7 +63,8 @@ const posCustomer = (function () {
                        maxlength="12" placeholder="SĐT khách thành viên">
                 <button type="button" class="btn btn-sm cust-btn" data-find><i class="bi bi-search"></i> Tìm</button>
               </div>
-              <div class="cust-found" data-found hidden></div>`;
+              <div class="cust-found" data-found hidden></div>
+              <div class="cust-note">Đơn chưa gắn tài khoản thành viên sẽ không đổi / trả được</div>`;
         } else {
             box.innerHTML = `<div class="cust-row"><i class="bi bi-person"></i><span class="cust-note">${
                 s.exchangeInvoice ? "Đơn đổi lấy khách theo đơn gốc" : "Khách quét QR trên hóa đơn để lưu đơn"}</span></div>`;
@@ -75,7 +76,6 @@ const posCustomer = (function () {
         const phone = box.querySelector("[data-phone]");
         const find = box.querySelector("[data-find]");
         const found = box.querySelector("[data-found]");
-        const unlink = box.querySelector("[data-unlink]");
         if (find) {
             const doFind = async () => {
                 find.disabled = true;
@@ -90,7 +90,8 @@ const posCustomer = (function () {
                         found.innerHTML = `
                           <span class="cust-name">${esc(r.displayName)}</span> ${tier(r.tierName, r.tierColor)}
                           <button type="button" class="btn btn-sm cust-btn-ok" data-link="${r.customerId}">
-                            <i class="bi bi-person-plus"></i> Gắn vào đơn</button>`;
+                            <i class="bi bi-person-plus"></i> Gắn vào đơn</button>
+                          <div class="cust-note">Hỏi lại tên khách cho đúng: đã gắn thì không gỡ được</div>`;
                         found.querySelector("[data-link]").addEventListener("click", async e => {
                             e.currentTarget.disabled = true;
                             try {
@@ -115,18 +116,6 @@ const posCustomer = (function () {
                 if (e.key === "Enter") { e.preventDefault(); doFind(); }
             });
         }
-        if (unlink) {
-            unlink.addEventListener("click", async () => {
-                unlink.disabled = true;
-                try {
-                    await call({ action: "unlink", invoiceId }, true);
-                    document.dispatchEvent(new CustomEvent("pos:customer-changed"));
-                } catch (err) {
-                    alert(err.message);
-                }
-                render(box, invoiceId);
-            });
-        }
     }
 
     /* ---------- QR nhận đơn trên hóa đơn in ----------
@@ -140,7 +129,8 @@ const posCustomer = (function () {
             const div = document.createElement("div");
             div.className = "bill-qr";
             div.innerHTML = `<img src="${r.png}" alt="QR">
-              <div>Quét mã để lưu hóa đơn vào tài khoản thành viên, xét hạng và nhận ưu đãi</div>`;
+              <div>Quét mã để lưu hóa đơn vào tài khoản thành viên, xét hạng và nhận ưu đãi.
+                <b>Đơn chưa lưu vào tài khoản không được đổi / trả.</b></div>`;
             const thanks = footer.querySelector(".bill-thanks");
             footer.insertBefore(div, thanks);
             const img = div.querySelector("img");

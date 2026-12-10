@@ -19,7 +19,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 import uri.DBConnect;
 
@@ -44,7 +43,6 @@ import uri.DBConnect;
 public class SalesReturnDAO {
 
     private static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
-    private static final Pattern PHONE = Pattern.compile("^(\\+84|0)[0-9]{9,10}$");
 
     /**
      * 9 tiêu chí kiểm bao bì cho MỖI túi khách mang trả sau khi rời quầy, chia 2 nhóm theo cách các bên lớn
@@ -135,12 +133,80 @@ public class SalesReturnDAO {
         public boolean reject;            // true = ghi nhận từ chối (183)
         public String reason;
         public String reasonCode;         // CHANGE_MIND | EXPIRED | DEFECT | OTHER (thống kê)
-        public String customerName;
-        public String customerPhone;
+        public long customerId;           // khách đã xác thực OTP (controller lấy từ phiên), phải trùng khách của đơn
         public String refundPref;         // rời quầy: WAIT | CASH_LATER | TRANSFER (khách nhận tiền thế nào)
         public boolean owner;             // người lập có quyền duyệt (chủ): túi gõ tay mã lô không cần chờ duyệt
         public String manualReason;       // lý do gõ tay mã lô (tem hỏng, camera không đọc được)
         public List<Bag> bags = new ArrayList<>();      // mỗi phần tử = 1 túi khách mang trả
+    }
+
+    /* =========================================================
+       10/12: ĐỔI / TRẢ CHỈ CHO KHÁCH CÓ TÀI KHOẢN, ĐƠN ĐÃ GẮN TÀI KHOẢN
+       Nhân viên nhập SĐT -> OTP gửi về SĐT đó -> khách đọc mã -> mở chức năng đổi / trả cho tài khoản
+       (controller giữ trong phiên nhân viên return.otp_unlock_minutes phút). Mở xong mới tra được đơn của khách.
+       ========================================================= */
+
+    /** Tài khoản theo SĐT (đã chuẩn hóa 0xxxxxxxxx): customerId, displayName, phone, status, tierName, tierColor; null nếu không có */
+    public Map<String, Object> customerByPhone(String phone) throws SQLException {
+        try (Connection con = connect()) {
+            return one(con, """
+                    SELECT c.customer_id, c.display_name, c.phone, c.status, t.tier_name, t.color_hex AS tier_color
+                    FROM customers c
+                    LEFT JOIN membership_tiers t ON t.tier_id = c.tier_id
+                    WHERE c.phone = ? AND c.anonymized_at IS NULL
+                    """, phone);
+        }
+    }
+
+    /** Khách vừa mở bằng OTP: thông tin tài khoản + các đơn đã gắn còn trong hạn return.max_days (tính từ đơn gốc) */
+    public Map<String, Object> customerOrders(long customerId) throws SQLException {
+        try (Connection con = connect()) {
+            Map<String, Object> c = one(con, """
+                    SELECT c.customer_id, c.display_name, c.phone, c.status, t.tier_name, t.color_hex AS tier_color
+                    FROM customers c
+                    LEFT JOIN membership_tiers t ON t.tier_id = c.tier_id
+                    WHERE c.customer_id = ?
+                    """, customerId);
+            if (c == null) throw new IllegalArgumentException("Không tìm thấy tài khoản khách");
+            int maxDays = setting(con, "return.max_days", 7);
+            c.put("maxDays", maxDays);
+            c.put("orders", list(con, """
+                    SELECT si.sales_invoice_id, si.invoice_no, COALESCE(si.confirmed_at, si.created_at) AS confirmed_at,
+                           t.total_amount, si.return_status,
+                           EXISTS (SELECT 1 FROM sales_returns r WHERE r.new_invoice_id = si.sales_invoice_id) AS from_exchange,
+                           (SELECT COALESCE(SUM(a.quantity), 0) FROM sales_line_allocations a
+                              JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
+                             WHERE l.sales_invoice_id = si.sales_invoice_id)::int AS bags,
+                           fn_return_root_at(si.sales_invoice_id) + make_interval(days => ?) AS return_until
+                    FROM sales_invoices si
+                    JOIN v_sales_invoice_totals t ON t.sales_invoice_id = si.sales_invoice_id
+                    WHERE si.customer_id = ? AND si.order_status = 'COMPLETED'
+                      AND fn_return_root_at(si.sales_invoice_id) + make_interval(days => ?) > now()
+                    ORDER BY COALESCE(si.confirmed_at, si.created_at) DESC
+                    """, maxDays, customerId, maxDays));
+            return c;
+        }
+    }
+
+    /** Số phút mở đổi / trả sau khi khách xác thực OTP */
+    public int unlockMinutes() throws SQLException {
+        try (Connection con = connect()) {
+            return setting(con, "return.otp_unlock_minutes", 30);
+        }
+    }
+
+    /** Nhật ký mở đổi / trả bằng OTP (ai mở, cho khách nào) */
+    public void auditUnlock(int userId, long customerId, long otpId) throws SQLException {
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement("""
+                     INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
+                     VALUES (?, 'RETURN_UNLOCK', 'customers', ?, CAST(? AS JSONB))
+                     """)) {
+            ps.setInt(1, userId);
+            ps.setLong(2, customerId);
+            ps.setString(3, "{\"otpId\":" + otpId + "}");
+            ps.executeUpdate();
+        }
     }
 
     /* =========================================================
@@ -159,7 +225,7 @@ public class SalesReturnDAO {
                            fn_return_root_at(si.sales_invoice_id) AS root_at,
                            FLOOR(EXTRACT(EPOCH FROM now() - fn_return_root_at(si.sales_invoice_id)) / 60)::int
                                AS root_minutes,
-                           t.total_amount
+                           t.total_amount, si.customer_id
                     FROM sales_invoices si
                     JOIN v_sales_invoice_totals t ON t.sales_invoice_id = si.sales_invoice_id
                     WHERE (CAST(? AS BIGINT) IS NOT NULL AND si.sales_invoice_id = CAST(? AS BIGINT))
@@ -266,12 +332,24 @@ public class SalesReturnDAO {
                                FLOOR(EXTRACT(EPOCH FROM now() - COALESCE(confirmed_at, created_at)))::bigint
                                    AS seconds_since,
                                FLOOR(EXTRACT(EPOCH FROM now() - fn_return_root_at(sales_invoice_id)) / 60)::int
-                                   AS root_minutes
+                                   AS root_minutes,
+                               customer_id,
+                               (SELECT c.status FROM customers c WHERE c.customer_id = sales_invoices.customer_id) AS customer_status
                         FROM sales_invoices WHERE sales_invoice_id = ? FOR UPDATE
                         """, r.invoiceId);
                 if (inv == null) throw new IllegalArgumentException("Không tìm thấy hóa đơn");
                 if (!"COMPLETED".equals(inv.get("orderStatus"))) {
                     throw new IllegalArgumentException("Chỉ đổi / trả được đơn đã xác nhận");
+                }
+                // 10/12: chỉ đơn đã gắn tài khoản, tài khoản còn hoạt động, đúng khách vừa xác thực OTP
+                if (inv.get("customerId") == null) {
+                    throw new IllegalArgumentException("Đơn chưa gắn tài khoản thành viên, không đổi / trả được");
+                }
+                if (!"ACTIVE".equals(inv.get("customerStatus"))) {
+                    throw new IllegalArgumentException("Tài khoản khách đang bị khóa hoặc đã xóa, không đổi / trả được");
+                }
+                if (((Number) inv.get("customerId")).longValue() != r.customerId) {
+                    throw new IllegalArgumentException("Đơn không thuộc tài khoản khách vừa xác thực OTP");
                 }
                 String invoiceNo = (String) inv.get("invoiceNo");
 
@@ -419,9 +497,9 @@ public class SalesReturnDAO {
                 long returnId;
                 try (PreparedStatement ps = con.prepareStatement("""
                         INSERT INTO sales_returns (return_no, sales_invoice_id, channel, request_type, status, reason,
-                                                   checklist, customer_name, customer_phone, new_invoice_id,
+                                                   checklist, customer_id, new_invoice_id,
                                                    created_by, reviewed_by, reviewed_at, reason_code, refund_pref)
-                        VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSONB), ?, ?, ?, ?, ?, CASE WHEN ? THEN now() END, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSONB), ?, ?, ?, ?, CASE WHEN ? THEN now() END, ?, ?)
                         RETURNING sales_return_id
                         """)) {
                     ps.setString(1, returnNo);
@@ -431,14 +509,13 @@ public class SalesReturnDAO {
                     ps.setString(5, status);
                     ps.setString(6, r.reason);
                     ps.setString(7, summary);
-                    ps.setString(8, r.customerName);
-                    ps.setString(9, r.customerPhone);
-                    ps.setObject(10, newInvoiceId, Types.BIGINT);
-                    ps.setInt(11, userId);
-                    ps.setObject(12, reviewedNow ? userId : null, Types.INTEGER);
-                    ps.setBoolean(13, reviewedNow);
-                    ps.setString(14, r.reasonCode);
-                    ps.setString(15, r.refundPref);
+                    ps.setLong(8, r.customerId);
+                    ps.setObject(9, newInvoiceId, Types.BIGINT);
+                    ps.setInt(10, userId);
+                    ps.setObject(11, reviewedNow ? userId : null, Types.INTEGER);
+                    ps.setBoolean(12, reviewedNow);
+                    ps.setString(13, r.reasonCode);
+                    ps.setString(14, r.refundPref);
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         returnId = rs.getLong(1);
@@ -538,8 +615,6 @@ public class SalesReturnDAO {
             throw new IllegalArgumentException("Loại yêu cầu không hợp lệ");
         }
         r.reason = trimToNull(r.reason);
-        r.customerName = trimToNull(r.customerName);
-        r.customerPhone = trimToNull(r.customerPhone);
         if (r.reason == null) throw new IllegalArgumentException("Nhập lý do");
         if (r.reason.length() > 500) throw new IllegalArgumentException("Lý do tối đa 500 ký tự");
         if (r.bags.size() > 50) throw new IllegalArgumentException("Tối đa 50 túi mỗi phiếu");
@@ -559,12 +634,8 @@ public class SalesReturnDAO {
                 throw new IllegalArgumentException("Cách khách nhận tiền không hợp lệ");
             }
         }
-        if (r.reject) {
-            if (r.customerPhone != null && !PHONE.matcher(r.customerPhone).matches()) {
-                throw new IllegalArgumentException("Số điện thoại không hợp lệ");
-            }
-            return;
-        }
+        if (r.customerId <= 0) throw new IllegalArgumentException("Xác thực OTP của khách trước khi đổi / trả");
+        if (r.reject) return;
         if (r.bags.isEmpty()) throw new IllegalArgumentException("Chọn ít nhất 1 túi khách trả");
         if ("AFTER_LEAVE".equals(r.channel) && "RETURN".equals(r.requestType)) {
             r.refundPref = trimToNull(r.refundPref);
@@ -572,12 +643,7 @@ public class SalesReturnDAO {
                 throw new IllegalArgumentException("Chọn cách khách nhận tiền");
             }
         }
-        // 08/12: mọi phiếu nhận hàng (kể cả tại quầy) đều có thể phát sinh hoàn tiền -> bắt buộc tên, SĐT để truy vết
-        if (r.customerName == null) throw new IllegalArgumentException("Nhập họ tên khách");
-        if (r.customerName.length() > 100) throw new IllegalArgumentException("Họ tên khách tối đa 100 ký tự");
-        if (r.customerPhone == null || !PHONE.matcher(r.customerPhone).matches()) {
-            throw new IllegalArgumentException("Số điện thoại khách không hợp lệ (VD 0912345678)");
-        }
+        // 10/12: tên, SĐT khách lấy từ tài khoản gắn với đơn (sales_returns.customer_id), không nhập tay
     }
 
     /**
@@ -635,7 +701,7 @@ public class SalesReturnDAO {
         try (Connection con = connect()) {
             return list(con, """
                     SELECT r.sales_return_id, r.return_no, r.sales_invoice_id, si.invoice_no, r.channel, r.request_type,
-                           r.status, r.reason, r.review_note, r.customer_name, r.customer_phone, r.created_at, r.reviewed_at,
+                           r.status, r.reason, r.review_note, (SELECT cu.display_name FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_name, (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_phone, r.created_at, r.reviewed_at,
                            COALESCE(oc.operator_code || ' · ' || oc.full_name, u.full_name) AS created_by_name,
                            r.new_invoice_id, ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
                            COALESCE((SELECT SUM(rl.quantity * l.unit_price - rl.discount_share)   -- giá thực thu (voucher)
@@ -684,7 +750,7 @@ public class SalesReturnDAO {
                       AND (CAST(? AS TEXT) IS NULL OR r.channel = ?)
                       AND (CAST(? AS TEXT) IS NULL
                            OR r.return_no ILIKE '%' || ? || '%' OR si.invoice_no ILIKE '%' || ? || '%'
-                           OR r.customer_phone LIKE '%' || ? || '%')
+                           OR (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) LIKE '%' || ? || '%')
                     ORDER BY (r.status = 'PENDING') DESC, r.created_at DESC
                     LIMIT 200
                     """, status, status, channel, channel, keyword, keyword, keyword, keyword);
@@ -697,7 +763,8 @@ public class SalesReturnDAO {
     public Map<String, Object> detail(long returnId) throws SQLException {
         try (Connection con = connect()) {
             Map<String, Object> head = one(con, """
-                    SELECT r.*, si.invoice_no, si.confirmed_at AS invoice_confirmed_at,
+                    SELECT r.*, cu.display_name AS customer_name, cu.phone AS customer_phone,
+                           si.invoice_no, si.confirmed_at AS invoice_confirmed_at,
                            ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
                            (SELECT COALESCE(SUM(quantity * unit_price), 0) FROM sales_invoice_lines
                             WHERE sales_invoice_id = r.new_invoice_id) AS new_invoice_total,
@@ -710,6 +777,7 @@ public class SalesReturnDAO {
                     LEFT JOIN users rv     ON rv.user_id = r.reviewed_by
                     LEFT JOIN operators orv ON orv.operator_id = r.reviewed_operator_id
                     LEFT JOIN sales_invoices ni ON ni.sales_invoice_id = r.new_invoice_id
+                    LEFT JOIN customers cu ON cu.customer_id = r.customer_id
                     WHERE r.sales_return_id = ?
                     """, returnId);
             if (head == null) throw new IllegalArgumentException("Không tìm thấy phiếu đổi / trả");
@@ -940,7 +1008,7 @@ public class SalesReturnDAO {
             try {
                 Map<String, Object> r = one(con, """
                         SELECT r.sales_invoice_id, r.status, r.channel, r.request_type, r.refund_pref,
-                               ni.order_status AS new_status, ni.invoice_no AS new_no, r.customer_name, r.customer_phone,
+                               ni.order_status AS new_status, ni.invoice_no AS new_no, (SELECT cu.display_name FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_name, (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_phone,
                                EXISTS (SELECT 1 FROM payments pc JOIN payment_methods mc ON mc.payment_method_id = pc.payment_method_id
                                         WHERE pc.sales_return_id = r.sales_return_id AND pc.status = 'SUCCESS'
                                           AND mc.method_code = 'EXCHANGE_CREDIT') AS has_credit
@@ -993,7 +1061,7 @@ public class SalesReturnDAO {
             return list(con, """
                     SELECT * FROM (
                       SELECT r.sales_return_id, r.return_no, r.channel, r.request_type, r.refund_pref,
-                             r.customer_name, r.customer_phone, r.reviewed_at, si.invoice_no, r.sales_invoice_id,
+                             (SELECT cu.display_name FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_name, (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_phone, r.reviewed_at, si.invoice_no, r.sales_invoice_id,
                              ni.invoice_no AS new_invoice_no, ni.order_status AS new_invoice_status,
                              EXISTS (SELECT 1 FROM payments pc JOIN payment_methods mc ON mc.payment_method_id = pc.payment_method_id
                                       WHERE pc.sales_return_id = r.sales_return_id AND pc.status = 'SUCCESS'
@@ -1026,7 +1094,7 @@ public class SalesReturnDAO {
        TÚI CỦA PHIẾU BỊ CHỦ TỪ CHỐI: vẫn là của khách, chờ khách lấy lại trong return.pickup_days ngày
        ========================================================= */
     private static final String SQL_PICKUP = """
-            SELECT r.sales_return_id, r.return_no, r.request_type, r.customer_name, r.customer_phone,
+            SELECT r.sales_return_id, r.return_no, r.request_type, (SELECT cu.display_name FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_name, (SELECT cu.phone FROM customers cu WHERE cu.customer_id = r.customer_id) AS customer_phone,
                    r.review_note, r.reviewed_at, r.abandoned_at, r.pickup_status, si.invoice_no,
                    COALESCE((SELECT SUM(quantity) FROM sales_return_lines WHERE sales_return_id = r.sales_return_id), 0)::int AS bags,
                    (SELECT string_agg(v.variant_name || ' · lô ' || lo.lot_code || ' x' || rl.quantity, '; ' ORDER BY rl.return_line_id)

@@ -158,9 +158,13 @@ public class SalesInvoiceDAO {
         return result;
     }
 
-    /** Lọc mã HĐ (149), khoảng ngày (150), phương thức (151), phạm vi xem của quầy. 9 tham số. */
+    /** Lọc mã HĐ hoặc SĐT khách thành viên (149, 10/12), khoảng ngày (150), phương thức (151), phạm vi xem của quầy. 9 tham số. */
     private static final String BASE_FILTER = """
-            (CAST(? AS TEXT) IS NULL OR si.invoice_no ILIKE '%' || CAST(? AS TEXT) || '%')
+            (CAST(? AS TEXT) IS NULL OR EXISTS (
+                 SELECT 1 FROM (SELECT CAST(? AS TEXT) AS k) kw
+                 WHERE si.invoice_no ILIKE '%' || kw.k || '%'
+                    OR EXISTS (SELECT 1 FROM customers c
+                               WHERE c.customer_id = si.customer_id AND c.phone LIKE '%' || kw.k || '%')))
               AND (CAST(? AS DATE) IS NULL
                    OR si.created_at >= CAST(? AS DATE)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
               AND (CAST(? AS DATE) IS NULL

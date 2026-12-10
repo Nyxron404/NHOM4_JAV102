@@ -186,7 +186,6 @@ public class CustomerPortalDAO {
                 exec(con, "DELETE FROM customer_accounts WHERE customer_id = ?", customerId);
                 exec(con, "DELETE FROM customer_otps WHERE phone = ?", phone);
                 exec(con, "UPDATE customer_consents SET ip_address = NULL, user_agent = NULL WHERE customer_id = ?", customerId);
-                exec(con, "UPDATE sales_returns SET customer_name = NULL, customer_phone = NULL WHERE customer_id = ?", customerId);
                 exec(con, """
                         UPDATE vouchers SET status = 'REVOKED', revoked_at = now(), revoke_note = 'Khách xóa tài khoản'
                         WHERE customer_id = ? AND status = 'ACTIVE'
