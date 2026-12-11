@@ -346,7 +346,28 @@ public class AiStockInServlet extends HttpServlet {
         }
     }
 
-    private String callOllama(String baseUrl, String base64Image) throws IOException, InterruptedException {
+    /** Thử lần lượt các Ollama URL, phân tách bằng dấu phẩy/chấm phẩy/xuống dòng; lỗi nhanh thì chuyển máy dự phòng. */
+    private String callOllama(String configuredUrls, String base64Image) throws IOException, InterruptedException {
+        List<String> endpoints = ollamaEndpoints(configuredUrls);
+        if (endpoints.isEmpty()) throw new IOException("OLLAMA_URL không có địa chỉ hợp lệ");
+        IOException lastError = null;
+        for (int i = 0; i < endpoints.size(); i++) {
+            String endpoint = endpoints.get(i);
+            try {
+                if (i > 0) log("AiStockIn: chuyển sang Ollama dự phòng: " + endpoint);
+                return callOllamaSingle(endpoint, base64Image);
+            } catch (java.net.http.HttpTimeoutException e) {
+                throw e; // Không gửi ảnh lần hai khi máy trước có thể đã nhận và đang xử lý.
+            } catch (IOException e) {
+                lastError = e;
+                log("AiStockIn: Ollama endpoint " + endpoint + " lỗi: " + e.getMessage());
+            }
+        }
+        throw lastError == null ? new IOException("Không có Ollama endpoint khả dụng") : lastError;
+    }
+
+    /** Một endpoint; giữ nguyên cơ chế retry lỗi kết nối nhanh hiện có. */
+    private String callOllamaSingle(String baseUrl, String base64Image) throws IOException, InterruptedException {
         String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         String model = config("OLLAMA_MODEL");
         if (model == null) model = "qwen2.5vl:3b";
@@ -357,7 +378,7 @@ public class AiStockInServlet extends HttpServlet {
                 + "\"stream\":false,"
                 + "\"format\":\"json\","
                 + "\"keep_alive\":-1,"
-                + "\"options\":{\"temperature\":0,\"num_predict\":2048},"   // chặn AI lặp chữ vô tận làm treo lâu
+                + "\"options\":{\"temperature\":0,\"num_predict\":2048},"
                 + "\"messages\":[{\"role\":\"user\",\"content\":" + json(PROMPT) + ","
                 + "\"images\":[" + json(base64Image) + "]}]}";
 
@@ -374,26 +395,31 @@ public class AiStockInServlet extends HttpServlet {
                 HttpResponse<String> response = CLIENT.send(request,
                         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 int status = response.statusCode();
-                if (status >= 200 && status < 300) {
-                    return response.body();
-                }
+                if (status >= 200 && status < 300) return response.body();
                 IOException error = new IOException("HTTP " + status);
                 boolean transientStatus = status == 429 || status == 502 || status == 503 || status == 504;
                 if (!transientStatus || attempt >= MAX_ATTEMPTS
-                        || System.currentTimeMillis() - started > RETRY_WINDOW_MS) {
-                    throw error;
-                }
+                        || System.currentTimeMillis() - started > RETRY_WINDOW_MS) throw error;
                 log("AiStockIn: Ollama trả " + status + ", thử lại lần " + (attempt + 1));
             } catch (java.net.http.HttpTimeoutException e) {
-                throw e;   // AI đã nhận ảnh nhưng đọc quá lâu: không gửi lại
+                throw e;
             } catch (IOException e) {
-                if (attempt >= MAX_ATTEMPTS || System.currentTimeMillis() - started > RETRY_WINDOW_MS) {
-                    throw e;
-                }
+                if (attempt >= MAX_ATTEMPTS || System.currentTimeMillis() - started > RETRY_WINDOW_MS) throw e;
                 log("AiStockIn: lỗi kết nối Ollama (" + e + "), thử lại lần " + (attempt + 1));
             }
             Thread.sleep(1500L * attempt);
         }
+    }
+
+    /** Tách danh sách endpoint từ OLLAMA_URL. */
+    private static List<String> ollamaEndpoints(String configured) {
+        List<String> result = new ArrayList<>();
+        if (configured == null) return result;
+        for (String value : configured.split("[,;\\r\\n]+")) {
+            String endpoint = value.trim();
+            if (!endpoint.isEmpty()) result.add(endpoint.replaceAll("/+$", ""));
+        }
+        return result;
     }
 
     /**
@@ -401,30 +427,28 @@ public class AiStockInServlet extends HttpServlet {
      * Chạy nền, không chờ; 5 phút mới gửi lại 1 lần. Lỗi thì bỏ qua (lúc quét sẽ báo lỗi rõ ràng).
      */
     private boolean warmup() {
-        String url = config("OLLAMA_URL");
+        List<String> endpoints = ollamaEndpoints(config("OLLAMA_URL"));
         long now = System.currentTimeMillis();
-        if (url == null || now - lastWarmup < 300_000) {
-            return false;
-        }
+        if (endpoints.isEmpty() || now - lastWarmup < 300_000) return false;
         lastWarmup = now;
-        String base = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
         String model = config("OLLAMA_MODEL");
         if (model == null) model = "qwen2.5vl:3b";
-        HttpRequest.Builder b = HttpRequest.newBuilder()
-                .uri(URI.create(base + "/api/generate"))
-                .timeout(Duration.ofSeconds(180))
-                .header("Content-Type", "application/json");
         String key = config("OLLAMA_KEY");
-        if (key != null) b.header("X-Api-Key", key);
         String body = "{\"model\":" + json(model) + ",\"keep_alive\":-1}";
-        CLIENT.sendAsync(b.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(),
-                        HttpResponse.BodyHandlers.discarding())
-                .whenComplete((response, error) -> {
-                    if (error != null || response.statusCode() >= 300) {
-                        lastWarmup = 0;   // lần mở trang sau thử nạp lại
-                        log("AiStockIn: nạp sẵn model lỗi: " + (error != null ? error : "HTTP " + response.statusCode()));
-                    }
-                });
+        for (String endpoint : endpoints) {
+            HttpRequest.Builder b = HttpRequest.newBuilder()
+                    .uri(URI.create(endpoint + "/api/generate"))
+                    .timeout(Duration.ofSeconds(180))
+                    .header("Content-Type", "application/json");
+            if (key != null) b.header("X-Api-Key", key);
+            CLIENT.sendAsync(b.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(),
+                    HttpResponse.BodyHandlers.discarding()).whenComplete((response, error) -> {
+                if (error != null || response.statusCode() >= 300) {
+                    log("AiStockIn: nạp model tại " + endpoint + " lỗi: "
+                            + (error != null ? error : "HTTP " + response.statusCode()));
+                }
+            });
+        }
         return true;
     }
 
