@@ -5,7 +5,7 @@ import java.time.OffsetDateTime;
 
 /**
  * Khách hàng thành viên (tự đăng ký bằng SĐT + OTP).
- * <p>Bảng: customers. Khi xóa tài khoản: status = DELETED, phone/tên/email/ngày sinh = NULL (ẩn danh hóa).</p>
+ * <p>Bảng: customers. Khách không tự xóa tài khoản được (bỏ 11/12).</p>
  */
 public class Customer {
 

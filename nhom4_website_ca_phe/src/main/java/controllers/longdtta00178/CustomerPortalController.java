@@ -32,9 +32,9 @@ import util.longdtta00178.CustomerSettings;
  *      updateProfile   displayName, email, birthDate (yyyy-MM-dd)
  *      changePassword  currentPassword, password, confirmPassword
  *      consent         purpose (PROMOTION | ZALO_MESSAGE), granted (true/false)
- *      deleteAccount   password, confirm=XOA      ẩn danh hóa tài khoản, đăng xuất
  * </pre>
  * Đổi SĐT (OTP CHANGE_PHONE) để sau, hiện khách liên hệ cửa hàng.
+ * Không có chức năng khách tự xóa tài khoản (bỏ 11/12): muốn ngừng dùng thì liên hệ cửa hàng.
  */
 @WebServlet("/api/thanh-vien/tai-khoan")
 public class CustomerPortalController extends BaseController {
@@ -109,19 +109,6 @@ public class CustomerPortalController extends BaseController {
                 customerDAO.addConsent(id, purpose, granted, CustomerSettings.get("customer.policy_version", "2026-12-09"),
                         clientIp(request), request.getHeader("User-Agent"));
                 return ok(granted ? "Đã bật nhận tin" : "Đã tắt nhận tin", "consents", portalDAO.consents(id));
-            }
-            case "deleteAccount" -> {
-                CustomerAccount acc = customerDAO.findAccount(id);
-                if (acc == null || !PasswordHasher.verify(request.getParameter("password"), acc.getPasswordHash())) {
-                    throw new ApiException(400, "Mật khẩu không đúng");
-                }
-                if (!"XOA".equals(request.getParameter("confirm"))) {
-                    throw new IllegalArgumentException("Hãy gõ XOA để xác nhận xóa tài khoản");
-                }
-                portalDAO.anonymize(id);
-                CustomerSession.revoke(id);
-                CustomerSession.logout(request);
-                return ok("Đã xóa tài khoản. Hóa đơn cũ được giữ cho sổ sách nhưng không còn gắn với thông tin của bạn.");
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         }

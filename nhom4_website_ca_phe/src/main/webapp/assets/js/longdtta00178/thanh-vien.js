@@ -233,19 +233,6 @@ document.getElementById("formPassword").addEventListener("submit", e => {
     });
 });
 
-document.getElementById("btnDelete").addEventListener("click", e => tvBusy(e.currentTarget, async () => {
-    try {
-        await tvApi(ACC, {
-            action: "deleteAccount",
-            password: document.getElementById("delPassword").value,
-            confirm: document.getElementById("delConfirm").value.trim().toUpperCase()
-        }, true);
-        location.href = "dang-nhap.html";
-    } catch (err) {
-        tvMsg("delMsg", "bad", tvEsc(err.message));
-    }
-}));
-
 document.getElementById("btnLogout").addEventListener("click", async () => {
     try { await tvApi("auth", { action: "logout" }, true); } catch (e) { /* vẫn về trang đăng nhập */ }
     location.href = "dang-nhap.html";

@@ -163,47 +163,6 @@ public class CustomerPortalDAO {
         }
     }
 
-    /* =========================================================
-       XÓA TÀI KHOẢN = ẨN DANH HÓA (Luật BVDLCN 2025)
-       - Hóa đơn giữ lại (sổ sách) nhưng không còn gắn với người thật: customers bị xóa SĐT, tên, email, ngày sinh.
-       - Xóa tài khoản đăng nhập, OTP theo SĐT; xóa IP / trình duyệt trong các dòng đồng ý; xóa tên / SĐT ghi trên phiếu trả.
-       - Voucher cá nhân còn dùng được thì thu hồi.
-       - Đang có phiếu đổi trả chờ xử lý thì chưa cho xóa.
-       ========================================================= */
-    public void anonymize(long customerId) throws SQLException {
-        try (Connection con = connect()) {
-            con.setAutoCommit(false);
-            try {
-                List<Map<String, Object>> c = rows(con,
-                        "SELECT phone, status FROM customers WHERE customer_id = ? FOR UPDATE", customerId);
-                if (c.isEmpty() || "DELETED".equals(c.get(0).get("status"))) {
-                    throw new IllegalArgumentException("Tài khoản không tồn tại hoặc đã xóa");
-                }
-                String phone = (String) c.get(0).get("phone");
-                if (!rows(con, "SELECT 1 FROM sales_returns WHERE customer_id = ? AND status = 'PENDING'", customerId).isEmpty()) {
-                    throw new IllegalStateException("Bạn đang có phiếu đổi / trả chờ cửa hàng xử lý, hãy xóa tài khoản sau khi phiếu xong");
-                }
-                exec(con, "DELETE FROM customer_accounts WHERE customer_id = ?", customerId);
-                exec(con, "DELETE FROM customer_otps WHERE phone = ?", phone);
-                exec(con, "UPDATE customer_consents SET ip_address = NULL, user_agent = NULL WHERE customer_id = ?", customerId);
-                exec(con, """
-                        UPDATE vouchers SET status = 'REVOKED', revoked_at = now(), revoke_note = 'Khách xóa tài khoản'
-                        WHERE customer_id = ? AND status = 'ACTIVE'
-                        """, customerId);
-                exec(con, """
-                        UPDATE customers
-                        SET status = 'DELETED', phone = NULL, display_name = NULL, email = NULL, birth_date = NULL,
-                            anonymized_at = now(), updated_at = now()
-                        WHERE customer_id = ?
-                        """, customerId);
-                con.commit();
-            } catch (SQLException | RuntimeException e) {
-                con.rollback();
-                throw e;
-            }
-        }
-    }
-
     /* ========================================================= */
     /** Chạy câu SELECT, trả danh sách Map với khóa camelCase (sales_invoice_id -> salesInvoiceId). */
     private static List<Map<String, Object>> rows(Connection con, String sql, Object... params) throws SQLException {
