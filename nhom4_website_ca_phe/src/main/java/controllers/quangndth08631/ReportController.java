@@ -131,6 +131,7 @@ public class ReportController extends HttpServlet {
                     case "/sales-trend" -> salesTrend(c, from, to, req.getParameter("group"));
                     case "/sales-by-time" -> salesByTime(c, from, to, req.getParameter("by"));
                     case "/payment-methods" -> paymentMethods(c, from, to);
+                    case "/revenue-book" -> revenueBook(c, from, to);      // 12/12 sổ doanh thu (chỉ chủ)
                     case "/top-products" -> topProducts(c, from, to,
                             full || "qty".equals(req.getParameter("sort")) ? req.getParameter("sort") : "revenue");
                     case "/returns" -> returnsByReason(c, from, to);
@@ -287,6 +288,95 @@ public class ReportController extends HttpServlet {
                 SELECT %s AS label, COALESCE(b.revenue, 0) AS revenue, COALESCE(b.invoices, 0) AS invoices
                 FROM %s AS s(k) LEFT JOIN b USING (k) ORDER BY k
                 """.formatted(key, label, series), from, to, from, to);
+    }
+
+    /**
+     * 12/12 Sổ doanh thu để chủ xuất Excel theo kỳ: không tính thuế, không hóa đơn điện tử.
+     * days: mỗi ngày 1 dòng (số đơn, tiền hàng, giảm giá voucher, trả hàng, doanh thu thuần, tiền thu theo kênh).
+     * invoices: từng hóa đơn đã thanh toán trong kỳ.
+     */
+    private String revenueBook(Connection c, LocalDate from, LocalDate to) throws SQLException {
+        String days = rows(c, """
+                WITH s AS (SELECT generate_series(?::date, ?::date, interval '1 day')::date AS k),
+                inv AS (
+                    SELECT %1$s AS k, si.sales_invoice_id,
+                           SUM(sil.quantity * sil.unit_price) AS gross,
+                           COALESCE(SUM(va.amount), 0) AS discount
+                    FROM sales_invoices si
+                    JOIN sales_invoice_lines sil ON sil.sales_invoice_id = si.sales_invoice_id
+                    LEFT JOIN (SELECT va.sales_line_id, SUM(va.amount) AS amount
+                               FROM voucher_line_allocations va
+                               JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id
+                                    AND vr.status IN ('APPLIED', 'RETURNED')
+                               GROUP BY va.sales_line_id) va ON va.sales_line_id = sil.sales_line_id
+                    WHERE si.status = 'PAID' AND %1$s BETWEEN ? AND ?
+                    GROUP BY 1, 2
+                ), ret AS (
+                    SELECT %2$s AS k, SUM(rl.quantity * sil.unit_price - COALESCE(rl.discount_share, 0)) AS amount
+                    FROM sales_return_lines rl
+                    JOIN sales_returns r ON r.sales_return_id = rl.sales_return_id AND r.status = 'APPROVED'
+                    JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                    JOIN sales_invoice_lines sil ON sil.sales_line_id = a.sales_line_id
+                    WHERE %2$s BETWEEN ? AND ?
+                    GROUP BY 1
+                ), pay AS (
+                    SELECT %3$s AS k,
+                           SUM(CASE WHEN p.payment_kind = 'REFUND' THEN -p.amount ELSE p.amount END)
+                               FILTER (WHERE pm.method_code = 'CASH') AS cash,
+                           SUM(CASE WHEN p.payment_kind = 'REFUND' THEN -p.amount ELSE p.amount END)
+                               FILTER (WHERE pm.method_code IN ('SEPAY', 'BANK_TRANSFER_MANUAL')) AS bank,
+                           SUM(CASE WHEN p.payment_kind = 'REFUND' THEN -p.amount ELSE p.amount END)
+                               FILTER (WHERE pm.method_code = 'EXCHANGE_CREDIT') AS credit
+                    FROM payments p
+                    JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                    WHERE p.status = 'SUCCESS' AND %3$s BETWEEN ? AND ?
+                    GROUP BY 1
+                )
+                SELECT s.k AS "date", COUNT(inv.sales_invoice_id) AS invoices,
+                       COALESCE(SUM(inv.gross), 0) AS gross, COALESCE(SUM(inv.discount), 0) AS discount,
+                       COALESCE(MAX(ret.amount), 0) AS returns,
+                       COALESCE(SUM(inv.gross), 0) - COALESCE(SUM(inv.discount), 0) - COALESCE(MAX(ret.amount), 0) AS net,
+                       COALESCE(MAX(pay.cash), 0) AS cash, COALESCE(MAX(pay.bank), 0) AS bank,
+                       COALESCE(MAX(pay.credit), 0) AS credit
+                FROM s
+                LEFT JOIN inv ON inv.k = s.k
+                LEFT JOIN ret ON ret.k = s.k
+                LEFT JOIN pay ON pay.k = s.k
+                GROUP BY s.k ORDER BY s.k
+                """.formatted(d("si.created_at"), d("COALESCE(r.reviewed_at, r.created_at)"),
+                d("COALESCE(p.paid_at, p.created_at)")), from, to, from, to, from, to, from, to);
+        String invoices = rows(c, """
+                SELECT si.invoice_no AS "invoiceNo",
+                       to_char(si.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'DD/MM/YYYY HH24:MI') AS "time",
+                       COALESCE(cu.display_name, '') AS customer, COALESCE(cu.phone, '') AS phone,
+                       COALESCE(u.full_name, '') AS staff,
+                       g.gross, g.discount, g.gross - g.discount AS total,
+                       COALESCE((SELECT string_agg(DISTINCT pm.method_name, ', ')
+                                 FROM payments p JOIN payment_methods pm ON pm.payment_method_id = p.payment_method_id
+                                 WHERE p.sales_invoice_id = si.sales_invoice_id AND p.status = 'SUCCESS'
+                                   AND p.payment_kind = 'CHARGE'), '') AS methods,
+                       COALESCE((SELECT SUM(rl.quantity * sil.unit_price - COALESCE(rl.discount_share, 0))
+                                 FROM sales_return_lines rl
+                                 JOIN sales_returns r ON r.sales_return_id = rl.sales_return_id AND r.status = 'APPROVED'
+                                 JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                                 JOIN sales_invoice_lines sil ON sil.sales_line_id = a.sales_line_id
+                                 WHERE sil.sales_invoice_id = si.sales_invoice_id), 0) AS returned
+                FROM sales_invoices si
+                JOIN LATERAL (
+                    SELECT SUM(sil.quantity * sil.unit_price) AS gross,
+                           COALESCE((SELECT SUM(va.amount) FROM voucher_line_allocations va
+                                     JOIN voucher_redemptions vr ON vr.redemption_id = va.redemption_id
+                                          AND vr.status IN ('APPLIED', 'RETURNED')
+                                     JOIN sales_invoice_lines x ON x.sales_line_id = va.sales_line_id
+                                     WHERE x.sales_invoice_id = si.sales_invoice_id), 0) AS discount
+                    FROM sales_invoice_lines sil WHERE sil.sales_invoice_id = si.sales_invoice_id
+                ) g ON true
+                LEFT JOIN customers cu ON cu.customer_id = si.customer_id
+                LEFT JOIN users u ON u.user_id = si.created_by
+                WHERE si.status = 'PAID' AND %s BETWEEN ? AND ?
+                ORDER BY si.created_at
+                """.formatted(d("si.created_at")), from, to);
+        return "{\"days\":" + days + ",\"invoices\":" + invoices + "}";
     }
 
     private String paymentMethods(Connection c, LocalDate from, LocalDate to) throws SQLException {

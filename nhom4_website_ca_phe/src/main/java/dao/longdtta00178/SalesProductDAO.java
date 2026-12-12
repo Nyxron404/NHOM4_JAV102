@@ -192,6 +192,7 @@ public class SalesProductDAO {
         Integer[] variantIds = byKey.values().stream().map(SalesProductCard::getVariantId).distinct().toArray(Integer[]::new);
         String sql = """
                 SELECT a.variant_id, lo.weight_g, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price,
+                       fn_lot_sell_price(lo.lot_id) AS sell_price, fn_lot_markdown_pct(lo.lot_id) AS markdown_pct,   -- 12/12 giá xả
                        a.on_hand_qty, a.reserved_qty, GREATEST(a.available_qty, 0) AS qty,
                        -- 12/12 cận hạn = giảm hương theo độ tươi, hoặc HSD trong số ngày cận hạn (lưới an toàn)
                        (f.freshness = 'FADING'
@@ -227,7 +228,9 @@ public class SalesProductDAO {
                     lot.put("onHand", rs.getInt("on_hand_qty"));      // tồn kho
                     lot.put("reserved", rs.getInt("reserved_qty"));   // đơn chờ đang giữ
                     lot.put("nearExpiry", rs.getBoolean("near_expiry"));
-                    lot.put("salePrice", rs.getBigDecimal("sale_price"));
+                    lot.put("salePrice", rs.getBigDecimal("sell_price"));        // 12/12 giá bán thực tế (đã trừ giá xả)
+                    lot.put("listPrice", rs.getBigDecimal("sale_price"));        // giá lô gốc
+                    lot.put("markdownPct", rs.getObject("markdown_pct"));
                     lot.put("roastDate", rs.getObject("roast_date", java.time.LocalDate.class));
                     lot.put("grindDate", rs.getObject("grind_date", java.time.LocalDate.class));
                     lot.put("ageDays", rs.getObject("age_days"));                 // số ngày từ ngày rang (xay sẵn: ngày xay)
@@ -322,6 +325,11 @@ public class SalesProductDAO {
                                       WHERE x.brew_method_id = b.brew_method_id AND x.is_recommended)) AS detail
                     FROM brew_methods b ORDER BY b.brew_method_id
                     """));
+            // 12/12 xay tại quầy: các cỡ xay + cỡ khuyên dùng của từng cách pha (id = cách pha, name = cỡ xay)
+            result.put("grindSizes", lookup(con,
+                    "SELECT grind_size_id AS id, grind_name AS name FROM grind_sizes WHERE NOT is_whole_bean ORDER BY sort_order"));
+            result.put("brewGrinds", lookup(con,
+                    "SELECT brew_method_id AS id, grind_size_id::text AS name FROM brew_method_grind_sizes WHERE is_recommended"));
         }
         return result;
     }

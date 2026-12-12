@@ -80,6 +80,34 @@ async function load() {
     }
 }
 
+/* ---------- 12/12 Khách quen sắp hết cà phê ---------- */
+async function loadReorder() {
+    const info = document.getElementById("reorderInfo");
+    try {
+        const list = await call({ action: "reorder" });
+        info.textContent = list.length ? list.length + " khách" : "";
+        document.getElementById("reorderRows").innerHTML = list.length ? list.map(c => {
+            const left = Number(c.daysLeft);
+            const due = left > 0 ? `còn ${left} ngày` : left === 0 ? "hôm nay" : `quá ${-left} ngày`;
+            const phone = String(c.phone || "").replace(/\D/g, "");
+            const contact = c.promotionOk
+                ? `<a class="btn btn-sm" href="tel:${esc(phone)}"><i class="bi bi-telephone"></i> Gọi</a>
+                   <a class="btn btn-sm" href="https://zalo.me/${esc(phone)}" target="_blank" rel="noopener"><i class="bi bi-chat-dots"></i> Zalo</a>`
+                : `<span class="text-muted">Khách không nhận tin khuyến mãi</span>`;
+            return `<tr data-id="${c.customerId}">
+              <td><b>${esc(c.displayName)}</b><div class="text-muted small">${c.orders} đơn · khoảng ${Number(c.gramsPerDay).toLocaleString("vi-VN")} g/ngày</div></td>
+              <td class="mono">${esc(c.phone)}</td>
+              <td>${dt(c.lastDate)} · ${esc(c.lastInvoiceNo || "")}<div class="text-muted small">${esc(c.lastItems || "")}</div></td>
+              <td><b>${dt(c.dueDate)}</b><div class="small ${left < 0 ? "text-danger" : "text-muted"}">${due}</div></td>
+              <td class="text-nowrap">${contact}</td>
+            </tr>`;
+        }).join("")
+            : '<tr><td colspan="5" class="text-center text-muted py-3">Chưa có khách nào sắp hết cà phê</td></tr>';
+    } catch (e) {
+        info.textContent = e.message;
+    }
+}
+
 /* ---------- Chi tiết ---------- */
 async function openDetail(id) {
     location.hash = "#modal-khach";
@@ -160,6 +188,11 @@ document.getElementById("rows").addEventListener("click", e => {
     const tr = e.target.closest("tr[data-id]");
     if (tr) openDetail(tr.dataset.id);
 });
+document.getElementById("reorderRows").addEventListener("click", e => {
+    if (e.target.closest("a")) return;          // bấm Gọi / Zalo thì không mở chi tiết
+    const tr = e.target.closest("tr[data-id]");
+    if (tr) openDetail(tr.dataset.id);
+});
 document.getElementById("btnRunTier").addEventListener("click", async e => {
     const b = e.currentTarget;
     b.disabled = true;
@@ -175,3 +208,4 @@ document.getElementById("btnRunTier").addEventListener("click", async e => {
 });
 
 load();
+loadReorder();

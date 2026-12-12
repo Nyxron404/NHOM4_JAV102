@@ -38,6 +38,9 @@
 
   <div class="nav nav-pills mb-3" id="tabs">
     <a href="#" class="nav-link active" data-tab="tier"><i class="bi bi-trophy me-1"></i>Hạng</a>
+    <!-- TẠM TẮT 12/12: đặt giữ đơn lưu code để phát triển sau (bỏ comment để bật lại)
+    <a href="#" class="nav-link" data-tab="reserve"><i class="bi bi-bookmark-plus me-1"></i>Đặt giữ</a>
+    -->
     <a href="#" class="nav-link" data-tab="orders"><i class="bi bi-receipt me-1"></i>Đơn hàng</a>
     <a href="#" class="nav-link" data-tab="vouchers"><i class="bi bi-ticket-perforated me-1"></i>Ưu đãi</a>
     <a href="#" class="nav-link" data-tab="lots"><i class="bi bi-upc-scan me-1"></i>Lô đã mua</a>
@@ -58,6 +61,41 @@
       <ul class="tv-ladder" id="ladder"></ul>
     </div>
   </div>
+
+  <!-- TẠM TẮT 12/12: đặt giữ đơn lưu code để phát triển sau (bỏ comment để bật lại)
+  <!~~ 12/12 ĐẶT GIỮ HÀNG: khách chọn hàng (hoặc gõ như nhắn tin), xem lại rồi đặt; đến cửa hàng thanh toán ~~>
+  <div id="tab-reserve" hidden>
+    <div class="tv-card">
+      <h2><i class="bi bi-bookmark-plus"></i>Đặt giữ hàng</h2>
+      <p class="tv-muted">Cửa hàng giữ hàng cho bạn tối đa <b id="rsHours">24</b> giờ. Đến cửa hàng đọc số điện thoại để nhận và thanh toán.</p>
+      <label class="form-label fw-bold" for="rsText">Gõ nhanh như nhắn tin</label>
+      <textarea class="form-control" id="rsText" rows="2" maxlength="1000" placeholder="VD: 2 gói Cầu Đất xay vừa, mai 9h ghé lấy"></textarea>
+      <button class="btn btn-tv-line mt-2" id="btnRsParse" type="button"><i class="bi bi-magic me-1"></i>Điền giỏ từ tin</button>
+      <div id="rsParseMsg" hidden></div>
+      <div class="fw-bold mt-3 mb-2">Hàng đang bán</div>
+      <div id="rsCatalog"></div>
+      <div class="row g-2 mt-2">
+        <div class="col-sm-6">
+          <label class="form-label fw-bold" for="rsUntil">Đến lấy trước</label>
+          <input class="form-control" id="rsUntil" type="datetime-local">
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label fw-bold" for="rsNote">Ghi chú</label>
+          <input class="form-control" id="rsNote" maxlength="500">
+        </div>
+      </div>
+      <div class="d-flex justify-content-between align-items-center mt-3">
+        <div>Tạm tính <b class="tv-money" id="rsTotal">0đ</b></div>
+        <button class="btn btn-tv" id="btnRsSubmit" type="button"><i class="bi bi-bookmark-check me-1"></i>Đặt giữ</button>
+      </div>
+      <div id="rsMsg" hidden></div>
+    </div>
+    <div class="tv-card">
+      <h2><i class="bi bi-bookmarks"></i>Đơn đặt giữ của tôi</h2>
+      <div id="rsList"></div>
+    </div>
+  </div>
+  -->
 
   <!-- ĐƠN HÀNG -->
   <div id="tab-orders" hidden>
@@ -167,6 +205,6 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="../assets/js/longdtta00178/thanh-vien-common.js?v=20261210a"></script>
 <script src="../assets/js/voucher/thanh-vien-voucher.js?v=20261211r"></script>
-<script src="../assets/js/longdtta00178/thanh-vien.js?v=20261211nodel"></script>
+<script src="../assets/js/longdtta00178/thanh-vien.js?v=20261212b6off"></script>
 </body>
 </html>

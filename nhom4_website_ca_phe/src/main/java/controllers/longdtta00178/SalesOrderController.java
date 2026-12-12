@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import models.longdtta00178.SalesInvoice;
 import dao.longdtta00178.SalesLotDAO;
+// import dao.longdtta00178.ReservationDAO;   // đặt giữ đơn: tạm tắt 12/12
 
 /**
  * API đơn đang lập ở màn bán hàng.
@@ -22,10 +23,16 @@ import dao.longdtta00178.SalesLotDAO;
  *   POST /api/ban-hang/don  action=create                -> [130] tạo đơn mới
  *   POST /api/ban-hang/don  action=updateQty   invoiceId, lineId, quantity                  -> [132.2]
  *   POST /api/ban-hang/don  action=removeLine  invoiceId, lineId                            -> [134]
+ *   POST /api/ban-hang/don  action=counterGrind invoiceId, lineId, grindSizeId (trống = bỏ)  -> 12/12 xay tại quầy
  *   POST /api/ban-hang/don  action=confirm     invoiceId, cashGiven (tiền khách đưa)        -> [138 + 140 + 142]
  *   POST /api/ban-hang/don  action=cancel      invoiceId, reason                            -> [135]
  *   POST /api/ban-hang/don  action=printLog    invoiceId                                    -> [145] ghi lần xuất hóa đơn
  *   GET  /api/ban-hang/don?action=overview                -> chỉ số trong ngày + thông tin in hóa đơn
+ *   GET  /api/ban-hang/don?action=reservations            -> 12/12 danh sách đơn giữ hàng
+ *   POST /api/ban-hang/don  action=reserve     invoiceId, name, phone, until (yyyy-MM-ddTHH:mm giờ VN), note
+ *   POST /api/ban-hang/don  action=unreserve   invoiceId   -> khách đến lấy, thành đơn chờ thường
+ *   POST /api/ban-hang/don  action=parseMessage text      -> 12/12 đọc tin khách (Zalo / SMS) thành giỏ nháp, không tạo đơn
+ *   POST /api/ban-hang/don  action=addItems    invoiceId, items=biếnThể:khốiLượng:sốTúi,...  -> tự chọn lô như POS
  *
  * Mọi lệnh thành công đều trả lại toàn bộ đơn: {"invoice":{...},"lines":[...]} để JS vẽ lại.
  * Lỗi: {"error":"..."} với mã 400 (lỗi nghiệp vụ / tham số), 404 (không có đơn), 500 (lỗi DB).
@@ -44,6 +51,12 @@ public class SalesOrderController extends HttpServlet {
                 resp.getWriter().write(SalesJson.object(dao.findOverview()));
                 return;
             }
+            /* TẠM TẮT 12/12: đặt giữ đơn lưu code để phát triển sau (bỏ comment để bật lại)
+            if ("reservations".equals(req.getParameter("action"))) {         // 12/12 đơn giữ hàng
+                resp.getWriter().write(SalesJson.list(dao.listReservations()));
+                return;
+            }
+            */
                         if ("paymentStatus".equals(req.getParameter("action"))) {
                 long paymentId = Long.parseLong(req.getParameter("paymentId"));
                 resp.getWriter().write(SalesJson.object(sepayDao.findPaymentStatus(paymentId)));
@@ -70,6 +83,13 @@ public class SalesOrderController extends HttpServlet {
 
                         if ("create".equals(action)) {
                 invoiceId = dao.createInvoice(currentUserId(req));
+            /* TẠM TẮT 12/12: đặt giữ đơn lưu code để phát triển sau (bỏ comment để bật lại)
+            } else if ("parseMessage".equals(action)) {      // 12/12 dán tin khách
+                java.util.List<Map<String, Object>> catalog = new ReservationDAO().catalog();
+                Map<String, Object> parsed = service.longdtta00178.OrderTextParser.parse(req.getParameter("text"), catalog);
+                resp.getWriter().write(new com.google.gson.Gson().toJson(parsed));
+                return;
+            */
             } else if ("sepayCreate".equals(action)) {
                 createSepayPayment(resp, Long.parseLong(req.getParameter("invoiceId")));
                 return;                                      // trả thông tin QR, không trả đơn
@@ -95,6 +115,20 @@ public class SalesOrderController extends HttpServlet {
                             Long.parseLong(req.getParameter("lineId")),
                             Long.parseLong(req.getParameter("lotId")),
                             Integer.parseInt(req.getParameter("quantity")));
+                } else if ("counterGrind".equals(action)) {     // 12/12 xay tại quầy
+                    String g = req.getParameter("grindSizeId");
+                    lotDao.setCounterGrind(invoiceId, Long.parseLong(req.getParameter("lineId")),
+                            g == null || g.isBlank() ? null : Integer.valueOf(g));
+                /* TẠM TẮT 12/12: đặt giữ đơn lưu code để phát triển sau (bỏ comment để bật lại)
+                } else if ("reserve".equals(action)) {           // 12/12 giữ hàng cho khách
+                    dao.reserve(invoiceId, req.getParameter("name"), req.getParameter("phone"),
+                            req.getParameter("until"), req.getParameter("note"), "COUNTER", currentUserId(req));
+                } else if ("addItems".equals(action)) {          // 12/12 thêm hàng từ tin khách
+                    ReservationDAO rd = new ReservationDAO();
+                    rd.addItems(invoiceId, ReservationDAO.parseItems(req.getParameter("items")));
+                } else if ("unreserve".equals(action)) {
+                    dao.unreserve(invoiceId, currentUserId(req));
+                */
                 } else if ("removeLine".equals(action)) {
                     lotDao.removeLine(invoiceId, Long.parseLong(req.getParameter("lineId")));
                 } else if ("confirm".equals(action)) {

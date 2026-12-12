@@ -104,6 +104,23 @@ public class SalesInvoice {
     public BigDecimal getPaidAmount() { return paidAmount; }
     public void setPaidAmount(BigDecimal paidAmount) { this.paidAmount = paidAmount; }
     /** Còn phải thu = tổng tiền - đã thu */
+    // 12/12 đơn giữ hàng cho khách (reserved_until còn hạn = đang giữ)
+    private OffsetDateTime reservedUntil;
+    private String reserveName;
+    private String reservePhone;
+    private String reserveNote;
+    private String reserveSource;
+    public OffsetDateTime getReservedUntil() { return reservedUntil; }
+    public void setReservedUntil(OffsetDateTime reservedUntil) { this.reservedUntil = reservedUntil; }
+    public String getReserveName() { return reserveName; }
+    public void setReserveName(String reserveName) { this.reserveName = reserveName; }
+    public String getReservePhone() { return reservePhone; }
+    public void setReservePhone(String reservePhone) { this.reservePhone = reservePhone; }
+    public String getReserveNote() { return reserveNote; }
+    public void setReserveNote(String reserveNote) { this.reserveNote = reserveNote; }
+    public String getReserveSource() { return reserveSource; }
+    public void setReserveSource(String reserveSource) { this.reserveSource = reserveSource; }
+
     public Integer getExpireInSeconds() { return expireInSeconds; }
     public void setExpireInSeconds(Integer expireInSeconds) { this.expireInSeconds = expireInSeconds; }
     public Integer getExpireMinutes() { return expireMinutes; }

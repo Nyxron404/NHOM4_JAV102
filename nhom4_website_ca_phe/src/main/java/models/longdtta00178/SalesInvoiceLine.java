@@ -29,7 +29,22 @@ public class SalesInvoiceLine {
     /** Số lượng tối đa được bán = tồn các lô còn hạn của biến thể */
     private Integer maxQty;
 
+    /** 12/12 % giá xả lô giảm hương đã áp (null = giá thường) */
+    private Integer markdownPct;
+
     public SalesInvoiceLine() {}
+
+    /** 12/12 Xay tại quầy: cỡ xay đã xay giúp khách (null = không xay). Đã xay thì không nhận đổi trả */
+    private Integer counterGrindSizeId;
+    private String counterGrindName;
+
+    public Integer getCounterGrindSizeId() { return counterGrindSizeId; }
+    public void setCounterGrindSizeId(Integer counterGrindSizeId) { this.counterGrindSizeId = counterGrindSizeId; }
+    public String getCounterGrindName() { return counterGrindName; }
+    public void setCounterGrindName(String counterGrindName) { this.counterGrindName = counterGrindName; }
+
+    public Integer getMarkdownPct() { return markdownPct; }
+    public void setMarkdownPct(Integer markdownPct) { this.markdownPct = markdownPct; }
 
     public Long getSalesLineId() { return salesLineId; }
     public void setSalesLineId(Long salesLineId) { this.salesLineId = salesLineId; }

@@ -342,6 +342,8 @@ public class InventoryDAO {
     /** Lý do được phép dùng cho "Hủy hỏng" (lô còn hạn). EXPIRED chỉ dùng cho xuất hủy lô hết hạn. */
     // Lý do được dùng cho hủy hàng hỏng (lô còn hạn)
     public static final List<String> DAMAGE_REASONS = List.of("DAMAGED", "DEFECTIVE");
+    /** 12/12 Pha thử / mẫu thử: xuất gói còn tốt để pha mời khách hoặc tặng mẫu, tính chi phí, không tính lỗ. */
+    public static final List<String> TASTING_REASONS = List.of("TASTING", "SAMPLE");
 
     /** Danh sách lý do xuất hủy (lọc báo cáo + form hủy hỏng). forDamage = dùng được cho hủy hỏng. */
     // Danh sách lý do xuất hủy, kèm cờ for_damage
@@ -349,9 +351,11 @@ public class InventoryDAO {
         try (Connection connection = open()) {
             return list(connection, """
                     SELECT disposal_reason_id, reason_code, reason_name, counts_as_loss,
-                           reason_code IN ('DAMAGED', 'DEFECTIVE') AS for_damage
+                           reason_code IN ('DAMAGED', 'DEFECTIVE') AS for_damage,
+                           reason_code IN ('TASTING', 'SAMPLE') AS for_tasting
                     FROM disposal_reasons
-                    ORDER BY CASE reason_code WHEN 'EXPIRED' THEN 0 WHEN 'DAMAGED' THEN 1 WHEN 'DEFECTIVE' THEN 2 ELSE 3 END,
+                    ORDER BY CASE reason_code WHEN 'EXPIRED' THEN 0 WHEN 'DAMAGED' THEN 1 WHEN 'DEFECTIVE' THEN 2
+                                              WHEN 'TASTING' THEN 3 WHEN 'SAMPLE' THEN 4 ELSE 5 END,
                              reason_name
                     """);
         }
@@ -373,8 +377,9 @@ public class InventoryDAO {
         if ("EXPIRED".equals(reasonCode)) {
             throw new IllegalArgumentException("Lô hết hạn hãy dùng chức năng \"Xuất hủy lô hết hạn\"");
         }
-        if (!DAMAGE_REASONS.contains(reasonCode)) {
-            throw new IllegalArgumentException("Lý do hủy chỉ được là Hỏng bao bì hoặc Sản phẩm lỗi");
+        boolean tasting = TASTING_REASONS.contains(reasonCode);     // 12/12 pha thử / mẫu thử
+        if (!DAMAGE_REASONS.contains(reasonCode) && !tasting) {
+            throw new IllegalArgumentException("Lý do chỉ được là Hỏng bao bì, Sản phẩm lỗi, Pha thử hoặc Mẫu thử");
         }
         // Kiểm số lượng: bắt buộc và >= 1
         if (quantity == null) {
@@ -383,8 +388,9 @@ public class InventoryDAO {
         if (quantity < 1) {
             throw new IllegalArgumentException("Số lượng hủy phải từ 1 gói trở lên");
         }
-        // Ghi chú bắt buộc
-        String note = InventorySupport.requiredNote(noteInput, "Ghi chú", 500);
+        // Ghi chú bắt buộc khi hủy hỏng; pha thử / mẫu thử thì tùy chọn
+        String note = tasting ? InventorySupport.note(noteInput, "Ghi chú", 500)
+                : InventorySupport.requiredNote(noteInput, "Ghi chú", 500);
         try (Connection connection = open()) {
             return inTransaction(connection, c -> {
                 // khóa lô trước khi đọc tồn để 2 người không cùng hủy / bán vượt
@@ -439,11 +445,12 @@ public class InventoryDAO {
                 // Ghi nhật ký audit_logs: lô, số lượng, lý do, tồn trước khi hủy
                 exec(c, """
                         INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
-                        VALUES (?, 'DISPOSE_DAMAGED', 'disposals', ?,
+                        VALUES (?, CAST(? AS TEXT), 'disposals', ?,
                                 jsonb_build_object('lotId', CAST(? AS BIGINT), 'lotCode', CAST(? AS TEXT),
                                                    'quantity', CAST(? AS INT), 'reasonCode', CAST(? AS TEXT),
                                                    'stockBefore', CAST(? AS INT), 'note', CAST(? AS TEXT)))
-                        """, userId, disposalId, lotId, lotCode, quantity, reasonCode, onHand, note);
+                        """, userId, tasting ? "DISPOSE_TASTING" : "DISPOSE_DAMAGED", disposalId, lotId, lotCode,
+                        quantity, reasonCode, onHand, note);
 
                 // Trả kết quả kèm tồn còn lại và giá trị lỗ = SL x giá nhập
                 java.math.BigDecimal unitCost = (java.math.BigDecimal) lot.get("unitCost");
@@ -452,6 +459,7 @@ public class InventoryDAO {
                 result.put("lotId", lotId);
                 result.put("lotCode", lotCode);
                 result.put("reasonName", reason.get("reasonName"));
+                result.put("tasting", tasting);
                 result.put("quantity", quantity);
                 result.put("remaining", onHand - quantity);
                 result.put("lossAmount", unitCost == null ? null : unitCost.multiply(java.math.BigDecimal.valueOf(quantity)));

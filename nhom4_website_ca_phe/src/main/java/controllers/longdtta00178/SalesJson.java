@@ -116,6 +116,11 @@ public final class SalesJson {
         field(sb, "paidAmount", inv.getPaidAmount()).append(',');
         field(sb, "dueAmount", inv.getDueAmount()).append(',');
         field(sb, "expireInSeconds", inv.getExpireInSeconds()).append(',');   // đơn chờ: còn n giây thì tự hủy
+        field(sb, "reservedUntil", inv.getReservedUntil()).append(',');       // 12/12 đơn giữ hàng
+        field(sb, "reserveName", inv.getReserveName()).append(',');
+        field(sb, "reservePhone", inv.getReservePhone()).append(',');
+        field(sb, "reserveNote", inv.getReserveNote()).append(',');
+        field(sb, "reserveSource", inv.getReserveSource()).append(',');
         field(sb, "expireMinutes", inv.getExpireMinutes()).append(',');
         // Đơn đổi hàng: phiếu gắn đơn, trạng thái phiếu, đơn gốc, số đang cấn trừ được
         field(sb, "exchangeCredit", inv.getExchangeCredit()).append(',');
@@ -138,6 +143,9 @@ public final class SalesJson {
             field(sb, "grindName", l.getGrindName()).append(',');
             field(sb, "quantity", l.getQuantity()).append(',');
             field(sb, "unitPrice", l.getUnitPrice()).append(',');
+            field(sb, "markdownPct", l.getMarkdownPct()).append(',');
+            field(sb, "counterGrindSizeId", l.getCounterGrindSizeId()).append(',');
+            field(sb, "counterGrindName", l.getCounterGrindName()).append(',');
             field(sb, "lineAmount", l.getLineAmount()).append(',');
             field(sb, "maxQty", l.getMaxQty());
             sb.append('}');
@@ -189,6 +197,16 @@ public final class SalesJson {
             field(sb, e.getKey(), e.getValue());
         }
         return sb.append('}').toString();
+    }
+
+    /** 12/12 Danh sách map phẳng -> [{...},{...}] */
+    public static String list(List<Map<String, Object>> rows) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < rows.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(object(rows.get(i)));
+        }
+        return sb.append(']').toString();
     }
 
     /** {"error":"..."} */

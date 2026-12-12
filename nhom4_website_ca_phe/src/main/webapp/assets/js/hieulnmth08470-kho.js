@@ -498,7 +498,8 @@
                 const expired = l.expiryStatus === "EXPIRED";
                 const actions = `<button type="button" class="btn-mini" data-row-act="qr" data-lot="${l.lotId}" title="Xem mã QR">QR</button>`
                     + (state.canManage && !expired && l.quantityOnHand > 0
-                        ? `<button type="button" class="btn-mini warn" data-row-act="damage" data-lot="${l.lotId}" title="Hủy một phần lô bị hỏng">Hủy hỏng</button>` : "")
+                        ? `<button type="button" class="btn-mini" data-row-act="tasting" data-lot="${l.lotId}" title="Xuất gói để pha mời khách thử hoặc tặng mẫu">Pha thử</button>`
+                          + `<button type="button" class="btn-mini warn" data-row-act="damage" data-lot="${l.lotId}" title="Hủy một phần lô bị hỏng">Hủy hỏng</button>` : "")
                     + (state.canManage && expired && l.quantityOnHand > 0
                         ? `<button type="button" class="btn-mini danger" data-row-act="expired" data-lot="${l.lotId}" title="Hủy toàn bộ tồn của lô hết hạn">Hủy hết hạn</button>` : "");
                 return `<tr class="row-main ${open ? "open" : ""}" data-id="${l.lotId}">
@@ -606,6 +607,7 @@
                     if (!lot) return;
                     if (btn.dataset.rowAct === "qr") showLotQr(lot);
                     if (btn.dataset.rowAct === "damage") disposeDamaged(lot);
+                    if (btn.dataset.rowAct === "tasting") disposeDamaged(lot, true);
                     if (btn.dataset.rowAct === "expired") disposeExpiredLot(lot);
                 };
             });
@@ -712,33 +714,39 @@
 
         // ---------- Hủy hỏng một phần lô còn hạn
         // Hủy hàng hỏng: hủy 1 phần lô còn hạn
-        async function disposeDamaged(lot) {
+        // 12/12 tasting = true: xuất pha thử / mẫu thử (dùng chung phiếu xuất, lý do TASTING / SAMPLE, không tính lỗ)
+        async function disposeDamaged(lot, tasting) {
             let reasons;
             try {
-                // Lấy các lý do dùng được cho hủy hỏng (DAMAGED, DEFECTIVE)
-                reasons = (await api("kho", { params: { view: "disposalReasons" } })).filter((r) => r.forDamage);
+                // Lấy các lý do dùng được cho hủy hỏng (DAMAGED, DEFECTIVE) hoặc pha thử (TASTING, SAMPLE)
+                reasons = (await api("kho", { params: { view: "disposalReasons" } }))
+                    .filter((r) => (tasting ? r.forTasting : r.forDamage));
             } catch (err) { toast(err.message, "error"); return; }
             // Chưa có lý do trong CSDL -> nhắc chạy migration
             if (!reasons.length) {
-                toast("Chưa có lý do DAMAGED / DEFECTIVE, hãy chạy file migration SQL", "error");
+                toast(tasting ? "Chưa có lý do TASTING / SAMPLE, hãy chạy file migration SQL"
+                    : "Chưa có lý do DAMAGED / DEFECTIVE, hãy chạy file migration SQL", "error");
                 return;
             }
             // Hộp thoại nhập số lượng, lý do, ghi chú
             openModal({
-                title: "Hủy hàng hỏng — lô " + lot.lotCode,
-                submitText: "Xác nhận hủy",
-                danger: true,
-                body: `<div class="callout">Tạo phiếu xuất hủy và <b>trừ ngay</b> khỏi tồn của lô. Sổ kho chỉ được ghi thêm,
-                         không xóa được, nên hãy kiểm tra kỹ số lượng.</div>
+                title: (tasting ? "Xuất pha thử / mẫu thử — lô " : "Hủy hàng hỏng — lô ") + lot.lotCode,
+                submitText: tasting ? "Xác nhận xuất" : "Xác nhận hủy",
+                danger: !tasting,
+                body: (tasting
+                    ? `<div class="callout">Ghi nhận các gói mở ra để <b>pha mời khách thử</b> hoặc <b>tặng mẫu</b>. Tồn của lô bị trừ ngay,
+                         giá vốn tính vào chi phí pha thử, không tính là hàng lỗ.</div>`
+                    : `<div class="callout">Tạo phiếu xuất hủy và <b>trừ ngay</b> khỏi tồn của lô. Sổ kho chỉ được ghi thêm,
+                         không xóa được, nên hãy kiểm tra kỹ số lượng.</div>`) + `
                        <div class="acc-field"><label>Tồn hiện tại của lô</label>
                          <input value="${num(lot.quantityOnHand)} gói · ${esc(lot.sku)} · HSD ${day(lot.expiryDate)}" readonly></div>
                        <div class="acc-field"><label>Số lượng hủy (gói) <span class="req">*</span></label>
-                         <input name="quantity" type="number" min="1" max="${lot.quantityOnHand}" step="1" required>
+                         <input name="quantity" type="number" min="1" max="${lot.quantityOnHand}" step="1" value="${tasting ? 1 : ""}" required>
                          <span class="acc-hint" id="damageHint">Từ 1 đến ${num(lot.quantityOnHand)} gói</span></div>
                        <div class="acc-field"><label>Lý do <span class="req">*</span></label>
                          <select name="reasonCode">${reasons.map((r) => `<option value="${esc(r.reasonCode)}">${esc(r.reasonName)}</option>`).join("")}</select></div>
-                       <div class="acc-field"><label>Ghi chú <span class="req">*</span></label>
-                         <textarea name="note" maxlength="500" placeholder="VD: 3 gói rách bao bì khi xếp kệ"></textarea></div>`,
+                       <div class="acc-field"><label>Ghi chú ${tasting ? "" : `<span class="req">*</span>`}</label>
+                         <textarea name="note" maxlength="500" placeholder="${tasting ? "VD: mở 1 túi pha mời khách thử dòng mới" : "VD: 3 gói rách bao bì khi xếp kệ"}"></textarea></div>`,
                 // Khi gõ số lượng: báo tồn còn lại sau hủy và giá trị lỗ
                 onOpen: (form) => {
                     const qty = $("input[name=quantity]", form);
@@ -748,7 +756,7 @@
                         if (!qty.value) { hint.textContent = `Từ 1 đến ${num(lot.quantityOnHand)} gói`; return; }
                         if (n > lot.quantityOnHand) hint.innerHTML = `<span class="qty-minus">Vượt tồn hiện tại (${num(lot.quantityOnHand)} gói)</span>`;
                         else if (n >= 1) hint.textContent = `Sau khi hủy còn ${num(lot.quantityOnHand - n)} gói`
-                            + (lot.unitCost != null ? ` · giá trị lỗ ${money(n * lot.unitCost)}` : "");
+                            + (lot.unitCost != null ? ` · ${tasting ? "giá vốn" : "giá trị lỗ"} ${money(n * lot.unitCost)}` : "");
                     });
                 },
                 // Kiểm tra ở trình duyệt trước khi gửi: số nguyên >= 1, không vượt tồn, có ghi chú
@@ -756,7 +764,7 @@
                     const n = Number(data.quantity);
                     if (!data.quantity || !Number.isInteger(n) || n < 1) throw new Error("Số lượng hủy phải là số nguyên từ 1 trở lên");
                     if (n > lot.quantityOnHand) throw new Error(`Số lượng hủy vượt tồn hiện tại (${num(lot.quantityOnHand)} gói)`);
-                    if (!data.note) throw new Error("Nhập ghi chú lý do hủy");
+                    if (!data.note && !tasting) throw new Error("Nhập ghi chú lý do hủy");
                     // POST action=disposeDamaged rồi tải lại bảng
                     const result = await api("kho", { form: { action: "disposeDamaged", lotId: lot.lotId, ...data } });
                     toast(result.message);

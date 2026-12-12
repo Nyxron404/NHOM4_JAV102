@@ -17,6 +17,7 @@ const filter = {
     near: false        // lọc nhanh "Cận hạn": chỉ biến thể có lô cận hạn (lọc ở trình duyệt)
 };
 let lastCards = [];
+let grindSizes = [], brewGrinds = [];   // 12/12 xay tại quầy
 let brewMethods = [];  // 12/12 [{id, name, detail: "1:8 · 92–96°C · 4–5 phút · Xay vừa"}]    // kết quả tải gần nhất, để lọc "Cận hạn" / vẽ lại số túi đã thêm không phải gọi API
 
 /* ---------- Tiện ích ---------- */
@@ -58,6 +59,8 @@ async function loadFilterOptions() {
     fillSelect("regionSelect", data.regions, "Mọi vùng trồng");
     fillSelect("roastSelect", data.roastLevels, "Mọi mức rang");
     brewMethods = data.brewMethods || [];
+    grindSizes = data.grindSizes || [];          // 12/12 xay tại quầy
+    brewGrinds = data.brewGrinds || [];
     fillSelect("brewSelect", brewMethods, "Chưa hỏi khách");
 
         // Chip loài: "Tất cả" + từng loài trong DB
@@ -237,6 +240,27 @@ function rowHtml(p) {
       </tr>`;
 }
 
+/* 12/12 Xay tại quầy: dòng nguyên hạt chọn cỡ xay giúp khách (cả dòng). Đã xay thì không nhận đổi trả.
+   Chỉ hiện ở lô đầu tiên của dòng. Có chọn "Khách pha bằng" thì gợi ý cỡ xay khuyên dùng. */
+function counterGrindHtml(l, r) {
+    if (!l.wholeBean || !grindSizes.length) return "";
+    const first = (currentOrder.allocations || []).find(x => x.salesLineId === l.salesLineId);
+    if (first && r && r.a && first.lotId !== r.a.lotId) return "";
+    const hint = filter.brewMethodId && brewGrinds.find(x => String(x.id) === String(filter.brewMethodId));
+    return `<select class="form-select form-select-sm counter-grind" data-line-id="${l.salesLineId}"
+                title="Xay tại quầy: đã xay thì không nhận đổi trả">
+              <option value="">Không xay</option>
+              ${grindSizes.map(g => `<option value="${g.id}" ${String(l.counterGrindSizeId) === String(g.id) ? "selected" : ""}>Xay giúp: ${esc(g.name)}${hint && String(hint.name) === String(g.id) ? " (hợp " + esc(brewName()) + ")" : ""}</option>`).join("")}
+            </select>`;
+}
+
+/* 12/12 Giá xả lô giảm hương: giá gốc gạch ngang + % giảm */
+function markdownHtml(lot) {
+    if (!lot.markdownPct || lot.listPrice == null) return "";
+    return `<span class="price-was" title="Giá xả lô giảm hương">${money(lot.listPrice)}</span>
+            <span class="badge text-bg-warning price-off">-${lot.markdownPct}%</span> `;
+}
+
 /* ---------- 12/12 Tư vấn theo dụng cụ pha ---------- */
 const BREW_FIT = {
     FEATURED: ["fit-best", "Gợi ý nổi bật"],
@@ -289,7 +313,7 @@ function lotCellsHtml(p, lot) {
             <td class="col-onhand text-center">${lot.onHand}</td>
             <td class="col-stock text-center"><span class="stock ${lot.qty <= LOW_STOCK ? "stock-low" : ""}">${lot.qty}</span></td>
             <td class="col-held text-center ${lot.reserved > 0 ? "held-on" : "text-muted"}">${lot.reserved}</td>
-            <td class="col-price text-end money">${lot.salePrice == null ? "—" : money(lot.salePrice)}</td>`;
+            <td class="col-price text-end money">${lot.salePrice == null ? "—" : markdownHtml(lot) + money(lot.salePrice)}</td>`;
 }
 
 /**
@@ -826,6 +850,8 @@ async function loadDraftTabs() {
         const data = await getJson("../../api/hoa-don?" + new URLSearchParams({ action: "list", status: "DRAFT", page: 1 }), true);
         if (req !== draftTabsReq) return;
         draftTabs = data.rows.map(r => ({ id: r.salesInvoiceId, no: r.invoiceNo }));
+        const rc = document.getElementById("reserveCount");          // 12/12 đặt giữ (đang tạm tắt: không có ô này)
+        if (rc) rc.textContent = (data.counts && data.counts.RESERVED) || 0;
     } catch (error) {
         if (req !== draftTabsReq) return;
         draftTabs = [];
@@ -898,6 +924,8 @@ function rowHtmlOrder(r, i) {
           <div class="oline-meta">
             <span class="oline-spec">${esc(form)}</span>
             <span class="badge lot-badge">${esc(a.lotCode)}</span>
+            ${l.markdownPct ? `<span class="badge text-bg-warning" title="Lô giảm hương, giá đã trừ ${l.markdownPct}%">Giá xả -${l.markdownPct}%</span>` : ""}
+            ${counterGrindHtml(l, r)}
             ${a.scannedQty ? `<i class="bi bi-qr-code-scan oline-scan" title="Quét ${a.scannedQty} túi"></i>` : ""}
             ${over > 0 ? `<span class="badge text-bg-danger oline-over" title="Vượt tồn hệ thống, chủ kiểm kê sau">Vượt tồn ${over}</span>` : ""}
           </div>
@@ -1013,6 +1041,21 @@ function bindOrderEvents() {
     window.addEventListener("resize", updateLinesMore);
     document.getElementById("linesMore").addEventListener("click", () => {
         linesBox.scrollTo({ top: linesBox.scrollHeight, behavior: "smooth" });
+    });
+
+    // 12/12 Xay tại quầy: chọn cỡ xay cho cả dòng nguyên hạt
+    linesBox.addEventListener("change", async e => {
+        if (!e.target.classList.contains("counter-grind")) return;
+        const v = e.target.value;
+        if (v && !confirm("Xay giúp khách? Túi đã xay tại quầy sẽ không nhận đổi trả.")) { renderOrder(); return; }
+        try {
+            saveOrder(await postOrder({ action: "counterGrind", invoiceId: currentOrder.invoice.salesInvoiceId,
+                                        lineId: e.target.dataset.lineId, grindSizeId: v }));
+            showOrderMessage(v ? "Đã ghi xay tại quầy. Nhắc khách: bột dùng trong 2 tuần, không nhận đổi trả." : "");
+        } catch (error) {
+            showOrderMessage(error.message, true);
+            renderOrder();
+        }
     });
 
     // Gõ số túi của lô rồi Enter / rời ô (0 = bỏ lô đó)
@@ -1138,6 +1181,9 @@ function updatePayUI() {
     changeBox.parentElement.classList.toggle("kv-short", given > 0 && change < 0);
 
     document.getElementById("btnCancelOrder").disabled = !currentOrder;
+    const btnReserve = document.getElementById("btnReserve");          // 12/12 giữ hàng (đang tạm tắt)
+    if (btnReserve) btnReserve.disabled = !hasLines || !currentOrder
+        || currentOrder.invoice.paymentStatus !== "UNPAID";
         const sepayOff = storeInfo.sepayActive === false;
     document.getElementById("btnSepay").disabled = !hasLines || due <= 0 || sepayOff;
     document.getElementById("btnSepay").title = sepayOff ? "SePay đang tắt (trang Cấu hình)" : "";
@@ -1237,6 +1283,186 @@ function showConfirmModal() {
     location.hash = "#modal-xac-nhan";
 }
 
+/* ---------- 12/12 Giữ hàng cho khách ----------
+   Đơn chờ chuyển sang "giữ hàng": lô vẫn giữ, không chiếm tab, quá giờ giữ thì tự hủy.
+   Khách đến lấy: mở từ danh sách Giữ -> thành đơn chờ thường rồi thu tiền như mọi đơn. */
+function localInput(d) {
+    const p = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function openReserveModal(prefill) {
+    if (!currentOrder) return;
+    const inv = currentOrder.invoice;
+    const pre = prefill && prefill.phone !== undefined ? prefill : {};
+    document.getElementById("reserveTitle").textContent = "Giữ hàng đơn " + inv.invoiceNo;
+    document.getElementById("reservePhone").value = pre.phone || inv.reservePhone || "";
+    document.getElementById("reserveName").value = inv.reserveName || "";
+    document.getElementById("reserveNote").value = pre.note || inv.reserveNote || "";
+    const until = new Date();
+    until.setHours(until.getHours() + 4, 0, 0, 0);                        // mặc định giữ khoảng 4 giờ
+    document.getElementById("reserveUntil").value = pre.pickup || localInput(until);
+    document.getElementById("reserveMsg").style.display = "none";
+    location.hash = "#modal-giu";
+}
+
+async function doReserve() {
+    if (!currentOrder) return;
+    const btn = document.getElementById("btnDoReserve");
+    btn.disabled = true;
+    try {
+        await postOrder({
+            action: "reserve",
+            invoiceId: currentOrder.invoice.salesInvoiceId,
+            phone: document.getElementById("reservePhone").value.trim(),
+            name: document.getElementById("reserveName").value.trim(),
+            until: document.getElementById("reserveUntil").value,
+            note: document.getElementById("reserveNote").value.trim()
+        });
+        saveOrder(null);                     // đơn rời tab, quầy lập đơn mới
+        loadDraftTabs();
+        location.hash = "#ban-hang";
+        showOrderMessage("Đã giữ hàng. Xem lại ở nút Giữ trên đầu đơn.");
+    } catch (error) {
+        const box = document.getElementById("reserveMsg");
+        box.textContent = error.message;
+        box.style.display = "block";
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+/* 12/12 Dán tin khách: đọc thành giỏ nháp (AI nếu có cấu hình, không thì đối chiếu tên), xem lại rồi thêm */
+let pasted = null;
+
+function openPasteModal() {
+    document.getElementById("pasteText").value = "";
+    document.getElementById("pasteResult").innerHTML = "";
+    document.getElementById("pasteMsg").style.display = "none";
+    document.getElementById("btnPasteAdd").disabled = true;
+    pasted = null;
+    location.hash = "#modal-dan-tin";
+    setTimeout(() => document.getElementById("pasteText").focus(), 50);
+}
+
+async function parsePastedMessage() {
+    const btn = document.getElementById("btnParseMsg");
+    const msg = document.getElementById("pasteMsg");
+    msg.style.display = "none";
+    btn.disabled = true;
+    try {
+        pasted = await postOrder({ action: "parseMessage", text: document.getElementById("pasteText").value });
+        const fmt = v => v ? new Date(v).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : "";
+        document.getElementById("pasteResult").innerHTML = (pasted.items.length ? `
+            <table class="table table-sm align-middle">
+              <thead><tr><th></th><th>Hàng</th><th class="num">Giá</th><th class="num">Còn</th><th class="num">Số túi</th></tr></thead>
+              <tbody>${pasted.items.map((it, i) => `<tr>
+                <td><input type="checkbox" class="form-check-input" data-i="${i}" checked></td>
+                <td>${esc(it.label)}</td><td class="num">${money(it.price)}</td><td class="num">${it.available}</td>
+                <td class="num"><input type="number" class="form-control form-control-sm text-end" style="width:70px" min="1" max="20" value="${it.qty}" data-q="${i}"></td>
+              </tr>`).join("")}</tbody></table>`
+            : '<div class="order-empty">Không nhận ra sản phẩm nào đang bán trong tin này</div>')
+            + `<div class="hint">${pasted.engine === "AI" ? "Đọc bằng AI" : "Đọc bằng đối chiếu tên sản phẩm"}`
+            + (pasted.phone ? ` · SĐT ${esc(pasted.phone)}` : "")
+            + (pasted.pickup ? ` · Lấy lúc ${fmt(pasted.pickup)}` : "")
+            + (pasted.notFound.length ? `<br>Chưa nhận ra: ${pasted.notFound.map(esc).join("; ")}` : "") + "</div>";
+        document.getElementById("btnPasteAdd").disabled = !pasted.items.length;
+    } catch (error) {
+        msg.textContent = error.message;
+        msg.style.display = "block";
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function addPastedItems() {
+    if (!pasted) return;
+    const items = [];
+    document.querySelectorAll("#pasteResult input[data-i]").forEach(box => {
+        if (!box.checked) return;
+        const it = pasted.items[Number(box.dataset.i)];
+        const qty = Number(document.querySelector(`#pasteResult input[data-q="${box.dataset.i}"]`).value) || 1;
+        items.push(`${it.variantId}:${it.weightG}:${qty}`);
+    });
+    const msg = document.getElementById("pasteMsg");
+    if (!items.length) { msg.textContent = "Chọn ít nhất 1 dòng hàng"; msg.style.display = "block"; return; }
+    const btn = document.getElementById("btnPasteAdd");
+    btn.disabled = true;
+    try {
+        if (!currentOrder) saveOrder(await postOrder({ action: "create" }));
+        const order = await postOrder({ action: "addItems", invoiceId: currentOrder.invoice.salesInvoiceId, items: items.join(",") });
+        saveOrder(order);
+        syncNow();
+        openReserveModal({ phone: pasted.phone || "", pickup: pasted.pickup || "", note: "Khách nhắn tin đặt" });
+    } catch (error) {
+        msg.textContent = error.message;
+        msg.style.display = "block";
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function openReserveList() {
+    location.hash = "#modal-ds-giu";
+    const box = document.getElementById("reserveList");
+    const msg = document.getElementById("reserveListMsg");
+    msg.style.display = "none";
+    box.innerHTML = '<div class="hint">Đang tải…</div>';
+    try {
+        const list = await getJson(API_ORDER + "?action=reservations");
+        const fmt = v => new Date(v).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+        box.innerHTML = list.length ? `<table class="table table-sm align-middle">
+            <thead><tr><th>Đơn</th><th>Khách</th><th>Hàng</th><th class="num">Tiền</th><th>Giữ đến</th><th></th></tr></thead>
+            <tbody>${list.map(r => {
+                const late = new Date(r.reservedUntil).getTime() - Date.now() < 60 * 60 * 1000;
+                return `<tr data-id="${r.salesInvoiceId}">
+                  <td><b>${esc(r.invoiceNo)}</b><div class="hint">${r.reserveSource === "MEMBER" ? "Khách tự đặt" : "Quầy lập"}</div></td>
+                  <td>${esc(r.reserveName || "")}<div class="mono">${esc(r.reservePhone || "")}</div>
+                      ${r.reserveNote ? `<div class="hint">${esc(r.reserveNote)}</div>` : ""}</td>
+                  <td>${esc(r.items || "")}</td>
+                  <td class="num">${money(r.amount)}</td>
+                  <td class="${late ? "text-danger fw-bold" : ""}">${fmt(r.reservedUntil)}</td>
+                  <td class="text-nowrap">
+                    <button type="button" class="btn btn-sm btn-primary" data-act="pickup"><i class="bi bi-bag-check"></i> Khách đến lấy</button>
+                    <button type="button" class="btn btn-sm" data-act="drop" title="Hủy đơn giữ, nhả hàng"><i class="bi bi-x-lg"></i></button>
+                  </td></tr>`;
+            }).join("")}</tbody></table>`
+            : '<div class="order-empty">Không có đơn nào đang giữ hàng</div>';
+        document.getElementById("reserveCount").textContent = list.length;
+    } catch (error) {
+        box.innerHTML = "";
+        msg.textContent = error.message;
+        msg.style.display = "block";
+    }
+}
+
+async function onReserveListClick(e) {
+    const btn = e.target.closest("button[data-act]");
+    if (!btn) return;
+    const id = Number(btn.closest("tr").dataset.id);
+    const msg = document.getElementById("reserveListMsg");
+    btn.disabled = true;
+    try {
+        if (btn.dataset.act === "pickup") {
+            const order = await postOrder({ action: "unreserve", invoiceId: id });
+            document.getElementById("cashGiven").value = "";
+            saveOrder(order);
+            loadDraftTabs();
+            location.hash = "#ban-hang";
+            showOrderMessage("");
+        } else {
+            if (!confirm("Hủy đơn giữ này và nhả hàng?")) { btn.disabled = false; return; }
+            await postOrder({ action: "cancel", invoiceId: id, reason: "Khách không lấy hàng đã giữ" });
+            syncNow();
+            openReserveList();
+        }
+    } catch (error) {
+        msg.textContent = error.message;
+        msg.style.display = "block";
+        btn.disabled = false;
+    }
+}
+
 /* ---------- Hủy đơn chưa xác nhận ---------- */
 function openCancelModal() {
     if (!currentOrder) return;
@@ -1298,7 +1524,7 @@ function showBill() {
     document.getElementById("billItems").innerHTML = order.lines.map(l => `
         <tr class="bill-item-name"><td colspan="3">${esc(itemName(l.variantName, l.weightG))}</td></tr>
         <tr class="bill-item-nums">
-          <td>${esc(l.grindName || (l.wholeBean ? "Nguyên hạt" : "Xay sẵn"))}</td>
+          <td>${esc(l.grindName || (l.wholeBean ? "Nguyên hạt" : "Xay sẵn"))}${l.counterGrindName ? ", xay tại quầy: " + esc(l.counterGrindName) : ""}${l.markdownPct ? " · giá xả -" + l.markdownPct + "%" : ""}</td>
           <td class="r">${l.quantity}</td>
           <td class="r">${billMoney(l.lineAmount)}</td>
         </tr>`).join("");
@@ -1324,7 +1550,10 @@ function showBill() {
     // 12/12 Công thức pha: nhân viên đã hỏi khách pha bằng gì thì in tỉ lệ, nhiệt độ, thời gian, cỡ xay
     const brew = filter.brewMethodId && brewMethods.find(x => String(x.id) === String(filter.brewMethodId));
     const brewNote = brew ? `<div class="bill-brew"><b>Gợi ý pha ${esc(brew.name)}:</b> ${esc(brew.detail || "")}</div>` : "";
-    document.getElementById("billFooter").innerHTML = exNote + brewNote +
+    // 12/12 Xay tại quầy: nhắc bảo quản + không đổi trả
+    const groundNote = order.lines.some(l => l.counterGrindName)
+        ? "<div><b>Cà phê đã xay tại quầy theo yêu cầu:</b> dùng trong 2 tuần, đóng kín túi. Hàng đã xay không nhận đổi trả.</div>" : "";
+    document.getElementById("billFooter").innerHTML = exNote + brewNote + groundNote +
         (storeInfo.footerNote ? `<div>${esc(storeInfo.footerNote)}</div>` : "")
         + "<div>Quét mã QR trên túi để xem thông tin cà phê.</div>"
         + '<div class="bill-thanks">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>';
@@ -1396,6 +1625,14 @@ function bindPayEvents() {
         if (e.key === "Escape" && cashOpen() && !location.hash.startsWith("#modal")) openCash(false);
     });
     document.getElementById("btnCancelOrder").addEventListener("click", openCancelModal);
+    // 12/12 đặt giữ đơn: TẠM TẮT (nút đã comment trong pos.html), code giữ lại để phát triển sau
+    document.getElementById("btnReserve")?.addEventListener("click", () => openReserveModal());
+    document.getElementById("btnDoReserve")?.addEventListener("click", doReserve);
+    document.getElementById("btnReservations")?.addEventListener("click", openReserveList);
+    document.getElementById("btnPasteMsg")?.addEventListener("click", openPasteModal);
+    document.getElementById("btnParseMsg")?.addEventListener("click", parsePastedMessage);
+    document.getElementById("btnPasteAdd")?.addEventListener("click", addPastedItems);
+    document.getElementById("reserveList").addEventListener("click", onReserveListClick);
     document.getElementById("btnDoCancel").addEventListener("click", cancelOrder);
     document.getElementById("btnShowBill").addEventListener("click", showBill);
     document.getElementById("btnDoPrint").addEventListener("click", printBill);

@@ -26,6 +26,7 @@ import java.util.Map;
  * GET  /api/kho?view=settings                                   UC116-B1
  * POST action=dispose&lotIds=1,2&note=                          UC112-B2  (chủ cửa hàng) — lô HẾT HẠN, hủy hết tồn
  * POST action=disposeDamaged&lotId=&quantity=&reasonCode=&note=  hủy hỏng 1 phần lô CÒN HẠN (chủ cửa hàng)
+ *      reasonCode=TASTING|SAMPLE: xuất pha thử / mẫu thử (12/12), ghi chú tùy chọn, không tính lỗ
  * POST action=minStock&packageId=&minStockLevel=                UC115-B2  (chủ cửa hàng)
  * POST action=nearExpiry&days=                                  UC116-B2  (chủ cửa hàng)
  *
@@ -185,7 +186,8 @@ public class InventoryController extends InventoryBaseController {
                 Map<String, Object> result = inventory.disposeDamaged(requiredLong(request, "lotId", "mã lô"),
                         optionalInt(request, "quantity"), text(request, "reasonCode"), text(request, "note"), userId);
                 notifications.detectLowStock();
-                yield ok("Đã hủy " + result.get("quantity") + " gói của lô " + result.get("lotCode")
+                yield ok((Boolean.TRUE.equals(result.get("tasting")) ? "Đã xuất " : "Đã hủy ")
+                        + result.get("quantity") + " gói của lô " + result.get("lotCode")
                         + " (phiếu #" + result.get("disposalId") + ", còn lại " + result.get("remaining") + " gói)",
                         "disposal", result);
             }

@@ -3638,3 +3638,7 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .brew-bar { margin: 6px 0; padding: 6px 10px; background: var(--c-accent-soft); border: 1px solid var(--c-line);
             border-left: 3px solid var(--c-accent); border-radius: 2px; font-size: .9rem; color: var(--c-ink); }
 .brew-bar .brew-tip { color: var(--c-muted); margin-left: 6px; }
+
+/* 12/12 Giá xả lô giảm hương */
+.price-was { text-decoration: line-through; color: var(--c-muted, #8a8178); font-weight: 400; font-size: .85em; margin-right: 4px; }
+.price-off { font-size: .75em; vertical-align: middle; border-radius: 2px; }

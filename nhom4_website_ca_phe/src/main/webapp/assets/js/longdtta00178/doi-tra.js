@@ -322,7 +322,7 @@ function renderInvoice() {
                             value="0" data-i="${i}" title="Quét / nhập mã lô trên túi để thêm, tối đa ${it.returnableQty} túi" />
                      <button type="button" class="btn" data-qstep="${i}|1" title="Chỉ dùng khi ghi nhận từ chối. Nhận hàng: quét / nhập mã lô trên túi"><i class="bi bi-plus-lg"></i></button>
                    </div>`
-                : `<span class="sub">Đã trả hết</span>`}</td>
+                : `<span class="sub">${it.counterGround ? "Đã xay tại quầy, không đổi trả" : "Đã trả hết"}</span>`}</td>
         </tr>`).join("");
     lotMsg("");
     rebuildBags();
@@ -441,6 +441,7 @@ async function addLotCode(raw, entry) {
     const free = rows.find(x => qtyOf(x.i) < x.it.returnableQty);
     if (!free) {
         const it = rows[0].it;
+        if (it.counterGround) { lotMsg(`Lô <b>${esc(code)}</b> đã xay tại quầy theo yêu cầu khách: không nhận đổi trả`); return; }
         lotMsg(`Lô <b>${esc(code)}</b>: bán ${it.soldQty}, đã trả ${it.returnedQty}, chờ duyệt ${it.pendingQty}, đã nhận ${qtyOf(rows[0].i)} túi. Không còn túi nào để trả`);
         return;
     }

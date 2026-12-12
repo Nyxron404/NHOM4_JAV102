@@ -11,6 +11,7 @@ import controllers.minhpvth08530.AuthSession;
 import controllers.minhpvth08530.BaseController;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
+import service.voucher.HolidayVouchers;
 import service.voucher.VoucherAdmin;
 import service.voucher.VoucherService;
 
@@ -33,6 +34,11 @@ import service.voucher.VoucherService;
  * POST /api/voucher action=tierSave tierId, [minSpend], [caps=1 maxPercent, maxAmount (trống = không giới hạn)],
  *                                    rewards=campaignId:soMa:1/0:xoa(1/0),...
  *                                    sửa mốc / trần quyền lợi cần thêm quyền TIER_MANAGE
+ * GET  /api/voucher?action=holidays            12/12 lịch lễ + ngày lần tới + chiến dịch năm đó
+ * POST /api/voucher action=holidaySave id, leadDays, durationDays, discountType, discountValue, maxDiscount,
+ *                                    minOrder, autoIssue, active        sửa mẫu quà của 1 lễ
+ * POST /api/voucher action=holidayPrepare id   tạo chiến dịch Nháp cho lần tới của lễ
+ * POST /api/voucher action=holidayIssue id     (id chiến dịch) phát cho mọi khách đồng ý nhận khuyến mãi
  * </pre>
  */
 @WebServlet("/api/voucher")
@@ -55,6 +61,7 @@ public class VoucherAdminController extends BaseController {
                 m.put("canEditTier", AuthSession.can(AuthSession.current(request), "TIER_MANAGE"));
                 yield m;
             }
+            case "holidays" -> Tx.run(HolidayVouchers::calendar, true);
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ: " + action);
         };
     }
@@ -96,6 +103,32 @@ public class VoucherAdminController extends BaseController {
                 String note = text(request, "note");
                 Tx.run(con -> { VoucherAdmin.revoke(con, voucherId, note); return null; });
                 return ok("Đã thu hồi mã");
+            }
+            case "holidaySave" -> {
+                int id = requiredInt(request, "id", "ngày lễ");
+                Integer lead = optionalInt(request, "leadDays");
+                Integer dur = optionalInt(request, "durationDays");
+                String type = text(request, "discountType");
+                BigDecimal value = decimal(request, "discountValue");
+                BigDecimal max = decimal(request, "maxDiscount");
+                BigDecimal min = decimal(request, "minOrder");
+                boolean auto = "true".equals(request.getParameter("autoIssue"));
+                boolean active = !"false".equals(request.getParameter("active"));
+                Tx.run(con -> { HolidayVouchers.save(con, id, lead == null ? 0 : lead, dur == null ? 0 : dur, type,
+                        value, max, min, auto, active); return null; });
+                return ok("Đã lưu quà ngày lễ");
+            }
+            case "holidayPrepare" -> {
+                int id = requiredInt(request, "id", "ngày lễ");
+                Integer cid = Tx.run(con -> HolidayVouchers.prepare(con, id, userId));
+                if (cid == null) throw new IllegalArgumentException("Lễ này năm nay đã có chiến dịch (hoặc đã xóa nháp)");
+                return ok("Đã tạo chiến dịch nháp, kiểm tra rồi bấm Kích hoạt", "campaignId", cid);
+            }
+            case "holidayIssue" -> {
+                int id = requiredInt(request, "id", "chiến dịch");
+                int n = Tx.run(con -> HolidayVouchers.issueAll(con, id, userId));
+                return ok(n == 0 ? "Không có khách mới cần phát (khách đồng ý nhận khuyến mãi đã có mã)"
+                        : "Đã phát " + n + " mã cho khách đồng ý nhận khuyến mãi", "count", n);
             }
             case "tierReward" -> {
                 int tierId = requiredInt(request, "tierId", "hạng");

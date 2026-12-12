@@ -131,7 +131,8 @@ public class SalesInvoiceDAO {
             // Số đơn trên các tab lọc nhanh: cùng bộ lọc mã / ngày / thanh toán, không tính ô trạng thái
             String sqlCounts = """
                     SELECT COUNT(*) AS all_count,
-                           COUNT(*) FILTER (WHERE si.order_status = 'DRAFT')     AS draft,
+                           COUNT(*) FILTER (WHERE si.order_status = 'DRAFT' AND si.reserved_until IS NULL) AS draft,
+                           COUNT(*) FILTER (WHERE si.order_status = 'DRAFT' AND si.reserved_until IS NOT NULL) AS reserved,
                            COUNT(*) FILTER (WHERE si.order_status = 'COMPLETED') AS completed,
                            COUNT(*) FILTER (WHERE si.return_status <> 'NONE' OR si.has_exchange) AS after_sale,
                            COUNT(*) FILTER (WHERE si.order_status = 'CANCELLED') AS cancelled
@@ -143,6 +144,7 @@ public class SalesInvoiceDAO {
                     rs.next();
                     counts.put("ALL", rs.getInt("all_count"));
                     counts.put("DRAFT", rs.getInt("draft"));
+                    counts.put("RESERVED", rs.getInt("reserved"));
                     counts.put("COMPLETED", rs.getInt("completed"));
                     counts.put("AFTER_SALE", rs.getInt("after_sale"));
                     counts.put("CANCELLED", rs.getInt("cancelled"));
@@ -184,7 +186,8 @@ public class SalesInvoiceDAO {
     // Bọc trong ngoặc: text block bỏ dấu cách cuối dòng, ghép "OR " + "CASE" sẽ thành "ORCASE"
     private static final String STATUS_FILTER = """
             (CASE CAST(? AS TEXT)
-                 WHEN 'DRAFT'          THEN si.order_status = 'DRAFT'
+                 WHEN 'DRAFT'          THEN si.order_status = 'DRAFT' AND si.reserved_until IS NULL
+                 WHEN 'RESERVED'       THEN si.order_status = 'DRAFT' AND si.reserved_until IS NOT NULL
                  WHEN 'COMPLETED'      THEN si.order_status = 'COMPLETED'
                  WHEN 'CANCELLED'      THEN si.order_status = 'CANCELLED'
                  WHEN 'AFTER_SALE'     THEN si.return_status <> 'NONE' OR si.has_exchange

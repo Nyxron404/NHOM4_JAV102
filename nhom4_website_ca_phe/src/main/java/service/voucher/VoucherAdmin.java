@@ -231,7 +231,13 @@ public final class VoucherAdmin {
             if ("TIER_REWARD".equals(f.source) && f.tierId == null) throw new IllegalArgumentException("Chọn hạng của voucher");
         }
         if (!in(f.codeType, "SHARED", "PERSONAL")) throw new IllegalArgumentException("Chọn loại mã");
-        if (!in(f.source, "MANUAL", "TIER_REWARD", "WELCOME")) throw new IllegalArgumentException("Chọn nguồn");
+        if (!in(f.source, "MANUAL", "TIER_REWARD", "WELCOME", "HOLIDAY")) throw new IllegalArgumentException("Chọn nguồn");
+        if ("HOLIDAY".equals(f.source)) {                  // 12/12 quà ngày lễ: luôn mã cá nhân, cả đơn, gắn thành viên
+            f.codeType = "PERSONAL";
+            f.scope = "ALL";
+            f.requiresMember = true;
+            f.perCustomerLimit = 1;
+        }
         if ("WELCOME".equals(f.source) && !"PERSONAL".equals(f.codeType)) {
             throw new IllegalArgumentException("Voucher tự phát khi đăng ký phải là mã cá nhân");
         }

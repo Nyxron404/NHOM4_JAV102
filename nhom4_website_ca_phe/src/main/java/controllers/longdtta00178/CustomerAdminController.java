@@ -12,6 +12,7 @@ import util.longdtta00178.CustomerSession;
  * <pre>
  * GET  /api/khach-hang-quan-ly?action=list&amp;q=&amp;tier=&amp;status=&amp;page=0&amp;size=20
  * GET  /api/khach-hang-quan-ly?action=detail&amp;id=
+ * GET  /api/khach-hang-quan-ly?action=reorder              12/12 khách quen sắp hết cà phê
  * POST /api/khach-hang-quan-ly action=lock    id, note    khóa (khách bị đăng xuất ngay)
  * POST /api/khach-hang-quan-ly action=unlock  id, note
  * POST /api/khach-hang-quan-ly action=runTier             xét hạng ngay (không đợi 2 giờ sáng)
@@ -28,6 +29,7 @@ public class CustomerAdminController extends BaseController {
             case "list" -> dao.list(text(request, "q"), text(request, "tier"), text(request, "status"),
                     Math.max(0, num(request, "page", 0)), Math.min(100, Math.max(1, num(request, "size", 20))));
             case "detail" -> found(dao.detail(Long.parseLong(required(request, "id"))), "khách hàng");
+            case "reorder" -> dao.reorder();
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         };
     }

@@ -32,6 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.querySelectorAll('[data-export]').forEach(btn =>
         btn.addEventListener('click', () => exportTable(btn.dataset.export)));
+    document.getElementById('btnRevenueBook')?.addEventListener('click', exportRevenueBook);   // 12/12
 
     window.addEventListener('hashchange', () => showTabFromHash(true));
     refreshAll();
@@ -487,6 +488,58 @@ function exportTable(id) {
     XLSX.utils.book_append_sheet(wb, ws, t.sheetName.slice(0, 31));
     const slug = t.sheetName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     XLSX.writeFile(wb, `bao-cao_${slug}_${val('rFrom')}_${val('rTo')}.xlsx`);
+}
+
+/**
+ * 12/12 Sổ doanh thu theo kỳ đang chọn: sheet 1 theo ngày, sheet 2 từng hóa đơn.
+ * Chỉ số liệu bán hàng để chủ lưu sổ, không tính thuế.
+ */
+async function exportRevenueBook() {
+    if (!state.full) return;
+    if (!window.XLSX) {
+        alertBox('Không tải được thư viện xuất Excel. Kiểm tra kết nối mạng rồi thử lại.');
+        return;
+    }
+    const btn = document.getElementById('btnRevenueBook');
+    btn.disabled = true;
+    try {
+        const data = await api('/revenue-book');
+        const period = `Từ ${fmtDate(val('rFrom'))} đến ${fmtDate(val('rTo'))}`;
+        const n = v => Number(v || 0);
+
+        const dayCols = ['Ngày', 'Số đơn', 'Tiền hàng', 'Giảm giá', 'Trả hàng', 'Doanh thu thuần',
+                         'Thu tiền mặt', 'Thu chuyển khoản', 'Cấn trừ đổi hàng'];
+        const dayKeys = ['invoices', 'gross', 'discount', 'returns', 'net', 'cash', 'bank', 'credit'];
+        const days = data.days.map(r => [fmtDate(r.date), ...dayKeys.map(k => n(r[k]))]);
+        const daySheet = XLSX.utils.aoa_to_sheet([
+            ['SỔ DOANH THU BÁN HÀNG'], [period], [],
+            dayCols, ...days,
+            ['Tổng', ...dayKeys.map(k => sumCol(data.days, k))],
+        ]);
+        daySheet['!cols'] = [{ wch: 12 }, { wch: 8 }, ...dayKeys.slice(1).map(() => ({ wch: 16 }))];
+
+        const invCols = ['Số hóa đơn', 'Thời gian', 'Khách', 'SĐT', 'Nhân viên', 'Tiền hàng', 'Giảm giá',
+                         'Khách trả', 'Đã hoàn trả', 'Thanh toán'];
+        const invoices = data.invoices.map(r => [r.invoiceNo, r.time, r.customer, r.phone, r.staff,
+                                                 n(r.gross), n(r.discount), n(r.total), n(r.returned), r.methods]);
+        const invSheet = XLSX.utils.aoa_to_sheet([
+            ['DANH SÁCH HÓA ĐƠN'], [period], [],
+            invCols, ...invoices,
+            ['Tổng', '', '', '', '', sumCol(data.invoices, 'gross'), sumCol(data.invoices, 'discount'),
+             sumCol(data.invoices, 'total'), sumCol(data.invoices, 'returned'), ''],
+        ]);
+        invSheet['!cols'] = [{ wch: 16 }, { wch: 17 }, { wch: 24 }, { wch: 12 }, { wch: 18 },
+                             { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 26 }];
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, daySheet, 'Theo ngày');
+        XLSX.utils.book_append_sheet(wb, invSheet, 'Hóa đơn');
+        XLSX.writeFile(wb, `so-doanh-thu_${val('rFrom')}_${val('rTo')}.xlsx`);
+    } catch (e) {
+        alertBox(e.message);
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 // ------------------------------------------------------------------ BIỂU ĐỒ

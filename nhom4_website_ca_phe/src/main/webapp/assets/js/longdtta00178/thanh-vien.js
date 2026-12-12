@@ -14,10 +14,13 @@ const STATUS_LABEL = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJEC
 /* ---------- Tab ---------- */
 function showTab(name) {
     document.querySelectorAll("#tabs .nav-link").forEach(a => a.classList.toggle("active", a.dataset.tab === name));
-    ["tier", "orders", "vouchers", "lots", "account"].forEach(t => document.getElementById("tab-" + t).hidden = t !== name);
+    ["tier", "reserve", "orders", "vouchers", "lots", "account"].forEach(t => {
+        const el = document.getElementById("tab-" + t);       // tab-reserve: đặt giữ đang tạm tắt (comment trong index.html)
+        if (el) el.hidden = t !== name;
+    });
     if (!loaded[name]) {
         loaded[name] = true;
-        ({ tier: loadTier, orders: () => loadOrders(true), vouchers: loadVouchers, lots: loadLots, account: loadAccount })[name]();
+        ({ tier: loadTier, reserve: loadReserve, orders: () => loadOrders(true), vouchers: loadVouchers, lots: loadLots, account: loadAccount })[name]();
     }
 }
 document.getElementById("tabs").addEventListener("click", e => {
@@ -142,6 +145,143 @@ async function openInvoice(id) {
         body.innerHTML = `<div class="tv-msg bad">${tvEsc(e.message)}</div>`;
     }
 }
+
+/* ---------- 12/12 Đặt giữ hàng ---------- */
+let rsCatalog = [];
+const rsQty = {};                                   // "variantId:weightG" -> số túi
+const RS_STATUS = { DRAFT: "Đang giữ", COMPLETED: "Đã nhận", CANCELLED: "Đã hủy" };
+
+function rsKey(it) { return it.variantId + ":" + it.weightG; }
+
+function rsLocal(d) {
+    const p = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+async function loadReserve() {
+    const holder = document.getElementById("rsCatalog");
+    try {
+        const r = await tvApi(ACC, { action: "reserveCatalog" });
+        rsCatalog = r.items;
+        document.getElementById("rsHours").textContent = r.holdHours;
+        const until = new Date();
+        until.setHours(until.getHours() + Math.min(4, r.holdHours), 0, 0, 0);
+        document.getElementById("rsUntil").value = rsLocal(until);
+        renderRsCatalog();
+    } catch (e) {
+        holder.innerHTML = `<div class="tv-msg bad">${tvEsc(e.message)}</div>`;
+    }
+    loadMyReservations();
+}
+
+function renderRsCatalog() {
+    const holder = document.getElementById("rsCatalog");
+    if (!rsCatalog.length) { holder.innerHTML = emptyView("bi-cup-hot", "Hiện chưa có hàng để đặt giữ"); return; }
+    holder.innerHTML = rsCatalog.map(it => {
+        const k = rsKey(it);
+        return `<div class="tv-row" data-k="${k}">
+            <i class="bi ${it.wholeBean ? "bi-circle" : "bi-funnel"} fs-4" style="color:var(--c-brand)"></i>
+            <div class="main">
+              <div class="title">${tvEsc(it.productName)}</div>
+              <div class="sub">${tvEsc(it.grindName)} · ${it.weightG}g · <b class="tv-money">${tvMoney(it.price)}</b> · còn ${it.qty} túi</div>
+            </div>
+            <div class="d-flex align-items-center gap-1">
+              <button class="btn btn-sm btn-tv-line" type="button" data-d="-1" aria-label="Bớt"><i class="bi bi-dash"></i></button>
+              <span class="fw-bold text-center" style="min-width:28px">${rsQty[k] || 0}</span>
+              <button class="btn btn-sm btn-tv-line" type="button" data-d="1" aria-label="Thêm"><i class="bi bi-plus"></i></button>
+            </div>
+          </div>`;
+    }).join("");
+    let total = 0;
+    rsCatalog.forEach(it => { total += (rsQty[rsKey(it)] || 0) * Number(it.price || 0); });
+    document.getElementById("rsTotal").textContent = tvMoney(total);
+}
+
+document.getElementById("rsCatalog")?.addEventListener("click", e => {
+    const b = e.target.closest("button[data-d]");
+    if (!b) return;
+    const k = b.closest("[data-k]").dataset.k;
+    const it = rsCatalog.find(x => rsKey(x) === k);
+    rsQty[k] = Math.max(0, Math.min(it ? it.qty : 20, (rsQty[k] || 0) + Number(b.dataset.d)));
+    renderRsCatalog();
+});
+
+document.getElementById("btnRsParse")?.addEventListener("click", async e => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    tvMsg("rsParseMsg", "", "");
+    try {
+        const r = await tvApi(ACC, { action: "parseOrder", text: document.getElementById("rsText").value }, true);
+        Object.keys(rsQty).forEach(k => delete rsQty[k]);
+        r.items.forEach(it => { rsQty[rsKey(it)] = it.qty; });
+        if (r.pickup) document.getElementById("rsUntil").value = r.pickup;
+        renderRsCatalog();
+        tvMsg("rsParseMsg", r.items.length ? "info" : "warn", r.items.length
+            ? "Đã điền giỏ, bạn kiểm tra lại số túi và giờ lấy trước khi đặt."
+              + (r.notFound.length ? " Chưa nhận ra: " + tvEsc(r.notFound.join("; ")) : "")
+            : "Chưa nhận ra sản phẩm nào, bạn chọn trong danh sách bên dưới nhé.");
+    } catch (err) {
+        tvMsg("rsParseMsg", "bad", tvEsc(err.message));
+    } finally {
+        b.disabled = false;
+    }
+});
+
+document.getElementById("btnRsSubmit")?.addEventListener("click", async e => {
+    const items = Object.entries(rsQty).filter(([, q]) => q > 0).map(([k, q]) => k + ":" + q);
+    if (!items.length) { tvMsg("rsMsg", "warn", "Chọn ít nhất 1 túi"); return; }
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+        const r = await tvApi(ACC, { action: "reserve", items: items.join(","),
+            until: document.getElementById("rsUntil").value, note: document.getElementById("rsNote").value }, true);
+        tvMsg("rsMsg", "ok", tvEsc(r.message));
+        Object.keys(rsQty).forEach(k => delete rsQty[k]);
+        document.getElementById("rsText").value = "";
+        loadReserve();
+    } catch (err) {
+        tvMsg("rsMsg", "bad", tvEsc(err.message));
+    } finally {
+        b.disabled = false;
+    }
+});
+
+async function loadMyReservations() {
+    const holder = document.getElementById("rsList");
+    try {
+        const list = await tvApi(ACC, { action: "reservations" });
+        if (!list.length) { holder.innerHTML = emptyView("bi-bookmarks", "Chưa có đơn đặt giữ"); return; }
+        holder.innerHTML = list.map(r => {
+            const holding = r.orderStatus === "DRAFT" && r.reservedUntil;
+            return `<div class="tv-row">
+              <i class="bi ${holding ? "bi-bookmark-check" : "bi-bookmark"} fs-4" style="color:var(--c-brand)"></i>
+              <div class="main">
+                <div class="title">${tvEsc(r.invoiceNo)} · ${RS_STATUS[r.orderStatus] || ""}${r.orderStatus === "DRAFT" && !r.reservedUntil ? " (đang thanh toán)" : ""}</div>
+                <div class="sub">${tvEsc(r.items || "")}</div>
+                <div class="sub">${holding ? "Giữ đến " + tvDate(r.reservedUntil, true) : tvDate(r.createdAt, true)}
+                  · <b class="tv-money">${tvMoney(r.amount)}</b>${r.cancelReason ? " · " + tvEsc(r.cancelReason) : ""}</div>
+              </div>
+              ${holding ? `<button class="btn btn-sm btn-tv-line" type="button" data-cancel="${r.salesInvoiceId}">Hủy</button>` : ""}
+            </div>`;
+        }).join("");
+    } catch (e) {
+        holder.innerHTML = `<div class="tv-msg bad">${tvEsc(e.message)}</div>`;
+    }
+}
+
+document.getElementById("rsList")?.addEventListener("click", async e => {
+    const b = e.target.closest("button[data-cancel]");
+    if (!b || !confirm("Hủy đơn đặt giữ này?")) return;
+    b.disabled = true;
+    try {
+        const r = await tvApi(ACC, { action: "cancelReservation", id: b.dataset.cancel }, true);
+        tvMsg("rsMsg", "ok", tvEsc(r.message));
+        loadReserve();
+    } catch (err) {
+        tvMsg("rsMsg", "bad", tvEsc(err.message));
+        b.disabled = false;
+    }
+});
 
 /* ---------- Lô đã mua ---------- */
 async function loadLots() {

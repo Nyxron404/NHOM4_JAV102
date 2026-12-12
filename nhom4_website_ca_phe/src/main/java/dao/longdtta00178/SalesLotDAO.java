@@ -59,6 +59,7 @@ public class SalesLotDAO {
                 String sql = """
                         SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.roast_date, pil.variant_id, fn_sell_cutoff() AS cutoff,
                                v.status AS variant_status, v.variant_name, lo.weight_g, lo.sale_price,
+                               fn_lot_sell_price(lo.lot_id) AS sell_price, fn_lot_markdown_pct(lo.lot_id) AS markdown_pct,   -- 12/12 giá xả
                                f.freshness, f.age_days, f.is_whole_bean, f.rest_days, f.next_change_date,
                                (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                                 WHERE m.lot_id = lo.lot_id) AS stock
@@ -74,6 +75,7 @@ public class SalesLotDAO {
                 Integer weight;                                // khối lượng / gói của LÔ (07/12)
                 String code;
                 BigDecimal price;
+                Integer markdown;                               // 12/12 % giá xả lô giảm hương
                 String freshWarning;                            // cảnh báo độ tươi (không chặn bán)
                 try (PreparedStatement ps = con.prepareStatement(sql)) {
                     ps.setObject(1, lotId, Types.BIGINT);
@@ -99,6 +101,8 @@ public class SalesLotDAO {
                                     + (weight == null ? "" : " " + weight + "g") + " đã ngừng bán");
                         }
                         if (price == null) throw new IllegalArgumentException("Lô " + rs.getString("lot_code") + " chưa có giá bán");
+                        price = rs.getBigDecimal("sell_price");          // 12/12 lô giảm hương: giá đã trừ % giá xả
+                        markdown = (Integer) rs.getObject("markdown_pct");
                         LocalDate exp = rs.getObject("expiry_date", LocalDate.class);
                         if (exp == null) {                              // lô chờ bổ sung HSD (nhập hàng 10/12)
                             throw new IllegalArgumentException("Lô " + code + " chưa có hạn sử dụng, bổ sung ở trang Nhập hàng trước khi bán");
@@ -144,7 +148,10 @@ public class SalesLotDAO {
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         inOrder = rs.getInt(1);
-                        if (rs.getBigDecimal(2) != null) price = rs.getBigDecimal(2);
+                        if (rs.getBigDecimal(2) != null) {
+                            if (rs.getBigDecimal(2).compareTo(price) != 0) markdown = null;   // giữ giá lúc thêm lần đầu
+                            price = rs.getBigDecimal(2);
+                        }
                     }
                 }
                 String warning = null;
@@ -185,14 +192,15 @@ public class SalesLotDAO {
                     exec(con, "UPDATE sales_invoice_lines SET quantity = quantity + 1 WHERE sales_line_id = ?", lineId);
                 } else {
                     try (PreparedStatement ps = con.prepareStatement("""
-                            INSERT INTO sales_invoice_lines (sales_invoice_id, variant_id, quantity, unit_price, weight_g)
-                            VALUES (?, ?, 1, ?, ?)
+                            INSERT INTO sales_invoice_lines (sales_invoice_id, variant_id, quantity, unit_price, weight_g, markdown_pct)
+                            VALUES (?, ?, 1, ?, ?, ?)
                             RETURNING sales_line_id
                             """)) {
                         ps.setLong(1, invoiceId);
                         ps.setInt(2, variantId);
                         ps.setBigDecimal(3, price);
                         ps.setObject(4, weight, Types.INTEGER);
+                        ps.setObject(5, markdown, Types.INTEGER);
                         try (ResultSet rs = ps.executeQuery()) {
                             rs.next();
                             lineId = rs.getLong(1);
@@ -305,6 +313,48 @@ public class SalesLotDAO {
                     }
                 }
                 syncLine(con, lineId);
+                SalesOrderDAO.touch(con, invoiceId);
+                con.commit();
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * 12/12 Xay tại quầy: nhân viên xay giúp cả dòng nguyên hạt theo cỡ khách chọn. grindSizeId null = bỏ xay.
+     * Chỉ dòng nguyên hạt, chỉ cỡ xay (không phải nguyên hạt), chỉ đơn chờ. Đã xay thì không nhận đổi trả.
+     */
+    public void setCounterGrind(long invoiceId, long lineId, Integer grindSizeId) throws SQLException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                requirePending(con, invoiceId);
+                try (PreparedStatement ps = con.prepareStatement("""
+                        SELECT g.is_whole_bean FROM sales_invoice_lines l
+                        JOIN product_variants v ON v.variant_id = l.variant_id
+                        JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
+                        WHERE l.sales_line_id = ? AND l.sales_invoice_id = ?
+                        """)) {
+                    ps.setLong(1, lineId);
+                    ps.setLong(2, invoiceId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy dòng hàng trong đơn");
+                        if (!rs.getBoolean(1)) throw new IllegalArgumentException("Chỉ xay giúp được túi nguyên hạt");
+                    }
+                }
+                if (grindSizeId != null) {
+                    try (PreparedStatement ps = con.prepareStatement(
+                            "SELECT is_whole_bean FROM grind_sizes WHERE grind_size_id = ?")) {
+                        ps.setInt(1, grindSizeId);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (!rs.next() || rs.getBoolean(1)) throw new IllegalArgumentException("Chọn cỡ xay");
+                        }
+                    }
+                }
+                exec(con, "UPDATE sales_invoice_lines SET counter_grind_size_id = ? WHERE sales_line_id = ?",
+                        grindSizeId, lineId);
                 SalesOrderDAO.touch(con, invoiceId);
                 con.commit();
             } catch (SQLException | RuntimeException e) {

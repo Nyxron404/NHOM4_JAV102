@@ -52,6 +52,14 @@ public class SalesConfigDAO {
         SYSTEM_KEYS.put("fresh.ground.peak_days", new Object[]{"Xay sẵn: ngon nhất đến ngày thứ", 1, 180});
         SYSTEM_KEYS.put("fresh.ground.fade_days", new Object[]{"Xay sẵn: giảm hương từ ngày thứ", 2, 365});
         SYSTEM_KEYS.put("fresh.ground.stop_days", new Object[]{"Xay sẵn: ngừng bán, chờ xuất hủy từ ngày thứ", 3, 730});
+        // 12/12 giá xả tự động cho lô giảm hương, 0 = tắt
+        SYSTEM_KEYS.put("fresh.fading_discount_pct", new Object[]{"Lô giảm hương tự giảm giá", 0, 90});
+        // 12/12 danh sách khách quen sắp hết cà phê (view v_customer_reorder)
+        SYSTEM_KEYS.put("reorder.grams_per_day", new Object[]{"Khách mới mua 1 lần: ước lượng dùng mỗi ngày", 5, 150});
+        SYSTEM_KEYS.put("reorder.notice_days", new Object[]{"Đưa vào danh sách trước ngày dự kiến hết", 0, 14});
+        // 12/12 đơn giữ hàng cho khách
+        SYSTEM_KEYS.put("reserve.hold_hours", new Object[]{"Giữ hàng cho khách tối đa", 1, 168});
+        SYSTEM_KEYS.put("reserve.max_open", new Object[]{"Số đơn giữ hàng cùng lúc tối đa", 1, 100});
     }
 
     /** 4 mốc độ tươi của 1 nhóm phải tăng dần: nghỉ <= ngon nhất < giảm hương < ngừng bán */

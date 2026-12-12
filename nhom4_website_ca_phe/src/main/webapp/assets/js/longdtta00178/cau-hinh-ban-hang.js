@@ -164,14 +164,21 @@ const SYSTEM_GROUPS = [
     { title: "Độ tươi nguyên hạt", icon: "circle-half", fresh: "whole",
       keys: ["fresh.whole.rest_days", "fresh.whole.peak_days", "fresh.whole.fade_days", "fresh.whole.stop_days"] },
     { title: "Độ tươi xay sẵn", icon: "funnel", fresh: "ground",
-      keys: ["fresh.ground.rest_days", "fresh.ground.peak_days", "fresh.ground.fade_days", "fresh.ground.stop_days"] }
+      keys: ["fresh.ground.rest_days", "fresh.ground.peak_days", "fresh.ground.fade_days", "fresh.ground.stop_days"] },
+    // 12/12 giá xả: lô sang "Giảm hương" thì POS tự trừ % này, làm tròn xuống 1.000 đ
+    { title: "Giá xả lô giảm hương", icon: "tag", keys: ["fresh.fading_discount_pct"] },
+    // 12/12 khách quen sắp hết cà phê (trang Khách hàng)
+    { title: "Khách quen sắp hết cà phê", icon: "bell", keys: ["reorder.grams_per_day", "reorder.notice_days"] }
+    // 12/12 đơn giữ hàng: TẠM TẮT, lưu code để phát triển sau
+    // ,{ title: "Giữ hàng cho khách", icon: "bookmark", keys: ["reserve.hold_hours", "reserve.max_open"] }
     // 10/12: bỏ nhóm "Mã PIN nhân viên" (mỗi nhân viên 1 tài khoản, không còn PIN)
 ];
 
 // Đơn vị hiện mờ trong ô nhập (theo đuôi khóa), nhãn bỏ phần đơn vị trong ngoặc
 function unitOf(key) {
-    return /_minutes$/.test(key) ? "phút" : /_days$/.test(key) ? "ngày" : /_hours$/.test(key) ? "giờ"
-        : key === "pin.max_failed" ? "lần" : "";
+    return /_grams_per_day$/.test(key) ? "g/ngày"
+        : /_minutes$/.test(key) ? "phút" : /_days$/.test(key) ? "ngày" : /_hours$/.test(key) ? "giờ" : /_pct$/.test(key) ? "%"
+        : key === "reserve.max_open" ? "đơn" : key === "pin.max_failed" ? "lần" : "";
 }
 function cleanLabel(label) {
     return String(label).replace(/\s*\((phút|ngày|giờ)\)\s*$/, "");

@@ -320,8 +320,11 @@ public class SalesReturnDAO {
                    a.quantity AS sold_qty,
                    COALESCE(SUM(rl.quantity) FILTER (WHERE r.status = 'APPROVED'), 0)::int AS returned_qty,
                    COALESCE(SUM(rl.quantity) FILTER (WHERE r.status = 'PENDING'), 0)::int  AS pending_qty,
-                   (a.quantity - COALESCE(SUM(rl.quantity) FILTER (WHERE r.status IN ('APPROVED','PENDING')), 0))::int
-                       AS returnable_qty
+                   -- 12/12 xay tại quầy: không nhận đổi trả
+                   CASE WHEN l.counter_grind_size_id IS NOT NULL THEN 0
+                        ELSE (a.quantity - COALESCE(SUM(rl.quantity) FILTER (WHERE r.status IN ('APPROVED','PENDING')), 0))::int
+                   END AS returnable_qty,
+                   (l.counter_grind_size_id IS NOT NULL) AS counter_ground
             FROM sales_line_allocations a
             JOIN sales_invoice_lines l ON l.sales_line_id = a.sales_line_id
             JOIN product_variants v    ON v.variant_id = l.variant_id
@@ -332,7 +335,8 @@ public class SalesReturnDAO {
             LEFT JOIN sales_returns r       ON r.sales_return_id = rl.sales_return_id
             WHERE l.sales_invoice_id = ?
             GROUP BY a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, lo.weight_g,
-                     g.grind_name, g.is_whole_bean, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price
+                     g.grind_name, g.is_whole_bean, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
+                     l.counter_grind_size_id
             ORDER BY l.sales_line_id, lo.expiry_date
             """;
 
@@ -424,6 +428,9 @@ public class SalesReturnDAO {
                     Map<String, Object> it = sold.get(bag.allocationId);
                     if (it == null) throw new IllegalArgumentException("Có túi không thuộc đơn " + invoiceNo);
                     String who = "Túi " + (b + 1) + " (" + it.get("variantName") + ", lô " + it.get("lotCode") + "): ";
+                    if (!r.reject && Boolean.TRUE.equals(it.get("counterGround"))) {   // 12/12 xay tại quầy
+                        throw new IllegalArgumentException(who + "đã xay tại quầy theo yêu cầu, không nhận đổi trả");
+                    }
                     boolean wholeBean = Boolean.TRUE.equals(it.get("wholeBean"));
                     // 12/12 Sai cỡ xay: chỉ túi xay sẵn (nguyên hạt không có cỡ xay để sai)
                     if (!r.reject && "WRONG_GRIND".equals(r.reasonCode) && wholeBean) {

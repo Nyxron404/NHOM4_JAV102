@@ -28,10 +28,15 @@ import util.longdtta00178.CustomerSettings;
  *      consents                           lựa chọn nhận tin hiện tại
  *      tiers                              bảng các hạng (Sắt -> Thách Đấu) để vẽ thang hạng
  *      voucher                            ưu đãi của tôi: mã voucher cá nhân (phần voucher)
+ *      reserveCatalog                     12/12 hàng đang bán để đặt giữ
+ *      reservations                       12/12 đơn đặt giữ của tôi
  * POST /api/thanh-vien/tai-khoan action=
  *      updateProfile   displayName, email, birthDate (yyyy-MM-dd)
  *      changePassword  currentPassword, password, confirmPassword
  *      consent         purpose (PROMOTION | ZALO_MESSAGE), granted (true/false)
+ *      parseOrder      text                       12/12 đọc tin đặt hàng thành giỏ nháp (khách xem lại rồi mới đặt)
+ *      reserve         items=biếnThể:khốiLượng:sốTúi,..., until (yyyy-MM-ddTHH:mm), note
+ *      cancelReservation id
  * </pre>
  * Đổi SĐT (OTP CHANGE_PHONE) để sau, hiện khách liên hệ cửa hàng.
  * Không có chức năng khách tự xóa tài khoản (bỏ 11/12): muốn ngừng dùng thì liên hệ cửa hàng.
@@ -41,6 +46,7 @@ public class CustomerPortalController extends BaseController {
 
     private final CustomerDAO customerDAO = new CustomerDAO();
     private final CustomerPortalDAO portalDAO = new CustomerPortalDAO();
+    // private final dao.longdtta00178.ReservationDAO reservations = new dao.longdtta00178.ReservationDAO();   // 12/12 đặt giữ: tạm tắt
 
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
@@ -59,6 +65,11 @@ public class CustomerPortalController extends BaseController {
             case "tier" -> portalDAO.tier(id);
             case "consents" -> portalDAO.consents(id);
             case "voucher" -> service.voucher.VoucherReads.customerVouchers(id);   // "Ưu đãi của tôi" (phần voucher)
+            /* TẠM TẮT 12/12: đặt giữ đơn lưu code để phát triển sau (bỏ comment để bật lại)
+            case "reserveCatalog" -> Map.of("items", reservations.catalog(),
+                    "holdHours", util.longdtta00178.CustomerSettings.getInt("reserve.hold_hours", 24));
+            case "reservations" -> reservations.customerReservations(id);
+            */
             case "tiers" -> customerDAO.listTiers().stream().filter(t -> Boolean.TRUE.equals(t.getIsActive()))
                     .map(t -> Map.<String, Object>of("tierCode", t.getTierCode(), "tierName", t.getTierName(),
                             "minSpend", t.getMinSpend(), "colorHex", t.getColorHex() == null ? "" : t.getColorHex()))
@@ -72,6 +83,21 @@ public class CustomerPortalController extends BaseController {
         Customer c = CustomerAuthController.requireCustomer(request);
         long id = c.getCustomerId();
         switch (action(request)) {
+            /* TẠM TẮT 12/12: đặt giữ đơn lưu code để phát triển sau (bỏ comment để bật lại)
+            case "parseOrder" -> {                               // 12/12 đặt giữ
+                return service.longdtta00178.OrderTextParser.parse(text(request, "text"), reservations.catalog());
+            }
+            case "reserve" -> {
+                Map<String, Object> r = reservations.createForCustomer(id,
+                        dao.longdtta00178.ReservationDAO.parseItems(text(request, "items")),
+                        text(request, "until"), text(request, "note"));
+                return ok("Đã giữ hàng, đơn " + r.get("invoiceNo") + ". Đến cửa hàng đọc SĐT để nhận và thanh toán");
+            }
+            case "cancelReservation" -> {
+                reservations.cancelByCustomer(id, Long.parseLong(required(request, "id")));
+                return ok("Đã hủy đặt giữ");
+            }
+            */
             case "updateProfile" -> {
                 String name = required(request, "displayName").strip();
                 if (name.length() < 2 || name.length() > 100) throw new IllegalArgumentException("Tên từ 2 đến 100 ký tự");

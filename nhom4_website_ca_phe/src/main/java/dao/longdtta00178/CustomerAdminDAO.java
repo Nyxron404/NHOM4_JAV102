@@ -21,6 +21,41 @@ import uri.DBConnect;
 public class CustomerAdminDAO {
 
     /* =========================================================
+       12/12 KHÁCH QUEN SẮP HẾT CÀ PHÊ (công cụ cho chủ, không tự nhắn khách)
+       Ngày dự kiến hết lấy từ view v_customer_reorder. Lấy khách sắp hết trong reorder.notice_days ngày
+       tới và khách đã quá ngày tối đa 30 ngày (lâu hơn coi như đã bỏ, không nhắc).
+       ========================================================= */
+    public List<Map<String, Object>> reorder() throws SQLException {
+        try (Connection con = connect()) {
+            return rows(con, """
+                    WITH t AS (SELECT (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS today,
+                                      fn_fresh_days('reorder.notice_days', 3) AS notice)
+                    SELECT c.customer_id, c.display_name, c.phone,
+                           r.orders, r.last_date, r.last_grams, r.grams_per_day, r.cycle_days, r.due_date,
+                           (r.due_date - t.today) AS days_left,
+                           (SELECT si.invoice_no FROM sales_invoices si WHERE si.sales_invoice_id = r.last_invoice_id) AS last_invoice_no,
+                           (SELECT string_agg(p.product_name || ' ' || g.grind_name || ' x' || l.quantity, ', '
+                                              ORDER BY l.sales_line_id)
+                            FROM sales_invoice_lines l
+                            JOIN product_variants v ON v.variant_id = l.variant_id
+                            JOIN products p ON p.product_id = v.product_id
+                            JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
+                            WHERE l.sales_invoice_id = r.last_invoice_id) AS last_items,
+                           COALESCE((SELECT cc.granted FROM customer_consents cc
+                                     WHERE cc.customer_id = c.customer_id AND cc.purpose = 'PROMOTION'
+                                     ORDER BY cc.created_at DESC LIMIT 1), false) AS promotion_ok
+                    FROM v_customer_reorder r
+                    JOIN customers c ON c.customer_id = r.customer_id
+                    CROSS JOIN t
+                    WHERE c.status = 'ACTIVE'
+                      AND r.due_date <= t.today + t.notice
+                      AND r.due_date >= t.today - 30
+                    ORDER BY r.due_date, c.customer_id
+                    """);
+        }
+    }
+
+    /* =========================================================
        DANH SÁCH + LỌC (SĐT / tên, hạng, trạng thái) + đếm theo hạng
        ========================================================= */
     public Map<String, Object> list(String keyword, String tierCode, String status, int page, int size) throws SQLException {

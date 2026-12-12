@@ -76,11 +76,16 @@ public class SalesOrderDAO {
      * Khóa chung việc tạo đơn: 2 quầy bấm cùng lúc không vượt quá 5 đơn chờ.
      */
     public static long insertDraft(Connection con, int userId) throws SQLException {
+        return insertDraft(con, userId, false);
+    }
+
+    /** reservation = true (12/12 khách tự đặt giữ): không tính vào giới hạn 5 đơn chờ ở quầy */
+    public static long insertDraft(Connection con, int userId, boolean reservation) throws SQLException {
         String prefix = "HD" + LocalDate.now(VIETNAM).format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
         try (Statement st = con.createStatement()) {
             st.execute("SELECT pg_advisory_xact_lock(20261206)");
         }
-        if (countDrafts(con) >= MAX_DRAFTS) {
+        if (!reservation && countDrafts(con) >= MAX_DRAFTS) {
             throw new IllegalArgumentException("Đã có " + MAX_DRAFTS
                     + " đơn chờ. Thanh toán hoặc hủy bớt đơn trước khi tạo đơn mới");
         }
@@ -107,11 +112,194 @@ public class SalesOrderDAO {
 
     private static int countDrafts(Connection con) throws SQLException {
         try (PreparedStatement ps = con.prepareStatement(
-                "SELECT COUNT(*) FROM sales_invoices WHERE order_status = 'DRAFT'");
+                "SELECT COUNT(*) FROM sales_invoices WHERE order_status = 'DRAFT' AND reserved_until IS NULL");
              ResultSet rs = ps.executeQuery()) {
             rs.next();
             return rs.getInt(1);
         }
+    }
+
+    /* =========================================================
+       12/12 ĐƠN GIỮ HÀNG CHO KHÁCH
+       Đơn chờ có reserved_until: lô vẫn giữ như đơn chờ, không chiếm tab POS, không tự hủy theo phút / cuối ngày,
+       job hủy khi quá reserved_until. Khách đến lấy: unreserve -> thành đơn chờ thường rồi thu tiền.
+       ========================================================= */
+    public void reserve(long invoiceId, String name, String phoneRaw, String untilLocal, String note,
+                        String source, Integer userId) throws SQLException {
+        String phone = phoneRaw == null || phoneRaw.isBlank() ? null : util.longdtta00178.PhoneUtil.normalize(phoneRaw);
+        if (phoneRaw != null && !phoneRaw.isBlank() && phone == null) {
+            throw new IllegalArgumentException("Số điện thoại không đúng (10 số, bắt đầu bằng 0)");
+        }
+        String cleanName = name == null ? null : name.strip();
+        if (cleanName != null && cleanName.length() > 100) throw new IllegalArgumentException("Tên khách tối đa 100 ký tự");
+        String cleanNote = note == null || note.isBlank() ? null : note.strip();
+        if (cleanNote != null && cleanNote.length() > 500) throw new IllegalArgumentException("Ghi chú tối đa 500 ký tự");
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                String customerPhone = null;
+                String customerName = null;
+                try (PreparedStatement ps = con.prepareStatement("""
+                        SELECT si.order_status, si.payment_status, si.reserved_until,
+                               (SELECT COUNT(*) FROM sales_invoice_lines l WHERE l.sales_invoice_id = si.sales_invoice_id) AS lines,
+                               c.phone, c.display_name
+                        FROM sales_invoices si LEFT JOIN customers c ON c.customer_id = si.customer_id
+                        WHERE si.sales_invoice_id = ? FOR UPDATE OF si
+                        """)) {
+                    ps.setLong(1, invoiceId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn");
+                        if (!"DRAFT".equals(rs.getString("order_status"))) {
+                            throw new IllegalArgumentException("Đơn đã xác nhận hoặc đã hủy, không giữ hàng được");
+                        }
+                        if (!"UNPAID".equals(rs.getString("payment_status"))) {
+                            throw new IllegalArgumentException("Đơn đã thu tiền một phần, hãy thu đủ hoặc hủy trước");
+                        }
+                        if (rs.getInt("lines") == 0) throw new IllegalArgumentException("Đơn chưa có hàng để giữ");
+                        customerPhone = rs.getString("phone");
+                        customerName = rs.getString("display_name");
+                    }
+                }
+                if (phone == null) phone = customerPhone;                     // đơn đã gắn khách thành viên
+                if (cleanName == null || cleanName.isEmpty()) cleanName = customerName;
+                if (phone == null) throw new IllegalArgumentException("Nhập số điện thoại khách để liên hệ khi giữ hàng");
+                try (PreparedStatement ps = con.prepareStatement("""
+                        SELECT COUNT(*) FROM sales_invoices
+                        WHERE order_status = 'DRAFT' AND reserved_until IS NOT NULL AND sales_invoice_id <> ?
+                        """)) {
+                    ps.setLong(1, invoiceId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        int max = settingInt(con, "reserve.max_open", 20);
+                        if (rs.getInt(1) >= max) {
+                            throw new IllegalArgumentException("Đã giữ hàng cho " + max + " đơn, hãy xử lý bớt trước");
+                        }
+                    }
+                }
+                int hours = settingInt(con, "reserve.hold_hours", 24);
+                try (PreparedStatement ps = con.prepareStatement("""
+                        UPDATE sales_invoices
+                        SET reserved_until = CASE WHEN CAST(? AS TEXT) IS NULL THEN now() + make_interval(hours => ?)
+                                                  ELSE CAST(CAST(? AS TEXT) AS timestamp) AT TIME ZONE 'Asia/Ho_Chi_Minh' END,
+                            reserve_name = ?, reserve_phone = ?, reserve_note = ?, reserve_source = ?,
+                            last_activity_at = now()
+                        WHERE sales_invoice_id = ?
+                        RETURNING reserved_until <= now() AS past,
+                                  reserved_until > now() + make_interval(hours => ?) + interval '1 minute' AS too_far
+                        """)) {
+                    String until = untilLocal == null || untilLocal.isBlank() ? null : untilLocal.strip();
+                    ps.setString(1, until);
+                    ps.setInt(2, hours);
+                    ps.setString(3, until);
+                    ps.setString(4, cleanName == null || cleanName.isEmpty() ? null : cleanName);
+                    ps.setString(5, phone);
+                    ps.setString(6, cleanNote);
+                    ps.setString(7, source);
+                    ps.setLong(8, invoiceId);
+                    ps.setInt(9, hours);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        if (rs.getBoolean("past")) throw new IllegalArgumentException("Giờ giữ hàng phải sau bây giờ");
+                        if (rs.getBoolean("too_far")) {
+                            throw new IllegalArgumentException("Chỉ giữ hàng tối đa " + hours + " giờ");
+                        }
+                    }
+                } catch (SQLException e) {
+                    if ("22007".equals(e.getSQLState()) || "22008".equals(e.getSQLState())) {
+                        throw new IllegalArgumentException("Giờ giữ hàng không hợp lệ");
+                    }
+                    throw e;
+                }
+                service.voucher.VoucherService.onDraftChanged(con, invoiceId);
+                writeAudit(con, userId, "RESERVE_ORDER", invoiceId, PhoneUtilMask.mask(phone));
+                con.commit();
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /** Khách đến lấy: bỏ giữ, đơn thành đơn chờ thường (cần còn chỗ trong 5 tab) */
+    public void unreserve(long invoiceId, int userId) throws SQLException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                try (Statement st = con.createStatement()) {
+                    st.execute("SELECT pg_advisory_xact_lock(20261206)");
+                }
+                if (countDrafts(con) >= MAX_DRAFTS) {
+                    throw new IllegalArgumentException("Đã có " + MAX_DRAFTS
+                            + " đơn chờ. Thanh toán hoặc hủy bớt đơn trước khi mở đơn giữ hàng");
+                }
+                try (PreparedStatement ps = con.prepareStatement("""
+                        UPDATE sales_invoices SET reserved_until = NULL, last_activity_at = now()
+                        WHERE sales_invoice_id = ? AND order_status = 'DRAFT' AND reserved_until IS NOT NULL
+                        """)) {
+                    ps.setLong(1, invoiceId);
+                    if (ps.executeUpdate() == 0) {
+                        throw new IllegalArgumentException("Đơn không còn giữ hàng (đã lấy, đã hủy hoặc hết hạn giữ)");
+                    }
+                }
+                writeAudit(con, userId, "PICKUP_RESERVED", invoiceId, null);
+                con.commit();
+            } catch (SQLException | RuntimeException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /** Danh sách đơn đang giữ hàng, sắp hết hạn trước */
+    public List<Map<String, Object>> listReservations() throws SQLException {
+        String sql = """
+                SELECT si.sales_invoice_id, si.invoice_no, si.reserved_until, si.reserve_name, si.reserve_phone,
+                       si.reserve_note, si.reserve_source, si.created_at,
+                       (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0) FROM sales_invoice_lines l
+                        WHERE l.sales_invoice_id = si.sales_invoice_id) - COALESCE(si.discount_amount, 0) AS amount,
+                       (SELECT string_agg(v.variant_name || ' x' || l.quantity, ', ' ORDER BY l.sales_line_id)
+                        FROM sales_invoice_lines l JOIN product_variants v ON v.variant_id = l.variant_id
+                        WHERE l.sales_invoice_id = si.sales_invoice_id) AS items
+                FROM sales_invoices si
+                WHERE si.order_status = 'DRAFT' AND si.reserved_until IS NOT NULL
+                ORDER BY si.reserved_until, si.sales_invoice_id
+                """;
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("salesInvoiceId", rs.getLong("sales_invoice_id"));
+                m.put("invoiceNo", rs.getString("invoice_no"));
+                m.put("reservedUntil", rs.getObject("reserved_until", OffsetDateTime.class));
+                m.put("reserveName", rs.getString("reserve_name"));
+                m.put("reservePhone", rs.getString("reserve_phone"));
+                m.put("reserveNote", rs.getString("reserve_note"));
+                m.put("reserveSource", rs.getString("reserve_source"));
+                m.put("createdAt", rs.getObject("created_at", OffsetDateTime.class));
+                m.put("amount", rs.getBigDecimal("amount"));
+                m.put("items", rs.getString("items"));
+                list.add(m);
+            }
+        }
+        return list;
+    }
+
+    private static int settingInt(Connection con, String key, int def) throws SQLException {
+        try (PreparedStatement ps = con.prepareStatement(
+                "SELECT setting_value FROM system_settings WHERE setting_key = ?")) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return def;
+                try { return Integer.parseInt(rs.getString(1).strip()); } catch (RuntimeException e) { return def; }
+            }
+        }
+    }
+
+    /** Che SĐT khi ghi nhật ký */
+    private static final class PhoneUtilMask {
+        static String mask(String phone) { return util.longdtta00178.PhoneUtil.mask(phone); }
     }
 
     /* =========================================================
@@ -129,11 +317,14 @@ public class SalesOrderDAO {
                                AT TIME ZONE 'Asia/Ho_Chi_Minh' AS today_start
                 )
                 SELECT si.sales_invoice_id, si.created_by,
-                       si.created_at < params.today_start AS old_day, params.minutes
+                       si.created_at < params.today_start AS old_day, params.minutes,
+                       si.reserved_until IS NOT NULL AS reserved
                 FROM sales_invoices si CROSS JOIN params
                 WHERE si.order_status = 'DRAFT' AND si.payment_status = 'UNPAID'
-                  AND (si.last_activity_at < now() - make_interval(mins => params.minutes)
-                       OR si.created_at < params.today_start)
+                  AND ((si.reserved_until IS NULL
+                        AND (si.last_activity_at < now() - make_interval(mins => params.minutes)
+                             OR si.created_at < params.today_start))
+                       OR si.reserved_until <= now())          -- 12/12 đơn giữ hàng: hủy khi quá giờ giữ
                 ORDER BY si.sales_invoice_id
                 FOR UPDATE OF si SKIP LOCKED
                 """;
@@ -145,7 +336,9 @@ public class SalesOrderDAO {
                 try (PreparedStatement ps = con.prepareStatement(sql);
                      ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
-                        String reason = rs.getBoolean("old_day")
+                        String reason = rs.getBoolean("reserved")
+                                ? "Hết hạn giữ hàng, khách không đến lấy"
+                                : rs.getBoolean("old_day")
                                 ? "Tự hủy cuối ngày"
                                 : "Tự hủy do quá " + rs.getInt("minutes") + " phút không thao tác";
                         stale.add(new Object[] {rs.getLong(1), rs.getInt(2), reason});
@@ -242,7 +435,8 @@ public class SalesOrderDAO {
                        ex.sales_return_id AS exchange_return_id, ex.return_no AS exchange_return_no,
                        ex.status AS exchange_status, ex.sales_invoice_id AS exchange_invoice_id,
                        oi.invoice_no AS exchange_invoice_no,
-                       CASE WHEN si.order_status = 'DRAFT'
+                       si.reserved_until, si.reserve_name, si.reserve_phone, si.reserve_note, si.reserve_source,
+                       CASE WHEN si.order_status = 'DRAFT' AND si.reserved_until IS NULL
                             THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM si.last_activity_at
                                      + make_interval(mins => st.minutes) - now())))::int END AS expire_in
                 FROM sales_invoices si
@@ -278,6 +472,11 @@ public class SalesOrderDAO {
                 inv.setPaidAmount(rs.getBigDecimal("paid_amount"));
                 inv.setExpireMinutes(rs.getInt("expire_minutes"));
                 inv.setExpireInSeconds((Integer) rs.getObject("expire_in"));
+                inv.setReservedUntil(rs.getObject("reserved_until", OffsetDateTime.class));
+                inv.setReserveName(rs.getString("reserve_name"));
+                inv.setReservePhone(rs.getString("reserve_phone"));
+                inv.setReserveNote(rs.getString("reserve_note"));
+                inv.setReserveSource(rs.getString("reserve_source"));
                 inv.setExchangeCredit(rs.getBigDecimal("exchange_credit"));
                 inv.setExchangeReturnId((Long) rs.getObject("exchange_return_id"));
                 inv.setExchangeReturnNo(rs.getString("exchange_return_no"));
@@ -291,7 +490,8 @@ public class SalesOrderDAO {
 
     public List<SalesInvoiceLine> findLines(long invoiceId) throws SQLException {
         String sql = """
-                SELECT l.sales_line_id, l.sales_invoice_id, l.variant_id, l.quantity, l.unit_price,
+                SELECT l.sales_line_id, l.sales_invoice_id, l.variant_id, l.quantity, l.unit_price, l.markdown_pct,
+                       l.counter_grind_size_id, cg.grind_name AS counter_grind_name,
                        v.variant_code, l.weight_g, v.variant_name, g.is_whole_bean, g.grind_name,
                        (SELECT COALESCE(SUM(m.quantity_change), 0)
                         FROM lots lo
@@ -303,6 +503,7 @@ public class SalesOrderDAO {
                 FROM sales_invoice_lines l
                 JOIN product_variants v ON v.variant_id = l.variant_id
                 JOIN grind_sizes g      ON g.grind_size_id = v.grind_size_id
+                LEFT JOIN grind_sizes cg ON cg.grind_size_id = l.counter_grind_size_id   -- 12/12 xay tại quầy
                 WHERE l.sales_invoice_id = ?
                 ORDER BY l.sales_line_id
                 """;
@@ -324,6 +525,9 @@ public class SalesOrderDAO {
                     line.setWholeBean(rs.getBoolean("is_whole_bean"));
                     line.setGrindName(rs.getString("grind_name"));
                     line.setMaxQty(rs.getInt("max_qty"));
+                    line.setMarkdownPct((Integer) rs.getObject("markdown_pct"));   // 12/12 giá xả
+                    line.setCounterGrindSizeId((Integer) rs.getObject("counter_grind_size_id"));
+                    line.setCounterGrindName(rs.getString("counter_grind_name"));
                     lines.add(line);
                 }
             }
