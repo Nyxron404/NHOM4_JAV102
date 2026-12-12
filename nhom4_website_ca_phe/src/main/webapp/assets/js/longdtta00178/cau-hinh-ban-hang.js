@@ -240,13 +240,13 @@ function checkSystem() {
         if (bad) errors.push(meta.label + ": nhập số nguyên từ " + meta.min + " đến " + meta.max);
         else if (dirty) changed[meta.key] = String(v);
     });
-    // Mốc độ tươi phải tăng dần trong từng nhóm: nghỉ <= ngon nhất < giảm hương < ngừng bán đặc sản
+    // Mốc độ tươi phải tăng dần trong từng nhóm: nghỉ <= ngon nhất < giảm hương < ngừng bán
     SYSTEM_GROUPS.filter(g => g.fresh).forEach(g => {
         const v = g.keys.map(k => { const el = document.getElementById("sys_" + k); return el ? Number(el.value) : NaN; });
         if (v.some(x => !Number.isInteger(x))) return;
         const ok = v[0] <= v[1] && v[1] < v[2] && v[2] < v[3];
         g.keys.forEach(k => { const el = document.getElementById("sys_" + k); if (el && !ok) el.classList.add("sys-bad"); });
-        if (!ok) errors.push(g.title + ": các mốc phải tăng dần, nghỉ ≤ ngon nhất < giảm hương < ngừng bán đặc sản");
+        if (!ok) errors.push(g.title + ": các mốc phải tăng dần, nghỉ ≤ ngon nhất < giảm hương < ngừng bán");
     });
     document.getElementById("btnSaveSystem").disabled = errors.length > 0 || Object.keys(changed).length === 0;
     return { changed: changed, errors: errors };

@@ -614,14 +614,16 @@
 
     async function loadVariant(render = true) {
         try {
-            const [variant, lots, weightStock] = await Promise.all([
+            const [variant, lots, weightStock, flavorEstimate] = await Promise.all([
                 api("variants", { params: { id: state.variantId } }),
                 api("variants", { params: { lotsOf: state.variantId } }),
                 api("variants", { params: { weightStockOf: state.variantId } }),
+                api("variants", { params: { flavorEstimateOf: state.variantId } }).catch(() => null),   // 12/12
             ]);
             state.variant = variant;
             state.lots = lots;
             state.weightStock = weightStock;
+            state.flavorEstimate = flavorEstimate;
         } catch (e) {
             toast(e.message, "error");
             state.variantId = null;
@@ -1271,7 +1273,7 @@
         const tabs = [
             ["info", "Thông tin"],
             ["flavor", "Hương vị"],
-            ["brew", "Phương pháp pha", v.brewMethods.length],
+            ["brew", "Gợi ý nổi bật", v.brewMethods.length],
             ["images", "Ảnh", v.images.length],
             ["lots", "Giá bán theo lô", state.lots.length],
         ].map(([key, label, count]) => `<button type="button" data-tab="${key}" class="${state.tab === key ? "active" : ""}">${label}${count !== undefined ? `<span class="count">${count}</span>` : ""}</button>`).join("");
@@ -1348,6 +1350,23 @@
           </div>`;
     }
 
+    /**
+     * 12/12 Hương vị ước tính: 5 điểm gốc, cộng trừ theo loài, giống, sơ chế, mức rang, độ cao vùng trồng
+     * (bảng flavor_modifiers). Bấm "Điền ước tính" rồi chỉnh tay nếu đã nếm thử.
+     */
+    function flavorEstimateBox(v) {
+        const e = state.flavorEstimate;
+        if (!e || e.aromaScore == null) return "";
+        const same = SCORE_FIELDS.every(([key]) => Number(v[key]) === Number(e[key]));
+        const unset = SCORE_FIELDS.every(([key]) => v[key] == null);
+        const state_ = unset ? "Chưa chấm điểm." : same ? "Điểm đang lưu là điểm ước tính." : "Điểm đang lưu đã chỉnh tay.";
+        return `<div class="callout">
+            <b>Ước tính:</b> ${SCORE_FIELDS.map(([key, label]) => `${esc(label)} ${esc(e[key])}`).join(" · ")}
+            <div class="muted">Tính từ ${esc(e.detail || "điểm gốc 5")}. ${state_}</div>
+            <button type="button" class="btn btn-sm" id="flavorEstimateFill" style="margin-top:6px">Điền ước tính</button>
+          </div>`;
+    }
+
     function renderFlavorTab() {
         const v = state.variant;
         const selected = new Set(v.flavorNotes.map((n) => n.flavorNoteId));
@@ -1360,6 +1379,7 @@
             <div class="flavor-layout">
               <div>
                 <h4 class="muted" style="margin-bottom:12px">ĐIỂM CẢM QUAN (1 – 10)</h4>
+                ${flavorEstimateBox(v)}
                 ${SCORE_FIELDS.map(([key, label]) => `
                   <div class="score-row ${v[key] == null ? "unset" : ""}">
                     <span>${label}</span>
@@ -1391,45 +1411,45 @@
         return row.detail === "true" ? "best" : "ok";
     }
 
+    /** 12/12 Nguyên hạt: khách xay khi pha nên hợp mọi cách pha */
+    function isWholeBeanGrind(grindSizeId) {
+        const g = (state.lookups.grindSizes || []).find((x) => Number(x.id) === Number(grindSizeId));
+        return !!(g && g.detail);
+    }
+
+    /**
+     * 12/12 Tab "Gợi ý nổi bật". Cách pha của biến thể tự suy ra:
+     * xay sẵn = các cách pha hợp cỡ xay (danh mục brew_method_grind_sizes), nguyên hạt = mọi cách pha.
+     * Ở đây chỉ chọn tối đa 3 cách để nhấn mạnh theo khẩu vị (không bắt buộc). POS và trang khách hiện cách này lên đầu.
+     */
     function renderBrewTab() {
         const v = state.variant;
         const current = new Map(v.brewMethods.map((b) => [b.brewMethodId, b.note]));
-        const methods = state.lookups.brewMethods || [];
-        const suggested = methods.filter((m) => brewFit(m.id, v.grindSizeId) === "best");
-        // Chưa gán phương pháp nào -> tự tick sẵn các phương pháp khuyên dùng cho độ xay (chưa lưu)
-        const autoTick = v.brewMethods.length === 0 && suggested.length > 0;
-        const checked = (m) => current.has(m.id) || (autoTick && brewFit(m.id, v.grindSizeId) === "best");
+        const whole = isWholeBeanGrind(v.grindSizeId);
+        const methods = (state.lookups.brewMethods || []).filter((m) => whole || brewFit(m.id, v.grindSizeId));
         const fitTag = (m) => {
+            if (whole) return "";
             const fit = brewFit(m.id, v.grindSizeId);
             if (fit === "best") return `<span class="badge badge-ACTIVE" style="margin-left:6px">Hợp ${esc(v.grindName || "")}</span>`;
-            if (fit === "ok") return `<span class="badge badge-INACTIVE" style="margin-left:6px">Dùng được</span>`;
-            return "";
+            return `<span class="badge badge-INACTIVE" style="margin-left:6px">Dùng được</span>`;
         };
-        let hint;
         if (!v.grindSizeId) {
-            hint = "Biến thể chưa có độ xay nên chưa gợi ý được. Chọn độ xay ở nút <b>Sửa</b> để có gợi ý.";
-        } else if (!suggested.length) {
-            hint = `Danh mục chưa có phương pháp nào khai báo hợp với <b>${esc(v.grindName || "độ xay này")}</b>`
-                + " (VD nguyên hạt: khách tự xay) — hãy chọn tay.";
-        } else if (autoTick) {
-            hint = `Đã <b>tự tick sẵn</b> phương pháp hợp với <b>${esc(v.grindName)}</b> theo danh mục. Xem lại rồi bấm <b>Lưu</b> (chưa lưu).`;
-        } else {
-            hint = `Nhãn xanh = phương pháp khuyên dùng cho <b>${esc(v.grindName)}</b> theo danh mục.
-                <button type="button" class="btn btn-sm" id="brewSuggest">Chọn theo độ xay</button>`;
+            return `<div class="callout">Biến thể chưa có độ xay. Chọn độ xay ở nút <b>Sửa</b> trước.</div>`;
         }
+        const auto = whole
+            ? "Nguyên hạt: khách tự xay khi pha nên hợp mọi cách pha."
+            : `Xay sẵn <b>${esc(v.grindName || "")}</b>: hệ thống tự gợi ý ${methods.length} cách pha hợp cỡ xay này.`;
         return `
           <form id="brewForm">
-            <p class="muted">Gán phương pháp pha cho biến thể: chọn từ danh mục phương pháp pha (phần Danh mục quản lý),
-              có thể ghi chú riêng cho biến thể (liều, nhiệt độ, thời gian…).</p>
-            <div class="callout">${hint}</div>
+            <div class="callout">${auto} Ở đây chọn <b>tối đa 3</b> cách pha hợp khẩu vị nhất để đưa lên đầu ở quầy và trang khách. Không bắt buộc.</div>
             ${methods.length ? methods.map((m) => `
               <div class="brew-row">
-                <input type="checkbox" name="brewMethodId" value="${m.id}" ${checked(m) ? "checked" : ""}>
+                <input type="checkbox" name="brewMethodId" value="${m.id}" ${current.has(m.id) ? "checked" : ""}>
                 <div class="bname"><b>${esc(m.name)}</b>${fitTag(m)}<span>${esc(m.detail || "")}</span></div>
-                <input type="text" name="note_${m.id}" maxlength="500" placeholder="Ghi chú gợi ý (liều, nhiệt độ, thời gian...)"
-                       value="${esc(current.get(m.id) || "")}" ${checked(m) ? "" : "disabled"}>
-              </div>`).join("") : '<p class="muted">Chưa có phương pháp pha trong danh mục.</p>'}
-            <div class="form-foot"><button type="submit" class="btn btn-primary">Lưu phương pháp pha</button></div>
+                <input type="text" name="note_${m.id}" maxlength="500" placeholder="Ghi chú riêng: liều, nhiệt độ, thời gian"
+                       value="${esc(current.get(m.id) || "")}" ${current.has(m.id) ? "" : "disabled"}>
+              </div>`).join("") : '<p class="muted">Danh mục chưa có cách pha hợp cỡ xay này.</p>'}
+            <div class="form-foot"><button type="submit" class="btn btn-primary">Lưu gợi ý nổi bật</button></div>
           </form>`;
     }
 
@@ -1600,6 +1620,18 @@
             $$(".chip", flavorForm).forEach((chip) => {
                 chip.onclick = () => chip.classList.toggle("on");
             });
+            const fillBtn = $("#flavorEstimateFill", flavorForm);   // 12/12 điền điểm ước tính, chưa lưu
+            if (fillBtn) fillBtn.onclick = () => {
+                const e = state.flavorEstimate || {};
+                $$("input[type=range]", flavorForm).forEach((range) => {
+                    if (e[range.name] == null) return;
+                    range.value = e[range.name];
+                    range.dataset.set = "1";
+                    range.closest(".score-row").classList.remove("unset");
+                    range.nextElementSibling.textContent = range.value;
+                });
+                toast("Đã điền điểm ước tính. Chỉnh nếu cần rồi bấm Lưu");
+            };
             flavorForm.onsubmit = (e) => {
                 e.preventDefault();
                 const fields = { id: state.variantId };
@@ -1619,22 +1651,17 @@
         if (brewForm) {
             $$("input[type=checkbox]", brewForm).forEach((box) => {
                 box.onchange = () => {
+                    // 12/12 tối đa 3 gợi ý nổi bật
+                    if (box.checked && $$("input[type=checkbox]:checked", brewForm).length > 3) {
+                        box.checked = false;
+                        toast("Gợi ý nổi bật tối đa 3 cách pha", "error");
+                        return;
+                    }
                     const note = $(`[name=note_${box.value}]`, brewForm);
                     note.disabled = !box.checked;
                     if (box.checked) note.focus();
                 };
             });
-            const suggestBtn = $("#brewSuggest", brewForm);
-            if (suggestBtn) suggestBtn.onclick = () => {
-                // Tick các phương pháp khuyên dùng cho độ xay; giữ nguyên các ô đã tick
-                $$("input[type=checkbox]", brewForm).forEach((box) => {
-                    if (brewFit(box.value, state.variant.grindSizeId) === "best" && !box.checked) {
-                        box.checked = true;
-                        $(`[name=note_${box.value}]`, brewForm).disabled = false;
-                    }
-                });
-                toast("Đã tick theo độ xay — bấm Lưu để lưu");
-            };
             brewForm.onsubmit = (e) => {
                 e.preventDefault();
                 const fields = formToObject(new FormData(brewForm));

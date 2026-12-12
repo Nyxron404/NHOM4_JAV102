@@ -43,7 +43,7 @@ public class SalesProductDAO {
                 FROM v_lot_available a
                 JOIN lots lo ON lo.lot_id = a.lot_id
                 CROSS JOIN params
-                WHERE lo.sale_price IS NOT NULL AND lo.expiry_date > fn_sell_cutoff() AND a.on_hand_qty > 0
+                WHERE lo.sale_price IS NOT NULL AND lo.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(lo.lot_id) AND a.on_hand_qty > 0
             ), variant_weights AS (      -- khối lượng biến thể từng có lô CÓ GIÁ (kể cả đã hết hàng / hết hạn)
                 SELECT DISTINCT pil.variant_id, lo.weight_g
                 FROM lots lo
@@ -68,6 +68,8 @@ public class SalesProductDAO {
                    COALESCE(vs.nearest_expiry <= params.today + params.near_days, false)      AS has_near_expiry,
                    -- 12/12 độ hợp với dụng cụ pha: nguyên hạt luôn hợp (xay khi pha); xay sẵn theo brew_method_grind_sizes
                    CASE WHEN params.brew_method_id IS NULL THEN NULL
+                        WHEN EXISTS (SELECT 1 FROM variant_brew_methods f WHERE f.variant_id = v.variant_id
+                                       AND f.brew_method_id = params.brew_method_id) THEN 'FEATURED'   -- gợi ý nổi bật
                         WHEN g.is_whole_bean THEN 'WHOLE'
                         WHEN EXISTS (SELECT 1 FROM brew_method_grind_sizes b WHERE b.brew_method_id = params.brew_method_id
                                        AND b.grind_size_id = v.grind_size_id AND b.is_recommended) THEN 'BEST'
@@ -105,6 +107,8 @@ public class SalesProductDAO {
               AND (params.in_stock_only  IS NOT TRUE OR COALESCE(vs.sellable_qty, 0) > 0)
             -- Có chọn dụng cụ pha: xay đúng cỡ khuyên dùng lên đầu, rồi nguyên hạt, hợp được, không hợp cuối
             ORDER BY CASE WHEN params.brew_method_id IS NULL THEN 0
+                          WHEN EXISTS (SELECT 1 FROM variant_brew_methods f WHERE f.variant_id = v.variant_id
+                                         AND f.brew_method_id = params.brew_method_id) THEN 0
                           WHEN g.is_whole_bean THEN 2
                           WHEN EXISTS (SELECT 1 FROM brew_method_grind_sizes b WHERE b.brew_method_id = params.brew_method_id
                                          AND b.grind_size_id = v.grind_size_id AND b.is_recommended) THEN 1
@@ -129,7 +133,7 @@ public class SalesProductDAO {
         return findSellableCards(keyword, speciesName, wholeBean, regionId, roastLevelId, inStockOnly, null);
     }
 
-    /** 12/12: brewMethodId = dụng cụ pha của khách -> mỗi thẻ có brewFit (BEST / OK / WHOLE / NO), xếp hợp lên đầu */
+    /** 12/12: brewMethodId = dụng cụ pha của khách -> mỗi thẻ có brewFit (FEATURED / BEST / OK / WHOLE / NO), xếp hợp lên đầu */
     public List<SalesProductCard> findSellableCards(String keyword, String speciesName, Boolean wholeBean,
             Integer regionId, Integer roastLevelId, boolean inStockOnly, Integer brewMethodId) throws SQLException {
 
@@ -189,19 +193,20 @@ public class SalesProductDAO {
         String sql = """
                 SELECT a.variant_id, lo.weight_g, lo.lot_id, lo.lot_code, lo.expiry_date, lo.sale_price,
                        a.on_hand_qty, a.reserved_qty, GREATEST(a.available_qty, 0) AS qty,
-                       lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                       -- 12/12 cận hạn = giảm hương theo độ tươi, hoặc HSD trong số ngày cận hạn (lưới an toàn)
+                       (f.freshness = 'FADING'
+                        OR lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
-                                       WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_expiry,
+                                       WHERE setting_key = 'inventory.near_expiry_days'), 30)) AS near_expiry,
                        lo.roast_date, lo.grind_date, f.age_days, f.freshness, f.freshness_label, f.sell_rank,
-                       f.next_change_date
+                       f.next_change_date, f.sell_by_date
                 FROM v_lot_available a
                 JOIN lots lo ON lo.lot_id = a.lot_id
                 LEFT JOIN v_lot_freshness f ON f.lot_id = lo.lot_id   -- độ tươi theo ngày rang / ngày xay (12/12)
                 WHERE a.variant_id = ANY (?)
                   AND lo.sale_price IS NOT NULL                      -- lô chưa có giá: không lấy ra
                   AND lo.roast_date IS NOT NULL                      -- 12/12 thiếu ngày rang: chờ bổ sung
-                  AND lo.qc_status = 'PASSED'                        -- 12/12 chưa kiểm / kiểm không đạt: không bán
-                  AND lo.expiry_date > fn_sell_cutoff()              -- 3 ngày cuối: chờ xuất hủy, không bán
+                  AND lo.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(lo.lot_id)              -- 3 ngày cuối: chờ xuất hủy, không bán
                   AND a.on_hand_qty > 0
                 -- Cận hạn lên trước để kịp bán, sau đó lô ngon nhất, cùng mức thì HSD gần trước
                 ORDER BY near_expiry DESC, COALESCE(f.sell_rank, 5), lo.expiry_date, lo.lot_id
@@ -229,6 +234,7 @@ public class SalesProductDAO {
                     lot.put("freshness", rs.getString("freshness"));              // NO_DATE / RESTING / PEAK / GOOD / FADING / STALE
                     lot.put("freshnessLabel", rs.getString("freshness_label"));
                     lot.put("nextChangeDate", rs.getObject("next_change_date", java.time.LocalDate.class));
+                    lot.put("sellByDate", rs.getObject("sell_by_date", java.time.LocalDate.class));   // 12/12 hạn bán
                     c.getLots().add(lot);
                     if (kw != null && !kw.isEmpty() && c.getMatchedLotId() == null
                             && rs.getString("lot_code").toUpperCase().contains(kw)) {

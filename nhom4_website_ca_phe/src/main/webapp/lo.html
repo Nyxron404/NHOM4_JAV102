@@ -92,9 +92,9 @@
             <a class="btn gold" id="productLink" hidden>Xem trang sản phẩm &amp; cách pha</a>
         </div>
 
-        <!-- 12/12 Hộ chiếu lô -->
+        <!-- 12/12 Thành phần và cách pha -->
         <div class="card" id="passport" hidden>
-            <h2>Hộ chiếu lô</h2>
+            <h2>Thành phần và cách pha</h2>
             <dl id="passportInfo"></dl>
             <div id="blendBox" hidden><h3 class="sub-h">Thành phần blend</h3><ul class="plist" id="blendList"></ul></div>
             <div id="brewBox" hidden><h3 class="sub-h">Gợi ý pha</h3><ul class="plist" id="brewList"></ul></div>
@@ -184,7 +184,7 @@
         PEAK: "Đang trong thời gian ngon nhất",
         GOOD: "Vẫn ngon, nên dùng sớm",
         FADING: "Hương đã giảm so với lúc mới rang",
-        STALE: "Đã qua thời gian ngon nhất của cà phê đặc sản",
+        STALE: "Đã qua thời gian ngon nhất, cửa hàng ngừng bán lô này",
         NO_DATE: "Cửa hàng chưa ghi ngày rang"
     };
     function freshHtml(d) {
@@ -198,20 +198,11 @@
             + esc(tip) + esc(age) + whole;
     }
 
-    /* 12/12 Hộ chiếu lô: nguồn nhân của chính lô này, blend, kiểm hàng khi nhập, công thức pha */
+    /* 12/12 Thành phần và cách pha: độ cao vùng trồng, blend, công thức pha (nguồn gốc theo lô đã bỏ) */
     function renderPassport(d) {
-        var alt = d.altitudeM ? num(d.altitudeM) + " m"
-            : d.altitudeMinM ? num(d.altitudeMinM) + (d.altitudeMaxM ? "–" + num(d.altitudeMaxM) : "") + " m" : "";
-        var qc = d.qcResult === "PASSED" ? '<span class="fresh-tag fresh-PEAK">Đạt</span> ' + day(d.qcCheckedAt)
-                + (d.qcDefectPct != null ? " · hạt lỗi " + esc(d.qcDefectPct) + "%" : "")
-            : d.qcResult === "FAILED" ? '<span class="fresh-tag fresh-STALE">Không đạt</span>' : "";
+        var alt = d.altitudeMinM ? num(d.altitudeMinM) + (d.altitudeMaxM ? "–" + num(d.altitudeMaxM) : "") + " m" : "";
         $("passportInfo").innerHTML = rows([
-            ["Nguồn nhân", esc(d.sourceName)],
-            ["Chủ vườn, HTX", esc(d.producerName)],
-            ["Vùng của nguồn", esc(d.sourceRegionName)],
-            ["Độ cao", esc(alt)],
-            ["Mùa vụ", esc(d.harvestSeason)],
-            ["Kiểm khi nhập", qc],
+            ["Độ cao vùng trồng", esc(alt)],
         ]);
         var blend = d.blend || [];
         $("blendBox").hidden = !blend.length;
@@ -224,11 +215,11 @@
         $("brewBox").hidden = !brew.length;
         $("brewList").innerHTML = brew.map(function (b) {
             var line = [b.coffeeWaterRatio, b.waterTempC ? b.waterTempC + "°C" : "", b.brewTime].filter(Boolean).join(" · ");
-            return "<li><b>" + esc(b.methodName) + "</b> " + esc(line)
+            return "<li><b>" + esc(b.methodName) + "</b>" + (b.isFeatured ? ' <span class="fresh-tag fresh-PEAK">Nên thử</span>' : "") + " " + esc(line)
                 + (d.isWholeBean !== false && b.grindHint ? '<div class="muted">Xay ' + esc(b.grindHint.toLowerCase()) + " trước khi pha</div>" : "")
                 + (b.note ? '<div class="muted">' + esc(b.note) + "</div>" : "") + "</li>";
         }).join("");
-        $("passport").hidden = !(d.sourceName || d.harvestSeason || qc || blend.length || brew.length);
+        $("passport").hidden = !(alt || blend.length || brew.length);
     }
 
     function render(d) {
@@ -275,6 +266,7 @@
             $("stockQty").textContent = num(d.quantityOnHand) + " gói";
             $("internalInfo").innerHTML = rows([
                 ["Mã biến thể", esc(d.sku)],   // [3 lớp] không còn SKU, sku = mã biến thể
+                ["Hạn bán", esc(day(d.sellByDate))],   // 12/12 sớm hơn trong HSD trừ 3 ngày và mốc ngừng bán theo độ tươi
                 ["Giá nhập / gói", esc(money(d.unitCost))],
                 ["Nhà cung cấp", esc(d.supplierName)],
                 ["Phiếu nhập", esc((d.purchaseInvoiceNo || "") + (d.purchaseInvoiceDate ? " · " + day(d.purchaseInvoiceDate) : ""))],

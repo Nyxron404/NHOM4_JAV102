@@ -102,8 +102,8 @@ public class NotificationDAO {
     }
 
     /**
-     * 12/12 Độ tươi cà phê: lô còn tồn, đang bán được (đủ thông tin, kiểm hàng đạt, chưa tới mốc xuất hủy)
-     * vừa sang "Giảm hương" (FADING) hoặc "Ngừng bán đặc sản" (STALE). Mỗi lô báo 1 lần cho mỗi mức.
+     * 12/12 Độ tươi cà phê: lô còn tồn, đang bán được (đủ thông tin, chưa tới mốc xuất hủy)
+     * vừa sang "Giảm hương" (FADING, coi là cận hạn) hoặc "Ngừng bán" (STALE, quầy chặn bán, sang chờ xuất hủy). Mỗi lô báo 1 lần cho mỗi mức.
      * Nguyên hạt tính từ ngày rang, xay sẵn từ ngày xay (view v_lot_freshness).
      */
     public int detectFreshness() throws SQLException {
@@ -115,16 +115,17 @@ public class NotificationDAO {
                            || CASE WHEN f.freshness = 'FADING'
                                    THEN 'đã giảm hương, ' || f.age_days || ' ngày sau '
                                         || CASE WHEN f.is_whole_bean THEN 'rang' ELSE 'xay' END
-                                        || ', còn ' || s.quantity_on_hand || ' túi: ưu tiên bán hoặc giảm giá'
+                                        || ', còn ' || s.quantity_on_hand || ' túi, bán đến ' || to_char(f.sell_by_date, 'DD/MM')
+                                        || ': ưu tiên bán hoặc giảm giá'
                                    ELSE 'đã quá ' || f.stop_days || ' ngày sau '
                                         || CASE WHEN f.is_whole_bean THEN 'rang' ELSE 'xay' END
-                                        || ', còn ' || s.quantity_on_hand || ' túi: không nên bán như cà phê đặc sản' END
+                                        || ', còn ' || s.quantity_on_hand || ' túi: đã ngừng bán, chờ xuất hủy' END
                     FROM v_lot_stock s
                     JOIN lots l ON l.lot_id = s.lot_id
                     JOIN v_lot_freshness f ON f.lot_id = s.lot_id
                     WHERE s.quantity_on_hand > 0
                       AND f.freshness IN ('FADING', 'STALE')
-                      AND l.qc_status = 'PASSED' AND l.roast_date IS NOT NULL AND l.sale_price IS NOT NULL
+                      AND l.roast_date IS NOT NULL AND l.sale_price IS NOT NULL
                       AND s.expiry_date > {CUT}   -- tới mốc xuất hủy thì đã có thông báo EXPIRED
                       AND NOT EXISTS (SELECT 1 FROM notifications n
                                       WHERE n.lot_id = s.lot_id AND n.notification_type = f.freshness)

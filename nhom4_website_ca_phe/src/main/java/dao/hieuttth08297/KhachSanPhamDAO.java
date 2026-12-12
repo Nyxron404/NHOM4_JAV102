@@ -133,13 +133,12 @@ public class KhachSanPhamDAO {
     private Map<Integer, List<CachPha>> loadBrews(Connection con, int productId) throws SQLException {
         Map<Integer, List<CachPha>> map = new HashMap<>();
         try (PreparedStatement ps = con.prepareStatement("""
-                SELECT vbm.variant_id, vbm.note, bm.method_name, bm.coffee_water_ratio,
-                       bm.water_temp_c, bm.brew_time, bm.guide
-                FROM variant_brew_methods vbm
-                JOIN brew_methods bm ON bm.brew_method_id = vbm.brew_method_id
+                SELECT vbm.variant_id, vbm.note, vbm.method_name, vbm.coffee_water_ratio,
+                       vbm.water_temp_c, vbm.brew_time, vbm.guide
+                FROM v_variant_brew vbm            -- 12/12 cách pha suy từ cỡ xay, gợi ý nổi bật lên đầu
                 JOIN product_variants v ON v.variant_id = vbm.variant_id
                 WHERE v.product_id = ? AND v.status = 'ACTIVE'
-                ORDER BY bm.method_name""")) {
+                ORDER BY vbm.is_featured DESC, vbm.method_name""")) {
             ps.setInt(1, productId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {

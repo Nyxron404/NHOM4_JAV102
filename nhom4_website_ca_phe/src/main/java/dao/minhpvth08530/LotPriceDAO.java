@@ -71,7 +71,7 @@ public class LotPriceDAO {
                             l.expiry_date < CURRENT_DATE AS is_expired,
                             -- quầy chỉ bán lô có giá, còn hàng, HSD sau mốc fn_sell_cutoff() (cùng điều kiện trang Bán hàng)
                             (l.sale_price IS NOT NULL AND s.quantity_on_hand > 0
-                             AND l.expiry_date > fn_sell_cutoff()) AS is_sellable,
+                             AND l.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(l.lot_id)) AS is_sellable,
                             nx.sale_price AS pending_price, nx.changed_at AS pending_at
                      FROM lots l
                      JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id

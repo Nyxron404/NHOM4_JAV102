@@ -47,11 +47,11 @@ public class ProductVariantDAO {
                 SELECT COUNT(*) AS lot_count,
                        -- lô còn hàng, còn hạn bán (HSD sau fn_sell_cutoff()) nhưng chưa có giá: quầy không bán được
                        COUNT(*) FILTER (WHERE s.quantity_on_hand > 0 AND l.sale_price IS NULL
-                                          AND l.expiry_date > fn_sell_cutoff()) AS unpriced_lot_count,
+                                          AND l.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(l.lot_id)) AS unpriced_lot_count,
                        -- giá của lô quầy sẽ bán trước (FIFO theo hạn dùng), cùng điều kiện trang Bán hàng
                        (ARRAY_AGG(l.sale_price ORDER BY l.expiry_date, l.lot_id)
                             FILTER (WHERE s.quantity_on_hand > 0 AND l.sale_price IS NOT NULL
-                                      AND l.expiry_date > fn_sell_cutoff()))[1] AS current_price
+                                      AND l.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(l.lot_id)))[1] AS current_price
                 FROM lots l
                 JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                 JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
@@ -68,7 +68,7 @@ public class ProductVariantDAO {
                       JOIN v_lot_stock s ON s.lot_id = l.lot_id
                       WHERE pil.variant_id = v.variant_id AND pi.status <> 'CANCELLED'
                         AND l.weight_g IS NOT NULL AND s.quantity_on_hand > 0
-                        AND l.sale_price IS NOT NULL AND l.expiry_date > fn_sell_cutoff()
+                        AND l.sale_price IS NOT NULL AND l.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(l.lot_id)
                       ORDER BY l.weight_g, l.expiry_date, l.lot_id) w
             ) pw ON true
             LEFT JOIN growing_regions r ON r.region_id = v.region_id
@@ -801,7 +801,7 @@ public class ProductVariantDAO {
     }
 
     /**
-     * UC70 - Gán phương pháp pha gợi ý. Map truyền vào là trạng thái cuối cùng:
+     * UC70 - Gán "Gợi ý nổi bật" (12/12: cách pha đầy đủ tự suy từ cỡ xay, xem v_variant_brew). Map truyền vào là trạng thái cuối cùng:
      * khóa = brew_method_id, giá trị = ghi chú (có thể rỗng). Phương pháp pha không còn trong map bị bỏ.
      */
     public void setBrewMethods(int variantId, Map<Integer, String> notesByBrewMethod)
@@ -809,6 +809,8 @@ public class ProductVariantDAO {
         for (String note : notesByBrewMethod.values()) {
             DaoSupport.optionalText(note, "Ghi chú phương pháp pha", 500);
         }
+        // 12/12 Gợi ý nổi bật: tối đa 3; cách pha phải hợp dạng của biến thể (trigger variant_brew_check kiểm thêm)
+        if (notesByBrewMethod.size() > 3) throw new IllegalArgumentException("Gợi ý nổi bật tối đa 3 cách pha");
         try (Connection connection = DaoSupport.openConnection()) {
             DaoSupport.inTransaction(connection, c -> {
                 try (PreparedStatement statement = c.prepareStatement("""
@@ -992,6 +994,30 @@ public class ProductVariantDAO {
 
     /** Một thành phần blend: vùng, giống, sơ chế (đều có thể trống), tỉ lệ %, ghi chú */
     public record BlendPart(Integer regionId, Integer varietyId, Integer processId, java.math.BigDecimal percent, String note) {}
+
+    /**
+     * 12/12 Điểm vị ước tính: 5 + cộng trừ theo loài, giống, sơ chế, mức rang, độ cao (bảng flavor_modifiers),
+     * kẹp 1..10. Khóa giống tên trường điểm của biến thể (aromaScore...) + detail = các yếu tố đã tính.
+     */
+    public Map<String, Object> flavorEstimate(int variantId) throws SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        try (Connection connection = DaoSupport.openConnection();
+             PreparedStatement ps = connection.prepareStatement("SELECT * FROM fn_flavor_estimate(?)")) {
+            ps.setInt(1, variantId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    m.put("aromaScore", rs.getInt("aroma"));
+                    m.put("acidityScore", rs.getInt("acidity"));
+                    m.put("sweetnessScore", rs.getInt("sweetness"));
+                    m.put("bitternessScore", rs.getInt("bitterness"));
+                    m.put("bodyScore", rs.getInt("body"));
+                    m.put("aftertasteScore", rs.getInt("aftertaste"));
+                    m.put("detail", rs.getString("detail"));
+                }
+            }
+        }
+        return m;
+    }
 
     /** Thành phần blend của biến thể (rỗng = cà phê đơn nguồn) kèm tên để hiển thị */
     public List<Map<String, Object>> findBlend(int variantId) throws SQLException {

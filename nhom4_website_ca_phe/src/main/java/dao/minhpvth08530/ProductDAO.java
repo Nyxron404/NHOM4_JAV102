@@ -53,9 +53,9 @@ public class ProductDAO {
                        FROM v_variant_weight_stock GROUP BY variant_id) ws ON ws.variant_id = v.variant_id
             LEFT JOIN (SELECT pil.variant_id,
                               COUNT(*) FILTER (WHERE s.quantity_on_hand > 0 AND l.sale_price IS NULL
-                                                 AND l.expiry_date > fn_sell_cutoff()) AS unpriced_lot_count,
+                                                 AND l.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(l.lot_id)) AS unpriced_lot_count,
                               BOOL_OR(l.sale_price IS NOT NULL AND s.quantity_on_hand > 0
-                                      AND l.expiry_date > fn_sell_cutoff()) AS sellable
+                                      AND l.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(l.lot_id)) AS sellable
                        FROM lots l
                        JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                        JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id

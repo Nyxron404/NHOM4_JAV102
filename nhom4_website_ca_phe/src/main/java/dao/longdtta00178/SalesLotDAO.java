@@ -57,7 +57,7 @@ public class SalesLotDAO {
 
                 // 1. Lô + biến thể + giá bán của LÔ (mỗi lô nhập có giá riêng)
                 String sql = """
-                        SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.roast_date, lo.qc_status, pil.variant_id, fn_sell_cutoff() AS cutoff,
+                        SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.roast_date, pil.variant_id, fn_sell_cutoff() AS cutoff,
                                v.status AS variant_status, v.variant_name, lo.weight_g, lo.sale_price,
                                f.freshness, f.age_days, f.is_whole_bean, f.rest_days, f.next_change_date,
                                (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
@@ -106,15 +106,16 @@ public class SalesLotDAO {
                         if (rs.getObject("roast_date") == null) {        // 12/12: thiếu ngày rang = chờ bổ sung
                             throw new IllegalArgumentException("Lô " + code + " chưa có ngày rang, bổ sung ở trang Nhập hàng trước khi bán");
                         }
-                        if (!"PASSED".equals(rs.getString("qc_status"))) {   // 12/12: phiếu kiểm hàng khi nhập
-                            throw new IllegalArgumentException("Lô " + code + ("FAILED".equals(rs.getString("qc_status"))
-                                    ? " kiểm hàng không đạt, không bán" : " chưa kiểm hàng, kiểm ở trang Nhập hàng trước khi bán"));
-                        }
                         if (exp.isBefore(LocalDate.now(VIETNAM))) {
                             throw new IllegalArgumentException("Lô " + code + " đã hết hạn, không bán");
                         }
                         if (!exp.isAfter(rs.getObject("cutoff", LocalDate.class))) {     // 3 ngày cuối
                             throw new IllegalArgumentException("Lô " + code + " sắp hết hạn, đã vào danh sách chờ xuất hủy, không bán");
+                        }
+                        if ("STALE".equals(rs.getString("freshness"))) {               // 12/12 quá mốc ngừng bán theo độ tươi
+                            throw new IllegalArgumentException("Lô " + code + " đã quá hạn bán theo độ tươi ("
+                                    + rs.getObject("age_days") + " ngày sau " + (rs.getBoolean("is_whole_bean") ? "rang" : "xay")
+                                    + "), đã vào danh sách chờ xuất hủy, không bán");
                         }
                         freshWarning = freshnessWarning(code, rs.getString("freshness"), (Integer) rs.getObject("age_days"),
                                 rs.getBoolean("is_whole_bean"), (Integer) rs.getObject("rest_days"),
@@ -229,6 +230,7 @@ public class SalesLotDAO {
 
     /**
      * Cảnh báo độ tươi khi thêm lô vào đơn (12/12). Không chặn bán, chỉ nhắc nhân viên nói với khách.
+     * STALE (quá mốc ngừng bán) bị chặn trước khi tới đây.
      * Mốc ngày ở system_settings fresh.whole.* (nguyên hạt) / fresh.ground.* (xay sẵn), tính trong v_lot_freshness.
      */
     static String freshnessWarning(String code, String freshness, Integer ageDays, boolean wholeBean,
@@ -242,8 +244,6 @@ public class SalesLotDAO {
                     + restDays + " ngày" + (nextChange == null ? "" : " (từ " + nextChange.format(DMY) + ")")
                     + " mới pha ngon. Nhắc khách để vài ngày trước khi pha.";
             case "FADING" -> "Lô " + code + " " + kind + " đã giảm hương" + age + ". Nên báo khách hoặc giảm giá.";
-            case "STALE" -> "Lô " + code + " " + kind + " đã quá thời gian bán giá đặc sản" + age
-                    + ". Chỉ nên bán xả hoặc xuất hủy.";
             default -> null;                                        // PEAK, GOOD: không nhắc
         };
     }
@@ -426,6 +426,15 @@ public class SalesLotDAO {
                 throw new IllegalArgumentException("Lô " + n.code() + " đã vào danh sách chờ xuất hủy (HSD "
                         + n.expiry().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
                         + "), bỏ khỏi đơn rồi chọn lô khác");
+            }
+            try (PreparedStatement ps = con.prepareStatement("SELECT fn_lot_stale(?)")) {   // 12/12 quá hạn bán theo độ tươi
+                ps.setLong(1, n.lotId());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next() && rs.getBoolean(1)) {
+                        throw new IllegalArgumentException("Lô " + n.code()
+                                + " đã quá hạn bán theo độ tươi, bỏ khỏi đơn rồi chọn lô khác");
+                    }
+                }
             }
             int stock = lotStock(con, n.lotId());
             int over = n.qty() - Math.max(stock, 0);          // số túi bán vượt tồn

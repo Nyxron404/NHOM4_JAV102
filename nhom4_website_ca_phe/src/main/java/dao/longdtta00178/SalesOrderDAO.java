@@ -46,7 +46,7 @@ public class SalesOrderDAO {
             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
             JOIN stock_movements m          ON m.lot_id = lo.lot_id
             WHERE pil.variant_id = ?
-              AND lo.expiry_date > fn_sell_cutoff()             -- 3 ngày cuối: chờ xuất hủy, không bán
+              AND lo.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(lo.lot_id)             -- 3 ngày cuối: chờ xuất hủy, không bán
             """;
 
     /* =========================================================
@@ -299,7 +299,7 @@ public class SalesOrderDAO {
                         JOIN stock_movements m          ON m.lot_id = lo.lot_id
                         WHERE pil.variant_id = l.variant_id
                           AND lo.weight_g IS NOT DISTINCT FROM l.weight_g          -- cùng khối lượng của dòng
-                          AND lo.expiry_date > fn_sell_cutoff()) AS max_qty
+                          AND lo.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(lo.lot_id)) AS max_qty
                 FROM sales_invoice_lines l
                 JOIN product_variants v ON v.variant_id = l.variant_id
                 JOIN grind_sizes g      ON g.grind_size_id = v.grind_size_id

@@ -4,7 +4,7 @@
    Đọc ảnh AI: ../../minhpvth08530/ai-stock-in (action=scan, phần Minh)
    Thanh %, nút Hủy, xoay/cắt ảnh, tô vàng ô AI không chắc, cảnh báo ảnh trùng: dùng
    window.MinhAiScan (assets/js/minhpvth08530-ai-quet-anh.js, phần Minh, 10/12/2026)
-   Tab theo hash: #phieu, #nhap, #cho. Modal: #m-phieu, #m-lo, #m-tach, #m-kiem (kiểm hàng 12/12)
+   Tab theo hash: #phieu, #nhap, #cho. Modal: #m-phieu, #m-lo, #m-tach
    Sửa 10/12 (minhpvth08530, theo yêu cầu Kai): ô chọn biến thể có lọc (window.MinhVariantPicker),
    nút phóng to ảnh, bỏ Ghi chú + Chiết khấu, tách Giá vốn / Giá bán (giá bán không thấp hơn giá vốn).
    ===================================================================== */
@@ -98,16 +98,6 @@ async function loadLookups() {
     st.suppliers = d.suppliers || [];
     st.variants = d.variants || [];
     st.mappings = d.mappings || [];
-    st.sources = d.sources || [];
-    st.regions = d.regions || [];
-    $("#eSource").innerHTML = `<option value="">Theo vùng trồng của biến thể</option>`
-        + st.sources.map((x) => `<option value="${x.id}">${esc(x.name)}${x.regionName ? " · " + esc(x.regionName) : ""}</option>`).join("")
-        + `<option value="NEW">Nguồn mới…</option>`;
-    $("#eSrcRegion").innerHTML = `<option value="">Chọn vùng</option>`
-        + st.regions.map((x) => `<option value="${x.id}">${esc(x.name)}${x.provinceName ? " · " + esc(x.provinceName) : ""}</option>`).join("");
-    st.qcWhole = d.qcWhole || [];
-    st.qcGround = d.qcGround || [];
-    st.qcMaxDefect = d.qcMaxDefectPct;
     $("#cntPending").textContent = d.pendingLots || 0;
     const sup = st.suppliers.map((s) => `<option value="${s.id}">${esc(s.name)}${s.phone ? " · " + esc(s.phone) : ""}</option>`).join("");
     ["#fSupplier", "#pSupplier"].forEach((id) => {
@@ -181,6 +171,11 @@ async function openInvoice(id) {
               <td class="num money fw-bold">${money(l.lineTotal)}</td>
               <td>${l.variantName ? esc(l.variantName) + (l.variantWeightG ? ` ${l.variantWeightG}g` : "") : `<span class="nh-tag-wait">Chưa gán</span>`}</td>
             </tr>
+            <tr class="nh-lotrow"><td></td><td colspan="6">
+              <i class="bi bi-box-seam"></i> Nhận hàng:
+              ${l.receiveIssue ? `<span class="nh-tag-bad">Có túi lỗi</span> ` : ""}${l.receiveNote ? esc(l.receiveNote) : `<span class="muted">Không ghi chú</span>`}
+              <button class="btn btn-sm" data-rnote='${esc(JSON.stringify({ lineId: l.lineId, note: l.receiveNote || "", issue: !!l.receiveIssue }))}'><i class="bi bi-pencil"></i> Sửa</button>
+            </td></tr>
             ${l.lots.map((lo) => lotRow(lo, l)).join("")}`).join("");
     } catch (e) {
         $("#dTitle").textContent = e.message;
@@ -193,7 +188,6 @@ function lotMissing(lo, variantId) {
     if (!lo.expiryDate) m.push("HSD");
     if (!lo.roastDate) m.push("ngày rang");      // 12/12 độ tươi tính từ ngày rang
     if (lo.salePrice == null) m.push("giá bán");
-    if (lo.qcStatus && lo.qcStatus !== "PASSED") m.push(lo.qcStatus === "FAILED" ? "kiểm hàng đạt" : "kiểm hàng");   // 12/12
     return m;
 }
 
@@ -213,7 +207,6 @@ function lotRow(lo, line) {
           <button class="btn btn-sm" data-edit="${lo.lotId}" data-line='${esc(JSON.stringify({ itemName: line.itemName, variantId: line.variantId, unitCost: line.netUnitCost ?? line.unitPrice }))}'
                   data-lot='${esc(JSON.stringify(lo))}'><i class="bi bi-pencil"></i> Bổ sung</button>
           ${lo.quantityOnHand > 1 ? `<button class="btn btn-sm" data-split='${esc(JSON.stringify(lo))}'><i class="bi bi-scissors"></i> Tách</button>` : ""}
-          ${lo.qcStatus && lo.qcStatus !== "PASSED" ? `<button class="btn btn-sm" data-qc='${esc(JSON.stringify({ ...lo, itemName: line.itemName, variantId: line.variantId, variantName: line.variantName }))}'><i class="bi bi-clipboard-check"></i> Kiểm hàng</button>` : ""}
         </td></tr>`;
 }
 
@@ -561,8 +554,9 @@ async function submit(e) {
      "invoiceNo", "invoiceDate", "paperTotal"].forEach((id) => fd.append(id, $("#" + id).value.trim()));
     fd.append("ai", st.ai ? "1" : "0");
     rows.forEach((tr) => {
-        ["itemName", "unit", "variantId", "quantity", "unitPrice", "salePrice", "weightG", "expiryDate", "roastDate", "grindDate"]
-            .forEach((n) => fd.append(n, f(tr, n).value.trim()));
+        ["itemName", "unit", "variantId", "quantity", "unitPrice", "salePrice", "weightG", "expiryDate", "roastDate", "grindDate",
+         "receiveNote"].forEach((n) => fd.append(n, f(tr, n).value.trim()));
+        fd.append("receiveIssue", f(tr, "receiveIssue").checked ? "1" : "0");   // 12/12 có túi lỗi khi nhận
     });
     if (st.file) fd.append("image", st.file);   // lưu ảnh gốc, không phải ảnh đã xoay / cắt
     if (st.dup) fd.append("force", "1");         // đã hỏi ở hộp xác nhận trên
@@ -597,7 +591,7 @@ function bad(el, msg) { toast(msg, "error"); el.focus(); return false; }
 
 /* ============================== LÔ CHỜ BỔ SUNG ============================== */
 async function loadPending() {
-    $("#pendRows").innerHTML = `<tr><td colspan="12" class="muted">Đang tải…</td></tr>`;
+    $("#pendRows").innerHTML = `<tr><td colspan="11" class="muted">Đang tải…</td></tr>`;
     try {
         st.pending = await call({ action: "pending", q: $("#pQ").value.trim(), supplierId: $("#pSupplier").value,
                                   missing: $("#pMissing").value });
@@ -614,17 +608,15 @@ async function loadPending() {
               <td>${p.roastDate ? day(p.roastDate) : `<span class="nh-tag-wait">Thiếu</span>`}${p.grindDate ? `<div class="muted small">xay ${day(p.grindDate)}</div>` : ""}</td>
               <td class="num muted">${p.unitCost != null ? money(p.unitCost) : ""}</td>
               <td class="num">${p.salePrice != null ? `<span class="money">${money(p.salePrice)}</span>` : `<span class="nh-tag-wait">Thiếu</span>`}</td>
-              <td>${qcTag(p.qcStatus)}</td>
               <td class="text-end text-nowrap">
-                ${p.missingQc ? `<button class="btn btn-sm" data-pqc="${p.lotId}"><i class="bi bi-clipboard-check"></i> Kiểm hàng</button>` : ""}
                 <button class="btn btn-sm" data-pedit="${p.lotId}"><i class="bi bi-pencil"></i> Bổ sung</button>
                 ${p.quantityOnHand > 1 ? `<button class="btn btn-sm" data-psplit="${p.lotId}"><i class="bi bi-scissors"></i> Tách</button>` : ""}
               </td>
-            </tr>`).join("") : `<tr><td colspan="12" class="muted">Không có lô nào chờ bổ sung</td></tr>`;
+            </tr>`).join("") : `<tr><td colspan="11" class="muted">Không có lô nào chờ bổ sung</td></tr>`;
         $("#chkAll").checked = false;
         updateBulk();
     } catch (e) {
-        $("#pendRows").innerHTML = `<tr><td colspan="12" class="nh-bad">${esc(e.message)}</td></tr>`;
+        $("#pendRows").innerHTML = `<tr><td colspan="11" class="nh-bad">${esc(e.message)}</td></tr>`;
     }
 }
 function checkedLots() { return $$(".chkLot:checked").map((c) => c.value); }
@@ -667,12 +659,6 @@ function openEdit(lot, itemName, variantId, unitCost) {
     $("#eRoast").value = lot.roastDate || "";
     $("#eGrind").value = lot.grindDate || "";
     $("#ePrice").value = lot.salePrice != null ? Number(lot.salePrice).toLocaleString("vi-VN") : "";
-    // 12/12 nguồn gốc
-    st.editOrigin = { sourceId: lot.sourceId ? String(lot.sourceId) : "", harvest: lot.harvestSeason || "" };
-    $("#eSource").value = st.editOrigin.sourceId;
-    $("#eHarvest").value = st.editOrigin.harvest;
-    ["#eSrcName", "#eSrcRegion", "#eSrcProducer", "#eSrcAlt"].forEach((s) => { $(s).value = ""; });
-    $("#eNewSource").hidden = true;
     editMargin();
     location.hash = "#m-lo";
 }
@@ -690,18 +676,6 @@ function editMargin() {
 async function saveEdit() {
     if (!editMargin()) return toast("Giá bán không được thấp hơn giá vốn", "error");
     try {
-        // 12/12 nguồn gốc: chỉ gửi khi đổi
-        const src = $("#eSource").value, harvest = $("#eHarvest").value.trim();
-        if (src !== st.editOrigin.sourceId || harvest !== st.editOrigin.harvest) {
-            await call({ action: "origin", lotIds: st.editLots.join(","), sourceId: src === "NEW" ? "" : src,
-                         sourceName: src === "NEW" ? $("#eSrcName").value.trim() : "",
-                         regionId: $("#eSrcRegion").value, producerName: $("#eSrcProducer").value.trim(),
-                         altitudeM: $("#eSrcAlt").value, harvestSeason: harvest }, true);
-            st.editOrigin = { sourceId: src, harvest: harvest };
-        }
-        const nothing = !$("#eVariant").value && !$("#eExpiry").value && !$("#eRoast").value && !$("#eGrind").value
-            && !digits($("#ePrice").value);
-        if (nothing) { toast("Đã ghi nguồn gốc", "success"); await afterLotChange(); return; }
         const d = await call({ action: "updateLots", lotIds: st.editLots.join(","), variantId: $("#eVariant").value,
                                expiryDate: $("#eExpiry").value, roastDate: $("#eRoast").value,
                                grindDate: $("#eGrind").value,
@@ -730,79 +704,21 @@ async function doSplit() {
         await afterLotChange();
     } catch (e) { toast(e.message, "error"); }
 }
-/* ============================== KIỂM HÀNG KHI NHẬP (12/12) ==============================
-   Nguyên hạt và xay sẵn có bộ tiêu chí riêng (server trả trong lookups). Lô chưa kiểm / không đạt: không bán. */
-function qcTag(status) {
-    return status === "PASSED" ? `<span class="nh-tag-ok">Đạt</span>`
-        : status === "FAILED" ? `<span class="nh-tag-bad">Không đạt</span>`
-        : `<span class="nh-tag-wait">Chưa kiểm</span>`;
-}
-async function openQc(lot) {
-    const v = lot.variantId ? variantById(lot.variantId) : null;
-    if (!lot.variantId) { toast("Lô chưa gán biến thể: bổ sung biến thể trước để biết kiểm theo nguyên hạt hay xay sẵn", "error"); return; }
-    const whole = lot.wholeBean != null ? lot.wholeBean : !(v && v.wholeBean === false);
-    st.qcLot = { ...lot, whole: whole };
+/* 12/12 Ghi chú nhận hàng: nhìn ngoài túi (đủ số, van, niêm, nhãn có ngày rang), không mở túi.
+   Túi lỗi xử lý bằng xuất hủy / trả NCC, không chặn bán cả lô. */
+async function editReceiveNote(r) {
+    $("#rNote").value = r.note;
+    $("#rIssue").checked = r.issue;
+    st.rnoteLine = r.lineId;
     st.editBack = location.hash;
-    $("#qCode").textContent = lot.lotCode;
-    $("#qInfo").innerHTML = `${esc(lot.variantName || (v && v.name) || lot.itemName || "")}
-        · <b>${whole ? "Nguyên hạt" : "Xay sẵn"}</b>
-        · rang ${lot.roastDate ? day(lot.roastDate) : "<i>chưa có</i>"}${lot.grindDate ? ` · xay ${day(lot.grindDate)}` : ""}`;
-    let group = "";
-    $("#qcRows").innerHTML = (whole ? st.qcWhole : st.qcGround).map((c) => {
-        const head = c.group !== group ? `<tr class="nh-qc-group"><td colspan="2">${esc(c.group)}</td></tr>` : "";
-        group = c.group;
-        return head + `<tr>
-            <td><div class="fw-bold">${esc(c.label)}</div><div class="muted small">${esc(c.how)}</div>
-                <input type="text" class="nh-qc-note" name="note_${c.key}" maxlength="200" placeholder="Không đạt: ghi điểm khác lạ" hidden /></td>
-            <td class="text-nowrap">
-              <label class="nh-qc-pick"><input type="radio" name="ok_${c.key}" value="1" /> Đạt</label>
-              <label class="nh-qc-pick"><input type="radio" name="ok_${c.key}" value="0" /> Không đạt</label>
-            </td></tr>`;
-    }).join("");
-    $("#qDefectBox").hidden = !whole;
-    $("#qDefect").value = "";
-    $("#qDefectHint").textContent = st.qcMaxDefect != null ? "Đạt khi không quá " + st.qcMaxDefect + "%" : "";
-    $("#qNote").value = "";
-    $("#qHistory").innerHTML = "";
-    qcState();
-    location.hash = "#m-kiem";
-    try {
-        const h = await call({ action: "qcHistory", lotId: lot.lotId });
-        $("#qHistory").innerHTML = h.length ? `<div class="fw-bold mb-1">Các lần kiểm trước</div>` + h.map((x) => `
-            <div class="nh-qc-hist">${qcTag(x.result)} ${day(x.checkedAt)} · ${esc(x.checkedByName || "")}
-              ${x.lotId !== lot.lotId ? ` · <span class="muted">lô gốc ${esc(x.lotCode)}</span>` : ""}
-              ${x.defectPct != null ? ` · hạt lỗi ${x.defectPct}%` : ""}${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ""}</div>`).join("") : "";
-    } catch (e) { /* lịch sử không bắt buộc */ }
+    location.hash = "#m-nhan";
 }
-/** Kết quả dự kiến khi đang đánh giá: hiện ô ghi chú mục không đạt */
-function qcState() {
-    let total = 0, done = 0, failed = 0;
-    $$("#qcRows tr").forEach((tr) => {
-        const pick = tr.querySelector("input[type=radio]:checked");
-        const note = tr.querySelector(".nh-qc-note");
-        if (!note) return;
-        total++;
-        if (pick) done++;
-        if (pick && pick.value === "0") failed++;
-        note.hidden = !(pick && pick.value === "0");
-    });
-    const d = $("#qDefect").value.trim();
-    const overDefect = st.qcLot && st.qcLot.whole && d !== "" && st.qcMaxDefect != null && Number(d) > Number(st.qcMaxDefect);
-    const fail = failed > 0 || overDefect;
-    $("#qResult").innerHTML = done < total ? `<span class="nh-tag-wait">Còn ${total - done}/${total} mục</span>`
-        : fail ? `<span class="nh-tag-bad">Không đạt</span> Lô giữ ở Chờ bổ sung, không bán. Ghi kết luận, cách xử lý.`
-        : `<span class="nh-tag-ok">Đạt</span> Lô được bán khi đủ thông tin khác.`;
-}
-async function saveQc() {
-    const p = { action: "qc", lotId: st.qcLot.lotId, defectPct: $("#qDefect").value.trim(), note: $("#qNote").value.trim() };
-    $$("#qcRows input[type=radio]:checked").forEach((r) => { p[r.name] = r.value; });
-    $$("#qcRows .nh-qc-note").forEach((n) => { if (!n.hidden && n.value.trim()) p[n.name] = n.value.trim(); });
+async function saveReceiveNote() {
     try {
-        const d = await call(p, true);
-        toast(d.message, d.check && d.check.result === "PASSED" ? "success" : "warn");
-        const ready = d.check ? d.check.readyLotIds : [];
+        const d = await call({ action: "receiveNote", lineId: st.rnoteLine, note: $("#rNote").value.trim(),
+                               issue: $("#rIssue").checked ? "1" : "0" }, true);
+        toast(d.message, "success");
         await afterLotChange();
-        if (ready && ready.length) showQrReady(ready, [st.qcLot]);
     } catch (e) { toast(e.message, "error"); }
 }
 
@@ -847,8 +763,6 @@ function bind() {
         const ed = e.target.closest("[data-edit]"), sp = e.target.closest("[data-split]");
         if (ed) { const line = JSON.parse(ed.dataset.line); openEdit(JSON.parse(ed.dataset.lot), line.itemName, line.variantId, line.unitCost); }
         if (sp) openSplit(JSON.parse(sp.dataset.split));
-        const qc = e.target.closest("[data-qc]");
-        if (qc) openQc(JSON.parse(qc.dataset.qc));
     });
 
     // form nhập
@@ -905,13 +819,6 @@ function bind() {
     $("#chkAll").addEventListener("change", (e) => { $$(".chkLot").forEach((c) => { c.checked = e.target.checked; }); updateBulk(); });
     $("#pendRows").addEventListener("change", (e) => { if (e.target.classList.contains("chkLot")) updateBulk(); });
     $("#pendRows").addEventListener("click", (e) => {
-        const qc = e.target.closest("[data-pqc]");
-        if (qc) {
-            const q = st.pending.find((x) => String(x.lotId) === qc.dataset.pqc);
-            st.detailId = null;
-            if (q) openQc(q);
-            return;
-        }
         const ed = e.target.closest("[data-pedit]"), sp = e.target.closest("[data-psplit]");
         const p = (ed || sp) && st.pending.find((x) => String(x.lotId) === (ed || sp).dataset[ed ? "pedit" : "psplit"]);
         if (!p) return;
@@ -921,7 +828,6 @@ function bind() {
     });
     $("#btnBulk").addEventListener("click", bulkSave);
     $("#btnSaveLot").addEventListener("click", saveEdit);
-    $("#eSource").addEventListener("change", (e) => { $("#eNewSource").hidden = e.target.value !== "NEW"; });
     $("#ePrice").addEventListener("input", editMargin);
     $("#ePrice").addEventListener("blur", (e) => { if (e.target.value.trim()) e.target.value = num(e.target.value).toLocaleString("vi-VN"); });
     $("#bPrice").addEventListener("blur", (e) => { if (e.target.value.trim()) e.target.value = num(e.target.value).toLocaleString("vi-VN"); });
@@ -934,9 +840,12 @@ function bind() {
         MinhAiScan.addZoomButton($("#dImgLink"), () => $("#dImg").dataset.src, "Ảnh hóa đơn của phiếu");
     }
     $("#btnSplit").addEventListener("click", doSplit);
-    $("#btnQc").addEventListener("click", saveQc);
-    $("#qcRows").addEventListener("change", (e) => { if (e.target.name && e.target.name.startsWith("ok_")) qcState(); });
-    $("#qDefect").addEventListener("input", qcState);
+    $("#btnRNote").addEventListener("click", saveReceiveNote);
+    // 12/12 ghi chú nhận hàng: sửa trong chi tiết phiếu
+    $("#dLines").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-rnote]");
+        if (b) editReceiveNote(JSON.parse(b.dataset.rnote));
+    });
 
 }
 

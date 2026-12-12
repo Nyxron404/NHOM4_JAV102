@@ -239,6 +239,7 @@ function rowHtml(p) {
 
 /* ---------- 12/12 Tư vấn theo dụng cụ pha ---------- */
 const BREW_FIT = {
+    FEATURED: ["fit-best", "Gợi ý nổi bật"],
     BEST: ["fit-best", "Đúng cỡ xay"],
     OK: ["fit-ok", "Dùng được"],
     WHOLE: ["fit-whole", "Xay khi pha"],
@@ -284,7 +285,7 @@ function lotCellsHtml(p, lot) {
                 <td class="col-held text-center text-muted">—</td>
                 <td class="col-price text-end money">${p.salePrice == null ? "—" : money(p.salePrice)}</td>`;
     }
-    return `<td class="col-exp">${dateShort(lot.expiryDate)}${freshTagHtml(lot)}</td>
+    return `<td class="col-exp" title="HSD ${dateShort(lot.expiryDate)}">${dateShort(lot.sellByDate || lot.expiryDate)}${freshTagHtml(lot)}</td>
             <td class="col-onhand text-center">${lot.onHand}</td>
             <td class="col-stock text-center"><span class="stock ${lot.qty <= LOW_STOCK ? "stock-low" : ""}">${lot.qty}</span></td>
             <td class="col-held text-center ${lot.reserved > 0 ? "held-on" : "text-muted"}">${lot.reserved}</td>
@@ -293,7 +294,7 @@ function lotCellsHtml(p, lot) {
 
 /**
  * Nhãn độ tươi của lô (12/12): tính từ ngày rang, xay sẵn tính từ ngày xay.
- * Ngon nhất / Còn tốt / Đang nghỉ / Giảm hương / Ngừng bán đặc sản / Chưa có ngày rang.
+ * Ngon nhất / Còn tốt / Đang nghỉ / Giảm hương / Chưa có ngày rang. Lô Ngừng bán không lên quầy.
  * Rê chuột xem ngày rang và số ngày.
  */
 function freshTagHtml(lot) {

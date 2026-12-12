@@ -30,7 +30,8 @@ const CRITERIA_LABEL = {
     lotMatch: "Mã lô trên túi trùng mã quét", sealIntact: "Niêm phong, đường hàn, zip", airTight: "Túi căng, van kín",
     labelLegible: "Nhãn còn đọc rõ", shelfLife: "Còn hạn bán",
     tamperSeal: "Tem niêm phong", heatSeal: "Đường hàn miệng túi", zipClosed: "Khóa zip",
-    bodyIntact: "Thân túi", valveIntact: "Van một chiều", noOdor: "Ẩm, bẩn, mùi lạ", weightOk: "Khối lượng"
+    bodyIntact: "Thân túi", valveIntact: "Van một chiều", noOdor: "Ẩm, bẩn, mùi lạ", weightOk: "Khối lượng",
+    defectSeen: "Mốc, vón, vụn lạ"
 };
 const REMOVED_CRITERIA = ["shelfLife"];     // tiêu chí đã bỏ (06/12): phiếu cũ chỉ hiện tên, không kèm ghi chú
 const LEGACY_CHECK = { tearNotch: "Mép xé, zip", body: "Thân túi", seal: "Đường ép nhiệt", valve: "Van một chiều" };
@@ -66,7 +67,13 @@ function msg(id, text, ok) {
     box.style.display = text ? "block" : "none";
     box.classList.toggle("msg-ok", !!ok);
 }
-function criteria() { return !current ? [] : isCounter() ? current.counterCriteria || [] : current.criteria; }
+function criteria() {
+    if (!current) return [];
+    // 12/12 Lỗi sản phẩm / Nghi trộn: bộ tiêu chí riêng (ảnh chỗ lỗi, cân nếu thiếu)
+    const code = document.getElementById("fReasonCode").value;
+    if ((code === "DEFECT" || code === "ADULTERATION") && current.faultCriteria) return current.faultCriteria;
+    return isCounter() ? current.counterCriteria || [] : current.criteria;
+}
 /** Ô "Khách nhận tiền" đang hiện (phiếu có duyệt, hoặc phiếu nhanh phải chờ chủ duyệt) */
 function askRefundPref() { return document.getElementById("refundPrefField").style.display !== "none"; }
 function rejectMode() { return document.getElementById("rejectBox").style.display !== "none"; }
@@ -958,7 +965,10 @@ function updateForm(e) {
     // Đổi hàng không hỏi cách nhận tiền: phần dư hoàn tiền mặt nếu khách có mặt lúc xác nhận đơn đổi, chuyển khoản nếu đã về
     // (hiện / ẩn ô "Khách nhận tiền" đặt sau khi biết phiếu nhanh có phải chờ duyệt không, xem askRefundPref)
     document.getElementById("btnReject").style.display = me.canRequest && inv.orderStatus === "COMPLETED" ? "" : "none";
-    document.getElementById("step3Hint").textContent = afterLeave
+    const faultReason = reasonCode() === "DEFECT" || reasonCode() === "ADULTERATION";   // 12/12 tiêu chí theo lý do
+    document.getElementById("step3Hint").textContent = faultReason
+        ? "Khách báo lỗi hàng: chụp mã lô và chỗ lỗi, cân khi khách báo thiếu. Xay sẵn đã mở vẫn nhận vào hàng lỗi."
+        : afterLeave
         ? "Mỗi tiêu chí có ô camera chụp 1 ảnh riêng. Hàng hết hạn mà túi còn nguyên vẫn nhận."
         : "Kiểm nhanh tại quầy: chụp 1 ảnh mã lô in trên túi cùng tem QR. Các mục còn lại chỉ chụp khi không đạt. "
           + "Túi xì hơi không hoàn ngay: phiếu chờ chủ duyệt.";
@@ -1004,6 +1014,7 @@ function updateForm(e) {
     const reasonErr = code === "WRONG_GRIND" && !exchange ? "Sai cỡ xay: chỉ đổi hàng, chọn loại Đổi hàng"
         : code === "WRONG_GRIND" && s.wholeBean ? "Sai cỡ xay: bỏ túi nguyên hạt khỏi phiếu"
         : code === "ADULTERATION" && !document.getElementById("fReason").value.trim() ? "Nghi trộn tạp chất: ghi rõ dấu hiệu khách thấy"
+        : code === "DEFECT" && !document.getElementById("fReason").value.trim() ? "Lỗi sản phẩm: ghi khách mô tả lỗi"
         : "";
     const hint = document.getElementById("reasonHint");
     hint.textContent = reasonErr || REASON_HINT[code] || "";
@@ -1015,12 +1026,12 @@ function updateForm(e) {
     if (canAct) {
         if (s.bags === 0) need.push("Quét / nhập mã lô từng túi ở bước 2");
         if (s.unverified) need.push(s.unverified + " túi chưa quét / nhập mã lô");
-        if (!manualOk) need.push("Nhập lý do gõ tay mã lô");
+        if (!manualOk) need.push("Ghi vì sao không quét được QR");
         if (left > 0) need.push("Còn " + left + " túi chưa kiểm xong");
         if (s.blocked) need.push("Bỏ túi đã mở ở bước 2");
         if (s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
         if (askRefundPref() && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
-        if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do");
+        if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do đổi trả ở bước 1");
         if (reasonErr) need.push(reasonErr);
     }
     const needEl = document.getElementById("submitNeed");
@@ -1086,7 +1097,7 @@ function goStep(n) {
     target.scrollIntoView({ behavior: "smooth", block: "start" });
     if (n === 1 && !unlock.unlocked) document.getElementById("custPhone").focus({ preventScroll: true });
     if (n === 2) document.getElementById("lotCode").focus({ preventScroll: true });
-    if (n === 4) document.getElementById("fReasonCode").focus({ preventScroll: true });
+
 }
 
 /** Thanh bước dính trên đầu: thêm viền đáy + bóng khi đã cuộn qua */
@@ -1161,7 +1172,7 @@ async function submit(action) {
     let reason;
     if (action === "reject") {
         reason = document.getElementById("fRejectReason").value.trim();
-        if (!reason) { msg("submitMsg", "Nhập lý do từ chối"); document.getElementById("fRejectReason").focus(); return; }
+        if (!reason) { msg("submitMsg", "Ghi cửa hàng từ chối vì sao"); document.getElementById("fRejectReason").focus(); return; }
         if (s.photos === 0) { msg("submitMsg", "Chụp ít nhất 1 ảnh bằng chứng ở bước 3"); goStep(3); return; }
     } else {
         if (askRefundPref() && !document.getElementById("fRefundPref").value) {
@@ -1170,9 +1181,10 @@ async function submit(action) {
             return;
         }
         const code = document.getElementById("fReasonCode").value;
-        if (!code) { msg("submitMsg", "Chọn lý do khách đổi / trả"); document.getElementById("fReasonCode").focus(); return; }
+        if (!code) { msg("submitMsg", "Chọn lý do đổi trả ở bước 1"); goStep(1); document.getElementById("fReasonCode").focus(); return; }
         const note = document.getElementById("fReason").value.trim();
-        if (code === "OTHER" && !note) { msg("submitMsg", "Lý do khác: ghi rõ lý do"); document.getElementById("fReason").focus(); return; }
+        if (code === "OTHER" && !note) { msg("submitMsg", "Lý do khác: ghi khách mô tả"); document.getElementById("fReason").focus(); return; }
+        if (code === "DEFECT" && !note) { msg("submitMsg", "Lỗi sản phẩm: ghi khách mô tả lỗi"); document.getElementById("fReason").focus(); return; }
         if (code === "ADULTERATION" && !note) { msg("submitMsg", "Nghi trộn tạp chất: ghi rõ dấu hiệu khách thấy"); document.getElementById("fReason").focus(); return; }
         reason = REASON_TEXT[code] + (note ? ": " + note : "");
     }
@@ -1459,7 +1471,7 @@ async function openDetail(id) {
         ${kvRow("Đơn gốc", `<a class="link" href="hoa-don.html?id=${h.salesInvoiceId}" target="_blank">${esc(h.invoiceNo)}</a>`)}
         ${kvRow("Người lập", dt(h.createdAt) + " · " + esc(h.createdByName))}
         ${kvRow("Khách", h.customerName ? esc(h.customerName) + " · " + esc(h.customerPhone || "") : "")}
-        ${kvRow("Lý do khách", h.status === "REJECTED" && !h.reviewNote ? "" : esc(h.reason))}
+        ${kvRow("Lý do đổi trả", h.status === "REJECTED" && !h.reviewNote ? "" : esc(h.reason))}
         ${kvRow("Khách nhận tiền", h.refundPref ? REFUND_PREF_TEXT[h.refundPref] : "")}
       </div>
       <div class="rt-card"><div class="rt-card-title">Kết quả xử lý</div>

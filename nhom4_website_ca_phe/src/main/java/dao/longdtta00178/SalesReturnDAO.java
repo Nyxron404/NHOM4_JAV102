@@ -55,17 +55,18 @@ public class SalesReturnDAO {
      */
     public record Criterion(String key, String group, String label, String hint, String mode, String fault) {}
 
+    /**
+     * 12/12 Bộ tiêu chí theo lý do. Đổi ý / Sai cỡ xay / Hết hạn / Khác (bán lại được): 4 mục.
+     * Đã gộp tem niêm phong + đường hàn + khóa zip thành 1 mục; bỏ "Nhãn đọc rõ" (trùng ảnh mã lô),
+     * "Không mùi lạ" và "Đúng khối lượng" (túi còn niêm thì không ngửi, không cần cân).
+     */
     public static final List<Criterion> CRITERIA = List.of(
             new Criterion("lotMatch", "Dấu hiệu đã mở", "Mã lô in trên túi trùng mã vừa quét",
                     "Chụp vùng in mã lô, HSD trên túi cùng miếng tem QR", "PHOTO", "CUSTOMER"),
-            new Criterion("labelLegible", "Dấu hiệu đã mở", "Nhãn còn nguyên, đọc rõ", "Chụp mặt nhãn chính, nhãn phụ", "PHOTO", "CUSTOMER"),
-            new Criterion("tamperSeal", "Dấu hiệu đã mở", "Tem niêm phong nguyên vẹn", "Chụp cận tem niêm phong", "PHOTO", "CUSTOMER"),
-            new Criterion("heatSeal", "Dấu hiệu đã mở", "Đường hàn miệng túi nguyên vẹn", "Chụp mép hàn và khía xé", "PHOTO", "CUSTOMER"),
-            new Criterion("zipClosed", "Dấu hiệu đã mở", "Khóa zip chưa mở", "Chụp khóa zip dưới đường hàn", "PHOTO", "CUSTOMER"),
+            new Criterion("sealIntact", "Dấu hiệu đã mở", "Niêm phong, đường hàn, khóa zip còn nguyên",
+                    "Chụp cận tem niêm phong và mép hàn", "PHOTO", "CUSTOMER"),
             new Criterion("bodyIntact", "Dấu hiệu đã mở", "Thân túi không rách, thủng, móp", "Chụp toàn thân túi", "PHOTO", "CUSTOMER"),
-            new Criterion("valveIntact", "Lỗi sản phẩm", "Van một chiều nguyên vẹn, túi kín khí", "Chụp cận van, ép nhẹ chỉ xì ở van", "PHOTO", "PRODUCT"),
-            new Criterion("noOdor", "Lỗi sản phẩm", "Không ẩm, mốc, mùi lạ", "Không chụp được: không đạt thì ghi điểm khác lạ", "TEXT", "PRODUCT"),
-            new Criterion("weightOk", "Lỗi sản phẩm", "Đúng khối lượng", "Đặt túi lên cân, chụp màn hình cân", "PHOTO", "PRODUCT"));
+            new Criterion("valveIntact", "Lỗi sản phẩm", "Van một chiều nguyên vẹn, túi kín khí", "Chụp cận van, ép nhẹ chỉ xì ở van", "PHOTO", "PRODUCT"));
 
     /**
      * 08/12: kiểm nhanh khi đổi / trả TẠI QUẦY (khách còn đứng chờ). Chỉ 1 ảnh bắt buộc / túi (mã lô in trên túi
@@ -82,8 +83,27 @@ public class SalesReturnDAO {
             new Criterion("airTight", "Lỗi sản phẩm", "Túi căng, ép nhẹ chỉ xì ở van",
                     "Không đạt: chụp túi bị xì, phiếu chờ chủ duyệt", "CHECK", "PRODUCT"));
 
-    /** Tiêu chí theo kênh */
+    /**
+     * 12/12 Khách báo lỗi sản phẩm / Nghi trộn tạp chất (cả 2 kênh): ảnh mã lô, ảnh chỗ lỗi, cân nếu khách báo thiếu.
+     * Niêm phong chỉ bấm Đạt / Không đạt: xay sẵn đã mở vẫn nhận vào hàng lỗi, nguyên hạt đã mở vẫn không nhận.
+     */
+    public static final List<Criterion> FAULT_CRITERIA = List.of(
+            CRITERIA.get(0),
+            new Criterion("sealIntact", "Dấu hiệu đã mở", "Niêm phong, đường hàn, khóa zip còn nguyên",
+                    "Xay sẵn đã mở vẫn nhận vào hàng lỗi. Không đạt: chụp chỗ bị mở", "CHECK", "CUSTOMER"),
+            new Criterion("defectSeen", "Lỗi sản phẩm", "Không thấy mốc, vón, vụn lạ, màu lạ",
+                    "Chụp phần cà phê hoặc chỗ khách báo lỗi", "PHOTO", "PRODUCT"),
+            new Criterion("weightOk", "Lỗi sản phẩm", "Đúng khối lượng",
+                    "Khách báo thiếu thì cân. Không đạt: chụp màn hình cân", "CHECK", "PRODUCT"));
+
+    /** Tiêu chí theo kênh (giữ cho code cũ) */
     public static List<Criterion> criteriaOf(String channel) {
+        return criteriaOf(channel, null);
+    }
+
+    /** 12/12 Tiêu chí theo kênh và lý do */
+    public static List<Criterion> criteriaOf(String channel, String reasonCode) {
+        if (reasonCode != null && PRODUCT_FAULT_REASONS.contains(reasonCode)) return FAULT_CRITERIA;
         return "COUNTER".equals(channel) ? COUNTER_CRITERIA : CRITERIA;
     }
 
@@ -92,6 +112,7 @@ public class SalesReturnDAO {
     static {
         List<Criterion> all = new ArrayList<>(CRITERIA);
         for (Criterion c : COUNTER_CRITERIA) if (all.stream().noneMatch(x -> x.key().equals(c.key()))) all.add(c);
+        for (Criterion c : FAULT_CRITERIA) if (all.stream().noneMatch(x -> x.key().equals(c.key()))) all.add(c);
         ALL_CRITERIA = List.copyOf(all);
     }
 
@@ -285,6 +306,7 @@ public class SalesReturnDAO {
             result.put("rejectedCount", ((Number) rejected.get("n")).intValue());
             result.put("criteria", criteriaList(CRITERIA));
             result.put("counterCriteria", criteriaList(COUNTER_CRITERIA));
+            result.put("faultCriteria", criteriaList(FAULT_CRITERIA));     // 12/12 lý do lỗi hàng
             return result;
         }
     }
@@ -383,7 +405,7 @@ public class SalesReturnDAO {
 
                 // 4. Kiểm từng túi: thuộc đơn gốc, mã lô quét / gõ từ túi khớp lô đã bán, không vượt số còn trả được,
                 // đủ ảnh / ghi chú theo tiêu chí. 08/12: tại quầy cũng kiểm, theo bộ tiêu chí rút gọn COUNTER_CRITERIA
-                List<Criterion> crits = criteriaOf(r.channel);
+                List<Criterion> crits = criteriaOf(r.channel, r.reasonCode);
                 int typedBags = 0;
                 int openedBags = 0;      // 12/12: túi xay sẵn đã mở, nhận vì lỗi hàng
                 boolean productFault = PRODUCT_FAULT_REASONS.contains(r.reasonCode);
@@ -652,6 +674,11 @@ public class SalesReturnDAO {
         if (!r.reject && "ADULTERATION".equals(r.reasonCode) && !r.reason.contains(":")) {
             throw new IllegalArgumentException("Nghi trộn tạp chất: ghi rõ dấu hiệu khách thấy");
         }
+        // 12/12 Khách mô tả bắt buộc với Lỗi sản phẩm và Khác
+        if (!r.reject && ("DEFECT".equals(r.reasonCode) || "OTHER".equals(r.reasonCode)) && !r.reason.contains(":")) {
+            throw new IllegalArgumentException("DEFECT".equals(r.reasonCode) ? "Lỗi sản phẩm: ghi khách mô tả lỗi"
+                    : "Lý do khác: ghi khách mô tả");
+        }
 
         // Chỉ phiếu TRẢ hàng rời quầy mới hỏi cách nhận tiền. Đổi hàng: phần dư hoàn theo khách có mặt
         // lúc xác nhận đơn đổi (tiền mặt) hay đã về (chuyển khoản) - xem refundMode()
@@ -880,7 +907,7 @@ public class SalesReturnDAO {
                     WHERE r.sales_return_id = ?
                     ORDER BY l.sales_line_id, lo.expiry_date
                     """, returnId));
-            result.put("criteria", criteriaList(criteriaOf((String) head.get("channel"))));
+            result.put("criteria", criteriaList(criteriaOf((String) head.get("channel"), (String) head.get("reasonCode"))));
             return result;
         }
     }

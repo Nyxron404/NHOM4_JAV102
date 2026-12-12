@@ -41,7 +41,7 @@
           <li data-step="1"><span class="no">1</span><span><b>Khách &amp; đơn</b><small id="st1">SĐT khách, mã OTP</small></span></li>
           <li data-step="2"><span class="no">2</span><span><b>Chọn túi trả</b><small id="st2">Chưa chọn</small></span></li>
           <li data-step="3"><span class="no">3</span><span><b>Kiểm bao bì</b><small id="st3">Kiểm từng túi</small></span></li>
-          <li data-step="4"><span class="no">4</span><span><b>Xác nhận</b><small id="st4">Lý do, hoàn tiền</small></span></li>
+          <li data-step="4"><span class="no">4</span><span><b>Xác nhận</b><small id="st4">Hoàn tiền</small></span></li>
         </ol>
 
         <!-- 10/12: chỉ đổi / trả cho khách có tài khoản, đơn đã gắn tài khoản. Mở bằng OTP gửi về SĐT tài khoản -->
@@ -112,6 +112,26 @@
                 <div class="hint" id="typeHint"></div>
               </div>
             </div>
+            <!-- 12/12 Lý do đổi trả chọn ngay ở bước 1: bước 3 chỉ hiện tiêu chí theo lý do -->
+            <div class="rt-row">
+              <div class="field">
+                <label for="fReasonCode">Lý do đổi trả <span class="req">*</span></label>
+                <select id="fReasonCode">
+                  <option value="">Chọn lý do</option>
+                  <option value="CHANGE_MIND">Đổi ý, mua nhầm</option>
+                  <option value="EXPIRED">Hàng hết hạn</option>
+                  <option value="DEFECT">Khách báo lỗi sản phẩm</option>
+                  <option value="WRONG_GRIND">Sai cỡ xay</option>
+                  <option value="ADULTERATION">Nghi trộn tạp chất</option>
+                  <option value="OTHER">Khác</option>
+                </select>
+              </div>
+              <div class="field field-grow">
+                <label for="fReason">Khách mô tả</label>
+                <input type="text" id="fReason" maxlength="400" placeholder="Bắt buộc khi lỗi sản phẩm, nghi trộn, khác. VD: bột vón, mùi ẩm" />
+              </div>
+            </div>
+            <div class="hint" id="reasonHint"></div>
           </div>
 
           <!-- Bước 2: số túi trả theo từng lô đã bán -->
@@ -124,9 +144,16 @@
               <input type="text" id="lotCode" autocomplete="off" spellcheck="false"
                      placeholder="Gõ mã lô in trên túi, VD LOT0712-002" />
               <button type="button" class="btn" id="btnLotAdd"><i class="bi bi-keyboard"></i> Gõ tay</button>
-              <span class="sub">Mỗi lần quét = 1 túi. Gõ tay phải nhập lý do, nhân viên lập thì phiếu chờ chủ duyệt.</span>
+              <span class="sub">Mỗi lần quét = 1 túi. Gõ tay phải ghi vì sao không quét được, nhân viên lập thì phiếu chờ chủ duyệt.</span>
             </div>
             <div class="rt-lot-msg" id="lotMsg"></div>
+            <!-- Có túi gõ tay mã lô (tem hỏng, camera không đọc được): bắt buộc lý do, nhân viên lập thì chờ chủ duyệt -->
+            <div class="rt-row" id="manualReasonBox" hidden>
+              <div class="field field-grow">
+                <label for="fManualReason">Vì sao không quét được QR <span class="req">*</span></label>
+                <input type="text" id="fManualReason" maxlength="200" placeholder="VD: tem QR bị nhòe, camera không đọc được" />
+              </div>
+            </div>
             <table class="table rt-items">
               <thead>
                 <tr>
@@ -146,7 +173,7 @@
           <!-- Bước 3 [182]: kiểm bao bì từng túi, mỗi tiêu chí chụp được = 1 ảnh -->
           <div class="panel" id="rtStep3">
             <div class="section-title">3. Kiểm bao bì từng túi</div>
-            <div class="sub" id="step3Hint">Mỗi tiêu chí có ô camera chụp 1 ảnh riêng. Hàng hết hạn mà túi còn nguyên vẫn nhận.</div>
+            <div class="sub" id="step3Hint">Tiêu chí theo lý do đổi trả ở bước 1. Mỗi tiêu chí có ô camera chụp 1 ảnh riêng.</div>
             <div id="bagList"></div>
           </div>
 
@@ -164,33 +191,7 @@
                 </select>
               </div>
             </div>
-            <!-- Có túi gõ tay mã lô (tem hỏng, camera không đọc được): bắt buộc lý do, nhân viên lập thì chờ chủ duyệt -->
-            <div class="rt-row" id="manualReasonBox" hidden>
-              <div class="field field-grow">
-                <label for="fManualReason">Lý do gõ tay mã lô <span class="req">*</span></label>
-                <input type="text" id="fManualReason" maxlength="200" placeholder="VD: tem QR bị nhòe, camera không đọc được" />
-              </div>
-            </div>
             <div id="phoneWarn"></div>
-            <div class="rt-row">
-              <div class="field">
-                <label for="fReasonCode">Lý do khách đổi / trả</label>
-                <select id="fReasonCode">
-                  <option value="">Chọn lý do</option>
-                  <option value="CHANGE_MIND">Đổi ý, mua nhầm</option>
-                  <option value="EXPIRED">Hàng hết hạn</option>
-                  <option value="DEFECT">Khách báo lỗi sản phẩm</option>
-                  <option value="WRONG_GRIND">Sai cỡ xay</option>
-                  <option value="ADULTERATION">Nghi trộn tạp chất</option>
-                  <option value="OTHER">Khác</option>
-                </select>
-              </div>
-              <div class="field field-grow">
-                <label for="fReason">Ghi chú thêm</label>
-                <input type="text" id="fReason" maxlength="400" placeholder="VD: Mua nhầm loại xay, muốn đổi sang nguyên hạt" />
-              </div>
-            </div>
-            <div class="hint" id="reasonHint"></div>
             <div class="rt-warn" id="blockedNote" hidden><i class="bi bi-exclamation-octagon"></i>
               <span>Có túi không đạt tiêu chí nhóm "Dấu hiệu đã mở": cửa hàng không nhận đổi / trả túi đó.
               Bỏ túi đó ở bước 2, hoặc dùng Ghi nhận từ chối để lưu ảnh và gắn cờ đơn.</span></div>
@@ -210,7 +211,7 @@
             <!-- [183] Ô lý do từ chối riêng: nhân viên và chủ đều dùng -->
             <div class="rt-reject" id="rejectBox" style="display: none">
               <div class="field">
-                <label for="fRejectReason">Lý do từ chối</label>
+                <label for="fRejectReason">Cửa hàng từ chối vì</label>
                 <textarea id="fRejectReason" rows="2" maxlength="500" placeholder="VD: Túi đã xé khía, van bị chọc, đã quá hạn đổi"></textarea>
                 <div class="hint">Lưu kèm ảnh đã chụp ở bước 3, đơn gốc sẽ bị gắn cờ đã từng bị từ chối.</div>
               </div>
@@ -510,6 +511,6 @@
 
     <script src="../../assets/js/shared.js?v=20261210r2"></script>
     <script src="../../assets/js/voucher/doi-tra-voucher.js?v=20261210v"></script>
-    <script src="../../assets/js/longdtta00178/doi-tra.js?v=20261212a"></script>
+    <script src="../../assets/js/longdtta00178/doi-tra.js?v=20261212e"></script>
   </body>
 </html>

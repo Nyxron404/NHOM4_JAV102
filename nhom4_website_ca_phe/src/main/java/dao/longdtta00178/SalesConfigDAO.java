@@ -47,14 +47,14 @@ public class SalesConfigDAO {
         SYSTEM_KEYS.put("fresh.whole.rest_days", new Object[]{"Nguyên hạt: nghỉ sau rang trước khi bán (ngày)", 0, 30});
         SYSTEM_KEYS.put("fresh.whole.peak_days", new Object[]{"Nguyên hạt: ngon nhất đến ngày thứ", 1, 180});
         SYSTEM_KEYS.put("fresh.whole.fade_days", new Object[]{"Nguyên hạt: giảm hương từ ngày thứ", 2, 365});
-        SYSTEM_KEYS.put("fresh.whole.stop_days", new Object[]{"Nguyên hạt: ngừng bán giá đặc sản từ ngày thứ", 3, 730});
+        SYSTEM_KEYS.put("fresh.whole.stop_days", new Object[]{"Nguyên hạt: ngừng bán, chờ xuất hủy từ ngày thứ", 3, 730});
         SYSTEM_KEYS.put("fresh.ground.rest_days", new Object[]{"Xay sẵn: nghỉ sau rang / xay trước khi bán (ngày)", 0, 30});
         SYSTEM_KEYS.put("fresh.ground.peak_days", new Object[]{"Xay sẵn: ngon nhất đến ngày thứ", 1, 180});
         SYSTEM_KEYS.put("fresh.ground.fade_days", new Object[]{"Xay sẵn: giảm hương từ ngày thứ", 2, 365});
-        SYSTEM_KEYS.put("fresh.ground.stop_days", new Object[]{"Xay sẵn: ngừng bán giá đặc sản từ ngày thứ", 3, 730});
+        SYSTEM_KEYS.put("fresh.ground.stop_days", new Object[]{"Xay sẵn: ngừng bán, chờ xuất hủy từ ngày thứ", 3, 730});
     }
 
-    /** 4 mốc độ tươi của 1 nhóm phải tăng dần: nghỉ <= ngon nhất < giảm hương < ngừng bán đặc sản */
+    /** 4 mốc độ tươi của 1 nhóm phải tăng dần: nghỉ <= ngon nhất < giảm hương < ngừng bán */
     private static final String[] FRESH_STEPS = {"rest_days", "peak_days", "fade_days", "stop_days"};
 
     private static void checkFreshOrder(Connection con, Map<String, Integer> clean) throws SQLException {
@@ -68,7 +68,7 @@ public class SalesConfigDAO {
                 if (value == null) {
                     try (PreparedStatement ps = con.prepareStatement("SELECT fn_fresh_days(?, ?)")) {
                         ps.setString(1, key);
-                        ps.setInt(2, new int[]{3, 30, 45, 90}[i]);
+                        ps.setInt(2, ("whole".equals(group) ? new int[]{3, 21, 35, 60} : new int[]{0, 10, 14, 30})[i]);   // 12/12 mốc mới
                         try (ResultSet rs = ps.executeQuery()) {
                             rs.next();
                             value = rs.getInt(1);
@@ -79,7 +79,7 @@ public class SalesConfigDAO {
             }
             if (!(v[0] <= v[1] && v[1] < v[2] && v[2] < v[3])) {
                 throw new IllegalArgumentException((group.equals("whole") ? "Nguyên hạt" : "Xay sẵn")
-                        + ": các mốc phải tăng dần, nghỉ ≤ ngon nhất < giảm hương < ngừng bán đặc sản (đang là "
+                        + ": các mốc phải tăng dần, nghỉ ≤ ngon nhất < giảm hương < ngừng bán (đang là "
                         + v[0] + " / " + v[1] + " / " + v[2] + " / " + v[3] + ")");
             }
         }

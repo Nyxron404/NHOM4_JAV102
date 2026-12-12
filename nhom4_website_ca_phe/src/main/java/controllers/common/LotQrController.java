@@ -158,21 +158,14 @@ public class LotQrController extends HttpServlet {
         body.put("freshness", row.get("freshness"));
         body.put("freshnessLabel", row.get("freshnessLabel"));
         body.put("nextChangeDate", row.get("nextChangeDate"));
+        body.put("sellByDate", row.get("sellByDate"));   // 12/12 hạn bán
         body.put("expiryDate", row.get("expiryDate"));
         body.put("daysLeft", row.get("daysLeft"));
         body.put("nearExpiryDays", row.get("nearExpiryDays"));
         body.put("expiryStatus", row.get("expiryStatus"));
-        // 12/12 hộ chiếu lô: nguồn nhân theo lô, mùa vụ, kiểm hàng khi nhập, blend, công thức pha
-        body.put("sourceName", row.get("sourceName"));
-        body.put("producerName", row.get("producerName"));
-        body.put("sourceRegionName", row.get("sourceRegionName"));
-        body.put("altitudeM", row.get("sourceAltitudeM"));
+        // 12/12 độ cao vùng trồng (theo biến thể), blend, công thức pha. Nguồn gốc theo lô đã bỏ.
         body.put("altitudeMinM", row.get("altitudeMinM"));
         body.put("altitudeMaxM", row.get("altitudeMaxM"));
-        body.put("harvestSeason", row.get("harvestSeason"));
-        body.put("qcResult", row.get("qcResult"));
-        body.put("qcCheckedAt", row.get("qcCheckedAt"));
-        body.put("qcDefectPct", row.get("qcDefectPct"));
         if (row.get("packageId") != null && row.get("grindSizeId") != null) {
             Map<String, Object> passport = inventory.lotPassport(((Number) row.get("packageId")).intValue(),
                     ((Number) row.get("grindSizeId")).intValue(), !Boolean.FALSE.equals(row.get("isWholeBean")));

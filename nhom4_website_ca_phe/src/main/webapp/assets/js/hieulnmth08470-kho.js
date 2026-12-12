@@ -1151,7 +1151,8 @@
                     <th class="num">Giá nhập</th><th class="num">Giá trị lỗ</th>`,
                     expired.map((l) => `<tr>${manage ? `<td class="pick"><input type="checkbox" value="${l.lotId}"></td>` : ""}
                         <td>${esc(l.lotCode)}</td><td>${esc(l.sku)}</td><td>${day(l.expiryDate)}</td>
-                        <td class="num qty-minus">${Number(l.daysLeft) < 0 ? "Quá hạn " + num(l.daysOver) + " ngày"
+                        <td class="num qty-minus">${l.stale ? "Quá độ tươi " + num(l.ageDays) + " ngày sau " + (l.isWholeBean === false ? "xay" : "rang")
+                            : Number(l.daysLeft) < 0 ? "Quá hạn " + num(l.daysOver) + " ngày"
                             : Number(l.daysLeft) === 0 ? "Hết hạn hôm nay" : "Còn " + num(l.daysLeft) + " ngày"}</td><td class="num"><b>${num(l.quantityOnHand)}</b></td>
                         <td class="num">${money(l.unitCost)}</td><td class="num">${money(l.lossAmount)}</td></tr>`).join(""), "")}
               </div>`;
@@ -1701,8 +1702,8 @@
                     ["Tồn lô hiện tại", `<b>${num(d.lotQty)}</b>`], ["Gói", esc(d.sku || "")]);
                 // 12/12 lô giảm hương: nhắc cách xử lý
                 if (d.notificationType === "FADING") items.push(["Gợi ý", "Đưa lên đầu quầy, giới thiệu cho khách pha phin / cold brew, hoặc giảm giá lô"]);
-                if (d.notificationType === "STALE") items.push(["Gợi ý", "Không giới thiệu là cà phê đặc sản; cân nhắc giảm giá mạnh hoặc dùng pha thử"]);
-                link = d.notificationType === "EXPIRED" && Number(d.lotQty) > 0
+                if (d.notificationType === "STALE") items.push(["Gợi ý", "Quầy đã chặn bán lô này. Xuất hủy ở tab Xuất hủy, hoặc dùng pha thử"]);
+                link = (d.notificationType === "EXPIRED" || d.notificationType === "STALE") && Number(d.lotQty) > 0
                     ? `<a class="btn-big danger" href="kho-hang.html?tab=disposals">${ICON.trash} Xuất hủy lô hết hạn</a>`
                     : `<a class="btn-big primary" href="kho-hang.html?tab=lots&keyword=${encodeURIComponent(d.lotCode || "")}">${ICON.box} Xem lô trong kho</a>`;
             // Thông báo tồn thấp: gói, ngưỡng, tồn hiện tại

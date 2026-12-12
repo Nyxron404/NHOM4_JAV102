@@ -48,7 +48,7 @@ public class PurchaseDAO {
      */
     public record Line(String name, String unit, Integer variantId, int quantity, BigDecimal unitPrice,
                        BigDecimal discount, Integer weightG, LocalDate expiry, LocalDate roast, BigDecimal salePrice,
-                       LocalDate grind) {}
+                       LocalDate grind, String receiveNote, boolean receiveIssue) {}
 
     /** Phần đầu hóa đơn. supplierId = null -> tìm theo SĐT / tên, không có thì tạo NCC mới. */
     public record Header(Integer supplierId, String supplierName, String supplierPhone, String supplierAddress,
@@ -116,21 +116,6 @@ public class PurchaseDAO {
                     FROM supplier_item_mappings m
                     """));
             m.put("pendingLots", ((Number) rows(con, "SELECT COUNT(*) AS n FROM v_lot_pending").get(0).get("n")).intValue());
-            // 12/12 nguồn gốc theo lô: nguồn nhân + vùng trồng để tạo nguồn mới
-            m.put("sources", rows(con, """
-                    SELECT cs.source_id AS id, cs.source_name AS name, cs.producer_name, cs.altitude_m,
-                           cs.region_id, gr.region_name
-                    FROM coffee_sources cs LEFT JOIN growing_regions gr ON gr.region_id = cs.region_id
-                    WHERE cs.status = 'ACTIVE' ORDER BY cs.source_name
-                    """));
-            m.put("regions", rows(con, """
-                    SELECT gr.region_id AS id, gr.region_name AS name, pv.province_name
-                    FROM growing_regions gr LEFT JOIN provinces pv ON pv.province_id = gr.province_id
-                    ORDER BY pv.province_name, gr.region_name
-                    """));
-            m.put("qcWhole", criteriaJson(QC_WHOLE));
-            m.put("qcGround", criteriaJson(QC_GROUND));
-            m.put("qcMaxDefectPct", maxDefectPct(con));
         }
         return m;
     }
@@ -183,7 +168,8 @@ public class PurchaseDAO {
             List<Map<String, Object>> lines = rows(con, """
                     SELECT l.purchase_line_id AS line_id, l.line_no, l.supplier_item_name AS item_name, l.unit,
                            l.quantity, l.unit_cost AS unit_price, l.discount_amount, l.line_total, l.net_unit_cost,
-                           l.variant_id, v.variant_name, v.variant_code, v.weight_g AS variant_weight_g
+                           l.variant_id, v.variant_name, v.variant_code, v.weight_g AS variant_weight_g,
+                           l.receive_note, l.receive_issue
                     FROM purchase_invoice_lines l
                     LEFT JOIN product_variants v ON v.variant_id = l.variant_id
                     WHERE l.purchase_invoice_id = ?
@@ -191,8 +177,7 @@ public class PurchaseDAO {
                     """, invoiceId);
             List<Map<String, Object>> lots = rows(con, """
                     SELECT lo.purchase_line_id AS line_id, lo.lot_id, lo.lot_code, lo.weight_g, lo.roast_date, lo.expiry_date,
-                           lo.grind_date, lo.sale_price, lo.qr_url, lo.split_from_lot_id, lo.qc_status,
-                           lo.source_id, lo.harvest_season,
+                           lo.grind_date, lo.sale_price, lo.qr_url, lo.split_from_lot_id,
                            COALESCE((SELECT SUM(quantity_change) FROM stock_movements sm WHERE sm.lot_id = lo.lot_id), 0) AS quantity_on_hand
                     FROM lots lo JOIN purchase_invoice_lines l ON l.purchase_line_id = lo.purchase_line_id
                     WHERE l.purchase_invoice_id = ?
@@ -343,8 +328,12 @@ public class PurchaseDAO {
         }
         String unit = nfc(l.unit());
         if (unit != null && unit.length() > 20) unit = unit.substring(0, 20);
+        // 12/12 ghi chú nhận hàng (nhìn ngoài túi, không mở): tối đa 300 ký tự
+        String note = l.receiveNote() == null || l.receiveNote().isBlank() ? null : nfc(l.receiveNote()).strip();
+        if (note != null && note.length() > 300) throw new IllegalArgumentException("Dòng " + n + ": ghi chú nhận hàng tối đa 300 ký tự");
+        if (l.receiveIssue() && note == null) throw new IllegalArgumentException("Dòng " + n + ": có túi lỗi khi nhận, ghi rõ lỗi gì");
         return new Line(name, unit, l.variantId(), l.quantity(), l.unitPrice(), disc, l.weightG(), l.expiry(), l.roast(),
-                l.salePrice(), l.grind());
+                l.salePrice(), l.grind(), note, l.receiveIssue());
     }
 
     /**
@@ -425,8 +414,9 @@ public class PurchaseDAO {
     private long insertLine(Connection con, long invoiceId, int lineNo, Line l) throws SQLException {
         try (PreparedStatement ps = con.prepareStatement("""
                 INSERT INTO purchase_invoice_lines (purchase_invoice_id, line_no, variant_id, supplier_item_code,
-                                                    supplier_item_name, unit, quantity, unit_cost, discount_amount)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING purchase_line_id
+                                                    supplier_item_name, unit, quantity, unit_cost, discount_amount,
+                                                    receive_note, receive_issue)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING purchase_line_id
                 """)) {
             ps.setLong(1, invoiceId);
             ps.setInt(2, lineNo);
@@ -437,6 +427,8 @@ public class PurchaseDAO {
             ps.setInt(7, l.quantity());
             ps.setBigDecimal(8, l.unitPrice());
             ps.setBigDecimal(9, l.discount());
+            ps.setString(10, l.receiveNote());
+            ps.setBoolean(11, l.receiveIssue());
             try (ResultSet rs = ps.executeQuery()) { rs.next(); return rs.getLong(1); }
         }
     }
@@ -444,9 +436,8 @@ public class PurchaseDAO {
     private long insertLot(Connection con, long lineId, String code, Integer weight, LocalDate roast, LocalDate grind,
                            LocalDate expiry, Long splitFrom) throws SQLException {
         try (PreparedStatement ps = con.prepareStatement("""
-                INSERT INTO lots (purchase_line_id, lot_code, roast_date, grind_date, expiry_date, weight_g, split_from_lot_id,
-                                  qc_status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING') RETURNING lot_id   -- 12/12: lô mới chờ kiểm hàng
+                INSERT INTO lots (purchase_line_id, lot_code, roast_date, grind_date, expiry_date, weight_g, split_from_lot_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING lot_id
                 """)) {
             ps.setLong(1, lineId);
             ps.setString(2, code);
@@ -566,26 +557,23 @@ public class PurchaseDAO {
                            p.purchase_line_id AS line_id, p.variant_id, p.supplier_item_name AS item_name, p.unit, p.unit_cost,
                            p.purchase_invoice_id AS invoice_id, p.invoice_no, p.invoice_date, p.quantity_on_hand,
                            p.missing_variant, p.missing_expiry, p.missing_price, p.missing_roast, p.grind_date,
-                           p.qc_status, p.missing_qc, g.is_whole_bean AS whole_bean,
-                           lx.source_id, lx.harvest_season,
+                           g.is_whole_bean AS whole_bean,
                            s.supplier_id, s.supplier_name, v.variant_name, v.weight_g AS variant_weight_g
                     FROM v_lot_pending p
                     JOIN suppliers s ON s.supplier_id = p.supplier_id
                     LEFT JOIN product_variants v ON v.variant_id = p.variant_id
                     LEFT JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
-                    JOIN lots lx ON lx.lot_id = p.lot_id
                     WHERE (CAST(? AS INT) IS NULL OR p.supplier_id = CAST(? AS INT))
                       AND (CAST(? AS TEXT) IS NULL
                            OR (CAST(? AS TEXT) = 'VARIANT' AND p.missing_variant)
                            OR (CAST(? AS TEXT) = 'EXPIRY' AND p.missing_expiry)
                            OR (CAST(? AS TEXT) = 'PRICE' AND p.missing_price)
-                           OR (CAST(? AS TEXT) = 'ROAST' AND p.missing_roast)
-                           OR (CAST(? AS TEXT) = 'QC' AND p.missing_qc))
+                           OR (CAST(? AS TEXT) = 'ROAST' AND p.missing_roast))
                       AND (CAST(? AS TEXT) IS NULL OR p.lot_code ILIKE '%' || CAST(? AS TEXT) || '%'
                            OR p.supplier_item_name ILIKE '%' || CAST(? AS TEXT) || '%'
                            OR p.invoice_no ILIKE '%' || CAST(? AS TEXT) || '%')
                     ORDER BY p.invoice_date DESC, p.purchase_invoice_id DESC, p.lot_id
-                    """, supplierId, supplierId, miss, miss, miss, miss, miss, miss, kw, kw, kw, kw);
+                    """, supplierId, supplierId, miss, miss, miss, miss, miss, kw, kw, kw, kw);
         }
     }
 
@@ -702,7 +690,7 @@ public class PurchaseDAO {
             try {
                 List<Map<String, Object>> r = rows(con, """
                         SELECT lo.lot_code, lo.weight_g, lo.roast_date, lo.grind_date, lo.sale_price, lo.purchase_line_id, pi.status,
-                               pi.purchase_invoice_id, lo.qc_status
+                               pi.purchase_invoice_id
                         FROM lots lo
                         JOIN purchase_invoice_lines l ON l.purchase_line_id = lo.purchase_line_id
                         JOIN purchase_invoices pi ON pi.purchase_invoice_id = l.purchase_invoice_id
@@ -730,8 +718,6 @@ public class PurchaseDAO {
                 String code = String.format("LOT%s-%03d", day, lastLotSeq(con, day) + 1);
                 long childId = insertLot(con, ((Number) lot.get("purchaseLineId")).longValue(), code,
                         (Integer) lot.get("weightG"), newRoast, grind, expiry, lotId);
-                // 12/12: cùng hàng vật lý -> lô tách giữ kết quả kiểm hàng của lô gốc
-                exec(con, "UPDATE lots SET qc_status = ? WHERE lot_id = ?", lot.get("qcStatus"), childId);
                 BigDecimal price = (BigDecimal) lot.get("salePrice");
                 if (price != null) {
                     exec(con, "UPDATE lots SET sale_price = ? WHERE lot_id = ?", price, childId);
@@ -752,204 +738,19 @@ public class PurchaseDAO {
         }
     }
 
-    // =================================================================== nguồn gốc theo lô (12/12)
+    // =================================================================== ghi chú nhận hàng (12/12)
 
-    /**
-     * Gán nguồn nhân + mùa vụ cho các lô. sourceId null và newSourceName có giá trị = tạo nguồn mới (trùng tên thì dùng lại).
-     * Cả hai trống = bỏ nguồn của lô. Không ảnh hưởng điều kiện bán.
-     */
-    public int setOrigin(List<Long> lotIds, Integer sourceId, String newSourceName, Integer newRegionId,
-                         String newProducer, Integer newAltitude, String harvest) throws SQLException {
-        if (lotIds.isEmpty()) throw new IllegalArgumentException("Chưa chọn lô");
-        harvest = harvest == null || harvest.isBlank() ? null : harvest.strip();
-        if (harvest != null && !harvest.matches("\\d{4}(/\\d{2,4})?")) {
-            throw new IllegalArgumentException("Mùa vụ ghi dạng 2025 hoặc 2025/26");
-        }
-        String name = newSourceName == null || newSourceName.isBlank() ? null : newSourceName.strip().replaceAll("\\s+", " ");
-        if (name != null && name.length() > 150) throw new IllegalArgumentException("Tên nguồn tối đa 150 ký tự");
-        if (newAltitude != null && (newAltitude < 0 || newAltitude > 3000)) {
-            throw new IllegalArgumentException("Độ cao từ 0 đến 3000 m");
-        }
+    /** Sửa ghi chú nhận hàng của 1 dòng hóa đơn. Có túi lỗi thì bắt buộc ghi chú. Không ảnh hưởng điều kiện bán. */
+    public void setReceiveNote(long lineId, String note, boolean issue) throws SQLException {
+        note = note == null || note.isBlank() ? null : nfc(note).strip();
+        if (note != null && note.length() > 300) throw new IllegalArgumentException("Ghi chú nhận hàng tối đa 300 ký tự");
+        if (issue && note == null) throw new IllegalArgumentException("Có túi lỗi khi nhận: ghi rõ lỗi gì");
         try (Connection con = connect()) {
-            con.setAutoCommit(false);
-            try {
-                if (sourceId == null && name != null) {
-                    List<Map<String, Object>> found = rows(con,
-                            "SELECT source_id FROM coffee_sources WHERE lower(source_name) = lower(?)", name);
-                    if (!found.isEmpty()) {
-                        sourceId = ((Number) found.get(0).get("sourceId")).intValue();
-                    } else {
-                        if (newRegionId == null) throw new IllegalArgumentException("Nguồn mới: chọn vùng trồng");
-                        String producer = newProducer == null || newProducer.isBlank() ? null : newProducer.strip();
-                        sourceId = ((Number) rows(con, """
-                                INSERT INTO coffee_sources (source_name, region_id, producer_name, altitude_m)
-                                VALUES (?, ?, ?, ?) RETURNING source_id
-                                """, name, newRegionId, producer, newAltitude).get(0).get("sourceId")).intValue();
-                    }
-                }
-                int n = 0;
-                for (Long id : lotIds) {
-                    n += exec(con, "UPDATE lots SET source_id = ?, harvest_season = ? WHERE lot_id = ?", sourceId, harvest, id);
-                }
-                con.commit();
-                return n;
-            } catch (SQLException | RuntimeException e) {
-                con.rollback();
-                throw e;
+            if (exec(con, "UPDATE purchase_invoice_lines SET receive_note = ?, receive_issue = ? WHERE purchase_line_id = ?",
+                    note, issue, lineId) == 0) {
+                throw new IllegalArgumentException("Không tìm thấy dòng hóa đơn");
             }
         }
-    }
-
-    // =================================================================== kiểm hàng khi nhập (12/12)
-
-    /** Tiêu chí phiếu kiểm: key, nhóm, nội dung, cách kiểm */
-    public record QcCriterion(String key, String group, String label, String how) {}
-
-    /** Nguyên hạt: nhìn hạt, ngửi, bao bì. % hạt lỗi nhập số riêng (defectPct) */
-    public static final List<QcCriterion> QC_WHOLE = List.of(
-            new QcCriterion("evenColor", "Hạt", "Hạt đều màu theo mức rang", "Đổ 1 nắm ra đĩa trắng, không lốm đốm sống / cháy"),
-            new QcCriterion("noForeign", "Hạt", "Không lẫn đá, vỏ, tạp chất", "Nhìn kỹ nắm hạt trên đĩa"),
-            new QcCriterion("aroma", "Mùi", "Mùi thơm rang, không mốc, khét, mùi lạ", "Mở 1 túi mẫu, ngửi ngay miệng túi"),
-            new QcCriterion("dry", "Mùi", "Hạt khô, không dầu bất thường so với mức rang", "Sờ hạt, rang nhạt mà bóng dầu là lạ"),
-            new QcCriterion("pack", "Bao bì", "Túi kín, van một chiều tốt, nhãn đúng ngày rang", "Ép nhẹ túi, đối chiếu ngày rang trên nhãn"));
-
-    /** Xay sẵn: bột, mùi, thử pha, bao bì */
-    public static final List<QcCriterion> QC_GROUND = List.of(
-            new QcCriterion("aroma", "Mùi", "Mùi thơm, không mốc, khét, mùi lạ", "Mở 1 túi mẫu, ngửi ngay miệng túi"),
-            new QcCriterion("noClump", "Bột", "Bột tơi, không vón cục", "Bóp nhẹ 1 nhúm bột"),
-            new QcCriterion("dry", "Bột", "Bột khô, không ẩm", "Bột dính tay, đóng mảng là ẩm"),
-            new QcCriterion("evenColor", "Bột", "Màu đều, không lẫn vụn lạ", "Rải bột trên giấy trắng"),
-            new QcCriterion("grindMatch", "Bột", "Cỡ bột đúng cỡ xay trên nhãn", "So với bột mẫu cùng cỡ xay"),
-            new QcCriterion("brewTest", "Thử pha", "Thử pha đạt: không đắng gắt, không nhạt bất thường",
-                    "Pha 1 ly theo công thức gợi ý của cỡ xay"),
-            new QcCriterion("pack", "Bao bì", "Túi kín, van một chiều tốt, nhãn có ngày rang", "Ép nhẹ túi, đọc nhãn"));
-
-    private static List<Map<String, Object>> criteriaJson(List<QcCriterion> list) {
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (QcCriterion c : list) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("key", c.key());
-            m.put("group", c.group());
-            m.put("label", c.label());
-            m.put("how", c.how());
-            out.add(m);
-        }
-        return out;
-    }
-
-    /** % hạt lỗi tối đa cho nguyên hạt (system_settings qc.whole.max_defect_pct, mặc định 5) */
-    private static BigDecimal maxDefectPct(Connection con) throws SQLException {
-        List<Map<String, Object>> r = rows(con,
-                "SELECT setting_value FROM system_settings WHERE setting_key = 'qc.whole.max_defect_pct'");
-        try {
-            return r.isEmpty() ? new BigDecimal("5") : new BigDecimal(String.valueOf(r.get(0).get("settingValue")).strip());
-        } catch (NumberFormatException e) {
-            return new BigDecimal("5");
-        }
-    }
-
-    /**
-     * Lưu 1 phiếu kiểm cho 1 lô. ok: key -> đạt / không đạt (đủ mọi tiêu chí của loại), notes: ghi chú từng mục.
-     * Nguyên hạt bắt buộc defectPct; vượt ngưỡng = không đạt. Không đạt thì bắt buộc ghi chú chung.
-     * Kết quả ghi lots.qc_status: PASSED thì lô được bán (nếu đủ thông tin khác), FAILED giữ ở Chờ bổ sung.
-     */
-    public Map<String, Object> qualityCheck(long lotId, Map<String, Boolean> ok, Map<String, String> notes,
-                                            BigDecimal defectPct, String note, int userId) throws SQLException {
-        note = note == null || note.isBlank() ? null : note.strip();
-        if (note != null && note.length() > 500) throw new IllegalArgumentException("Ghi chú tối đa 500 ký tự");
-        try (Connection con = connect()) {
-            con.setAutoCommit(false);
-            try {
-                List<Map<String, Object>> r = rows(con, """
-                        SELECT lo.lot_code, pil.variant_id, g.is_whole_bean, pi.status
-                        FROM lots lo
-                        JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
-                        JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
-                        LEFT JOIN product_variants v ON v.variant_id = pil.variant_id
-                        LEFT JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
-                        WHERE lo.lot_id = ? FOR UPDATE OF lo
-                        """, lotId);
-                if (r.isEmpty()) throw new IllegalArgumentException("Không tìm thấy lô");
-                Map<String, Object> lot = r.get(0);
-                if (!"CONFIRMED".equals(lot.get("status"))) throw new IllegalArgumentException("Lô thuộc phiếu đã hủy");
-                if (lot.get("variantId") == null) {
-                    throw new IllegalArgumentException("Lô " + lot.get("lotCode") + " chưa gán biến thể: gán trước để biết"
-                            + " kiểm theo nguyên hạt hay xay sẵn");
-                }
-                boolean whole = !Boolean.FALSE.equals(lot.get("isWholeBean"));
-                List<QcCriterion> crits = whole ? QC_WHOLE : QC_GROUND;
-                boolean passed = true;
-                StringBuilder json = new StringBuilder("{");
-                for (QcCriterion c : crits) {
-                    Boolean v = ok.get(c.key());
-                    if (v == null) throw new IllegalArgumentException("Chưa đánh giá: " + c.label());
-                    String n = notes.get(c.key());
-                    n = n == null || n.isBlank() ? null : n.strip();
-                    if (!v && n == null) throw new IllegalArgumentException(c.label() + " không đạt: ghi điểm khác lạ");
-                    if (n != null && n.length() > 200) throw new IllegalArgumentException("Ghi chú mỗi mục tối đa 200 ký tự");
-                    passed &= v;
-                    if (json.length() > 1) json.append(',');
-                    json.append(jsonStr(c.key())).append(":{\"ok\":").append(v)
-                        .append(",\"note\":").append(n == null ? "null" : jsonStr(n)).append('}');
-                }
-                json.append('}');
-                if (whole) {
-                    if (defectPct == null) throw new IllegalArgumentException("Nhập % hạt lỗi, vỡ, cháy");
-                    if (defectPct.signum() < 0 || defectPct.compareTo(new BigDecimal("100")) > 0) {
-                        throw new IllegalArgumentException("% hạt lỗi phải từ 0 đến 100");
-                    }
-                    if (defectPct.compareTo(maxDefectPct(con)) > 0) passed = false;
-                } else {
-                    defectPct = null;
-                }
-                if (!passed && note == null) throw new IllegalArgumentException("Lô không đạt: ghi kết luận, cách xử lý");
-                String result = passed ? "PASSED" : "FAILED";
-                exec(con, """
-                        INSERT INTO lot_quality_checks (lot_id, whole_bean, result, criteria, defect_pct, note, checked_by)
-                        VALUES (?, ?, ?, CAST(? AS JSONB), ?, ?, ?)
-                        """, lotId, whole, result, json.toString(), defectPct, note, userId);
-                exec(con, "UPDATE lots SET qc_status = ? WHERE lot_id = ?", result, lotId);
-                con.commit();
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("lotCode", lot.get("lotCode"));
-                m.put("result", result);
-                m.put("wholeBean", whole);
-                return m;
-            } catch (SQLException | RuntimeException e) {
-                con.rollback();
-                throw e;
-            }
-        }
-    }
-
-    /** Các lần kiểm của lô (gồm của lô gốc nếu là lô tách), mới nhất trước */
-    public List<Map<String, Object>> qualityHistory(long lotId) throws SQLException {
-        try (Connection con = connect()) {
-            return rows(con, """
-                    SELECT q.check_id, q.lot_id, lo.lot_code, q.whole_bean, q.result, q.criteria::text AS criteria,
-                           q.defect_pct, q.note, q.checked_at, u.full_name AS checked_by_name
-                    FROM lot_quality_checks q
-                    JOIN lots lo ON lo.lot_id = q.lot_id
-                    LEFT JOIN users u ON u.user_id = q.checked_by
-                    WHERE q.lot_id = ? OR q.lot_id = (SELECT split_from_lot_id FROM lots WHERE lot_id = ?)
-                    ORDER BY q.checked_at DESC
-                    """, lotId, lotId);
-        }
-    }
-
-    private static String jsonStr(String v) {
-        StringBuilder b = new StringBuilder("\"");
-        for (char ch : v.toCharArray()) {
-            switch (ch) {
-                case '"' -> b.append("\\\"");
-                case '\\' -> b.append("\\\\");
-                case '\n' -> b.append("\\n");
-                case '\r' -> b.append("\\r");
-                case '\t' -> b.append("\\t");
-                default -> { if (ch < 0x20) b.append(String.format("\\u%04x", (int) ch)); else b.append(ch); }
-            }
-        }
-        return b.append('"').toString();
     }
 
     // =================================================================== JDBC
