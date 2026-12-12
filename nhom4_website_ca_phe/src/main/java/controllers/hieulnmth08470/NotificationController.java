@@ -91,7 +91,8 @@ public class NotificationController extends InventoryBaseController {
                 Map<String, Object> result = notifications.detectAll();
                 // Cộng số thông báo mới của 3 loại để báo lại
                 int total = ((Number) result.get("expired")).intValue() + ((Number) result.get("nearExpiry")).intValue()
-                        + ((Number) result.get("lowStock")).intValue();
+                        + ((Number) result.get("lowStock")).intValue()
+                        + ((Number) result.get("freshness")).intValue();   // 12/12 lô giảm hương
                 yield ok(total == 0 ? "Không có cảnh báo mới" : "Có " + total + " thông báo mới", "created", result);
             }
             default -> throw new IllegalArgumentException("action không hợp lệ");

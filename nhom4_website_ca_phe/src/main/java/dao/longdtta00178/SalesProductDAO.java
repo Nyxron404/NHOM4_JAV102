@@ -34,6 +34,7 @@ public class SalesProductDAO {
                        CAST(? AS INT)     AS region_id,
                        CAST(? AS INT)     AS roast_level_id,
                        CAST(? AS BOOLEAN) AS in_stock_only,
+                       CAST(? AS INT)     AS brew_method_id,     -- 12/12 dụng cụ pha của khách (tư vấn cỡ xay)
                        (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS today,
                        COALESCE((SELECT setting_value::int FROM system_settings
                                  WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_days
@@ -64,7 +65,15 @@ public class SalesProductDAO {
                    vw.weight_g, g.grind_name, g.is_whole_bean,
                    COALESCE(m.min_stock_level, v.min_stock_level)                             AS min_stock_level,
                    COALESCE(vs.sellable_qty, 0)                                               AS sellable_qty,
-                   COALESCE(vs.nearest_expiry <= params.today + params.near_days, false)      AS has_near_expiry
+                   COALESCE(vs.nearest_expiry <= params.today + params.near_days, false)      AS has_near_expiry,
+                   -- 12/12 độ hợp với dụng cụ pha: nguyên hạt luôn hợp (xay khi pha); xay sẵn theo brew_method_grind_sizes
+                   CASE WHEN params.brew_method_id IS NULL THEN NULL
+                        WHEN g.is_whole_bean THEN 'WHOLE'
+                        WHEN EXISTS (SELECT 1 FROM brew_method_grind_sizes b WHERE b.brew_method_id = params.brew_method_id
+                                       AND b.grind_size_id = v.grind_size_id AND b.is_recommended) THEN 'BEST'
+                        WHEN EXISTS (SELECT 1 FROM brew_method_grind_sizes b WHERE b.brew_method_id = params.brew_method_id
+                                       AND b.grind_size_id = v.grind_size_id) THEN 'OK'
+                        ELSE 'NO' END                                                          AS brew_fit
             FROM product_variants v
             JOIN products pr               ON pr.product_id = v.product_id
             JOIN grind_sizes g             ON g.grind_size_id = v.grind_size_id
@@ -94,7 +103,15 @@ public class SalesProductDAO {
               AND (params.region_id      IS NULL OR v.region_id         = params.region_id)
               AND (params.roast_level_id IS NULL OR v.roast_level_id    = params.roast_level_id)
               AND (params.in_stock_only  IS NOT TRUE OR COALESCE(vs.sellable_qty, 0) > 0)
-            ORDER BY pr.product_name, v.display_order, v.variant_id, vw.weight_g NULLS LAST
+            -- Có chọn dụng cụ pha: xay đúng cỡ khuyên dùng lên đầu, rồi nguyên hạt, hợp được, không hợp cuối
+            ORDER BY CASE WHEN params.brew_method_id IS NULL THEN 0
+                          WHEN g.is_whole_bean THEN 2
+                          WHEN EXISTS (SELECT 1 FROM brew_method_grind_sizes b WHERE b.brew_method_id = params.brew_method_id
+                                         AND b.grind_size_id = v.grind_size_id AND b.is_recommended) THEN 1
+                          WHEN EXISTS (SELECT 1 FROM brew_method_grind_sizes b WHERE b.brew_method_id = params.brew_method_id
+                                         AND b.grind_size_id = v.grind_size_id) THEN 3
+                          ELSE 4 END,
+                     pr.product_name, v.display_order, v.variant_id, vw.weight_g NULLS LAST
             """;
 
     /**
@@ -109,6 +126,12 @@ public class SalesProductDAO {
      */
     public List<SalesProductCard> findSellableCards(String keyword, String speciesName, Boolean wholeBean,
             Integer regionId, Integer roastLevelId, boolean inStockOnly) throws SQLException {
+        return findSellableCards(keyword, speciesName, wholeBean, regionId, roastLevelId, inStockOnly, null);
+    }
+
+    /** 12/12: brewMethodId = dụng cụ pha của khách -> mỗi thẻ có brewFit (BEST / OK / WHOLE / NO), xếp hợp lên đầu */
+    public List<SalesProductCard> findSellableCards(String keyword, String speciesName, Boolean wholeBean,
+            Integer regionId, Integer roastLevelId, boolean inStockOnly, Integer brewMethodId) throws SQLException {
 
         Map<String, SalesProductCard> cards = new LinkedHashMap<>();    // khóa "biến thể-khối lượng", giữ thứ tự
 
@@ -120,6 +143,7 @@ public class SalesProductDAO {
             setInt(ps, 4, regionId);
             setInt(ps, 5, roastLevelId);
             ps.setBoolean(6, inStockOnly);
+            setInt(ps, 7, brewMethodId);
 
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -140,6 +164,7 @@ public class SalesProductDAO {
                     card.setMinStockLevel(rs.getInt("min_stock_level"));
                     card.setSellableQty(rs.getInt("sellable_qty"));
                     card.setNearExpiry(rs.getBoolean("has_near_expiry"));
+                    card.setBrewFit(rs.getString("brew_fit"));
                     cards.put(card.getCardKey(), card);
                 }
             }
@@ -166,14 +191,20 @@ public class SalesProductDAO {
                        a.on_hand_qty, a.reserved_qty, GREATEST(a.available_qty, 0) AS qty,
                        lo.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                            + COALESCE((SELECT setting_value::int FROM system_settings
-                                       WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_expiry
+                                       WHERE setting_key = 'inventory.near_expiry_days'), 30) AS near_expiry,
+                       lo.roast_date, lo.grind_date, f.age_days, f.freshness, f.freshness_label, f.sell_rank,
+                       f.next_change_date
                 FROM v_lot_available a
                 JOIN lots lo ON lo.lot_id = a.lot_id
+                LEFT JOIN v_lot_freshness f ON f.lot_id = lo.lot_id   -- độ tươi theo ngày rang / ngày xay (12/12)
                 WHERE a.variant_id = ANY (?)
                   AND lo.sale_price IS NOT NULL                      -- lô chưa có giá: không lấy ra
+                  AND lo.roast_date IS NOT NULL                      -- 12/12 thiếu ngày rang: chờ bổ sung
+                  AND lo.qc_status = 'PASSED'                        -- 12/12 chưa kiểm / kiểm không đạt: không bán
                   AND lo.expiry_date > fn_sell_cutoff()              -- 3 ngày cuối: chờ xuất hủy, không bán
                   AND a.on_hand_qty > 0
-                ORDER BY lo.expiry_date, lo.lot_id
+                -- Cận hạn lên trước để kịp bán, sau đó lô ngon nhất, cùng mức thì HSD gần trước
+                ORDER BY near_expiry DESC, COALESCE(f.sell_rank, 5), lo.expiry_date, lo.lot_id
                 """;
         String kw = keyword == null ? null : keyword.trim().toUpperCase();
         try (Connection con = connect();
@@ -192,6 +223,12 @@ public class SalesProductDAO {
                     lot.put("reserved", rs.getInt("reserved_qty"));   // đơn chờ đang giữ
                     lot.put("nearExpiry", rs.getBoolean("near_expiry"));
                     lot.put("salePrice", rs.getBigDecimal("sale_price"));
+                    lot.put("roastDate", rs.getObject("roast_date", java.time.LocalDate.class));
+                    lot.put("grindDate", rs.getObject("grind_date", java.time.LocalDate.class));
+                    lot.put("ageDays", rs.getObject("age_days"));                 // số ngày từ ngày rang (xay sẵn: ngày xay)
+                    lot.put("freshness", rs.getString("freshness"));              // NO_DATE / RESTING / PEAK / GOOD / FADING / STALE
+                    lot.put("freshnessLabel", rs.getString("freshness_label"));
+                    lot.put("nextChangeDate", rs.getObject("next_change_date", java.time.LocalDate.class));
                     c.getLots().add(lot);
                     if (kw != null && !kw.isEmpty() && c.getMatchedLotId() == null
                             && rs.getString("lot_code").toUpperCase().contains(kw)) {
@@ -270,6 +307,15 @@ public class SalesProductDAO {
                     "SELECT region_id AS id, region_name AS name FROM growing_regions ORDER BY region_name"));
             result.put("roastLevels", lookup(con,
                     "SELECT roast_level_id AS id, roast_name AS name FROM roast_levels ORDER BY sort_order"));
+            // 12/12 dụng cụ pha + công thức ngắn để nhân viên đọc cho khách: "1:8 · 92–96°C · 4–5 phút · Xay vừa"
+            result.put("brewMethods", lookup(con, """
+                    SELECT b.brew_method_id AS id, b.method_name AS name,
+                           concat_ws(' · ', b.coffee_water_ratio, b.water_temp_c, b.brew_time,
+                                     (SELECT string_agg(g.grind_name, ', ' ORDER BY g.sort_order)
+                                      FROM brew_method_grind_sizes x JOIN grind_sizes g ON g.grind_size_id = x.grind_size_id
+                                      WHERE x.brew_method_id = b.brew_method_id AND x.is_recommended)) AS detail
+                    FROM brew_methods b ORDER BY b.brew_method_id
+                    """));
         }
         return result;
     }
@@ -282,6 +328,7 @@ public class SalesProductDAO {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("id", rs.getInt("id"));
                 item.put("name", rs.getString("name"));
+                if (rs.getMetaData().getColumnCount() >= 3) item.put("detail", rs.getString(3));   // 12/12 công thức pha
                 list.add(item);
             }
         }

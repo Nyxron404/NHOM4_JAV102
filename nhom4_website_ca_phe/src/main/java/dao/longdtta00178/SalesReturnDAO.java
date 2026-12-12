@@ -95,7 +95,10 @@ public class SalesReturnDAO {
         ALL_CRITERIA = List.copyOf(all);
     }
 
-    public static final List<String> REASON_CODES = List.of("CHANGE_MIND", "EXPIRED", "DEFECT", "OTHER");
+    public static final List<String> REASON_CODES =
+            List.of("CHANGE_MIND", "EXPIRED", "DEFECT", "WRONG_GRIND", "ADULTERATION", "OTHER");
+    /** 12/12: lý do lỗi hàng - túi xay sẵn đã mở chỉ nhận với các lý do này (bột đã hở không bán lại được) */
+    public static final List<String> PRODUCT_FAULT_REASONS = List.of("DEFECT", "ADULTERATION");
     /** Khách nhận tiền: WAIT chờ tại quầy | CASH_LATER về, quay lại lấy tiền mặt | TRANSFER về, nhận chuyển khoản */
     public static final List<String> REFUND_PREFS = List.of("WAIT", "CASH_LATER", "TRANSFER");
 
@@ -132,7 +135,7 @@ public class SalesReturnDAO {
         public String requestType;        // RETURN | EXCHANGE
         public boolean reject;            // true = ghi nhận từ chối (183)
         public String reason;
-        public String reasonCode;         // CHANGE_MIND | EXPIRED | DEFECT | OTHER (thống kê)
+        public String reasonCode;         // CHANGE_MIND | EXPIRED | DEFECT | WRONG_GRIND | ADULTERATION | OTHER
         public long customerId;           // khách đã xác thực OTP (controller lấy từ phiên), phải trùng khách của đơn
         public String refundPref;         // rời quầy: WAIT | CASH_LATER | TRANSFER (khách nhận tiền thế nào)
         public boolean owner;             // người lập có quyền duyệt (chủ): túi gõ tay mã lô không cần chờ duyệt
@@ -289,7 +292,7 @@ public class SalesReturnDAO {
     /** Lô đã bán của đơn + số đã trả (đã duyệt) + đang chờ duyệt + còn trả được */
     private static final String SQL_ITEMS = """
             SELECT a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, lo.weight_g,
-                   g.grind_name, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
+                   g.grind_name, g.is_whole_bean AS whole_bean, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price,
                    (lo.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) AS days_left,
                    lo.expiry_date <= fn_sell_cutoff() AS to_dispose,
                    a.quantity AS sold_qty,
@@ -307,7 +310,7 @@ public class SalesReturnDAO {
             LEFT JOIN sales_returns r       ON r.sales_return_id = rl.sales_return_id
             WHERE l.sales_invoice_id = ?
             GROUP BY a.allocation_id, l.sales_line_id, v.variant_code, pr.product_name, v.variant_name, lo.weight_g,
-                     g.grind_name, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price
+                     g.grind_name, g.is_whole_bean, lo.lot_id, lo.lot_code, lo.expiry_date, l.unit_price
             ORDER BY l.sales_line_id, lo.expiry_date
             """;
 
@@ -382,6 +385,8 @@ public class SalesReturnDAO {
                 // đủ ảnh / ghi chú theo tiêu chí. 08/12: tại quầy cũng kiểm, theo bộ tiêu chí rút gọn COUNTER_CRITERIA
                 List<Criterion> crits = criteriaOf(r.channel);
                 int typedBags = 0;
+                int openedBags = 0;      // 12/12: túi xay sẵn đã mở, nhận vì lỗi hàng
+                boolean productFault = PRODUCT_FAULT_REASONS.contains(r.reasonCode);
                 Map<Long, Map<String, Object>> sold = new LinkedHashMap<>();
                 for (Map<String, Object> it : list(con, SQL_ITEMS, r.invoiceId)) {
                     sold.put(((Number) it.get("allocationId")).longValue(), it);
@@ -397,6 +402,14 @@ public class SalesReturnDAO {
                     Map<String, Object> it = sold.get(bag.allocationId);
                     if (it == null) throw new IllegalArgumentException("Có túi không thuộc đơn " + invoiceNo);
                     String who = "Túi " + (b + 1) + " (" + it.get("variantName") + ", lô " + it.get("lotCode") + "): ";
+                    boolean wholeBean = Boolean.TRUE.equals(it.get("wholeBean"));
+                    // 12/12 Sai cỡ xay: chỉ túi xay sẵn (nguyên hạt không có cỡ xay để sai)
+                    if (!r.reject && "WRONG_GRIND".equals(r.reasonCode) && wholeBean) {
+                        throw new IllegalArgumentException(who + "là nguyên hạt, không dùng lý do Sai cỡ xay");
+                    }
+                    // Xay sẵn đã mở: nhận khi khách báo lỗi hàng (mùi lạ, mốc, nghi trộn), túi vào kho hàng lỗi
+                    boolean openedOk = !wholeBean && productFault;
+                    boolean opened = false;
                     // Mã lô từ túi: bắt buộc khi nhận hàng (hàng / tiền đổi chủ), phiếu từ chối thì không bắt buộc
                     // (nhãn rách không đọc được vẫn ghi nhận từ chối được). SCAN: QR phải có chữ ký đúng của cửa hàng.
                     // TYPED: so khớp tuyệt đối (chỉ bỏ khoảng trắng), phiếu phải chờ chủ duyệt nếu người lập không phải chủ
@@ -435,6 +448,12 @@ public class SalesReturnDAO {
                             throw new IllegalArgumentException(who + "ghi điểm khác lạ của " + c.label());
                         }
                         if ("CUSTOMER".equals(c.fault()) && !bag.ok.get(c.key())) {
+                            if (openedOk) { opened = true; continue; }
+                            if (!wholeBean) {
+                                throw new IllegalArgumentException(who + c.label() + " không đạt: túi xay sẵn đã mở chỉ nhận"
+                                        + " khi khách báo lỗi hàng (chọn lý do Khách báo lỗi sản phẩm hoặc Nghi trộn tạp chất),"
+                                        + " không thì dùng Ghi nhận từ chối");
+                            }
                             throw new IllegalArgumentException(who + c.label() + " không đạt: túi có dấu hiệu đã mở,"
                                     + " không nhận đổi / trả. Dùng Ghi nhận từ chối");
                         }
@@ -448,7 +467,9 @@ public class SalesReturnDAO {
                         continue;
                     }
                     wanted.merge(bag.allocationId, 1, Integer::sum);
-                    String cond = defective(bag, crits) ? "DEFECTIVE" : "RESALABLE";
+                    if (opened) openedBags++;
+                    // Nghi trộn tạp chất: không bán lại dù bao bì đạt, giữ ở kho hàng lỗi chờ chủ xem
+                    String cond = "ADULTERATION".equals(r.reasonCode) || defective(bag, crits) ? "DEFECTIVE" : "RESALABLE";
                     groups.computeIfAbsent(bag.allocationId + "|" + cond, k -> new ArrayList<>()).add(bag);
                 }
                 for (Map.Entry<Long, Integer> w : wanted.entrySet()) {
@@ -477,8 +498,10 @@ public class SalesReturnDAO {
                 boolean autoApprove = ownerApprove && "AFTER_LEAVE".equals(r.channel) && !r.reject;
                 // Tại quầy: túi đạt hết -> duyệt ngay. Có túi xì hơi (lỗi sản phẩm) hoặc túi gõ tay -> chờ chủ duyệt
                 boolean counterNow = "COUNTER".equals(r.channel) && defectiveBags == 0 && !typedNeedOwner;
-                String pendingNote = defectiveBags > 0 && typedNeedOwner ? "túi xì hơi, gõ tay mã lô"
-                        : defectiveBags > 0 ? "túi xì hơi" : typedNeedOwner ? "gõ tay mã lô" : null;
+                String defectText = "ADULTERATION".equals(r.reasonCode) ? "nghi trộn tạp chất"
+                        : openedBags > 0 ? "túi xay sẵn đã mở" : "túi xì hơi";
+                String pendingNote = defectiveBags > 0 && typedNeedOwner ? defectText + ", gõ tay mã lô"
+                        : defectiveBags > 0 ? defectText : typedNeedOwner ? "gõ tay mã lô" : null;
                 String status = r.reject ? "REJECTED" : counterNow || autoApprove ? "APPROVED" : "PENDING";
                 boolean reviewedNow = !"PENDING".equals(status);
                 if ("COUNTER".equals(r.channel)) {
@@ -492,7 +515,7 @@ public class SalesReturnDAO {
                 }
                 String returnNo = nextReturnNo(con);
                 String summary = "{\"version\":3,\"channel\":\"" + r.channel + "\",\"bags\":" + r.bags.size()
-                        + ",\"defective\":" + defectiveBags + ",\"typed\":" + typedBags
+                        + ",\"defective\":" + defectiveBags + ",\"typed\":" + typedBags + ",\"opened\":" + openedBags
                         + (r.manualReason != null ? ",\"manualReason\":" + jsonText(r.manualReason) : "") + "}";
                 long returnId;
                 try (PreparedStatement ps = con.prepareStatement("""
@@ -623,6 +646,12 @@ public class SalesReturnDAO {
             throw new IllegalArgumentException("Lý do khách không hợp lệ");
         }
         if (!r.reject && r.reasonCode == null) throw new IllegalArgumentException("Chọn lý do khách đổi / trả");
+        if (!r.reject && "WRONG_GRIND".equals(r.reasonCode) && !"EXCHANGE".equals(r.requestType)) {
+            throw new IllegalArgumentException("Sai cỡ xay: chỉ đổi sang cỡ xay đúng hoặc nguyên hạt, không trả tiền");
+        }
+        if (!r.reject && "ADULTERATION".equals(r.reasonCode) && !r.reason.contains(":")) {
+            throw new IllegalArgumentException("Nghi trộn tạp chất: ghi rõ dấu hiệu khách thấy");
+        }
 
         // Chỉ phiếu TRẢ hàng rời quầy mới hỏi cách nhận tiền. Đổi hàng: phần dư hoàn theo khách có mặt
         // lúc xác nhận đơn đổi (tiền mặt) hay đã về (chuyển khoản) - xem refundMode()

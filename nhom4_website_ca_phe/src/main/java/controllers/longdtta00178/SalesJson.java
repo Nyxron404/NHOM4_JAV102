@@ -51,6 +51,7 @@ public final class SalesJson {
         field(sb, "salePrice", c.getSalePrice()).append(',');
         field(sb, "sellableQty", c.getSellableQty()).append(',');
         field(sb, "nearExpiry", c.getNearExpiry()).append(',');
+        field(sb, "brewFit", c.getBrewFit()).append(',');
         field(sb, "lowStock", c.getLowStock()).append(',');
         field(sb, "canSell", c.getCanSell()).append(',');
         field(sb, "matchedLotId", c.getMatchedLotId()).append(',');
@@ -79,6 +80,10 @@ public final class SalesJson {
                 sb.append('{');
                 field(sb, "id", items.get(i).get("id")).append(',');
                 field(sb, "name", items.get(i).get("name"));
+                if (items.get(i).containsKey("detail")) {                  // 12/12 công thức pha
+                    sb.append(',');
+                    field(sb, "detail", items.get(i).get("detail"));
+                }
                 sb.append('}');
             }
             sb.append(']');

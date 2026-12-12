@@ -25,7 +25,7 @@ public class NotificationDAO {
     // Các loại hợp lệ của UC127, gồm báo cáo QR do phần sản phẩm tạo ra.
     private static final List<String> TYPES = List.of(
             "NEAR_EXPIRY", "EXPIRED", "LOW_STOCK", "OUT_OF_STOCK", "RETURN_REQ", "DEFECT_ITEM", "QR_REPORT",
-            "LATE_PAYMENT", "ACTIVITY");   // [10/12] ACTIVITY = thông báo hoạt động (trigger DB)   // 08/12 bán hàng: tiền SePay về cho QR đã đóng   // [Tồn theo khối lượng] + OUT_OF_STOCK
+            "LATE_PAYMENT", "ACTIVITY", "FADING", "STALE");   // 12/12 FADING / STALE: lô giảm hương / ngừng bán đặc sản   // [10/12] ACTIVITY = thông báo hoạt động (trigger DB)   // 08/12 bán hàng: tiền SePay về cho QR đã đóng   // [Tồn theo khối lượng] + OUT_OF_STOCK
 
     // ================================================================== UC113, UC125, UC126
 
@@ -101,13 +101,46 @@ public class NotificationDAO {
         }
     }
 
-    /** Chạy cả 3 bước phát hiện, trả số thông báo mới của từng loại. */
+    /**
+     * 12/12 Độ tươi cà phê: lô còn tồn, đang bán được (đủ thông tin, kiểm hàng đạt, chưa tới mốc xuất hủy)
+     * vừa sang "Giảm hương" (FADING) hoặc "Ngừng bán đặc sản" (STALE). Mỗi lô báo 1 lần cho mỗi mức.
+     * Nguyên hạt tính từ ngày rang, xay sẵn từ ngày xay (view v_lot_freshness).
+     */
+    public int detectFreshness() throws SQLException {
+        try (Connection connection = open()) {
+            return exec(connection, """
+                    INSERT INTO notifications (notification_type, lot_id, message)
+                    SELECT f.freshness, s.lot_id,
+                           'Lô ' || s.lot_code || ' (' || CASE WHEN f.is_whole_bean THEN 'nguyên hạt' ELSE 'xay sẵn' END || ') '
+                           || CASE WHEN f.freshness = 'FADING'
+                                   THEN 'đã giảm hương, ' || f.age_days || ' ngày sau '
+                                        || CASE WHEN f.is_whole_bean THEN 'rang' ELSE 'xay' END
+                                        || ', còn ' || s.quantity_on_hand || ' túi: ưu tiên bán hoặc giảm giá'
+                                   ELSE 'đã quá ' || f.stop_days || ' ngày sau '
+                                        || CASE WHEN f.is_whole_bean THEN 'rang' ELSE 'xay' END
+                                        || ', còn ' || s.quantity_on_hand || ' túi: không nên bán như cà phê đặc sản' END
+                    FROM v_lot_stock s
+                    JOIN lots l ON l.lot_id = s.lot_id
+                    JOIN v_lot_freshness f ON f.lot_id = s.lot_id
+                    WHERE s.quantity_on_hand > 0
+                      AND f.freshness IN ('FADING', 'STALE')
+                      AND l.qc_status = 'PASSED' AND l.roast_date IS NOT NULL AND l.sale_price IS NOT NULL
+                      AND s.expiry_date > {CUT}   -- tới mốc xuất hủy thì đã có thông báo EXPIRED
+                      AND NOT EXISTS (SELECT 1 FROM notifications n
+                                      WHERE n.lot_id = s.lot_id AND n.notification_type = f.freshness)
+                    ON CONFLICT DO NOTHING
+                    """.replace("{CUT}", InventorySupport.DISPOSE_CUTOFF));
+        }
+    }
+
+    /** Chạy cả 4 bước phát hiện, trả số thông báo mới của từng loại. */
     // Chạy cả 3 bước, trả số thông báo mới mỗi loại (dùng cho job nền và nút Quét ngay)
     public Map<String, Object> detectAll() throws SQLException {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("expired", detectExpired());
         result.put("nearExpiry", detectNearExpiry());
         result.put("lowStock", detectLowStock());
+        result.put("freshness", detectFreshness());     // 12/12
         return result;
     }
 

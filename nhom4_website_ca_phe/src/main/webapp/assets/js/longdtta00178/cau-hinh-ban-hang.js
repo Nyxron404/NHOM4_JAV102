@@ -159,7 +159,12 @@ async function saveSettings() {
 const SYSTEM_GROUPS = [
     { title: "Màn bán hàng và phiên đăng nhập", icon: "display",
       keys: ["pos.lock_idle_minutes", "pos.draft_expire_minutes", "session.owner_timeout_minutes", "session.counter_timeout_hours"] },
-    { title: "Đổi / trả hàng", icon: "arrow-left-right", keys: ["return.counter_minutes", "return.max_days", "return.pickup_days"] }
+    { title: "Đổi / trả hàng", icon: "arrow-left-right", keys: ["return.counter_minutes", "return.max_days", "return.pickup_days"] },
+    // 12/12: độ tươi tính từ ngày rang, xay sẵn tính từ ngày xay. POS dùng để xếp lô và cảnh báo
+    { title: "Độ tươi nguyên hạt", icon: "circle-half", fresh: "whole",
+      keys: ["fresh.whole.rest_days", "fresh.whole.peak_days", "fresh.whole.fade_days", "fresh.whole.stop_days"] },
+    { title: "Độ tươi xay sẵn", icon: "funnel", fresh: "ground",
+      keys: ["fresh.ground.rest_days", "fresh.ground.peak_days", "fresh.ground.fade_days", "fresh.ground.stop_days"] }
     // 10/12: bỏ nhóm "Mã PIN nhân viên" (mỗi nhân viên 1 tài khoản, không còn PIN)
 ];
 
@@ -234,6 +239,14 @@ function checkSystem() {
         input.classList.toggle("sys-dirty", dirty && !bad);
         if (bad) errors.push(meta.label + ": nhập số nguyên từ " + meta.min + " đến " + meta.max);
         else if (dirty) changed[meta.key] = String(v);
+    });
+    // Mốc độ tươi phải tăng dần trong từng nhóm: nghỉ <= ngon nhất < giảm hương < ngừng bán đặc sản
+    SYSTEM_GROUPS.filter(g => g.fresh).forEach(g => {
+        const v = g.keys.map(k => { const el = document.getElementById("sys_" + k); return el ? Number(el.value) : NaN; });
+        if (v.some(x => !Number.isInteger(x))) return;
+        const ok = v[0] <= v[1] && v[1] < v[2] && v[2] < v[3];
+        g.keys.forEach(k => { const el = document.getElementById("sys_" + k); if (el && !ok) el.classList.add("sys-bad"); });
+        if (!ok) errors.push(g.title + ": các mốc phải tăng dần, nghỉ ≤ ngon nhất < giảm hương < ngừng bán đặc sản");
     });
     document.getElementById("btnSaveSystem").disabled = errors.length > 0 || Object.keys(changed).length === 0;
     return { changed: changed, errors: errors };

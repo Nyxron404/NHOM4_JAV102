@@ -146,12 +146,15 @@ public class InventoryDAO {
                              (SELECT x.weight_g FROM lots x WHERE x.lot_id = s.lot_id) AS weight_g,   -- [Tồn theo khối lượng]
                              s.quantity_on_hand, s.unit_cost, f_lot_reserved(s.lot_id) AS reserved_qty,
                              (SELECT x.qr_url FROM lots x WHERE x.lot_id = s.lot_id) AS qr_url,
+                             -- 12/12 độ tươi theo ngày rang (xay sẵn: ngày xay), xem v_lot_freshness
+                             fr.grind_date, fr.is_whole_bean, fr.age_days, fr.freshness, fr.freshness_label, fr.next_change_date,
                              s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                              CASE WHEN s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date THEN 'EXPIRED'
                                   WHEN s.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
                                   ELSE 'VALID' END AS expiry_status
                       FROM v_lot_stock s
                       JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
+                      LEFT JOIN v_lot_freshness fr ON fr.lot_id = s.lot_id
                       CROSS JOIN (SELECT setting_value FROM system_settings
                                   WHERE setting_key = 'inventory.near_expiry_days') st
                       WHERE s.quantity_on_hand <> 0
@@ -176,10 +179,12 @@ public class InventoryDAO {
             // SQL: thông tin lô + sản phẩm + số lượng nhập ban đầu + tồn hiện tại
             // + hóa đơn nhập và nhà cung cấp của lô
             return one(connection, """
-                    SELECT s.lot_id, s.lot_code, l.qr_url, s.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name, p.weight_g,
+                    SELECT s.lot_id, s.lot_code, l.qr_url, s.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name,
+                           COALESCE(l.weight_g, p.weight_g) AS weight_g,   -- 12/12: khối lượng nằm ở lô (biến thể để trống)
                            s.roast_date, s.expiry_date, s.unit_cost,
                            s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            pil.quantity AS imported_qty, s.quantity_on_hand,
+                           fr.grind_date, fr.is_whole_bean, fr.age_days, fr.freshness, fr.freshness_label, fr.next_change_date,
                            pi.invoice_no, pi.invoice_date, pi.supplier_id, sp.supplier_name
                     FROM v_lot_stock s
                     JOIN lots l ON l.lot_id = s.lot_id
@@ -189,6 +194,7 @@ public class InventoryDAO {
                     JOIN product_variants p ON p.variant_id = s.variant_id   -- [3 lớp] thay bảng packages
                     JOIN product_variants v ON v.variant_id = p.variant_id
                     JOIN products pr ON pr.product_id = v.product_id
+                    LEFT JOIN v_lot_freshness fr ON fr.lot_id = s.lot_id   -- 12/12 độ tươi
                     WHERE s.lot_id = ?
                     """, lotId);
         }
@@ -462,15 +468,21 @@ public class InventoryDAO {
             return one(connection, """
                     SELECT s.lot_id, s.lot_code, l.qr_url, pr.product_name, pr.qr_token, v.variant_name,
                            gr.region_name, pv.province_name, cv.variety_name, pm.process_name, rl.roast_name,
-                           p.weight_g, g.grind_name,
+                           COALESCE(l.weight_g, p.weight_g) AS weight_g, g.grind_name,   -- 12/12: khối lượng nằm ở lô
                            s.roast_date, s.expiry_date,
+                           fr.grind_date, fr.is_whole_bean, fr.age_days, fr.freshness, fr.freshness_label, fr.next_change_date,
                            s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            CAST(st.setting_value AS INT) AS near_expiry_days,
                            CASE WHEN s.expiry_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date THEN 'EXPIRED'
                                 WHEN s.expiry_date <= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + CAST(st.setting_value AS INT) THEN 'NEAR_EXPIRY'
                                 ELSE 'OK' END AS expiry_status,
                            s.quantity_on_hand, s.unit_cost, p.variant_code AS sku, s.variant_id AS package_id,
-                           sp.supplier_name, pi.invoice_no AS purchase_invoice_no, pi.invoice_date AS purchase_invoice_date
+                           sp.supplier_name, pi.invoice_no AS purchase_invoice_no, pi.invoice_date AS purchase_invoice_date,
+                           -- 12/12 hộ chiếu lô: nguồn nhân, mùa vụ, kiểm hàng khi nhập
+                           cs.source_name, cs.producer_name, cs.altitude_m AS source_altitude_m, csr.region_name AS source_region_name,
+                           gr.altitude_min_m, gr.altitude_max_m, l.harvest_season, l.qc_status,
+                           qc.result AS qc_result, qc.checked_at AS qc_checked_at, qc.defect_pct AS qc_defect_pct,
+                           p.grind_size_id
                     FROM v_lot_stock s
                     JOIN lots l ON l.lot_id = s.lot_id
                     JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
@@ -486,10 +498,49 @@ public class InventoryDAO {
                     LEFT JOIN processing_methods pm ON pm.process_id = v.process_id
                     LEFT JOIN roast_levels rl ON rl.roast_level_id = v.roast_level_id
                     LEFT JOIN system_settings st ON st.setting_key = 'inventory.near_expiry_days'
+                    LEFT JOIN v_lot_freshness fr ON fr.lot_id = s.lot_id   -- 12/12 độ tươi
+                    LEFT JOIN coffee_sources cs ON cs.source_id = l.source_id
+                    LEFT JOIN growing_regions csr ON csr.region_id = cs.region_id
+                    LEFT JOIN LATERAL (SELECT q.result, q.checked_at, q.defect_pct FROM lot_quality_checks q
+                                        WHERE q.lot_id IN (l.lot_id, l.split_from_lot_id)
+                                        ORDER BY q.checked_at DESC LIMIT 1) qc ON true
                     WHERE upper(s.lot_code) = upper(?)
                       AND pi.status = 'CONFIRMED'   -- lô của phiếu nháp / đã hủy chưa phải hàng thật, không hiện cho khách
                     """, lotCode);
         }
+    }
+
+    /**
+     * 12/12 Hộ chiếu lô (công khai): thành phần blend của biến thể + công thức pha.
+     * Nguyên hạt: mọi cách pha gợi ý của biến thể, kèm cỡ xay nên dùng. Xay sẵn: chỉ cách pha hợp cỡ xay của túi.
+     */
+    public Map<String, Object> lotPassport(int variantId, int grindSizeId, boolean wholeBean) throws SQLException {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        try (Connection connection = open()) {
+            m.put("blend", list(connection, """
+                    SELECT b.percent, gr.region_name, pv.province_name, cv.variety_name, pm.process_name, b.note
+                    FROM variant_blend_components b
+                    LEFT JOIN growing_regions gr ON gr.region_id = b.region_id
+                    LEFT JOIN provinces pv ON pv.province_id = gr.province_id
+                    LEFT JOIN coffee_varieties cv ON cv.variety_id = b.variety_id
+                    LEFT JOIN processing_methods pm ON pm.process_id = b.process_id
+                    WHERE b.variant_id = ? ORDER BY b.component_no
+                    """, variantId));
+            m.put("brew", list(connection, """
+                    SELECT bm.method_name, bm.coffee_water_ratio, bm.water_temp_c, bm.brew_time, vb.note,
+                           (SELECT string_agg(g.grind_name, ', ' ORDER BY g.grind_size_id)
+                              FROM brew_method_grind_sizes bg JOIN grind_sizes g ON g.grind_size_id = bg.grind_size_id
+                             WHERE bg.brew_method_id = bm.brew_method_id AND bg.is_recommended
+                               AND NOT g.is_whole_bean) AS grind_hint
+                    FROM variant_brew_methods vb
+                    JOIN brew_methods bm ON bm.brew_method_id = vb.brew_method_id
+                    WHERE vb.variant_id = ?
+                      AND (CAST(? AS BOOLEAN) OR EXISTS (SELECT 1 FROM brew_method_grind_sizes bg
+                                         WHERE bg.brew_method_id = bm.brew_method_id AND bg.grind_size_id = ?))
+                    ORDER BY bm.brew_method_id
+                    """, variantId, wholeBean, grindSizeId));
+        }
+        return m;
     }
 
     /** UC114 danh sách phiếu xuất hủy + giá trị lỗ (SL hủy x giá nhập). Giữ hàm cũ (không lọc lý do). */

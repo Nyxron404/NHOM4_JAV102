@@ -572,11 +572,13 @@ function evalOf(bag, c) { return c.mode === "AUTO" ? autoOk(bag) : bag.ok[c.key]
 
 /** {done, total, missing, failed} của 1 túi */
 function bagProgress(bag) {
-    let done = 0, failed = 0, opened = 0;
+    let done = 0, failed = 0, opened = 0, openedOk = 0;
+    const acceptOpened = openedAccepted(bag);
     criteria().forEach(c => {
         const v = evalOf(bag, c);
         if (v === false) failed++;
-        if (v === false && c.fault === "CUSTOMER") opened++;     // dấu hiệu đã mở -> không nhận
+        // dấu hiệu đã mở -> không nhận; riêng xay sẵn khách báo lỗi hàng thì nhận vào hàng lỗi (12/12)
+        if (v === false && c.fault === "CUSTOMER") { if (acceptOpened) openedOk++; else opened++; }
         if (c.mode === "AUTO") { done++; return; }
         if (v === undefined) return;
         if ((c.mode === "PHOTO" || (c.mode === "CHECK" && v === false))
@@ -584,18 +586,45 @@ function bagProgress(bag) {
         if (c.mode === "TEXT" && v === false && !(bag.note[c.key] || "").trim()) return;
         done++;
     });
-    return { done: done, total: criteria().length, failed: failed, opened: opened };
+    // Nghi trộn tạp chất: túi đạt bao bì vẫn vào hàng lỗi
+    if (reasonCode() === "ADULTERATION" && !failed) failed = 1;
+    return { done: done, total: criteria().length, failed: failed, opened: opened, openedOk: openedOk,
+             ground: !bag.item.wholeBean };
+}
+
+function reasonCode() { return document.getElementById("fReasonCode").value; }
+
+/** 12/12: xay sẵn đã mở chỉ nhận khi khách báo lỗi hàng (bột đã hở không bán lại được) */
+function openedAccepted(bag) {
+    return !bag.item.wholeBean && (reasonCode() === "DEFECT" || reasonCode() === "ADULTERATION");
 }
 
 /** Trạng thái 1 túi: blocked (đã mở, không nhận) | defect (lỗi sản phẩm) | ok | "" (chưa kiểm xong) */
 function bagStatus(p) {
-    if (p.opened) return { cls: "blocked", text: "Không nhận · dấu hiệu đã mở" };
+    if (p.opened) return { cls: "blocked", text: p.ground ? "Xay sẵn đã mở · chỉ nhận khi lỗi hàng" : "Không nhận · dấu hiệu đã mở" };
     if (p.done < p.total) return { cls: "", text: "Còn " + (p.total - p.done) + "/" + p.total + " mục" };
+    if (p.openedOk) return { cls: "defect", text: "Xay sẵn đã mở · nhận vào hàng lỗi, chờ chủ duyệt" };
+    if (reasonCode() === "ADULTERATION") return { cls: "defect", text: "Nghi trộn tạp chất · giữ hàng lỗi, chờ chủ duyệt" };
     if (p.failed) return { cls: "defect", text: isCounter() ? "Túi xì hơi · chờ chủ duyệt" : "Hàng lỗi · " + p.failed + " mục lỗi sản phẩm" };
     return { cls: "ok", text: "Đạt " + p.total + "/" + p.total };
 }
 
-const REASON_TEXT = { CHANGE_MIND: "Đổi ý, mua nhầm", EXPIRED: "Hàng hết hạn", DEFECT: "Khách báo lỗi sản phẩm", OTHER: "Khác" };
+const REASON_TEXT = { CHANGE_MIND: "Đổi ý, mua nhầm", EXPIRED: "Hàng hết hạn", DEFECT: "Khách báo lỗi sản phẩm",
+                      WRONG_GRIND: "Sai cỡ xay", ADULTERATION: "Nghi trộn tạp chất", OTHER: "Khác" };
+
+/** Gợi ý dưới ô lý do (12/12) */
+const REASON_HINT = {
+    WRONG_GRIND: "Chỉ túi xay sẵn còn niêm, chỉ đổi sang cỡ xay hợp dụng cụ pha của khách hoặc nguyên hạt. Tính vào lỗi tư vấn, không phải lỗi hàng.",
+    ADULTERATION: "Túi giữ ở kho hàng lỗi, phiếu chờ chủ duyệt. Ghi rõ dấu hiệu: vụn lạ, màu lạ, mùi khét, tan nhanh trong nước.",
+    DEFECT: "Túi xay sẵn đã mở vẫn nhận nếu khách báo lỗi hàng: mùi lạ, mốc, ẩm. Túi vào kho hàng lỗi."
+};
+
+/** Đổi lý do: trạng thái túi xay sẵn đã mở đổi theo, Sai cỡ xay chuyển sang Đổi hàng */
+function onReasonChange() {
+    if (reasonCode() === "WRONG_GRIND") document.getElementById("fType").value = "EXCHANGE";
+    if (current && bags.length) renderBags();
+    updateForm();
+}
 
 function bagLabel(bag) {
     return "Túi " + (bags.indexOf(bag) + 1);
@@ -945,13 +974,13 @@ function updateForm(e) {
     // Hỏi cách khách nhận tiền: phiếu có duyệt (trả hàng), hoặc phiếu nhanh phải chờ chủ duyệt (khách có thể không chờ được)
     const askPref = !exchange && (afterLeave || counterWait);
     document.getElementById("refundPrefField").style.display = askPref ? "" : "none";
-    const moneyState = counterWait ? "Chờ chủ duyệt, " + (s.defective ? "có túi xì hơi" : "có túi gõ tay mã lô")
+    const moneyState = counterWait ? "Chờ chủ duyệt, " + (s.defective ? "có túi lỗi" : "có túi gõ tay mã lô")
         : exchange ? (creditNow ? "Cấn trừ ngay" : "Chờ chủ duyệt")
         : !afterLeave ? "Hoàn ngay tại quầy" : me.canApprove ? "Chủ duyệt luôn" : "Chờ chủ duyệt";
     document.getElementById("rtSummary").innerHTML = `
         <div class="kpi kpi-ok"><small>Hoàn về kho bán</small><b>${s.resalable} túi</b>
              ${s.toDispose ? `<small>${s.toDispose} túi về lô chờ xuất hủy</small>` : ""}</div>
-        ${afterLeave || s.defective ? `<div class="kpi kpi-defect"><small>${afterLeave ? "Chuyển kho hàng lỗi" : "Túi xì hơi, chờ chủ"}</small><b>${s.defective} túi</b></div>` : ""}
+        ${afterLeave || s.defective ? `<div class="kpi kpi-defect"><small>${afterLeave ? "Chuyển kho hàng lỗi" : "Túi lỗi, chờ chủ"}</small><b>${s.defective} túi</b></div>` : ""}
         ${s.blocked ? `<div class="kpi kpi-blocked"><small>Không nhận, đã mở</small><b>${s.blocked} túi</b></div>` : ""}
         ${(left > 0 || s.bags === 0
             ? `<div class="kpi kpi-wait"><small>Chưa kiểm xong</small><b>${left} túi</b></div>`
@@ -969,6 +998,17 @@ function updateForm(e) {
         : s.blocked ? "Có túi đã mở: không nhận đổi / trả, bỏ túi đó hoặc ghi nhận từ chối"
         : s.uploading ? "Đang tải ảnh lên" : s.checked < s.bags ? "Kiểm xong tất cả túi ở bước 3" : "";
     document.getElementById("blockedNote").hidden = !s.blocked;
+    document.getElementById("groundOpenNote").hidden = !s.groundOpened;
+    // 12/12 Sai cỡ xay: chỉ đổi, chỉ túi xay sẵn
+    const code = reasonCode();
+    const reasonErr = code === "WRONG_GRIND" && !exchange ? "Sai cỡ xay: chỉ đổi hàng, chọn loại Đổi hàng"
+        : code === "WRONG_GRIND" && s.wholeBean ? "Sai cỡ xay: bỏ túi nguyên hạt khỏi phiếu"
+        : code === "ADULTERATION" && !document.getElementById("fReason").value.trim() ? "Nghi trộn tạp chất: ghi rõ dấu hiệu khách thấy"
+        : "";
+    const hint = document.getElementById("reasonHint");
+    hint.textContent = reasonErr || REASON_HINT[code] || "";
+    hint.classList.toggle("text-danger", !!reasonErr);
+    if (reasonErr) submit.disabled = true;
 
     // Dòng nhắc cạnh nút: còn thiếu bước nào
     const need = [];
@@ -981,6 +1021,7 @@ function updateForm(e) {
         if (s.uploading) need.push("Đang tải " + s.uploading + " ảnh");
         if (askRefundPref() && !document.getElementById("fRefundPref").value) need.push("Chưa chọn cách khách nhận tiền");
         if (!document.getElementById("fReasonCode").value) need.push("Chưa chọn lý do");
+        if (reasonErr) need.push(reasonErr);
     }
     const needEl = document.getElementById("submitNeed");
     needEl.innerHTML = need.length ? '<i class="bi bi-exclamation-circle"></i>' + esc(need.join(" · ")) : "";
@@ -994,7 +1035,7 @@ function updateForm(e) {
    ===================================================================== */
 function stepState() {
     const s = { step: 1, bags: bags.length, total: 0, checked: 0, resalable: 0, defective: 0, blocked: 0, toDispose: 0,
-                uploading: 0, photos: 0, unverified: 0, typed: 0 };
+                uploading: 0, photos: 0, unverified: 0, typed: 0, wholeBean: 0, groundOpened: 0 };
     if (!current) return s;
     const counter = isCounter();
     bags.forEach(bag => {
@@ -1002,6 +1043,8 @@ function stepState() {
         if (!bag.entry) s.unverified++;
         if (bag.entry === "TYPED") s.typed++;
         const p = bagProgress(bag);
+        if (bag.item.wholeBean) s.wholeBean++;
+        if (p.opened && p.ground) s.groundOpened++;
         if (p.opened) s.blocked++;
         else if (p.done === p.total) {
             s.checked++;
@@ -1130,6 +1173,7 @@ async function submit(action) {
         if (!code) { msg("submitMsg", "Chọn lý do khách đổi / trả"); document.getElementById("fReasonCode").focus(); return; }
         const note = document.getElementById("fReason").value.trim();
         if (code === "OTHER" && !note) { msg("submitMsg", "Lý do khác: ghi rõ lý do"); document.getElementById("fReason").focus(); return; }
+        if (code === "ADULTERATION" && !note) { msg("submitMsg", "Nghi trộn tạp chất: ghi rõ dấu hiệu khách thấy"); document.getElementById("fReason").focus(); return; }
         reason = REASON_TEXT[code] + (note ? ": " + note : "");
     }
     if (s.uploading) { msg("submitMsg", "Đợi tải xong " + s.uploading + " ảnh"); return; }
@@ -2327,7 +2371,8 @@ function bindEvents() {
     });
     document.getElementById("btnLotScan").addEventListener("click", openQrScan);
     document.getElementById("qrClose").addEventListener("click", () => stopQrScan(true));
-    document.getElementById("fReasonCode").addEventListener("change", updateForm);
+    document.getElementById("fReasonCode").addEventListener("change", onReasonChange);
+    document.getElementById("fReason").addEventListener("input", updateForm);
     document.getElementById("fRefundPref").addEventListener("change", updateForm);
     document.getElementById("fManualReason").addEventListener("input", updateForm);
 

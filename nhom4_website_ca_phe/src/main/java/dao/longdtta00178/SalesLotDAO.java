@@ -57,13 +57,15 @@ public class SalesLotDAO {
 
                 // 1. Lô + biến thể + giá bán của LÔ (mỗi lô nhập có giá riêng)
                 String sql = """
-                        SELECT lo.lot_id, lo.lot_code, lo.expiry_date, pil.variant_id, fn_sell_cutoff() AS cutoff,
+                        SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.roast_date, lo.qc_status, pil.variant_id, fn_sell_cutoff() AS cutoff,
                                v.status AS variant_status, v.variant_name, lo.weight_g, lo.sale_price,
+                               f.freshness, f.age_days, f.is_whole_bean, f.rest_days, f.next_change_date,
                                (SELECT COALESCE(SUM(m.quantity_change), 0) FROM stock_movements m
                                 WHERE m.lot_id = lo.lot_id) AS stock
                         FROM lots lo
                         JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id
                         LEFT JOIN product_variants v    ON v.variant_id = pil.variant_id   -- lô chờ bổ sung chưa có biến thể
+                        LEFT JOIN v_lot_freshness f     ON f.lot_id = lo.lot_id            -- độ tươi (12/12)
                         WHERE (CAST(? AS BIGINT) IS NOT NULL AND lo.lot_id = CAST(? AS BIGINT))
                            OR (CAST(? AS BIGINT) IS NULL AND upper(lo.lot_code) = upper(?))
                         """;
@@ -72,6 +74,7 @@ public class SalesLotDAO {
                 Integer weight;                                // khối lượng / gói của LÔ (07/12)
                 String code;
                 BigDecimal price;
+                String freshWarning;                            // cảnh báo độ tươi (không chặn bán)
                 try (PreparedStatement ps = con.prepareStatement(sql)) {
                     ps.setObject(1, lotId, Types.BIGINT);
                     ps.setObject(2, lotId, Types.BIGINT);
@@ -100,12 +103,22 @@ public class SalesLotDAO {
                         if (exp == null) {                              // lô chờ bổ sung HSD (nhập hàng 10/12)
                             throw new IllegalArgumentException("Lô " + code + " chưa có hạn sử dụng, bổ sung ở trang Nhập hàng trước khi bán");
                         }
+                        if (rs.getObject("roast_date") == null) {        // 12/12: thiếu ngày rang = chờ bổ sung
+                            throw new IllegalArgumentException("Lô " + code + " chưa có ngày rang, bổ sung ở trang Nhập hàng trước khi bán");
+                        }
+                        if (!"PASSED".equals(rs.getString("qc_status"))) {   // 12/12: phiếu kiểm hàng khi nhập
+                            throw new IllegalArgumentException("Lô " + code + ("FAILED".equals(rs.getString("qc_status"))
+                                    ? " kiểm hàng không đạt, không bán" : " chưa kiểm hàng, kiểm ở trang Nhập hàng trước khi bán"));
+                        }
                         if (exp.isBefore(LocalDate.now(VIETNAM))) {
                             throw new IllegalArgumentException("Lô " + code + " đã hết hạn, không bán");
                         }
                         if (!exp.isAfter(rs.getObject("cutoff", LocalDate.class))) {     // 3 ngày cuối
                             throw new IllegalArgumentException("Lô " + code + " sắp hết hạn, đã vào danh sách chờ xuất hủy, không bán");
                         }
+                        freshWarning = freshnessWarning(code, rs.getString("freshness"), (Integer) rs.getObject("age_days"),
+                                rs.getBoolean("is_whole_bean"), (Integer) rs.getObject("rest_days"),
+                                rs.getObject("next_change_date", LocalDate.class));
                     }
                 }
 
@@ -202,6 +215,10 @@ public class SalesLotDAO {
 
                 SalesOrderDAO.touch(con, invoiceId);
                 con.commit();
+                // Cảnh báo độ tươi chỉ báo ở túi đầu tiên của lô trong đơn, không lặp lại mỗi lần quét
+                if (inOrder == 0 && freshWarning != null) {
+                    warning = warning == null ? freshWarning : warning + " " + freshWarning;
+                }
                 return new AddResult(invoiceId, warning);
             } catch (SQLException | RuntimeException e) {
                 con.rollback();
@@ -209,6 +226,29 @@ public class SalesLotDAO {
             }
         }
     }
+
+    /**
+     * Cảnh báo độ tươi khi thêm lô vào đơn (12/12). Không chặn bán, chỉ nhắc nhân viên nói với khách.
+     * Mốc ngày ở system_settings fresh.whole.* (nguyên hạt) / fresh.ground.* (xay sẵn), tính trong v_lot_freshness.
+     */
+    static String freshnessWarning(String code, String freshness, Integer ageDays, boolean wholeBean,
+                                   Integer restDays, LocalDate nextChange) {
+        if (freshness == null) return null;
+        String kind = wholeBean ? "nguyên hạt" : "xay sẵn";
+        String age = ageDays == null ? "" : " (" + ageDays + " ngày sau " + (wholeBean ? "rang" : "rang/xay") + ")";
+        return switch (freshness) {
+            case "NO_DATE" -> "Lô " + code + " chưa có ngày rang, không báo được độ tươi cho khách.";
+            case "RESTING" -> "Lô " + code + " " + kind + " đang nghỉ sau rang" + age + ", nên để đủ "
+                    + restDays + " ngày" + (nextChange == null ? "" : " (từ " + nextChange.format(DMY) + ")")
+                    + " mới pha ngon. Nhắc khách để vài ngày trước khi pha.";
+            case "FADING" -> "Lô " + code + " " + kind + " đã giảm hương" + age + ". Nên báo khách hoặc giảm giá.";
+            case "STALE" -> "Lô " + code + " " + kind + " đã quá thời gian bán giá đặc sản" + age
+                    + ". Chỉ nên bán xả hoặc xuất hủy.";
+            default -> null;                                        // PEAK, GOOD: không nhắc
+        };
+    }
+
+    private static final java.time.format.DateTimeFormatter DMY = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     /* =========================================================
        ĐỔI SỐ TÚI CỦA 1 LÔ TRONG DÒNG (0 = bỏ lô đó). Dòng hết lô thì xóa dòng.

@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261210a" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208r" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/nhap-hang.css?v=20261210q" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/nhap-hang.css?v=20261212og" />
     <title>Nhập hàng</title>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r">
   </head>
@@ -191,6 +191,8 @@
                 <option value="VARIANT">Biến thể</option>
                 <option value="EXPIRY">Hạn sử dụng</option>
                 <option value="PRICE">Giá bán</option>
+                <option value="ROAST">Ngày rang</option>
+                <option value="QC">Kiểm hàng</option>
               </select>
             </div>
             <div class="filter-actions">
@@ -206,7 +208,8 @@
             <div class="nh-bulk-info"><b id="bulkCount">0</b> lô đã chọn</div>
             <div class="field"><label>Biến thể</label><select id="bVariant"></select></div>
             <div class="field"><label>Hạn sử dụng</label><input type="date" id="bExpiry" /></div>
-            <div class="field"><label>Ngày sản xuất</label><input type="date" id="bRoast" /></div>
+            <div class="field"><label>Ngày rang</label><input type="date" id="bRoast" /></div>
+            <div class="field"><label>Ngày xay</label><input type="date" id="bGrind" /></div>
             <div class="field"><label>Giá bán (≥ giá vốn)</label><input type="text" inputmode="numeric" id="bPrice" class="num" /></div>
             <button class="btn btn-primary btn-lg" id="btnBulk"><i class="bi bi-check2-all"></i> Gán cho lô đã chọn</button>
           </div>
@@ -216,7 +219,7 @@
               <tr>
                 <th><input type="checkbox" id="chkAll" /></th>
                 <th>Mã lô</th><th>Tên hàng trên hóa đơn</th><th>Nhà cung cấp</th><th class="num">Tồn</th>
-                <th>Biến thể</th><th>Hạn sử dụng</th><th class="num">Giá vốn</th><th class="num">Giá bán</th><th></th>
+                <th>Biến thể</th><th>Hạn sử dụng</th><th>Ngày rang</th><th class="num">Giá vốn</th><th class="num">Giá bán</th><th>Kiểm hàng</th><th></th>
               </tr>
             </thead>
             <tbody id="pendRows"></tbody>
@@ -260,13 +263,30 @@
           <div class="field mb-2"><label>Biến thể</label><select id="eVariant"></select></div>
           <div class="row g-2">
             <div class="col-6 field"><label>Hạn sử dụng</label><input type="date" id="eExpiry" /></div>
-            <div class="col-6 field"><label>Ngày sản xuất</label><input type="date" id="eRoast" /></div>
+            <div class="col-6 field"><label>Ngày rang</label><input type="date" id="eRoast" /></div>
+          </div>
+          <div class="row g-2 mt-1">
+            <div class="col-6 field"><label>Ngày xay</label><input type="date" id="eGrind" title="Chỉ lô xay sẵn. Trống = coi như ngày rang" /></div>
           </div>
           <div class="row g-2 mt-1">
             <div class="col-6 field"><label>Giá vốn</label><input type="text" id="eCost" class="num" readonly tabindex="-1" /></div>
             <div class="col-6 field"><label>Giá bán</label><input type="text" inputmode="numeric" id="ePrice" class="num" /></div>
           </div>
           <div class="nh-sub mt-1" id="eMargin"></div>
+          <!-- 12/12 Nguồn gốc theo lô: in lên trang QR cho khách -->
+          <div class="nh-origin mt-2">
+            <div class="fw-bold mb-1"><i class="bi bi-geo-alt"></i> Nguồn gốc lô</div>
+            <div class="row g-2">
+              <div class="col-8 field"><label>Nguồn nhân</label><select id="eSource"></select></div>
+              <div class="col-4 field"><label>Mùa vụ</label><input type="text" id="eHarvest" maxlength="9" placeholder="2025/26" /></div>
+            </div>
+            <div class="row g-2 mt-1" id="eNewSource" hidden>
+              <div class="col-6 field"><label>Tên nguồn mới</label><input type="text" id="eSrcName" maxlength="150" placeholder="VD: HTX Cầu Đất Farm" /></div>
+              <div class="col-6 field"><label>Vùng trồng</label><select id="eSrcRegion"></select></div>
+              <div class="col-6 field"><label>Chủ vườn, HTX</label><input type="text" id="eSrcProducer" maxlength="150" /></div>
+              <div class="col-6 field"><label>Độ cao m</label><input type="number" min="0" max="3000" id="eSrcAlt" class="num" /></div>
+            </div>
+          </div>
           <div class="modal-actions">
             <a href="#" class="btn" data-close>Đóng</a>
             <button class="btn btn-primary btn-lg" id="btnSaveLot"><i class="bi bi-check2"></i> Lưu</button>
@@ -286,12 +306,39 @@
           <div class="field mb-2"><label>Số lượng chuyển sang lô mới</label><input type="number" min="1" id="sQty" /></div>
           <div class="row g-2">
             <div class="col-6 field"><label>Hạn sử dụng lô mới</label><input type="date" id="sExpiry" /></div>
-            <div class="col-6 field"><label>Ngày sản xuất</label><input type="date" id="sRoast" /></div>
+            <div class="col-6 field"><label>Ngày rang</label><input type="date" id="sRoast" /></div>
           </div>
           <div class="modal-actions">
             <a href="#" class="btn" data-close>Đóng</a>
             <button class="btn btn-primary btn-lg" id="btnSplit"><i class="bi bi-scissors"></i> Tách lô</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 12/12 Kiểm hàng khi nhập: tiêu chí riêng nguyên hạt / xay sẵn -->
+    <div id="m-kiem" class="modal">
+      <div class="modal-box">
+        <div class="modal-head">
+          <div>Kiểm hàng lô <span id="qCode" class="mono"></span></div>
+          <a href="#" class="icon-btn" data-close title="Đóng"><i class="bi bi-x-lg"></i></a>
+        </div>
+        <div class="nh-sub mb-2" id="qInfo"></div>
+        <table class="table nh-qc-table">
+          <tbody id="qcRows"></tbody>
+        </table>
+        <div class="row g-2">
+          <div class="col-4 field" id="qDefectBox"><label>% hạt lỗi, vỡ, cháy</label>
+            <input type="number" min="0" max="100" step="0.1" id="qDefect" class="num" />
+            <div class="muted small" id="qDefectHint"></div></div>
+          <div class="col field"><label>Kết luận, cách xử lý</label>
+            <input type="text" id="qNote" maxlength="500" placeholder="VD: Trả lại NCC, hẹn giao bù lô khác" /></div>
+        </div>
+        <div class="nh-qc-result" id="qResult"></div>
+        <div id="qHistory"></div>
+        <div class="modal-actions">
+          <a href="#" class="btn" data-close>Đóng</a>
+          <button class="btn btn-primary btn-lg" id="btnQc"><i class="bi bi-clipboard-check"></i> Lưu kết quả kiểm</button>
         </div>
       </div>
     </div>
@@ -315,7 +362,8 @@
             <div class="field nh-f-weight"><label>Khối lượng g</label><input type="number" min="1" name="weightG" class="num" /></div>
             <div class="field nh-f-price"><label>Giá bán / đơn vị</label><input type="text" inputmode="numeric" name="salePrice" class="num" placeholder="Trống = giá lô trước" /></div>
             <div class="field"><label>Hạn sử dụng</label><input type="date" name="expiryDate" /></div>
-            <div class="field"><label>Ngày sản xuất</label><input type="date" name="roastDate" /></div>
+            <div class="field"><label>Ngày rang</label><input type="date" name="roastDate" /></div>
+            <div class="field"><label>Ngày xay</label><input type="date" name="grindDate" title="Trống = coi như ngày rang" /></div>
             <span class="nh-lot-state"></span>
           </div>
         </td>
@@ -325,6 +373,6 @@
     <script src="../../assets/js/shared.js?v=20261210mg"></script>
     <script src="../../assets/js/minhpvth08530-ai-quet-anh.js?v=20261210d"></script>
     <script src="../../assets/js/minhpvth08530-chon-bien-the.js?v=20261210c"></script>
-    <script src="../../assets/js/longdtta00178/nhap-hang.js?v=20261210q"></script>
+    <script src="../../assets/js/longdtta00178/nhap-hang.js?v=20261212og"></script>
   </body>
 </html>

@@ -350,7 +350,9 @@ public final class LotQrService {
     }
 
     /** [Minh 10/12] Lô đủ điều kiện bán = đã gán biến thể, có HSD và giá bán. Chỉ lô này mới tạo QR / in tem. */
-    private static final String READY_SQL = "pil.variant_id IS NOT NULL AND lo.expiry_date IS NOT NULL AND lo.sale_price IS NOT NULL";
+    // 12/12: thêm ngày rang (thiếu ngày rang = chờ bổ sung, chưa in tem)
+    private static final String READY_SQL = "pil.variant_id IS NOT NULL AND lo.expiry_date IS NOT NULL AND lo.sale_price IS NOT NULL"
+            + " AND lo.roast_date IS NOT NULL AND lo.qc_status = 'PASSED'";
 
     /** Trong các lô truyền vào, lô nào đã đủ điều kiện bán (giữ thứ tự lot_id). */
     public static List<Long> readyLotIds(List<Long> lotIds) throws SQLException {
@@ -433,6 +435,8 @@ public final class LotQrService {
                      WHERE lo.qr_url IS NULL
                        AND pi.status = 'CONFIRMED'
                        AND pil.variant_id IS NOT NULL AND lo.expiry_date IS NOT NULL AND lo.sale_price IS NOT NULL
+                       AND lo.roast_date IS NOT NULL
+                       AND lo.qc_status = 'PASSED'
                        AND (CAST(? AS BIGINT) IS NULL OR pil.purchase_invoice_id = CAST(? AS BIGINT))
                      ORDER BY lo.lot_id
                      """)) {

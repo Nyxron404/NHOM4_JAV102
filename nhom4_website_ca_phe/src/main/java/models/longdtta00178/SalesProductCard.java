@@ -90,6 +90,10 @@ public class SalesProductCard {
     public Integer getSellableQty() { return sellableQty; }
     public void setSellableQty(Integer sellableQty) { this.sellableQty = sellableQty; }
     public Boolean getNearExpiry() { return nearExpiry; }
+    /** 12/12 độ hợp với dụng cụ pha đang chọn: BEST (cỡ khuyên dùng), OK, WHOLE (nguyên hạt), NO; null = chưa chọn */
+    private String brewFit;
+    public String getBrewFit() { return brewFit; }
+    public void setBrewFit(String brewFit) { this.brewFit = brewFit; }
     public void setNearExpiry(Boolean nearExpiry) { this.nearExpiry = nearExpiry; }
     public List<Map<String, Object>> getLots() { return lots; }
     public Long getMatchedLotId() { return matchedLotId; }

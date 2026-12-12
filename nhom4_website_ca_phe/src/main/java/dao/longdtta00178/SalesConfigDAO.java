@@ -43,6 +43,46 @@ public class SalesConfigDAO {
         SYSTEM_KEYS.put("pos.lock_idle_minutes", new Object[]{"Khóa màn hình khi rảnh (phút)", 1, 120});
         SYSTEM_KEYS.put("session.owner_timeout_minutes", new Object[]{"Phiên chủ cửa hàng (phút)", 5, 480});
         SYSTEM_KEYS.put("session.counter_timeout_hours", new Object[]{"Phiên tài khoản quầy (giờ)", 1, 72});
+        // 12/12: mốc độ tươi tính từ ngày rang (xay sẵn: ngày xay), view v_lot_freshness đọc các khóa này
+        SYSTEM_KEYS.put("fresh.whole.rest_days", new Object[]{"Nguyên hạt: nghỉ sau rang trước khi bán (ngày)", 0, 30});
+        SYSTEM_KEYS.put("fresh.whole.peak_days", new Object[]{"Nguyên hạt: ngon nhất đến ngày thứ", 1, 180});
+        SYSTEM_KEYS.put("fresh.whole.fade_days", new Object[]{"Nguyên hạt: giảm hương từ ngày thứ", 2, 365});
+        SYSTEM_KEYS.put("fresh.whole.stop_days", new Object[]{"Nguyên hạt: ngừng bán giá đặc sản từ ngày thứ", 3, 730});
+        SYSTEM_KEYS.put("fresh.ground.rest_days", new Object[]{"Xay sẵn: nghỉ sau rang / xay trước khi bán (ngày)", 0, 30});
+        SYSTEM_KEYS.put("fresh.ground.peak_days", new Object[]{"Xay sẵn: ngon nhất đến ngày thứ", 1, 180});
+        SYSTEM_KEYS.put("fresh.ground.fade_days", new Object[]{"Xay sẵn: giảm hương từ ngày thứ", 2, 365});
+        SYSTEM_KEYS.put("fresh.ground.stop_days", new Object[]{"Xay sẵn: ngừng bán giá đặc sản từ ngày thứ", 3, 730});
+    }
+
+    /** 4 mốc độ tươi của 1 nhóm phải tăng dần: nghỉ <= ngon nhất < giảm hương < ngừng bán đặc sản */
+    private static final String[] FRESH_STEPS = {"rest_days", "peak_days", "fade_days", "stop_days"};
+
+    private static void checkFreshOrder(Connection con, Map<String, Integer> clean) throws SQLException {
+        for (String group : new String[]{"whole", "ground"}) {
+            String prefix = "fresh." + group + ".";
+            if (clean.keySet().stream().noneMatch(k -> k.startsWith(prefix))) continue;
+            int[] v = new int[4];
+            for (int i = 0; i < 4; i++) {
+                String key = prefix + FRESH_STEPS[i];
+                Integer value = clean.get(key);
+                if (value == null) {
+                    try (PreparedStatement ps = con.prepareStatement("SELECT fn_fresh_days(?, ?)")) {
+                        ps.setString(1, key);
+                        ps.setInt(2, new int[]{3, 30, 45, 90}[i]);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            rs.next();
+                            value = rs.getInt(1);
+                        }
+                    }
+                }
+                v[i] = value;
+            }
+            if (!(v[0] <= v[1] && v[1] < v[2] && v[2] < v[3])) {
+                throw new IllegalArgumentException((group.equals("whole") ? "Nguyên hạt" : "Xay sẵn")
+                        + ": các mốc phải tăng dần, nghỉ ≤ ngon nhất < giảm hương < ngừng bán đặc sản (đang là "
+                        + v[0] + " / " + v[1] + " / " + v[2] + " / " + v[3] + ")");
+            }
+        }
     }
 
     /* =========================================================
@@ -128,6 +168,7 @@ public class SalesConfigDAO {
         int changed = 0;
         try (Connection con = connect()) {
             con.setAutoCommit(false);
+            checkFreshOrder(con, clean);
             try (PreparedStatement old = con.prepareStatement(
                          "SELECT setting_value FROM system_settings WHERE setting_key = ? FOR UPDATE");
                  PreparedStatement up = con.prepareStatement("""

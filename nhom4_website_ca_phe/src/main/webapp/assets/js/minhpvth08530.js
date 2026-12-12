@@ -904,6 +904,92 @@
         });
     }
 
+    /**
+     * 12/12 Thêm dạng khác: cùng loại cà phê (giống, sơ chế, mức rang, vùng) bán ở dạng nguyên hạt / cỡ xay khác.
+     * Máy chủ chép tên, điểm vị, nốt hương; cách pha chỉ giữ cái hợp cỡ xay mới. Khối lượng vẫn nhập theo lô.
+     */
+    function addFormVariant() {
+        const v = state.variant;
+        const forms = (state.lookups.grindSizes || []).filter((g) => Number(g.id) !== Number(v.grindSizeId));
+        openModal({
+            title: "Thêm dạng khác",
+            body: `<p style="font-size:14px;line-height:1.6">Tạo biến thể mới của <b>${esc(fullName(v))}</b>
+                     (hiện là <b>${esc(v.grindName || "chưa có độ xay")}</b>). Giữ nguyên giống, sơ chế, mức rang,
+                     điểm vị và nốt hương. Cách pha chỉ giữ cái hợp dạng mới.</p>
+                   <div class="field"><label>Dạng mới</label>
+                     <select name="grindSizeId" required>${options(forms, null, "— Chọn —")}</select></div>`,
+            submitText: "Thêm dạng",
+            onSubmit: async (data) => {
+                if (!data.get("grindSizeId")) throw new Error("Chọn dạng nguyên hạt hoặc cỡ xay");
+                const result = await post("variants", "addForm", { id: v.variantId, grindSizeId: data.get("grindSizeId") });
+                state.variantId = result.id;
+                updateHash();
+                await afterVariantChange();
+                return result;
+            },
+        });
+    }
+
+    /**
+     * 12/12 Thành phần blend: biến thể phối trộn nhiều nguồn (vùng, giống, sơ chế, %), tổng 100%.
+     * Không có dòng nào = cà phê đơn nguồn. Hiện trên trang QR của lô cho khách.
+     */
+    async function blendForm() {
+        const v = state.variant;
+        let parts = [];
+        try {
+            parts = await api("variants", { params: { blendOf: v.variantId } });
+        } catch (e) {
+            toast(e.message, "error");
+            return;
+        }
+        const row = (p = {}) => `
+            <div class="blend-row" style="display:grid;grid-template-columns:1.3fr 1fr 1fr 90px 1fr 36px;gap:6px;margin-bottom:6px">
+              <select name="regionId">${options(state.lookups.regions, p.regionId, "Vùng trồng")}</select>
+              <select name="varietyId">${options(state.lookups.varieties, p.varietyId, "Giống")}</select>
+              <select name="processId">${options(state.lookups.processes, p.processId, "Sơ chế")}</select>
+              <input type="number" name="percent" min="1" max="100" step="0.5" placeholder="%" value="${p.percent ?? ""}" class="num" />
+              <input type="text" name="note" maxlength="150" placeholder="Ghi chú" value="${esc(p.note || "")}" />
+              <button type="button" class="btn btn-sm" data-del-blend title="Bỏ dòng">×</button>
+            </div>`;
+        const form = openModal({
+            title: "Thành phần blend",
+            wide: true,
+            body: `<p style="font-size:14px;line-height:1.6">Cà phê <b>${esc(fullName(v))}</b> phối trộn từ những nguồn nào.
+                     Tổng tỉ lệ phải bằng 100%. Để trống hết nếu là cà phê đơn nguồn.</p>
+                   <div id="blendRows">${parts.map(row).join("")}</div>
+                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+                     <button type="button" class="btn btn-sm" id="blendAdd">+ Thêm thành phần</button>
+                     <b id="blendTotal" style="font-variant-numeric:tabular-nums"></b>
+                   </div>`,
+            submitText: "Lưu thành phần",
+            onSubmit: async (data) => post("variants", "blend", {
+                id: v.variantId,
+                regionId: data.getAll("regionId"), varietyId: data.getAll("varietyId"),
+                processId: data.getAll("processId"), percent: data.getAll("percent"), note: data.getAll("note"),
+            }),
+        });
+        const rowsBox = form.querySelector("#blendRows");
+        const total = () => {
+            const rows = form.querySelectorAll(".blend-row");
+            const sum = [...form.querySelectorAll("[name=percent]")].reduce((n, i) => n + (Number(i.value) || 0), 0);
+            const box = form.querySelector("#blendTotal");
+            box.textContent = rows.length ? "Tổng " + sum + "%" : "Đơn nguồn";
+            box.style.color = !rows.length || sum === 100 ? "" : "var(--c-bad)";
+        };
+        form.querySelector("#blendAdd").onclick = () => {
+            rowsBox.insertAdjacentHTML("beforeend", row());
+            if (form.querySelectorAll(".blend-row").length === 1) rowsBox.insertAdjacentHTML("beforeend", row());
+            total();
+        };
+        rowsBox.addEventListener("click", (e) => {
+            const del = e.target.closest("[data-del-blend]");
+            if (del) { del.parentElement.outerHTML = ""; total(); }
+        });
+        rowsBox.addEventListener("input", total);
+        total();
+    }
+
     function deactivateVariant() {
         const v = state.variant;
         confirmBox("Ngừng kinh doanh biến thể",
@@ -1204,6 +1290,8 @@
               </div>
               <div class="actions">
                 <button class="btn btn-sm" data-act="edit-variant">Sửa</button>
+                ${v.status !== "INACTIVE" ? '<button class="btn btn-sm" data-act="add-form" title="Cùng loại cà phê, bán ở dạng nguyên hạt hoặc cỡ xay khác">+ Thêm dạng khác</button>' : ""}
+                <button class="btn btn-sm" data-act="blend" title="Cà phê phối trộn từ nhiều vùng, giống, sơ chế">Thành phần blend</button>
                 ${v.status === "DRAFT" ? '<button class="btn btn-sm" data-act="complete-variant">Hoàn thiện nháp</button>' : ""}
                 ${v.status !== "ACTIVE" ? `<button class="btn btn-sm btn-success" data-act="activate-variant" ${complete ? "" : "disabled title='Cần đủ 4 thuộc tính, độ xay và khối lượng'"}>Kích hoạt</button>` : ""}
                 ${v.status !== "INACTIVE" ? '<button class="btn btn-sm btn-danger" data-act="deactivate-variant">Ngừng kinh doanh</button>' : ""}
@@ -1463,6 +1551,8 @@
             "complete-variant": completeDraftForm,
             "activate-variant": activateVariant,
             "deactivate-variant": deactivateVariant,
+            "add-form": addFormVariant,
+            blend: blendForm,
             "delete-variant": deleteVariant,
             "regen-name": regenName,
         };

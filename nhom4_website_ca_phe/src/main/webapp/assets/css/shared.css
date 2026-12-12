@@ -491,3 +491,13 @@ body.perm-ready:not(.perm-PRODUCT_MANAGE) #btnAddProduct { display: none; }
 .cms-btn-ok { background: #6f4e37; color: #fff; }
 .cms-btn-ok.danger { background: #c62828; }
 @media print { .cms-toast-root, .cms-confirm-backdrop { display: none !important; } }
+
+/* ---------- Độ tươi cà phê theo ngày rang (12/12): dùng chung POS, kho, trang lô ---------- */
+.fresh-tag { display: inline-block; padding: 1px 6px; border-radius: 2px; font-size: .78rem; font-weight: 600;
+             line-height: 1.4; white-space: nowrap; border: 1px solid transparent; }
+.fresh-PEAK    { color: var(--c-ok);      background: var(--c-ok-bg);      border-color: var(--c-ok-line); }
+.fresh-GOOD    { color: var(--c-info);    background: var(--c-info-bg);    border-color: var(--c-info-line); }
+.fresh-RESTING { color: var(--c-neutral); background: var(--c-neutral-bg); border-color: var(--c-line); }
+.fresh-FADING  { color: var(--c-warn);    background: var(--c-warn-bg);    border-color: var(--c-warn-line); }
+.fresh-STALE   { color: var(--c-bad);     background: var(--c-bad-bg);     border-color: var(--c-bad-line); }
+.fresh-NO_DATE { color: var(--c-muted);   background: var(--c-surface);    border-color: var(--c-line); }

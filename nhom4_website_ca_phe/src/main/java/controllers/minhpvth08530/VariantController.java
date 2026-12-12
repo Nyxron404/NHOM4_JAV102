@@ -21,11 +21,14 @@ import java.util.Map;
  * GET  /api/variants?weightStockOf=           tồn theo khối lượng + tồn tối thiểu + cờ tồn thấp / hết hàng
  * GET  /api/variants?lotsOf=                  danh sách lô của biến thể + giá bán từng lô
  * GET  /api/variants?lotHistoryOf=            lịch sử giá của lô
+ * GET  /api/variants?blendOf=                 thành phần blend của biến thể (12/12)
  * POST /api/variants action=
  *      create (UC60) | update (UC61) | delete (UC62) | complete (UC63)
  *      activate (UC64) | deactivate (UC65)
  *      assign field=variety|process|roastLevel valueId= (vùng trồng lấy theo sản phẩm)
+ *      addForm id=&lt;variant_id&gt;&amp;grindSizeId=   thêm dạng nguyên hạt / cỡ xay khác, chép thuộc tính (12/12)
  *      brewMethods brewMethodId=..&amp;note_{id}=.. (UC70)
+ *      blend regionId[] varietyId[] processId[] percent[] note[] (cùng độ dài; rỗng = bỏ blend) (12/12)
  *      flavorProfile aromaScore..aftertasteScore, flavorNoteId=.. (UC71)
  *      lotPrice id=&lt;lot_id&gt;&amp;salePrice=&amp;reason=&amp;note=&amp;effectiveAt=   đổi giá / hẹn giờ đổi giá lô
  *      lotPriceCancel id=&lt;lot_price_id&gt;                     hủy giá hẹn giờ chưa đến hạn
@@ -63,6 +66,11 @@ public class VariantController extends BaseController {
         if (lotsOf != null) {
             found(variantDAO.findById(lotsOf), "biến thể");
             return lotPriceDAO.findByVariant(lotsOf);
+        }
+        Integer blendOf = optionalInt(request, "blendOf");      // 12/12 thành phần blend
+        if (blendOf != null) {
+            found(variantDAO.findById(blendOf), "biến thể");
+            return variantDAO.findBlend(blendOf);
         }
         String lotHistory = text(request, "lotHistoryOf");
         if (lotHistory != null) {
@@ -164,6 +172,13 @@ public class VariantController extends BaseController {
             case "assign" -> {
                 return assign(request, id);
             }
+            case "addForm" -> {
+                // 12/12 Thêm dạng khác (nguyên hạt / cỡ xay khác) của cùng loại cà phê
+                int newId = variantDAO.addForm(id, requiredInt(request, "grindSizeId", "dạng hạt / cỡ xay"));
+                ProductVariant created = variantDAO.findById(newId);
+                return ok("Đã thêm dạng " + created.getGrindName()
+                        + (created.getStatus() == VariantStatus.ACTIVE ? " và mở bán" : " ở trạng thái nháp"), "id", newId);
+            }
             case "brewMethods" -> {
                 Map<Integer, String> notes = new LinkedHashMap<>();
                 String[] ids = request.getParameterValues("brewMethodId");
@@ -176,6 +191,31 @@ public class VariantController extends BaseController {
                 found(variantDAO.findById(id), "biến thể");
                 variantDAO.setBrewMethods(id, notes);
                 return ok("Đã lưu " + notes.size() + " phương pháp pha cho biến thể");
+            }
+            case "blend" -> {
+                found(variantDAO.findById(id), "biến thể");
+                String[] percents = request.getParameterValues("percent");
+                List<ProductVariantDAO.BlendPart> parts = new ArrayList<>();
+                if (percents != null) {
+                    String[] regions = request.getParameterValues("regionId");
+                    String[] varieties = request.getParameterValues("varietyId");
+                    String[] processes = request.getParameterValues("processId");
+                    String[] notes = request.getParameterValues("note");
+                    for (int i = 0; i < percents.length; i++) {
+                        java.math.BigDecimal pct;
+                        try {
+                            pct = new java.math.BigDecimal(percents[i].strip().replace(',', '.'));
+                        } catch (NumberFormatException e) {
+                            throw new IllegalArgumentException("Thành phần " + (i + 1) + ": tỉ lệ không hợp lệ");
+                        }
+                        String note = at(notes, i);
+                        parts.add(new ProductVariantDAO.BlendPart(intAt(regions, i), intAt(varieties, i), intAt(processes, i),
+                                pct, note == null || note.isBlank() ? null : note.strip()));
+                    }
+                }
+                variantDAO.setBlend(id, parts);
+                return ok(parts.isEmpty() ? "Đã bỏ thành phần blend, biến thể là cà phê đơn nguồn"
+                        : "Đã lưu " + parts.size() + " thành phần blend");
             }
             case "flavorProfile" -> {
                 ProductVariant scores = new ProductVariant();
@@ -198,6 +238,15 @@ public class VariantController extends BaseController {
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ: " + action);
         }
+    }
+
+    private static String at(String[] values, int i) {
+        return values == null || i >= values.length ? null : values[i];
+    }
+
+    private static Integer intAt(String[] values, int i) {
+        String v = at(values, i);
+        return v == null || v.isBlank() ? null : Integer.valueOf(v.strip());
     }
 
     private Object assign(HttpServletRequest request, int id) throws Exception {

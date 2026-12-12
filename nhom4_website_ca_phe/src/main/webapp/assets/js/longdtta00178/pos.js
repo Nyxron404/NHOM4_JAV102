@@ -13,9 +13,11 @@ const filter = {
     regionId: "",
     roastLevelId: "",
     inStock: false,
+    brewMethodId: "",  // 12/12 dụng cụ pha của khách: xay sẵn hợp cỡ lên đầu, cảnh báo bán lệch cỡ
     near: false        // lọc nhanh "Cận hạn": chỉ biến thể có lô cận hạn (lọc ở trình duyệt)
 };
-let lastCards = [];    // kết quả tải gần nhất, để lọc "Cận hạn" / vẽ lại số túi đã thêm không phải gọi API
+let lastCards = [];
+let brewMethods = [];  // 12/12 [{id, name, detail: "1:8 · 92–96°C · 4–5 phút · Xay vừa"}]    // kết quả tải gần nhất, để lọc "Cận hạn" / vẽ lại số túi đã thêm không phải gọi API
 
 /* ---------- Tiện ích ---------- */
 function money(value) {
@@ -55,6 +57,8 @@ async function loadFilterOptions() {
 
     fillSelect("regionSelect", data.regions, "Mọi vùng trồng");
     fillSelect("roastSelect", data.roastLevels, "Mọi mức rang");
+    brewMethods = data.brewMethods || [];
+    fillSelect("brewSelect", brewMethods, "Chưa hỏi khách");
 
         // Chip loài: "Tất cả" + từng loài trong DB
     const box = document.getElementById("speciesChips");
@@ -90,6 +94,7 @@ async function loadProducts(silent) {
     if (filter.regionId) params.set("regionId", filter.regionId);
     if (filter.roastLevelId) params.set("roastLevelId", filter.roastLevelId);
     if (filter.inStock) params.set("inStock", "true");
+    if (filter.brewMethodId) params.set("brewMethodId", filter.brewMethodId);
 
     try {
         lastCards = await getJson(API_PRODUCTS + "?" + params.toString(), silent);
@@ -181,7 +186,8 @@ function goPage(page) {
     document.getElementById("productGrid").scrollTop = 0;
 }
 
-// Lô chọn sẵn: lô đang tìm theo mã > (lọc Cận hạn: lô cận hạn đầu tiên) > lô có giá, hạn gần nhất
+// Lô chọn sẵn: lô đang tìm theo mã > (lọc Cận hạn: lô cận hạn đầu tiên) > lô có giá đầu tiên
+// (12/12: máy chủ đã xếp lô ngon nhất lên đầu, cùng độ tươi thì hạn gần trước)
 function defaultLot(p) {
     const lots = p.lots || [];
     if (p.matchedLotNote) return null;                 // lô đang tìm không bán được: bắt chọn lô khác
@@ -211,7 +217,7 @@ function rowHtml(p) {
         : `<select class="lot-select form-select form-select-sm" aria-label="Chọn lô">
              ${p.matchedLotNote ? '<option value="" selected disabled>Chọn lô khác</option>' : ""}
              ${lots.map(l => `<option value="${l.lotId}" ${l.salePrice == null ? "disabled" : ""}
-                 ${lot && l.lotId === lot.lotId ? "selected" : ""}>${esc(l.lotCode)}</option>`).join("")}
+                 ${lot && l.lotId === lot.lotId ? "selected" : ""}>${esc(l.lotCode)}${l.freshnessLabel ? " · " + esc(l.freshnessLabel) : ""}</option>`).join("")}
            </select>
            ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`;
 
@@ -220,7 +226,7 @@ function rowHtml(p) {
         <td class="col-prod">
           <!-- 08/12: bỏ ảnh sản phẩm cho thoáng, tên không bị chèn -->
           <div class="prod-name" title="${esc(itemName(p.variantName, p.weightG))}">${esc(itemName(p.variantName, p.weightG))}</div>
-          <div class="prod-meta">${formBadge}</div>
+          <div class="prod-meta">${formBadge}${brewFitHtml(p)}</div>
         </td>
         <td class="col-lot">${lotCell}</td>
         ${lotCellsHtml(p, lot)}
@@ -229,6 +235,42 @@ function rowHtml(p) {
               ${p.canSell && lot && lot.qty > 0 ? "" : "disabled"}><i class="bi bi-plus-lg"></i></button>
         </td>
       </tr>`;
+}
+
+/* ---------- 12/12 Tư vấn theo dụng cụ pha ---------- */
+const BREW_FIT = {
+    BEST: ["fit-best", "Đúng cỡ xay"],
+    OK: ["fit-ok", "Dùng được"],
+    WHOLE: ["fit-whole", "Xay khi pha"],
+    NO: ["fit-no", "Không hợp"]
+};
+function brewName() {
+    const b = brewMethods.find(x => String(x.id) === String(filter.brewMethodId));
+    return b ? b.name : "";
+}
+function brewFitHtml(p) {
+    const f = filter.brewMethodId && BREW_FIT[p.brewFit];
+    if (!f) return "";
+    return ` <span class="fit-tag ${f[0]}" title="${esc(brewName())}">${f[1]}</span>`;
+}
+// Dải công thức pha: "Phin · 1:8 · 92–96°C · 4–5 phút · Xay vừa". Nguyên hạt thì nhắc khách xay đúng cỡ đó.
+function renderBrewBar() {
+    const bar = document.getElementById("brewBar");
+    const b = brewMethods.find(x => String(x.id) === String(filter.brewMethodId));
+    bar.hidden = !b;
+    bar.innerHTML = b
+        ? `<i class="bi bi-cup-hot"></i> <b>${esc(b.name)}</b> · ${esc(b.detail || "")}
+           <span class="brew-tip">Nguyên hạt: dặn khách xay đúng cỡ này ngay trước khi pha.</span>`
+        : "";
+    rowHeight = 0;                                       // khung bảng đổi chiều cao: đo lại số hàng / trang
+}
+// Thêm túi xay sẵn lệch cỡ với dụng cụ của khách: nhắc nhân viên (không chặn)
+function brewWarning(lot) {
+    if (!filter.brewMethodId) return "";
+    const card = lastCards.find(c => (c.lots || []).some(l =>
+        (lot.lotId && l.lotId === lot.lotId) || (lot.lotCode && String(l.lotCode).toUpperCase() === String(lot.lotCode).toUpperCase())));
+    if (!card || card.brewFit !== "NO") return "";
+    return `${card.grindName || "Cỡ xay này"} không hợp ${brewName()}. Hỏi lại khách hoặc đổi sang cỡ đúng / nguyên hạt.`;
 }
 
 // 5 ô theo lô đang chọn: HSD · Tồn · Còn bán · Giữ (đơn chờ đang giữ) · Đơn giá
@@ -242,11 +284,26 @@ function lotCellsHtml(p, lot) {
                 <td class="col-held text-center text-muted">—</td>
                 <td class="col-price text-end money">${p.salePrice == null ? "—" : money(p.salePrice)}</td>`;
     }
-    return `<td class="col-exp">${dateShort(lot.expiryDate)}</td>
+    return `<td class="col-exp">${dateShort(lot.expiryDate)}${freshTagHtml(lot)}</td>
             <td class="col-onhand text-center">${lot.onHand}</td>
             <td class="col-stock text-center"><span class="stock ${lot.qty <= LOW_STOCK ? "stock-low" : ""}">${lot.qty}</span></td>
             <td class="col-held text-center ${lot.reserved > 0 ? "held-on" : "text-muted"}">${lot.reserved}</td>
             <td class="col-price text-end money">${lot.salePrice == null ? "—" : money(lot.salePrice)}</td>`;
+}
+
+/**
+ * Nhãn độ tươi của lô (12/12): tính từ ngày rang, xay sẵn tính từ ngày xay.
+ * Ngon nhất / Còn tốt / Đang nghỉ / Giảm hương / Ngừng bán đặc sản / Chưa có ngày rang.
+ * Rê chuột xem ngày rang và số ngày.
+ */
+function freshTagHtml(lot) {
+    if (!lot || !lot.freshness) return "";
+    const parts = [];
+    if (lot.roastDate) parts.push("Rang " + dateShort(lot.roastDate));
+    if (lot.grindDate) parts.push("Xay " + dateShort(lot.grindDate));
+    if (lot.ageDays != null) parts.push(lot.ageDays + " ngày");
+    if (lot.nextChangeDate) parts.push("Đổi trạng thái " + dateShort(lot.nextChangeDate));
+    return `<div><span class="fresh-tag fresh-${esc(lot.freshness)}" title="${esc(parts.join(" · "))}">${esc(lot.freshnessLabel)}</span></div>`;
 }
 
 function findCard(cardKey) {
@@ -305,12 +362,17 @@ function bindFilters() {
     document.getElementById("roastSelect").addEventListener("change", e => {
         filter.roastLevelId = e.target.value; filterChanged();
     });
+    document.getElementById("brewSelect").addEventListener("change", e => {
+        filter.brewMethodId = e.target.value; renderBrewBar(); filterChanged();
+    });
     document.getElementById("inStockCheck").addEventListener("change", e => {
         filter.inStock = e.target.checked; filterChanged();
     });
     document.getElementById("btnClearFilter").addEventListener("click", () => {
-        filter.species = filter.regionId = filter.roastLevelId = "";
+        filter.species = filter.regionId = filter.roastLevelId = filter.brewMethodId = "";
         filter.inStock = false;
+        document.getElementById("brewSelect").value = "";
+        renderBrewBar();
         document.getElementById("regionSelect").value = "";
         document.getElementById("roastSelect").value = "";
         document.getElementById("inStockCheck").checked = false;
@@ -362,7 +424,7 @@ function bindFilters() {
 
 // Menu Lọc đổi: tải lại + hiện số bộ lọc đang bật trên nút Lọc
 function filterChanged() {
-    const n = [filter.species, filter.regionId, filter.roastLevelId, filter.inStock].filter(Boolean).length;
+    const n = [filter.species, filter.regionId, filter.roastLevelId, filter.inStock, filter.brewMethodId].filter(Boolean).length;
     const badge = document.getElementById("filterCount");
     badge.textContent = n;
     badge.hidden = n === 0;
@@ -463,7 +525,8 @@ async function addToOrderNow(lot) {
         if (lot.overConfirmed) data.overConfirmed = true;
         const order = await postOrder(data);
         saveOrder(order);
-        showOrderMessage(order.warning || "", !!order.warning);
+        const warn = [order.warning, brewWarning(lot)].filter(Boolean).join(" ");
+        showOrderMessage(warn, !!warn);
         flashLot(lot);
         syncNow();                           // số còn bán giảm ngay
     } catch (error) {
@@ -1257,7 +1320,10 @@ function showBill() {
         ? `<div>Đơn đổi hàng, phiếu ${esc(inv.exchangeReturnNo)}, đơn gốc ${esc(inv.exchangeInvoiceNo)}.`
           + (inv.exchangeStatus === "PENDING" ? " Tiền hàng trả hoàn sau khi cửa hàng duyệt.</div>" : "</div>")
         : "";
-    document.getElementById("billFooter").innerHTML = exNote +
+    // 12/12 Công thức pha: nhân viên đã hỏi khách pha bằng gì thì in tỉ lệ, nhiệt độ, thời gian, cỡ xay
+    const brew = filter.brewMethodId && brewMethods.find(x => String(x.id) === String(filter.brewMethodId));
+    const brewNote = brew ? `<div class="bill-brew"><b>Gợi ý pha ${esc(brew.name)}:</b> ${esc(brew.detail || "")}</div>` : "";
+    document.getElementById("billFooter").innerHTML = exNote + brewNote +
         (storeInfo.footerNote ? `<div>${esc(storeInfo.footerNote)}</div>` : "")
         + "<div>Quét mã QR trên túi để xem thông tin cà phê.</div>"
         + '<div class="bill-thanks">CẢM ƠN QUÝ KHÁCH, HẸN GẶP LẠI!</div>';

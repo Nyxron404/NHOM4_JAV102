@@ -2701,6 +2701,7 @@ button.pay-method.active {
 .bill-sums .bill-total { font-size: 16px; font-weight: 700; margin: 3px 0; }
 .bill-foot { text-align: center; padding-top: 8px; font-size: 12px; }
 .bill-foot .bill-thanks { margin-top: 6px; font-size: 13px; font-weight: 700; }
+.bill-foot .bill-brew { margin: 4px 0; text-align: left; font-size: 12px; border-top: 1px dashed #000; padding-top: 4px; }   /* 12/12 công thức pha */
 .bill-foot > div { white-space: pre-line; }   /* dòng cuối hóa đơn nhiều dòng: in đúng xuống dòng như đã nhập */
 
 @media print {
@@ -3624,3 +3625,16 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .rt-cust .btn { margin-left: auto; }
 .rt-orders td.num { font-variant-numeric: tabular-nums; font-weight: 700; }
 .rt-orders tr.active td { background: var(--c-bg); }
+
+/* 12/12: nhãn độ tươi dưới HSD, cột hẹp nên cho xuống dòng */
+.pos-table .col-exp .fresh-tag { white-space: normal; font-size: 11px; margin-top: 2px; }
+
+/* 12/12 tư vấn theo dụng cụ pha: nhãn hợp cỡ xay + dải công thức pha */
+.fit-tag { display: inline-block; padding: 0 6px; border-radius: 2px; font-size: 11px; font-weight: 600; border: 1px solid transparent; }
+.fit-best  { color: var(--c-ok);   background: var(--c-ok-bg);   border-color: var(--c-ok-line); }
+.fit-ok    { color: var(--c-info); background: var(--c-info-bg); border-color: var(--c-info-line); }
+.fit-whole { color: var(--c-neutral); background: var(--c-neutral-bg); border-color: var(--c-line); }
+.fit-no    { color: var(--c-bad);  background: var(--c-bad-bg);  border-color: var(--c-bad-line); }
+.brew-bar { margin: 6px 0; padding: 6px 10px; background: var(--c-accent-soft); border: 1px solid var(--c-line);
+            border-left: 3px solid var(--c-accent); border-radius: 2px; font-size: .9rem; color: var(--c-ink); }
+.brew-bar .brew-tip { color: var(--c-muted); margin-left: 6px; }

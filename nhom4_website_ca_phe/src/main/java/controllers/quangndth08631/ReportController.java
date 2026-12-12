@@ -99,7 +99,11 @@ public class ReportController extends HttpServlet {
             "region", new String[]{"LEFT JOIN growing_regions x ON x.region_id = pv.region_id", "x.region_name"},
             "variety", new String[]{"LEFT JOIN coffee_varieties x ON x.variety_id = pv.variety_id", "x.variety_name"},
             "process", new String[]{"LEFT JOIN processing_methods x ON x.process_id = pv.process_id", "x.process_name"},
-            "roast", new String[]{"LEFT JOIN roast_levels x ON x.roast_level_id = pv.roast_level_id", "x.roast_name"});
+            "roast", new String[]{"LEFT JOIN roast_levels x ON x.roast_level_id = pv.roast_level_id", "x.roast_name"},
+            // 12/12 tách nguyên hạt / xay sẵn, và theo cỡ xay
+            "form", new String[]{"LEFT JOIN grind_sizes x ON x.grind_size_id = pv.grind_size_id",
+                    "CASE WHEN x.grind_size_id IS NULL THEN NULL WHEN x.is_whole_bean THEN 'Nguyên hạt' ELSE 'Xay sẵn' END"},
+            "grind", new String[]{"LEFT JOIN grind_sizes x ON x.grind_size_id = pv.grind_size_id", "x.grind_name"});
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
@@ -133,6 +137,8 @@ public class ReportController extends HttpServlet {
                     case "/by-dimension" -> byDimension(c, from, to, req.getParameter("dim"));
                     case "/inventory" -> inventory(c, from, to);
                     case "/near-expiry" -> nearExpiry(c);
+                    case "/stock-age" -> stockAge(c);                    // 12/12
+                    case "/wrong-grind" -> wrongGrind(c, from, to);      // 12/12
                     case "/disposals" -> disposals(c, from, to);
                     case "/purchases-by-supplier" -> purchasesBySupplier(c, from, to);
                     case "/purchase-invoices" -> purchaseInvoices(c, from, to);
@@ -321,6 +327,8 @@ public class ReportController extends HttpServlet {
                 SELECT CASE r.reason_code WHEN 'CHANGE_MIND' THEN 'Đổi ý, mua nhầm'
                                           WHEN 'EXPIRED' THEN 'Hàng hết hạn'
                                           WHEN 'DEFECT' THEN 'Khách báo lỗi sản phẩm'
+                                          WHEN 'WRONG_GRIND' THEN 'Sai cỡ xay'
+                                          WHEN 'ADULTERATION' THEN 'Nghi trộn tạp chất'
                                           ELSE 'Khác' END AS label,
                        COUNT(DISTINCT r.sales_return_id) FILTER (WHERE r.request_type = 'RETURN') AS "returnCount",
                        COUNT(DISTINCT r.sales_return_id) FILTER (WHERE r.request_type = 'EXCHANGE') AS "exchangeCount",
@@ -377,6 +385,62 @@ public class ReportController extends HttpServlet {
                 WHERE COALESCE(st.qty, 0) > 0 OR COALESCE(sold.qty, 0) <> 0 OR pv.status = 'ACTIVE'
                 ORDER BY "lowStock" DESC, qty ASC, pv.variant_code
                 """, from, to, from, to);
+    }
+
+    /**
+     * 12/12 Tuổi tồn kho theo độ tươi, tách nguyên hạt (tính từ ngày rang) / xay sẵn (tính từ ngày xay).
+     * Không theo kỳ, tính tới hôm nay. Thứ tự theo nhóm rồi theo mức tươi.
+     */
+    private String stockAge(Connection c) throws SQLException {
+        return rows(c, """
+                SELECT CASE WHEN f.is_whole_bean THEN 'Nguyên hạt' ELSE 'Xay sẵn' END AS form,
+                       f.freshness_label AS label, f.freshness AS freshness,
+                       COUNT(*) AS lots, SUM(s.quantity_on_hand) AS qty,
+                       SUM(s.quantity_on_hand * s.unit_cost) AS "costValue",
+                       ROUND(AVG(f.age_days), 0) AS "avgAge", MAX(f.age_days) AS "maxAge"
+                FROM v_lot_stock s
+                JOIN v_lot_freshness f ON f.lot_id = s.lot_id
+                WHERE s.quantity_on_hand > 0
+                GROUP BY 1, 2, 3, f.is_whole_bean
+                ORDER BY f.is_whole_bean DESC,
+                         CASE f.freshness WHEN 'RESTING' THEN 1 WHEN 'PEAK' THEN 2 WHEN 'GOOD' THEN 3
+                                          WHEN 'FADING' THEN 4 WHEN 'STALE' THEN 5 ELSE 6 END
+                """);
+    }
+
+    /**
+     * 12/12 Đổi trả "Sai cỡ xay" để đo chất lượng tư vấn: theo cỡ xay, số túi xay sẵn đã bán trong kỳ,
+     * số túi khách đổi vì sai cỡ xay (phiếu đã duyệt trong kỳ), tỉ lệ %.
+     */
+    private String wrongGrind(Connection c, LocalDate from, LocalDate to) throws SQLException {
+        return rows(c, """
+                WITH sold AS (
+                    SELECT v.grind_size_id, SUM(sil.quantity) AS qty
+                    FROM sales_invoice_lines sil
+                    JOIN sales_invoices si ON si.sales_invoice_id = sil.sales_invoice_id AND si.status = 'PAID'
+                    JOIN product_variants v ON v.variant_id = sil.variant_id
+                    WHERE %s BETWEEN ? AND ?
+                    GROUP BY v.grind_size_id
+                ), wrong AS (
+                    SELECT v.grind_size_id, SUM(rl.quantity) AS qty, COUNT(DISTINCT r.sales_return_id) AS slips
+                    FROM sales_returns r
+                    JOIN sales_return_lines rl ON rl.sales_return_id = r.sales_return_id
+                    JOIN sales_line_allocations a ON a.allocation_id = rl.allocation_id
+                    JOIN sales_invoice_lines sil ON sil.sales_line_id = a.sales_line_id
+                    JOIN product_variants v ON v.variant_id = sil.variant_id
+                    WHERE r.status = 'APPROVED' AND r.reason_code = 'WRONG_GRIND' AND %s BETWEEN ? AND ?
+                    GROUP BY v.grind_size_id
+                )
+                SELECT g.grind_name AS label, COALESCE(sold.qty, 0) AS "soldQty",
+                       COALESCE(wrong.slips, 0) AS slips, COALESCE(wrong.qty, 0) AS "wrongQty",
+                       CASE WHEN COALESCE(sold.qty, 0) > 0
+                            THEN ROUND(COALESCE(wrong.qty, 0) * 100.0 / sold.qty, 1) ELSE 0 END AS rate
+                FROM grind_sizes g
+                LEFT JOIN sold ON sold.grind_size_id = g.grind_size_id
+                LEFT JOIN wrong ON wrong.grind_size_id = g.grind_size_id
+                WHERE NOT g.is_whole_bean AND (sold.qty IS NOT NULL OR wrong.qty IS NOT NULL)
+                ORDER BY rate DESC, g.grind_name
+                """.formatted(d("si.created_at"), d("COALESCE(r.reviewed_at, r.created_at)")), from, to, from, to);
     }
 
     /** Lô cận hạn và đã quá hạn còn tồn (không theo kỳ, luôn tính tới hôm nay). */

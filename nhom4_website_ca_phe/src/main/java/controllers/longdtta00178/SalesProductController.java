@@ -60,6 +60,7 @@ public class SalesProductController extends HttpServlet {
             Integer regionId = toInt(req.getParameter("regionId"));
             Integer roastLevelId = toInt(req.getParameter("roastLevelId"));
             boolean inStockOnly = "true".equals(req.getParameter("inStock"));
+            Integer brewMethodId = toInt(req.getParameter("brewMethodId"));   // 12/12 dụng cụ pha của khách
 
             // form -> true (nguyên hạt) / false (xay sẵn) / null (tất cả)
             Boolean wholeBean = null;
@@ -68,7 +69,7 @@ public class SalesProductController extends HttpServlet {
 
             // Gọi DAO lấy dữ liệu
             List<SalesProductCard> cards = dao.findSellableCards(
-                    keyword, species, wholeBean, regionId, roastLevelId, inStockOnly);
+                    keyword, species, wholeBean, regionId, roastLevelId, inStockOnly, brewMethodId);
 
             // Đổi sang JSON và gửi về
             resp.getWriter().write(SalesJson.cards(cards));

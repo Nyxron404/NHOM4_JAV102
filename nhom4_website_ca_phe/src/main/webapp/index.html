@@ -112,6 +112,12 @@
                 <button type="button" class="btn btn-outline-secondary rp-full" hidden data-export="tblReturns"><i class="bi bi-file-earmark-excel"></i> Xuất Excel</button></div>
             <div class="rp-table" id="tblReturns"></div>
         </div>
+
+        <div class="rp-card rp-full" hidden>
+            <div class="rp-card-head"><h3>Đổi hàng vì sai cỡ xay</h3>
+                <button type="button" class="btn btn-outline-secondary" data-export="tblWrongGrind"><i class="bi bi-file-earmark-excel"></i> Xuất Excel</button></div>
+            <div class="rp-table" id="tblWrongGrind"></div>
+        </div>
     </div>
 
     <!-- TAB SẢN PHẨM -->
@@ -124,6 +130,8 @@
                     <button type="button" class="btn btn-outline-secondary" data-dim="variety">Giống</button>
                     <button type="button" class="btn btn-outline-secondary" data-dim="process">Sơ chế</button>
                     <button type="button" class="btn btn-outline-secondary" data-dim="roast">Mức rang</button>
+                    <button type="button" class="btn btn-outline-secondary" data-dim="form">Nguyên hạt / xay sẵn</button>
+                    <button type="button" class="btn btn-outline-secondary" data-dim="grind">Cỡ xay</button>
                 </div>
             </div>
             <div class="rp-chart"><canvas id="chartDim"></canvas></div>
@@ -137,6 +145,11 @@
 
     <!-- TAB KHO -->
     <div class="rp-tab" id="tab-kho" hidden>
+        <div class="rp-card">
+            <div class="rp-card-head"><h3>Tuổi tồn kho theo độ tươi</h3>
+                <button type="button" class="btn btn-outline-secondary rp-full" hidden data-export="tblStockAge"><i class="bi bi-file-earmark-excel"></i> Xuất Excel</button></div>
+            <div class="rp-table" id="tblStockAge"></div>
+        </div>
         <div class="rp-card">
             <div class="rp-card-head"><h3>Lô cận hạn và quá hạn còn tồn</h3>
                 <button type="button" class="btn btn-outline-secondary rp-full" hidden data-export="tblNear"><i class="bi bi-file-earmark-excel"></i> Xuất Excel</button></div>
@@ -195,6 +208,6 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="assets/js/shared.js?v=20261210r2"></script>
-<script src="assets/js/quangndth08631-bao-cao.js?v=20261210c"></script>
+<script src="assets/js/quangndth08631-bao-cao.js?v=20261212cf"></script>
 </body>
 </html>

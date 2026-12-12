@@ -180,6 +180,8 @@
                   <option value="CHANGE_MIND">Đổi ý, mua nhầm</option>
                   <option value="EXPIRED">Hàng hết hạn</option>
                   <option value="DEFECT">Khách báo lỗi sản phẩm</option>
+                  <option value="WRONG_GRIND">Sai cỡ xay</option>
+                  <option value="ADULTERATION">Nghi trộn tạp chất</option>
                   <option value="OTHER">Khác</option>
                 </select>
               </div>
@@ -188,9 +190,13 @@
                 <input type="text" id="fReason" maxlength="400" placeholder="VD: Mua nhầm loại xay, muốn đổi sang nguyên hạt" />
               </div>
             </div>
+            <div class="hint" id="reasonHint"></div>
             <div class="rt-warn" id="blockedNote" hidden><i class="bi bi-exclamation-octagon"></i>
               <span>Có túi không đạt tiêu chí nhóm "Dấu hiệu đã mở": cửa hàng không nhận đổi / trả túi đó.
               Bỏ túi đó ở bước 2, hoặc dùng Ghi nhận từ chối để lưu ảnh và gắn cờ đơn.</span></div>
+            <div class="rt-warn" id="groundOpenNote" hidden><i class="bi bi-info-circle"></i>
+              <span>Túi xay sẵn đã mở: nếu khách báo mùi lạ, mốc hoặc nghi trộn, chọn lý do Khách báo lỗi sản phẩm
+              hoặc Nghi trộn tạp chất để nhận vào kho hàng lỗi. Đổi ý, sai cỡ xay thì không nhận.</span></div>
             <!-- Voucher đơn gốc: phần giảm của túi trả, giữ / thu hồi / khôi phục mã (doi-tra-voucher.js) -->
             <div class="rt-voucher" id="voucherNote" hidden></div>
             <div class="rt-summary" id="rtSummary"></div>
@@ -504,6 +510,6 @@
 
     <script src="../../assets/js/shared.js?v=20261210r2"></script>
     <script src="../../assets/js/voucher/doi-tra-voucher.js?v=20261210v"></script>
-    <script src="../../assets/js/longdtta00178/doi-tra.js?v=20261210otp2"></script>
+    <script src="../../assets/js/longdtta00178/doi-tra.js?v=20261212a"></script>
   </body>
 </html>

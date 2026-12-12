@@ -9,6 +9,13 @@
     <style>
         :root { --brown: #3b2a1e; --cream: #f6f0e7; --gold: #e7b86a; --ok: #2e7d32; --warn: #c77700; --bad: #c62828; }
         * { box-sizing: border-box; }
+        /* 12/12 nhãn độ tươi (trang này không nạp shared.css) */
+        .fresh-tag { display: inline-block; padding: 1px 7px; border-radius: 2px; font-size: 13px; font-weight: 600; border: 1px solid transparent; }
+        .fresh-PEAK { color: #047857; background: #ECFDF5; border-color: #A7F3D0; }
+        .fresh-GOOD { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
+        .fresh-RESTING, .fresh-NO_DATE { color: #475569; background: #F1F5F9; border-color: #E7E5E4; }
+        .fresh-FADING { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
+        .fresh-STALE { color: #B91C1C; background: #FEF2F2; border-color: #FECACA; }
         body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: var(--cream);
                color: #2b2119; font-size: 16px; line-height: 1.45; }
         header { background: var(--brown); color: #fff; padding: 16px 18px calc(16px + env(safe-area-inset-top)); }
@@ -31,6 +38,9 @@
         dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 0; }
         dt { color: #8a7766; font-size: 14px; }
         dd { margin: 0; font-weight: 600; word-break: break-word; }
+        .sub-h { font-size: 15px; margin: 14px 0 6px; }
+        .plist { margin: 0; padding-left: 18px; }
+        .plist li { margin-bottom: 6px; }
         h2 { font-size: 15px; margin: 0 0 12px; color: var(--brown); text-transform: uppercase; letter-spacing: .04em; }
         .btn { display: block; width: 100%; text-align: center; padding: 13px; border-radius: 10px; border: 0; font-size: 16px;
                font-weight: 700; text-decoration: none; margin-top: 10px; cursor: pointer; }
@@ -80,6 +90,14 @@
             <h2>Thông tin sản phẩm</h2>
             <dl id="publicInfo"></dl>
             <a class="btn gold" id="productLink" hidden>Xem trang sản phẩm &amp; cách pha</a>
+        </div>
+
+        <!-- 12/12 Hộ chiếu lô -->
+        <div class="card" id="passport" hidden>
+            <h2>Hộ chiếu lô</h2>
+            <dl id="passportInfo"></dl>
+            <div id="blendBox" hidden><h3 class="sub-h">Thành phần blend</h3><ul class="plist" id="blendList"></ul></div>
+            <div id="brewBox" hidden><h3 class="sub-h">Gợi ý pha</h3><ul class="plist" id="brewList"></ul></div>
         </div>
 
         <div class="card internal" id="internal" hidden>
@@ -160,6 +178,59 @@
             .catch(function (err) { showError(err.message); });
     }
 
+    // 12/12 Độ tươi: nói cho khách biết nên pha lúc nào. Nguyên hạt tính từ ngày rang, xay sẵn từ ngày xay
+    var FRESH_TIP = {
+        RESTING: "Hạt vừa rang, nên để đến {next} rồi pha cho ngon",
+        PEAK: "Đang trong thời gian ngon nhất",
+        GOOD: "Vẫn ngon, nên dùng sớm",
+        FADING: "Hương đã giảm so với lúc mới rang",
+        STALE: "Đã qua thời gian ngon nhất của cà phê đặc sản",
+        NO_DATE: "Cửa hàng chưa ghi ngày rang"
+    };
+    function freshHtml(d) {
+        if (!d.freshness) return "";
+        var tip = (FRESH_TIP[d.freshness] || "").replace("{next}", d.nextChangeDate ? day(d.nextChangeDate) : "vài ngày nữa");
+        var age = d.ageDays != null ? " · " + d.ageDays + " ngày sau " + (d.isWholeBean === false ? "khi xay" : "khi rang") : "";
+        var whole = d.isWholeBean === false
+            ? "<br><small>Cà phê xay sẵn mất hương nhanh, sau khi mở túi nên dùng trong 1 đến 2 tuần và đóng kín.</small>"
+            : "<br><small>Nguyên hạt giữ hương lâu hơn, xay ngay trước khi pha sẽ ngon nhất.</small>";
+        return '<span class="fresh-tag fresh-' + esc(d.freshness) + '">' + esc(d.freshnessLabel) + "</span> "
+            + esc(tip) + esc(age) + whole;
+    }
+
+    /* 12/12 Hộ chiếu lô: nguồn nhân của chính lô này, blend, kiểm hàng khi nhập, công thức pha */
+    function renderPassport(d) {
+        var alt = d.altitudeM ? num(d.altitudeM) + " m"
+            : d.altitudeMinM ? num(d.altitudeMinM) + (d.altitudeMaxM ? "–" + num(d.altitudeMaxM) : "") + " m" : "";
+        var qc = d.qcResult === "PASSED" ? '<span class="fresh-tag fresh-PEAK">Đạt</span> ' + day(d.qcCheckedAt)
+                + (d.qcDefectPct != null ? " · hạt lỗi " + esc(d.qcDefectPct) + "%" : "")
+            : d.qcResult === "FAILED" ? '<span class="fresh-tag fresh-STALE">Không đạt</span>' : "";
+        $("passportInfo").innerHTML = rows([
+            ["Nguồn nhân", esc(d.sourceName)],
+            ["Chủ vườn, HTX", esc(d.producerName)],
+            ["Vùng của nguồn", esc(d.sourceRegionName)],
+            ["Độ cao", esc(alt)],
+            ["Mùa vụ", esc(d.harvestSeason)],
+            ["Kiểm khi nhập", qc],
+        ]);
+        var blend = d.blend || [];
+        $("blendBox").hidden = !blend.length;
+        $("blendList").innerHTML = blend.map(function (b) {
+            var origin = [b.regionName, b.provinceName].filter(Boolean).join(", ");
+            return "<li><b>" + esc(Number(b.percent)) + "%</b> " + esc([origin, b.varietyName, b.processName].filter(Boolean).join(" · "))
+                + (b.note ? ' <span class="muted">' + esc(b.note) + "</span>" : "") + "</li>";
+        }).join("");
+        var brew = d.brew || [];
+        $("brewBox").hidden = !brew.length;
+        $("brewList").innerHTML = brew.map(function (b) {
+            var line = [b.coffeeWaterRatio, b.waterTempC ? b.waterTempC + "°C" : "", b.brewTime].filter(Boolean).join(" · ");
+            return "<li><b>" + esc(b.methodName) + "</b> " + esc(line)
+                + (d.isWholeBean !== false && b.grindHint ? '<div class="muted">Xay ' + esc(b.grindHint.toLowerCase()) + " trước khi pha</div>" : "")
+                + (b.note ? '<div class="muted">' + esc(b.note) + "</div>" : "") + "</li>";
+        }).join("");
+        $("passport").hidden = !(d.sourceName || d.harvestSeason || qc || blend.length || brew.length);
+    }
+
     function render(d) {
         document.title = "Lô " + d.lotCode + " - " + (d.productName || "Thông tin lô");
         $("productName").textContent = d.productName || "";
@@ -185,8 +256,11 @@
             ["Mức rang", esc(d.roastName)],
             ["Quy cách", d.weightG ? esc(num(d.weightG) + " g" + (d.grindName ? " · " + d.grindName : "")) : ""],
             ["Ngày rang", day(d.roastDate)],
+            ["Ngày xay", d.isWholeBean === false ? (d.grindDate ? day(d.grindDate) : day(d.roastDate)) : ""],
+            ["Độ tươi", freshHtml(d)],
             ["Hạn sử dụng", day(d.expiryDate)],
         ]);
+        renderPassport(d);
         if (d.productPageUrl) {
             var link = $("productLink");
             // dùng đúng host đang mở trang (APP_BASE_URL có thể là localhost khi chạy thử)

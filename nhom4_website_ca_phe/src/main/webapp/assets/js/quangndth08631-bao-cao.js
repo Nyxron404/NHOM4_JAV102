@@ -6,7 +6,8 @@
 
 const REPORT_API = new URL('../../api/reports', document.currentScript.src).href;
 const TABS = ['ban-hang', 'san-pham', 'kho', 'nhap-hang', 'khach-hang'];
-const DIM_NAMES = { region: 'vùng trồng', variety: 'giống', process: 'cách sơ chế', roast: 'mức rang' };
+const DIM_NAMES = { region: 'vùng trồng', variety: 'giống', process: 'cách sơ chế', roast: 'mức rang',
+                    form: 'dạng nguyên hạt / xay sẵn', grind: 'cỡ xay' };   // 12/12
 
 const state = { full: false, tab: 'ban-hang', group: 'day', by: 'hour', sort: 'revenue', dim: 'region', loaded: {} };
 const TABLES = {};
@@ -95,9 +96,10 @@ async function loadTab(tab) {
     if (state.loaded[tab]) return;
     state.loaded[tab] = true;
     try {
-        if (tab === 'ban-hang') await Promise.all([state.full ? loadTrend() : null, loadByTime(), loadPayments(), loadTopProducts(), loadReturns()]);
+        if (tab === 'ban-hang') await Promise.all([state.full ? loadTrend() : null, loadByTime(), loadPayments(), loadTopProducts(), loadReturns(),
+                                                   state.full ? loadWrongGrind() : null]);
         else if (tab === 'san-pham') await loadDimension();
-        else if (tab === 'kho') await Promise.all([loadNearExpiry(), loadStock(), loadDisposals()]);
+        else if (tab === 'kho') await Promise.all([loadStockAge(), loadNearExpiry(), loadStock(), loadDisposals()]);
         else if (tab === 'nhap-hang') await Promise.all([loadSuppliers(), loadPurchases()]);
         else if (tab === 'khach-hang') await Promise.all([loadCustomers(), loadVouchers()]);
     } catch (e) {
@@ -241,6 +243,20 @@ async function loadReturns() {
     ], rows, 'Không có phiếu đổi trả nào được duyệt trong kỳ');
 }
 
+/** 12/12 Đổi trả sai cỡ xay theo cỡ xay: đo chất lượng tư vấn tại quầy */
+async function loadWrongGrind() {
+    const rows = await api('/wrong-grind');
+    renderTable('tblWrongGrind', 'Sai co xay', [
+        { key: 'label', label: 'Cỡ xay' },
+        { key: 'soldQty', label: 'Túi đã bán', type: 'int', total: true },
+        { key: 'slips', label: 'Phiếu đổi', type: 'int', total: true },
+        { key: 'wrongQty', label: 'Túi đổi vì sai cỡ', type: 'int', total: true },
+        { key: 'rate', label: 'Tỉ lệ', type: 'custom',
+          html: r => `<span class="rp-tag ${r.rate >= 5 ? 'bad' : r.rate > 0 ? 'warn' : 'ok'}">${r.rate}%</span>`,
+          raw: r => r.rate + '%' },
+    ], rows, 'Chưa bán túi xay sẵn nào trong kỳ');
+}
+
 // ------------------------------------------------------------------ TAB SẢN PHẨM
 
 async function loadDimension() {
@@ -265,6 +281,22 @@ async function loadDimension() {
 }
 
 // ------------------------------------------------------------------ TAB KHO
+
+/** 12/12 Tuổi tồn kho theo độ tươi: nguyên hạt tính từ ngày rang, xay sẵn từ ngày xay */
+async function loadStockAge() {
+    const rows = await api('/stock-age');
+    const TAG = { PEAK: 'ok', GOOD: 'ok', RESTING: 'neutral', NO_DATE: 'neutral', FADING: 'warn', STALE: 'bad' };
+    renderTable('tblStockAge', 'Tuoi ton kho', [
+        { key: 'form', label: 'Dạng' },
+        { key: 'label', label: 'Độ tươi', type: 'custom',
+          html: r => `<span class="rp-tag ${TAG[r.freshness] || 'neutral'}">${r.label}</span>`, raw: r => r.label },
+        { key: 'lots', label: 'Số lô', type: 'int', total: true },
+        { key: 'qty', label: 'Tồn', type: 'int', total: true },
+        { key: 'avgAge', label: 'Tuổi trung bình', type: 'int' },
+        { key: 'maxAge', label: 'Lâu nhất', type: 'int' },
+        { key: 'costValue', label: 'Giá vốn', type: 'money', total: true },
+    ], rows, 'Không còn lô nào tồn');
+}
 
 async function loadNearExpiry() {
     const rows = await api('/near-expiry');

@@ -30,12 +30,23 @@
 .nh-ok { color: var(--c-ok); }
 .nh-warn:not(:empty) { margin-top: 8px; padding: 8px 12px; background: var(--c-warn-bg); border: 1px solid var(--c-warn-line); color: var(--c-warn); font-weight: 700; }
 
-.nh-tag-ok, .nh-tag-wait, .nh-tag-map {
+.nh-tag-ok, .nh-tag-wait, .nh-tag-map, .nh-tag-bad {
     display: inline-block; padding: 2px 8px; font-size: 13px; font-weight: 700; border-radius: 2px; white-space: nowrap;
 }
 .nh-tag-ok { background: var(--c-ok-bg); color: var(--c-ok); border: 1px solid var(--c-ok-line); }
 .nh-tag-wait { background: var(--c-warn-bg); color: var(--c-warn); border: 1px solid var(--c-warn-line); }
 .nh-tag-map { background: var(--c-info-bg); color: var(--c-info); border: 1px solid var(--c-info-line); }
+.nh-tag-bad { background: var(--c-bad-bg); color: var(--c-bad); border: 1px solid var(--c-bad-line); }
+
+/* --- kiểm hàng khi nhập (12/12) --- */
+#m-kiem .modal-box { width: 760px; max-width: 96vw; }
+.nh-qc-table td { vertical-align: top; padding: 8px; }
+.nh-qc-group td { background: var(--c-bg); font-weight: 700; color: var(--c-brand); }
+.nh-qc-pick { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; font-weight: 700; cursor: pointer; }
+.nh-qc-pick input { width: 18px; height: 18px; }
+.nh-qc-note { margin-top: 6px; width: 100%; }
+.nh-qc-result { margin: 10px 0; font-weight: 700; }
+.nh-qc-hist { padding: 6px 0; border-top: 1px solid var(--c-line); }
 
 /* --- form nhập --- */
 .nh-grid { display: grid; grid-template-columns: minmax(320px, 360px) 1fr; gap: 10px; align-items: start; }
@@ -116,3 +127,6 @@
 .nh-qr-sum { grid-column: 1 / -1; }
 .nh-qr-sum > span, .nh-qr-ready > span { flex: 1; min-width: 200px; }
 .nh-qr-ready[hidden] { display: none; }
+
+/* --- nguồn gốc lô (12/12) --- */
+.nh-origin { border-top: 1px solid var(--c-line); padding-top: 10px; }

@@ -30,7 +30,7 @@
     const COUNT_STATUS = { DRAFT: "Nháp", PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
     const COUNT_TYPE = { COUNT: "Kiểm kê", ADJUSTMENT: "Điều chỉnh lô" };
     // Nhãn loại thông báo (UC127)
-    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", OUT_OF_STOCK: "Hết hàng", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả", QR_REPORT: "Báo cáo QR không hợp lệ", LATE_PAYMENT: "Tiền về QR đã đóng", ACTIVITY: "Hoạt động" };
+    const NOTIFY_TYPE = { EXPIRED: "Lô hết hạn", NEAR_EXPIRY: "Lô cận hạn", LOW_STOCK: "Tồn thấp", OUT_OF_STOCK: "Hết hàng", RETURN_REQ: "Yêu cầu đổi/trả", DEFECT_ITEM: "Hàng lỗi khách trả", QR_REPORT: "Báo cáo QR không hợp lệ", LATE_PAYMENT: "Tiền về QR đã đóng", ACTIVITY: "Hoạt động", FADING: "Lô giảm hương", STALE: "Lô quá độ tươi" };
     // [10/12] Nhóm của thông báo hoạt động (cột category, trigger DB ghi)
     const ACTIVITY_CATEGORY = { BAN_HANG: "Bán hàng", DOI_TRA: "Đổi / trả", THANH_TOAN: "Thanh toán", NHAP_HANG: "Nhập hàng",
         KHO: "Kho", SAN_PHAM: "Sản phẩm", GIA: "Giá bán", TAI_KHOAN: "Tài khoản", DANG_NHAP: "Đăng nhập",
@@ -462,6 +462,18 @@
             return `${API}/lot-qr?lotId=${lot.lotId}${bust ? "&t=" + Date.now() : ""}`;
         }
 
+        // 12/12 Độ tươi theo ngày rang (xay sẵn: ngày xay). Lớp .fresh-tag ở shared.css
+        function freshTag(l) {
+            if (!l || !l.freshness) return "";
+            return `<br><span class="fresh-tag fresh-${esc(l.freshness)}">${esc(l.freshnessLabel)}</span>`;
+        }
+        function freshText(d) {
+            if (!d || !d.freshness) return "";
+            const age = d.ageDays != null ? ` · ${num(d.ageDays)} ngày sau ${d.isWholeBean === false ? "rang / xay" : "rang"}` : "";
+            const next = d.nextChangeDate ? ` · đổi trạng thái ngày ${day(d.nextChangeDate)}` : "";
+            return `<span class="fresh-tag fresh-${esc(d.freshness)}">${esc(d.freshnessLabel)}</span>${age}${next}`;
+        }
+
         // UC108, UC109 Tải danh sách lô theo bộ lọc
         async function loadLots() {
             const data = await api("kho", { params: { view: "lots", ...formData(filters.lots) } });
@@ -492,7 +504,7 @@
                 return `<tr class="row-main ${open ? "open" : ""}" data-id="${l.lotId}">
                     <td class="pick"><input type="checkbox" class="lot-pick" value="${l.lotId}" ${state.picked.has(l.lotId) ? "checked" : ""}></td>
                     <td class="caret"><span>▶</span></td>
-                    <td class="cell-code">${esc(l.lotCode)}</td><td class="cell-code">${esc(l.sku)}${l.weightG ? ` <span class="acc-hint">· ${num(l.weightG)} g</span>` : ""}</td><td>${day(l.roastDate)}</td><td>${day(l.expiryDate)}</td>
+                    <td class="cell-code">${esc(l.lotCode)}</td><td class="cell-code">${esc(l.sku)}${l.weightG ? ` <span class="acc-hint">· ${num(l.weightG)} g</span>` : ""}</td><td>${day(l.roastDate)}${freshTag(l)}</td><td>${day(l.expiryDate)}</td>
                     <td class="num">${daysLeft(l.daysLeft)}</td><td class="num"><b>${num(l.quantityOnHand)}</b>${Number(l.reservedQty) > 0 ? `<br><span class="acc-hint">giữ ${num(l.reservedQty)}</span>` : ""}</td>
                     <td>${badge(l.expiryStatus, EXPIRY_TEXT)}</td>
                     <td class="row-actions">${actions}</td>
@@ -501,6 +513,9 @@
                         ["Mã lô", esc(detail.lotCode)], ["Tình trạng hạn", badge(l.expiryStatus, EXPIRY_TEXT)],
                         ["Mã biến thể", esc(detail.sku)], ["Sản phẩm", `${esc(detail.productName)} · ${esc(detail.variantName)} · ${num(detail.weightG)} g`],
                         ["Ngày rang", day(detail.roastDate)], ["Hạn sử dụng", `${day(detail.expiryDate)} (${daysLeft(detail.daysLeft)})`],
+                        ["Dạng", detail.isWholeBean === false ? "Xay sẵn" : "Nguyên hạt"],
+                        ["Ngày xay", detail.isWholeBean === false ? (detail.grindDate ? day(detail.grindDate) : "Theo ngày rang") : "Không áp dụng"],
+                        ["Độ tươi", freshText(detail)],
                         ["Số lượng nhập", num(detail.importedQty)], ["Tồn hiện tại", `<b>${num(detail.quantityOnHand)}</b>`],
                         ["Giá nhập / gói", money(detail.unitCost)], ["Giá trị tồn", money(detail.unitCost * detail.quantityOnHand)],
                         ["Hóa đơn nhập", `${esc(detail.invoiceNo)} · ${day(detail.invoiceDate)}`], ["Nhà cung cấp", esc(detail.supplierName || "")],
@@ -1684,6 +1699,9 @@
             } else if (d.lotId) {
                 items.push(["Mã lô", esc(d.lotCode)], ["Hạn sử dụng", `${day(d.expiryDate)} (${daysLeft(d.daysLeft)})`],
                     ["Tồn lô hiện tại", `<b>${num(d.lotQty)}</b>`], ["Gói", esc(d.sku || "")]);
+                // 12/12 lô giảm hương: nhắc cách xử lý
+                if (d.notificationType === "FADING") items.push(["Gợi ý", "Đưa lên đầu quầy, giới thiệu cho khách pha phin / cold brew, hoặc giảm giá lô"]);
+                if (d.notificationType === "STALE") items.push(["Gợi ý", "Không giới thiệu là cà phê đặc sản; cân nhắc giảm giá mạnh hoặc dùng pha thử"]);
                 link = d.notificationType === "EXPIRED" && Number(d.lotQty) > 0
                     ? `<a class="btn-big danger" href="kho-hang.html?tab=disposals">${ICON.trash} Xuất hủy lô hết hạn</a>`
                     : `<a class="btn-big primary" href="kho-hang.html?tab=lots&keyword=${encodeURIComponent(d.lotCode || "")}">${ICON.box} Xem lô trong kho</a>`;

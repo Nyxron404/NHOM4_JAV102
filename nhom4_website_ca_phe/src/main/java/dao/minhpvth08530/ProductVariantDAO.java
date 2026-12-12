@@ -12,6 +12,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -169,6 +170,81 @@ public class ProductVariantDAO {
                 }
             }
         }
+    }
+
+    /**
+     * 12/12 "Thêm dạng khác": tạo biến thể cùng loại cà phê (cùng sản phẩm, giống, sơ chế, mức rang)
+     * ở dạng khác (nguyên hạt hoặc cỡ xay khác). Chép tên, 6 điểm vị, nốt hương.
+     * Cách pha: đích nguyên hạt chép hết; đích xay sẵn chỉ giữ cách pha hợp cỡ xay đó
+     * (brew_method_grind_sizes; cách pha chưa khai cỡ xay thì giữ). Ảnh không chép.
+     * Trả về id biến thể mới.
+     */
+    public int addForm(int sourceVariantId, int grindSizeId) throws SQLException {
+        ProductVariant source = findById(sourceVariantId);
+        if (source == null) throw new IllegalArgumentException("Không tìm thấy biến thể");
+        if (source.getStatus() == VariantStatus.INACTIVE) {
+            throw new IllegalArgumentException("Biến thể đã ngừng kinh doanh, không tạo thêm dạng từ nó được");
+        }
+        if (Integer.valueOf(grindSizeId).equals(source.getGrindSizeId())) {
+            throw new IllegalArgumentException("Biến thể đang là dạng này rồi, hãy chọn dạng khác");
+        }
+        boolean targetWhole;
+        try (Connection connection = DaoSupport.openConnection()) {
+            List<Boolean> g = new ArrayList<>();
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "SELECT is_whole_bean FROM grind_sizes WHERE grind_size_id = ?")) {
+                ps.setInt(1, grindSizeId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) g.add(rs.getBoolean(1));
+                }
+            }
+            if (g.isEmpty()) throw new IllegalArgumentException("Dạng hạt / cỡ xay không hợp lệ");
+            targetWhole = g.get(0);
+            // Cùng loại cà phê đã có dạng này (còn kinh doanh) thì không tạo trùng
+            if (DaoSupport.exists(connection, """
+                    SELECT EXISTS (SELECT 1 FROM product_variants
+                                   WHERE product_id = ? AND grind_size_id = ? AND status <> 'INACTIVE'
+                                     AND variety_id IS NOT DISTINCT FROM CAST(? AS INT) AND process_id IS NOT DISTINCT FROM CAST(? AS INT)
+                                     AND roast_level_id IS NOT DISTINCT FROM CAST(? AS INT))
+                    """, source.getProductId(), grindSizeId, source.getVarietyId(), source.getProcessId(),
+                    source.getRoastLevelId())) {
+                throw new IllegalArgumentException("Loại cà phê này đã có dạng đó, không cần tạo thêm");
+            }
+        }
+
+        ProductVariant copy = new ProductVariant();
+        copy.setProductId(source.getProductId());
+        copy.setVariantName(source.getVariantName());
+        copy.setVarietyId(source.getVarietyId());
+        copy.setProcessId(source.getProcessId());
+        copy.setRoastLevelId(source.getRoastLevelId());
+        copy.setGrindSizeId(grindSizeId);
+        int newId = insert(copy);                      // mã tự sinh theo quy tắc (có phần cỡ xay)
+
+        ProductVariant scores = new ProductVariant();
+        scores.setVariantId(newId);
+        scores.setAromaScore(source.getAromaScore());
+        scores.setAcidityScore(source.getAcidityScore());
+        scores.setSweetnessScore(source.getSweetnessScore());
+        scores.setBitternessScore(source.getBitternessScore());
+        scores.setBodyScore(source.getBodyScore());
+        scores.setAftertasteScore(source.getAftertasteScore());
+        List<Integer> noteIds = new ArrayList<>();
+        for (FlavorNote note : source.getFlavorNotes()) noteIds.add(note.getFlavorNoteId());
+        updateFlavorProfile(scores, noteIds);
+
+        Map<Integer, String> brew = new LinkedHashMap<>();
+        try (Connection connection = DaoSupport.openConnection()) {
+            for (VariantBrewMethod method : source.getBrewMethods()) {
+                boolean fits = targetWhole || !DaoSupport.exists(connection, """
+                        SELECT EXISTS (SELECT 1 FROM brew_method_grind_sizes WHERE brew_method_id = ?)
+                           AND NOT EXISTS (SELECT 1 FROM brew_method_grind_sizes WHERE brew_method_id = ? AND grind_size_id = ?)
+                        """, method.getBrewMethodId(), method.getBrewMethodId(), grindSizeId);
+                if (fits) brew.put(method.getBrewMethodId(), method.getNote());
+            }
+        }
+        if (!brew.isEmpty()) setBrewMethods(newId, brew);
+        return newId;
     }
 
     /**
@@ -910,5 +986,97 @@ public class ProductVariantDAO {
         variant.setPriceByWeight(resultSet.getString("price_by_weight"));
         variant.setTraded(resultSet.getBoolean("traded"));
         return variant;
+    }
+
+    // ------------------------------------------------------------------ 12/12 thành phần blend
+
+    /** Một thành phần blend: vùng, giống, sơ chế (đều có thể trống), tỉ lệ %, ghi chú */
+    public record BlendPart(Integer regionId, Integer varietyId, Integer processId, java.math.BigDecimal percent, String note) {}
+
+    /** Thành phần blend của biến thể (rỗng = cà phê đơn nguồn) kèm tên để hiển thị */
+    public List<Map<String, Object>> findBlend(int variantId) throws SQLException {
+        List<Map<String, Object>> out = new ArrayList<>();
+        try (Connection connection = DaoSupport.openConnection();
+             PreparedStatement ps = connection.prepareStatement("""
+                     SELECT b.component_no, b.region_id, gr.region_name, b.variety_id, cv.variety_name,
+                            b.process_id, pm.process_name, b.percent, b.note
+                     FROM variant_blend_components b
+                     LEFT JOIN growing_regions gr ON gr.region_id = b.region_id
+                     LEFT JOIN coffee_varieties cv ON cv.variety_id = b.variety_id
+                     LEFT JOIN processing_methods pm ON pm.process_id = b.process_id
+                     WHERE b.variant_id = ? ORDER BY b.component_no
+                     """)) {
+            ps.setInt(1, variantId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("componentNo", rs.getInt("component_no"));
+                    m.put("regionId", rs.getObject("region_id"));
+                    m.put("regionName", rs.getString("region_name"));
+                    m.put("varietyId", rs.getObject("variety_id"));
+                    m.put("varietyName", rs.getString("variety_name"));
+                    m.put("processId", rs.getObject("process_id"));
+                    m.put("processName", rs.getString("process_name"));
+                    m.put("percent", rs.getBigDecimal("percent"));
+                    m.put("note", rs.getString("note"));
+                    out.add(m);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Ghi lại toàn bộ thành phần blend. Danh sách rỗng = bỏ blend. Có thành phần thì ít nhất 2, tổng đúng 100%. */
+    public void setBlend(int variantId, List<BlendPart> parts) throws SQLException {
+        if (parts.size() == 1) throw new IllegalArgumentException("Blend cần ít nhất 2 thành phần");
+        if (parts.size() > 10) throw new IllegalArgumentException("Tối đa 10 thành phần");
+        java.math.BigDecimal total = java.math.BigDecimal.ZERO;
+        for (int i = 0; i < parts.size(); i++) {
+            BlendPart p = parts.get(i);
+            if (p.percent() == null || p.percent().signum() <= 0 || p.percent().compareTo(new java.math.BigDecimal("100")) > 0) {
+                throw new IllegalArgumentException("Thành phần " + (i + 1) + ": tỉ lệ phải từ 0 đến 100%");
+            }
+            if (p.regionId() == null && p.varietyId() == null) {
+                throw new IllegalArgumentException("Thành phần " + (i + 1) + ": chọn ít nhất vùng trồng hoặc giống");
+            }
+            if (p.note() != null && p.note().length() > 150) {
+                throw new IllegalArgumentException("Thành phần " + (i + 1) + ": ghi chú tối đa 150 ký tự");
+            }
+            total = total.add(p.percent());
+        }
+        if (!parts.isEmpty() && total.compareTo(new java.math.BigDecimal("100")) != 0) {
+            throw new IllegalArgumentException("Tổng tỉ lệ các thành phần phải bằng 100%, hiện là " + total.stripTrailingZeros().toPlainString() + "%");
+        }
+        try (Connection connection = DaoSupport.openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement del = connection.prepareStatement(
+                        "DELETE FROM variant_blend_components WHERE variant_id = ?")) {
+                    del.setInt(1, variantId);
+                    del.executeUpdate();
+                }
+                try (PreparedStatement ins = connection.prepareStatement("""
+                        INSERT INTO variant_blend_components (variant_id, component_no, region_id, variety_id, process_id, percent, note)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """)) {
+                    for (int i = 0; i < parts.size(); i++) {
+                        BlendPart p = parts.get(i);
+                        ins.setInt(1, variantId);
+                        ins.setInt(2, i + 1);
+                        ins.setObject(3, p.regionId(), java.sql.Types.INTEGER);
+                        ins.setObject(4, p.varietyId(), java.sql.Types.INTEGER);
+                        ins.setObject(5, p.processId(), java.sql.Types.INTEGER);
+                        ins.setBigDecimal(6, p.percent());
+                        ins.setString(7, p.note());
+                        ins.addBatch();
+                    }
+                    ins.executeBatch();
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                connection.rollback();
+                throw e;
+            }
+        }
     }
 }

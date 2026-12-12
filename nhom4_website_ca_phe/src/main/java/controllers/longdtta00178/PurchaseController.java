@@ -34,6 +34,9 @@ import java.util.Map;
  *                      Ảnh đã dùng cho phiếu khác -> 409 "Ảnh hóa đơn này đã dùng..." (gửi lại force=1 để vẫn nhập)
  * POST action=updateLots  lotIds=1,2,3 variantId expiryDate roastDate salePrice (bỏ trống = giữ nguyên)
  * POST action=split       lotId quantity expiryDate roastDate
+ * POST action=origin      lotIds sourceId | (sourceName regionId producerName altitudeM) harvestSeason (12/12)
+ * GET  action=qcHistory   lotId: các lần kiểm hàng của lô (12/12)
+ * POST action=qc          lotId ok_<key>=1|0 note_<key> defectPct note: phiếu kiểm hàng khi nhập (12/12)
  * </pre>
  */
 @WebServlet("/api/nhap-hang")
@@ -56,6 +59,7 @@ public class PurchaseController extends BaseController {
             case "detail" -> found(dao.detail(Long.parseLong(need(request, "id"))), "phiếu nhập");
             case "similar" -> dao.similar(optionalInt(request, "supplierId"), day(request, "date"), amount(request, "total"));
             case "pending" -> dao.pendingLots(text(request, "q"), optionalInt(request, "supplierId"), text(request, "missing"));
+            case "qcHistory" -> dao.qualityHistory(Long.parseLong(need(request, "lotId")));
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         };
     }
@@ -73,7 +77,7 @@ public class PurchaseController extends BaseController {
                     if (!s.isBlank()) ids.add(Long.parseLong(s.strip()));
                 }
                 int n = dao.updateLots(ids, optionalInt(request, "variantId"), day(request, "expiryDate"),
-                        day(request, "roastDate"), amount(request, "salePrice"), userId);
+                        day(request, "roastDate"), day(request, "grindDate"), amount(request, "salePrice"), userId);
                 // [Minh 10/12] lô vừa đủ điều kiện bán: tạo / vẽ lại QR (tên, HSD trên tem có thể đổi), trả về để in tem
                 List<Long> ready;
                 LotQrService.useRequest(request);
@@ -92,8 +96,48 @@ public class PurchaseController extends BaseController {
                 LotQrService.afterPurchaseConfirmed(((Number) r.get("invoiceId")).longValue(), request);
                 return ok("Đã tách ra lô " + r.get("lotCode"), "lot", r);
             }
+            case "origin" -> {      // 12/12 nguồn gốc theo lô
+                List<Long> ids = new ArrayList<>();
+                for (String s : need(request, "lotIds").split(",")) {
+                    if (!s.isBlank()) ids.add(Long.parseLong(s.strip()));
+                }
+                int n = dao.setOrigin(ids, optionalInt(request, "sourceId"), text(request, "sourceName"),
+                        optionalInt(request, "regionId"), text(request, "producerName"), optionalInt(request, "altitudeM"),
+                        text(request, "harvestSeason"));
+                return ok("Đã ghi nguồn gốc cho " + n + " lô");
+            }
+            case "qc" -> {
+                long lotId = Long.parseLong(need(request, "lotId"));
+                Map<String, Boolean> ok = new LinkedHashMap<>();
+                Map<String, String> notes = new LinkedHashMap<>();
+                for (PurchaseDAO.QcCriterion c : PurchaseDAO.QC_WHOLE) readQc(request, c.key(), ok, notes);
+                for (PurchaseDAO.QcCriterion c : PurchaseDAO.QC_GROUND) readQc(request, c.key(), ok, notes);
+                Map<String, Object> r = dao.qualityCheck(lotId, ok, notes, amount(request, "defectPct"),
+                        text(request, "note"), userId);
+                List<Long> ready = List.of();
+                if ("PASSED".equals(r.get("result"))) {     // lô vừa đủ điều kiện bán: tạo QR để in tem
+                    LotQrService.useRequest(request);
+                    try {
+                        ready = LotQrService.refreshLots(List.of(lotId));
+                    } finally {
+                        LotQrService.clearRequest();
+                    }
+                }
+                return ok("PASSED".equals(r.get("result")) ? "Lô " + r.get("lotCode") + " đạt kiểm hàng"
+                                + (ready.isEmpty() ? ", còn thiếu thông tin khác nên chưa bán" : ", đã mở bán")
+                                : "Lô " + r.get("lotCode") + " không đạt, giữ ở Chờ bổ sung",
+                        "check", Map.of("result", r.get("result"), "readyLotIds", ready));
+            }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         }
+    }
+
+    private static void readQc(HttpServletRequest request, String key, Map<String, Boolean> ok, Map<String, String> notes) {
+        String v = request.getParameter("ok_" + key);
+        if ("1".equals(v)) ok.put(key, true);
+        else if ("0".equals(v)) ok.put(key, false);
+        String n = request.getParameter("note_" + key);
+        if (n != null) notes.put(key, n);
     }
 
     private Object create(HttpServletRequest request, int userId) throws Exception {
@@ -173,6 +217,7 @@ public class PurchaseController extends BaseController {
         String[] weights = request.getParameterValues("weightG");
         String[] expiries = request.getParameterValues("expiryDate");
         String[] roasts = request.getParameterValues("roastDate");
+        String[] grinds = request.getParameterValues("grindDate");  // 12/12 ngày xay (xay sẵn), trống được
         String[] sales = request.getParameterValues("salePrice");   // giá bán / đơn vị (Minh 10/12), trống = bổ sung sau
         List<PurchaseDAO.Line> lines = new ArrayList<>();
         for (int i = 0; i < names.length; i++) {
@@ -186,8 +231,8 @@ public class PurchaseController extends BaseController {
                     Integer.parseInt(q.replaceAll("[^0-9-]", "")),
                     price, parseAmount(at(discounts, i), "chiết khấu " + n),
                     w == null ? null : Integer.valueOf(w.replaceAll("[^0-9]", "")),
-                    parseDay(at(expiries, i), "hạn sử dụng " + n), parseDay(at(roasts, i), "ngày sản xuất " + n),
-                    parseAmount(at(sales, i), "giá bán " + n)));
+                    parseDay(at(expiries, i), "hạn sử dụng " + n), parseDay(at(roasts, i), "ngày rang " + n),
+                    parseAmount(at(sales, i), "giá bán " + n), parseDay(at(grinds, i), "ngày xay " + n)));
         }
         return lines;
     }
