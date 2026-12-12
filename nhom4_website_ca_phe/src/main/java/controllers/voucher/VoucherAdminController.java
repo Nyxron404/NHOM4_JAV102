@@ -38,7 +38,6 @@ import service.voucher.VoucherService;
  * POST /api/voucher action=holidaySave id, leadDays, durationDays, discountType, discountValue, maxDiscount,
  *                                    minOrder, autoIssue, active        sửa mẫu quà của 1 lễ
  * POST /api/voucher action=holidayPrepare id   tạo chiến dịch Nháp cho lần tới của lễ
- * POST /api/voucher action=holidayIssue id     (id chiến dịch) phát cho mọi khách đồng ý nhận khuyến mãi
  * </pre>
  */
 @WebServlet("/api/voucher")
@@ -123,12 +122,6 @@ public class VoucherAdminController extends BaseController {
                 Integer cid = Tx.run(con -> HolidayVouchers.prepare(con, id, userId));
                 if (cid == null) throw new IllegalArgumentException("Lễ này năm nay đã có chiến dịch (hoặc đã xóa nháp)");
                 return ok("Đã tạo chiến dịch nháp, kiểm tra rồi bấm Kích hoạt", "campaignId", cid);
-            }
-            case "holidayIssue" -> {
-                int id = requiredInt(request, "id", "chiến dịch");
-                int n = Tx.run(con -> HolidayVouchers.issueAll(con, id, userId));
-                return ok(n == 0 ? "Không có khách mới cần phát (khách đồng ý nhận khuyến mãi đã có mã)"
-                        : "Đã phát " + n + " mã cho khách đồng ý nhận khuyến mãi", "count", n);
             }
             case "tierReward" -> {
                 int tierId = requiredInt(request, "tierId", "hạng");

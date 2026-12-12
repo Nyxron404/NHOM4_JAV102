@@ -1632,7 +1632,7 @@ function bindPayEvents() {
     document.getElementById("btnPasteMsg")?.addEventListener("click", openPasteModal);
     document.getElementById("btnParseMsg")?.addEventListener("click", parsePastedMessage);
     document.getElementById("btnPasteAdd")?.addEventListener("click", addPastedItems);
-    document.getElementById("reserveList").addEventListener("click", onReserveListClick);
+    document.getElementById("reserveList")?.addEventListener("click", onReserveListClick);
     document.getElementById("btnDoCancel").addEventListener("click", cancelOrder);
     document.getElementById("btnShowBill").addEventListener("click", showBill);
     document.getElementById("btnDoPrint").addEventListener("click", printBill);

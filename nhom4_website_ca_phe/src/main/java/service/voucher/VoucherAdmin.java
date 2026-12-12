@@ -232,8 +232,10 @@ public final class VoucherAdmin {
         }
         if (!in(f.codeType, "SHARED", "PERSONAL")) throw new IllegalArgumentException("Chọn loại mã");
         if (!in(f.source, "MANUAL", "TIER_REWARD", "WELCOME", "HOLIDAY")) throw new IllegalArgumentException("Chọn nguồn");
-        if ("HOLIDAY".equals(f.source)) {                  // 12/12 quà ngày lễ: luôn mã cá nhân, cả đơn, gắn thành viên
-            f.codeType = "PERSONAL";
+        if ("HOLIDAY".equals(f.source)) {                  // 12/12 quà ngày lễ: mã chung cho mọi thành viên, mỗi khách 1 lượt
+            f.codeType = "SHARED";
+            f.totalLimit = null;
+            f.validDaysAfterIssue = null;
             f.scope = "ALL";
             f.requiresMember = true;
             f.perCustomerLimit = 1;

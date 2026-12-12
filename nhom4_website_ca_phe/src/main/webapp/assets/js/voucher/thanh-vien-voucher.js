@@ -8,7 +8,8 @@ const VOUCHER_STATUS = {
 };
 const VOUCHER_BADGE = { ok: "text-bg-success", wait: "text-bg-warning", muted: "text-bg-secondary" };
 const VOUCHER_REASON = {
-    WELCOME: "Quà đăng ký", TIER_UP: "Quà lên hạng", TIER: "Ưu đãi hạng", MANUAL: "Cửa hàng tặng", COMPENSATE: "Mã bù", SHARED_CODE: ""
+    WELCOME: "Quà đăng ký", TIER_UP: "Quà lên hạng", TIER: "Ưu đãi hạng", MANUAL: "Cửa hàng tặng", COMPENSATE: "Mã bù", SHARED_CODE: "",
+    HOLIDAY: "Quà ngày lễ cho mọi thành viên"
 };
 
 /** "dd/MM HH:mm" theo giờ máy khách */

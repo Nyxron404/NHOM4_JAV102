@@ -802,8 +802,22 @@ public final class VoucherService {
                         WHERE v2.campaign_id = c.campaign_id AND vr.customer_id = si.customer_id
                           AND vr.status IN ('HELD','APPLIED') AND vr.sales_invoice_id <> si.sales_invoice_id
                           AND vr.created_at >= COALESCE(fn_tier_period_start(), '-infinity'::timestamptz)))
+                UNION ALL
+                -- 12/12 Quà ngày lễ (mã chung): mọi thành viên, mỗi khách 1 lượt
+                SELECT v.code, c.campaign_name, c.discount_type, c.discount_value, c.max_discount, c.min_order,
+                       v.valid_from, v.valid_until, false AS locked, NULL AS from_text
+                FROM sales_invoices si
+                JOIN voucher_campaigns c ON c.source = 'HOLIDAY' AND c.code_type = 'SHARED' AND c.status = 'ACTIVE'
+                                        AND now() BETWEEN c.starts_at AND c.ends_at
+                JOIN vouchers v          ON v.campaign_id = c.campaign_id AND v.customer_id IS NULL AND v.status = 'ACTIVE'
+                                        AND now() BETWEEN v.valid_from AND v.valid_until
+                WHERE si.sales_invoice_id = ? AND si.customer_id IS NOT NULL
+                  AND COALESCE(c.per_customer_limit, 1) > (
+                        SELECT COUNT(*) FROM voucher_redemptions vr JOIN vouchers v2 ON v2.voucher_id = vr.voucher_id
+                        WHERE v2.campaign_id = c.campaign_id AND vr.customer_id = si.customer_id
+                          AND vr.status IN ('HELD','APPLIED') AND vr.sales_invoice_id <> si.sales_invoice_id)
                 ORDER BY 9, 8, 1
-                """, invoiceId, invoiceId);
+                """, invoiceId, invoiceId, invoiceId);
     }
 
     /**
@@ -858,10 +872,28 @@ public final class VoucherService {
                            COALESCE((SELECT NULLIF(setting_value, '')::int FROM system_settings
                                      WHERE setting_key = 'tier.reward_delay_days'), 7) AS delay) x
                 WHERE cu.customer_id = ? AND x.need IS NOT NULL AND ct.sort_order >= x.need
+                UNION ALL
+                -- 12/12 Quà ngày lễ (mã chung cho mọi thành viên, mỗi khách 1 lượt)
+                SELECT v.code, c.campaign_name, c.discount_type, c.discount_value, c.max_discount, c.min_order,
+                       c.scope, NULL, c.gift_quantity, v.valid_from, LEAST(v.valid_until, c.ends_at), 'HOLIDAY', NULL,
+                       CASE WHEN u.used >= COALESCE(c.per_customer_limit, 1) THEN 'USED' ELSE 'ACTIVE' END,
+                       u.invoice_no, NULL, GREATEST(COALESCE(c.per_customer_limit, 1) - u.used, 0)::int, v.voucher_id
+                FROM customers cu
+                JOIN voucher_campaigns c ON c.source = 'HOLIDAY' AND c.code_type = 'SHARED' AND c.status = 'ACTIVE'
+                                        AND now() BETWEEN c.starts_at AND c.ends_at
+                JOIN vouchers v ON v.campaign_id = c.campaign_id AND v.customer_id IS NULL AND v.status = 'ACTIVE'
+                               AND now() BETWEEN v.valid_from AND v.valid_until
+                CROSS JOIN LATERAL (
+                    SELECT COUNT(*) AS used, MAX(si.invoice_no) AS invoice_no
+                    FROM voucher_redemptions vr JOIN vouchers v2 ON v2.voucher_id = vr.voucher_id
+                    JOIN sales_invoices si ON si.sales_invoice_id = vr.sales_invoice_id
+                    WHERE v2.campaign_id = c.campaign_id AND vr.customer_id = cu.customer_id
+                      AND vr.status IN ('HELD','APPLIED')) u
+                WHERE cu.customer_id = ? AND cu.status = 'ACTIVE'
                 ) q
                 ORDER BY (q.status IN ('ACTIVE','LOCKED') AND q.valid_until > now()) DESC, (q.valid_from > now()),
                          q.valid_until, q.sort_id DESC
-                """, customerId, customerId);
+                """, customerId, customerId, customerId);
     }
 
     /* =====================================================================

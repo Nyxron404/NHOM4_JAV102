@@ -17,13 +17,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 12/12 Voucher theo lịch lễ Việt Nam (B7). Quà lễ = voucher CÁ NHÂN (nguồn HOLIDAY) cho thành viên đồng ý nhận khuyến mãi.
+ * 12/12 Voucher theo lịch lễ Việt Nam (B7). Quà lễ = MÃ CHUNG (nguồn HOLIDAY) cho MỌI thành viên có tài khoản,
+ * mỗi khách dùng 1 lượt (user chốt 12/12: mã riêng từng khách chỉ dành cho quà xếp hạng).
  * <ul>
  *   <li>{@link #calendar}: các lễ + ngày lễ sắp tới (âm lịch đổi qua {@link LunarCalendar}) + chiến dịch năm đó.</li>
- *   <li>{@link #prepare}: tạo chiến dịch Nháp cho 1 lễ 1 năm (mã LE_&lt;mã lễ&gt;_&lt;năm&gt;), không tạo trùng.</li>
- *   <li>{@link #issueAll}: phát mỗi khách 1 mã (khách ACTIVE, đang đồng ý PROMOTION, chưa có mã của chiến dịch).</li>
- *   <li>{@link #runDaily}: job gọi; đến ngày bắt đầu phát thì tạo Nháp + báo chủ; lễ bật Tự phát thì kích hoạt và phát luôn,
- *       và mỗi lần chạy phát thêm cho khách mới đồng ý.</li>
+ *   <li>{@link #prepare}: tạo chiến dịch Nháp cho 1 lễ 1 năm (chiến dịch LE_&lt;mã lễ&gt;_&lt;năm&gt;, mã chung
+ *       VD GIANGSINH2026), không tạo trùng. Thành viên thấy mã ở trang thành viên và ở POS khi gắn SĐT.</li>
+ *   <li>{@link #runDaily}: job gọi; đến ngày bắt đầu thì tạo Nháp + báo chủ; lễ bật Tự kích hoạt thì kích hoạt luôn.</li>
  * </ul>
  */
 public final class HolidayVouchers {
@@ -127,37 +127,21 @@ public final class HolidayVouchers {
                 INSERT INTO voucher_campaigns (campaign_code, campaign_name, code_type, source, discount_type,
                     discount_value, max_discount, min_order, scope, starts_at, ends_at, total_limit,
                     per_customer_limit, requires_member, status, created_by)
-                VALUES (?, ?, 'PERSONAL', 'HOLIDAY', ?, ?, ?, ?, 'ALL', ?, ?, 100000, 1, true, 'DRAFT', ?)
+                VALUES (?, ?, 'SHARED', 'HOLIDAY', ?, ?, ?, ?, 'ALL', ?, ?, NULL, 1, true, 'DRAFT', ?)
                 RETURNING campaign_id
                 """, code, name, type, value, h.get("maxDiscount"), h.get("minOrder"), start, end, owner);
+        // Mã chung khách nhập / chọn: tên lễ bỏ gạch + năm, VD GIANGSINH2026 (trùng thì thêm số)
+        String shared = String.valueOf(h.get("holidayCode")).replace("_", "") + date.getYear();
+        if (shared.length() > 18) shared = shared.substring(0, 18 - 4) + date.getYear();
+        String tryCode = shared;
+        for (int i = 2; one(con, "SELECT 1 FROM vouchers WHERE code = ?", tryCode) != null; i++) tryCode = shared + i;
+        exec(con, """
+                INSERT INTO vouchers (campaign_id, code, valid_from, valid_until, issue_reason, issued_by)
+                VALUES (?, ?, ?, ?, 'SHARED_CODE', ?)
+                """, id, tryCode, start, end, owner);
         exec(con, "INSERT INTO holiday_campaigns (holiday_id, year, holiday_date, campaign_id) VALUES (?::smallint, ?::smallint, ?, ?)",
                 holidayId, date.getYear(), date, id);
         return id;
-    }
-
-    /** Phát mỗi khách đủ điều kiện 1 mã. @return số mã đã phát */
-    public static int issueAll(Connection con, int campaignId, Integer userId) throws SQLException {
-        Map<String, Object> c = one(con, "SELECT source, status, ends_at > now() AS open FROM voucher_campaigns WHERE campaign_id = ?",
-                campaignId);
-        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
-        if (!"HOLIDAY".equals(c.get("source"))) throw new IllegalArgumentException("Chỉ phát hàng loạt cho chiến dịch quà lễ");
-        if (!"ACTIVE".equals(c.get("status"))) throw new IllegalArgumentException("Kích hoạt chiến dịch trước khi phát");
-        if (!Boolean.TRUE.equals(c.get("open"))) throw new IllegalArgumentException("Chiến dịch đã hết thời gian");
-        int count = 0;
-        for (Map<String, Object> k : rows(con, """
-                SELECT c.customer_id FROM customers c
-                WHERE c.status = 'ACTIVE'
-                  AND COALESCE((SELECT cc.granted FROM customer_consents cc
-                                WHERE cc.customer_id = c.customer_id AND cc.purpose = 'PROMOTION'
-                                ORDER BY cc.created_at DESC LIMIT 1), false)
-                  AND NOT EXISTS (SELECT 1 FROM vouchers v WHERE v.campaign_id = ? AND v.customer_id = c.customer_id)
-                ORDER BY c.customer_id
-                """, campaignId)) {
-            VoucherService.issuePersonal(con, campaignId, ((Number) k.get("customerId")).longValue(), "HOLIDAY",
-                    null, userId, 1);
-            count++;
-        }
-        return count;
     }
 
     /** Khóa theo transaction cho job (nhiều máy chủ chỉ 1 máy chạy) */
@@ -182,16 +166,9 @@ public final class HolidayVouchers {
                         INSERT INTO notifications (notification_type, category, message, entity_type, entity_id, link_url)
                         VALUES ('ACTIVITY', 'VOUCHER', ?, 'voucher_campaigns', ?, 'pages/voucher/voucher.html')
                         """, "Đã tạo nháp quà " + h.get("holidayName") + " " + date.getYear()
-                                + (Boolean.TRUE.equals(h.get("autoIssue")) ? ", tự kích hoạt và phát cho khách"
-                                   : ". Kiểm tra mức giảm rồi kích hoạt, bấm Phát cho khách"), id);
+                                + (Boolean.TRUE.equals(h.get("autoIssue")) ? ", đã tự kích hoạt cho mọi thành viên"
+                                   : ". Kiểm tra mức giảm rồi bấm Kích hoạt"), id);
                 if (Boolean.TRUE.equals(h.get("autoIssue"))) VoucherAdmin.setStatus(con, id, "ACTIVE");
-            }
-            if (Boolean.TRUE.equals(h.get("autoIssue"))) {               // phát thêm cho khách mới đồng ý nhận tin
-                Map<String, Object> c = one(con, """
-                        SELECT c.campaign_id FROM holiday_campaigns hc JOIN voucher_campaigns c ON c.campaign_id = hc.campaign_id
-                        WHERE hc.holiday_id = ?::smallint AND hc.year = ?::smallint AND c.status = 'ACTIVE' AND c.ends_at > now()
-                        """, holidayId, date.getYear());
-                if (c != null) issueAll(con, ((Number) c.get("campaignId")).intValue(), null);
             }
         }
         return done;

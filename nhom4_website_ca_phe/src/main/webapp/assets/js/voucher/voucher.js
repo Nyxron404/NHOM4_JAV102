@@ -103,11 +103,7 @@ async function vcShowDetail(id) {
           <input class="form-control form-control-sm" id="issueQty" type="number" min="1" max="20" value="1" style="max-width:80px" title="Số mã" />
           <button class="btn btn-sm btn-primary" id="btnIssue"><i class="bi bi-send"></i> Phát mã cho khách</button>
           <span class="small text-muted">Mã sinh ngẫu nhiên, khách thấy ở trang thành viên.</span>
-        </div>${c.source === "HOLIDAY" ? `
-        <div class="d-flex gap-2 align-items-center flex-wrap mt-2">
-          <button class="btn btn-sm btn-outline-primary" id="btnIssueAll" ${c.status === "ACTIVE" ? "" : "disabled"}><i class="bi bi-people"></i> Phát cho khách đồng ý nhận khuyến mãi</button>
-          <span class="small text-muted">${c.status === "ACTIVE" ? "Mỗi khách 1 mã, khách đã có mã thì bỏ qua." : "Kích hoạt chiến dịch trước khi phát."}</span>
-        </div>` : ""}`;
+        </div>`;
     const targets = c.scope !== "ALL" && c.discountType !== "GIFT_ITEM"
         ? `<div class="small mt-1">Áp dụng: ${c.targets.map(t => vcEsc(t.name)).join(", ")}</div>` : "";
     box.innerHTML = `
@@ -208,16 +204,6 @@ async function vcShowDetail(id) {
             err("");
             alert(r.message);
         } catch (e) { err(e.message); }
-    });
-    const btnIssueAll = document.getElementById("btnIssueAll");
-    if (btnIssueAll) btnIssueAll.addEventListener("click", async () => {
-        if (!confirm("Phát mã quà lễ cho mọi thành viên đang đồng ý nhận khuyến mãi?")) return;
-        btnIssueAll.disabled = true;
-        try {
-            const r = await vcCall({ action: "holidayIssue", id }, true);
-            await vcShowDetail(id); vcLoadList();
-            alert(r.message);
-        } catch (e) { err(e.message); btnIssueAll.disabled = false; }
     });
     box.querySelectorAll("[data-revoke]").forEach(b => b.addEventListener("click", async () => {
         const note = prompt("Lý do thu hồi mã?");
@@ -608,7 +594,7 @@ function vcRenderHolidays(editId) {
     body.innerHTML = `
       <div class="text-danger small mb-2" id="holidayErr"></div>
       <div class="table-responsive"><table class="table table-sm align-middle">
-        <thead><tr><th>Lễ</th><th>Ngày lễ tới</th><th>Phát mã</th><th>Quà</th><th>Tự phát</th><th>Chiến dịch</th><th></th></tr></thead>
+        <thead><tr><th>Lễ</th><th>Ngày lễ tới</th><th>Thời gian dùng</th><th>Quà</th><th>Tự kích hoạt</th><th>Chiến dịch</th><th></th></tr></thead>
         <tbody>${vcHolidays.map(h => editId === h.holidayId ? vcHolidayForm(h) : vcHolidayRow(h)).join("")}</tbody>
       </table></div>`;
     body.querySelectorAll("[data-hedit]").forEach(b => b.addEventListener("click", () => vcRenderHolidays(Number(b.dataset.hedit))));
@@ -634,7 +620,7 @@ function vcHolidayRow(h) {
     const camp = !c ? '<span class="text-muted small">Chưa tạo</span>'
         : c.deleted ? '<span class="text-muted small">Đã xóa nháp năm nay</span>'
         : `<a href="#" data-hopen="${c.campaignId}" class="vc-mono small">${vcEsc(c.campaignCode)}</a>
-           <div class="small text-muted">${VC_HOLIDAY_STATUS[c.status] || c.status} · ${c.codeCount} mã</div>`;
+           <div class="small text-muted">${VC_HOLIDAY_STATUS[c.status] || c.status}</div>`;
     return `<tr class="${h.isActive ? "" : "text-muted"}">
       <td>${vcEsc(h.holidayName)}${h.calendar === "LUNAR" ? `<div class="small text-muted">${h.day}/${h.month} âm lịch</div>` : ""}
         ${h.isActive ? "" : '<div class="small">Tắt</div>'}</td>
@@ -653,7 +639,7 @@ function vcHolidayForm(h) {
     return `<tr class="table-active"><td colspan="7">
       <div class="fw-semibold mb-2">${vcEsc(h.holidayName)} · ngày lễ tới ${vcDay(h.nextDate)}</div>
       <div class="row g-2" id="hform">
-        <div class="col-6 col-md-2"><label class="form-label small">Phát trước (ngày)</label>
+        <div class="col-6 col-md-2"><label class="form-label small">Mở trước lễ (ngày)</label>
           <input class="form-control form-control-sm" name="leadDays" type="number" min="0" max="60" value="${h.leadDays}"></div>
         <div class="col-6 col-md-2"><label class="form-label small">Dùng thêm sau lễ (ngày)</label>
           <input class="form-control form-control-sm" name="durationDays" type="number" min="0" max="30" value="${h.durationDays}"></div>
@@ -669,7 +655,7 @@ function vcHolidayForm(h) {
           <input class="form-control form-control-sm" name="minOrder" value="${Number(h.minOrder || 0)}"></div>
         <div class="col-12 d-flex gap-3 flex-wrap align-items-center">
           <label class="form-check small m-0"><input class="form-check-input" type="checkbox" name="autoIssue" ${h.autoIssue ? "checked" : ""}>
-            Tự kích hoạt và phát mã khi tới ngày (không chờ chủ duyệt)</label>
+            Tự kích hoạt khi tới ngày (không chờ chủ duyệt)</label>
           <label class="form-check small m-0"><input class="form-check-input" type="checkbox" name="active" ${h.isActive ? "checked" : ""}> Dùng lễ này</label>
           <span class="ms-auto"></span>
           <button class="btn btn-sm btn-outline-secondary" data-hcancel="1">Hủy</button>
