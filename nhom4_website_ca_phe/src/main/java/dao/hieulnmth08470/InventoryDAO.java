@@ -50,8 +50,11 @@ public class InventoryDAO {
                    v.variant_id AS package_id, v.variant_code AS sku, pr.product_name, v.variant_name,
                    s.weight_g, g.grind_name,
                    s.quantity_on_hand, s.min_stock_level, s.is_auto_min,
-                   s.quantity_on_hand * s.weight_g AS total_weight_g,
-                   CASE WHEN s.is_out_of_stock OR s.quantity_on_hand <= 0 THEN 'OUT_OF_STOCK'
+                   -- 13/12 Bán được (như POS), chờ xử lý = chưa giá + chờ xuất hủy; trạng thái tồn tính trên Bán được
+                   s.sellable_qty, s.unpriced_qty, s.dispose_qty, s.pending_qty, s.total_qty,
+                   fn_default_min_stock(s.weight_g) AS auto_min,
+                   s.sellable_qty * s.weight_g AS total_weight_g,
+                   CASE WHEN s.is_out_of_stock THEN 'OUT_OF_STOCK'
                         WHEN s.is_low_stock THEN 'LOW_STOCK'
                         ELSE 'IN_STOCK' END AS stock_status,
                    (SELECT COUNT(*) FROM v_lot_stock ls JOIN lots l ON l.lot_id = ls.lot_id

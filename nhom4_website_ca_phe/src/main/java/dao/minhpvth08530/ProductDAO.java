@@ -43,12 +43,18 @@ public class ProductDAO {
                    COUNT(v.variant_id) FILTER (WHERE v.status = 'ACTIVE' AND ws.low_stock
                                                  AND NOT ws.out_of_stock) AS low_stock_count,
                    COALESCE(SUM(ls.unpriced_lot_count) FILTER (WHERE v.status <> 'INACTIVE'), 0) AS unpriced_lot_count,
-                   COALESCE(SUM(ws.quantity_on_hand), 0) AS quantity_on_hand
+                   COALESCE(SUM(ws.quantity_on_hand), 0) AS quantity_on_hand,
+                   -- 13/12 Bán được (như POS) và chờ xử lý (chưa giá + chờ hủy), chỉ biến thể chưa ngừng
+                   COALESCE(SUM(ws.sellable_qty) FILTER (WHERE v.status <> 'INACTIVE'), 0) AS sellable_qty,
+                   COALESCE(SUM(ws.pending_qty) FILTER (WHERE v.status <> 'INACTIVE'), 0) AS pending_qty,
+                   COALESCE(SUM(ws.sellable_grams) FILTER (WHERE v.status <> 'INACTIVE'), 0) AS sellable_g
             FROM products p
             LEFT JOIN coffee_species cs ON cs.species_id = p.species_id
             LEFT JOIN growing_regions gr ON gr.region_id = p.region_id
             LEFT JOIN product_variants v ON v.product_id = p.product_id
             LEFT JOIN (SELECT variant_id, SUM(quantity_on_hand) AS quantity_on_hand,
+                              SUM(sellable_qty) AS sellable_qty, SUM(pending_qty) AS pending_qty,
+                              SUM(sellable_qty * weight_g) AS sellable_grams,
                               BOOL_OR(is_low_stock) AS low_stock, BOOL_OR(is_out_of_stock) AS out_of_stock
                        FROM v_variant_weight_stock GROUP BY variant_id) ws ON ws.variant_id = v.variant_id
             LEFT JOIN (SELECT pil.variant_id,
@@ -308,7 +314,7 @@ public class ProductDAO {
             if (DaoSupport.exists(connection,
                     "SELECT EXISTS (SELECT 1 FROM product_variants WHERE product_id = ?)", productId)) {
                 throw new IllegalStateException(
-                        "Sản phẩm đã có biến thể, không thể xóa. Hãy ngừng kinh doanh sản phẩm.");
+                        "Sản phẩm đã có biến thể, không thể xóa. Hãy ngừng bán sản phẩm.");
             }
             return DaoSupport.update(connection,
                     "DELETE FROM products WHERE product_id = ?", productId) == 1;
@@ -385,6 +391,9 @@ public class ProductDAO {
         product.setLowStockCount(resultSet.getInt("low_stock_count"));
         product.setUnpricedLotCount(resultSet.getInt("unpriced_lot_count"));
         product.setQuantityOnHand(resultSet.getInt("quantity_on_hand"));
+        product.setSellableQty(resultSet.getInt("sellable_qty"));
+        product.setPendingQty(resultSet.getInt("pending_qty"));
+        product.setSellableGrams(resultSet.getLong("sellable_g"));
         product.setHolding(ProductVariantDAO.HOLDING_PRODUCT_CODE.equals(product.getProductCode()));
         return product;
     }

@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261212f">
     <link rel="stylesheet" href="../../assets/css/minhpvth08530.css?v=20261208m">
     <link rel="stylesheet" href="../../assets/css/minhpvth08530-tai-khoan.css?v=20261208m">
-    <link rel="stylesheet" href="../../assets/css/hieulnmth08470-kho.css?v=20261208m">
+    <link rel="stylesheet" href="../../assets/css/hieulnmth08470-kho.css?v=20261213a">
     <title>Tồn kho - Quản lý bán hàng</title>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r">
 </head>
@@ -20,7 +20,7 @@
             <div class="acc-title">
                 <h1><span class="title-icon"><svg viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 2.3L18.6 8 12 11.7 5.4 8 12 4.3ZM5 9.7l6 3.4v6.6l-6-3.3V9.7Zm8 10v-6.6l6-3.4v6.7l-6 3.3Z"/></svg></span>
                     <!-- [Đổi tên] Kho hàng -> Tồn kho (khớp tên trên menu) -->
-                    Tồn kho <span class="title-sub">Tồn theo biến thể, lô hàng, lịch sử biến động và xuất hủy</span></h1>
+                    Tồn kho <span class="title-sub">Tồn bán được, lô hàng, sổ kho, xuất hủy và trả nhà cung cấp</span></h1>
                 <div class="title-actions">
                     <a class="btn-big light" href="kiem-ke.html">
                         <svg viewBox="0 0 24 24"><path d="M9 2h6v2h4v18H5V4h4V2Zm0 4H7v14h10V6h-2v2H9V6Zm1.5 8.6 4.6-4.6 1.4 1.4-6 6-3.5-3.5 1.4-1.4 2.1 2.1Z"/></svg> Kiểm kê</a>
@@ -40,13 +40,12 @@
                 <span class="tab-seg">
                 <button type="button" class="active" data-tab="packages">Tồn theo biến thể</button>
                 <button type="button" data-tab="lots">Lô hàng</button>
-                <button type="button" data-tab="movements">Lịch sử biến động</button>
+                <!-- 13/12 gộp "Lịch sử biến động" + "Biến động tồn hàng" thành Sổ kho (2 chế độ xem) -->
+                <button type="button" data-tab="movements">Sổ kho</button>
                 </span>
                 <span class="tab-group" id="tabGroupOps">Nghiệp vụ</span>
                 <button type="button" data-tab="disposals">Xuất hủy</button>
                 <button type="button" data-tab="supplierReturns">Trả NCC</button>
-                <!-- [Đổi tên] Xuất – nhập – tồn -> Biến động tồn hàng -->
-                <button type="button" data-tab="ledger">Biến động tồn hàng</button>
             </div>
             <!-- Bộ lọc (trước đây là cột trái) -->
         <aside class="staff-side">
@@ -54,10 +53,10 @@
 
             <!-- UC106, UC107 -->
             <form id="packageFilter" data-tab="packages">
-                <div class="acc-field"><input name="keyword" type="search" placeholder="Mã biến thể, tên nhóm hoặc tên sản phẩm"></div>
+                <div class="acc-field"><input name="keyword" type="search" placeholder="Mã biến thể, tên biến thể hoặc sản phẩm"></div>
                 <div class="acc-field"><label>Trạng thái tồn</label>
                     <select name="stockStatus"><option value="">Tất cả</option><option value="OUT_OF_STOCK">Hết hàng</option>
-                        <option value="LOW_STOCK">Tồn thấp</option><option value="IN_STOCK">Còn hàng</option></select></div>
+                        <option value="LOW_STOCK">Sắp hết</option><option value="IN_STOCK">Đủ hàng</option></select></div>
             </form>
 
             <!-- UC109 -->
@@ -77,7 +76,7 @@
                 <div class="acc-field"><label>Từ ngày</label><input name="from" type="date"></div>
                 <div class="acc-field"><label>Đến ngày</label><input name="to" type="date"></div>
                 <input type="hidden" name="lotId"><input type="hidden" name="packageId">
-                <span class="acc-hint">Mở "Lịch sử" ở một gói hoặc một lô để xem riêng gói / lô đó.</span>
+                <span class="acc-hint">Mở "Sổ kho" ở một biến thể hoặc một lô để xem riêng biến thể / lô đó.</span>
             </form>
 
             <!-- UC114 -->
@@ -99,7 +98,7 @@
 
             <!-- Báo cáo xuất – nhập – tồn theo kỳ -->
             <form id="ledgerFilter" data-tab="ledger" hidden>
-                <div class="acc-field"><input name="keyword" type="search" placeholder="Mã biến thể, tên nhóm hoặc tên sản phẩm"></div>
+                <div class="acc-field"><input name="keyword" type="search" placeholder="Mã biến thể, tên biến thể hoặc sản phẩm"></div>
                 <div class="acc-field"><label>Từ ngày</label><input name="from" type="date"></div>
                 <div class="acc-field"><label>Đến ngày</label><input name="to" type="date"></div>
                 <span class="acc-hint">Mặc định: từ đầu tháng đến hôm nay.</span>
@@ -115,6 +114,6 @@
     <div id="modalRoot"></div>
     <div id="toastRoot" class="toast-root"></div>
     <script src="../../assets/js/shared.js?v=20261210r2"></script>
-    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261212b3"></script>
+    <script src="../../assets/js/hieulnmth08470-kho.js?v=20261213a"></script>
 </body>
 </html>

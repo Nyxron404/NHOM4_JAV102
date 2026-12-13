@@ -286,3 +286,6 @@ body.cms[data-page="stock"] table.staff td.cell-name small { font-size: 14px; }
 body[data-page="stock"] .grind-chip, body[data-page="stock"] .min-pill { font-size: 14px; }
 body:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) table.staff .badge { font-size: 13.5px; }
 body.cms:is([data-page="stock"], [data-page="counts"], [data-page="notifications"]) .stock-panel .staff-side .acc-field > label { font-size: 14px; }
+
+/* 13/12 Patch 38: Sổ kho 2 chế độ xem */
+.book-switch { display: inline-flex; margin: 12px 16px 4px; }

@@ -29,10 +29,6 @@ public class ProductVariant {
     private Integer processId;
     /** roast_level_id | INT | FK → roast_levels.roast_level_id */
     private Integer roastLevelId;
-    /** altitude_m | INT */
-    private Integer altitudeM;
-    /** harvest_season | VARCHAR(20) */
-    private String harvestSeason;
     /** aroma_score | SMALLINT */
     private Integer aromaScore;
     /** acidity_score | SMALLINT */
@@ -70,10 +66,6 @@ public class ProductVariant {
     public void setProcessId(Integer processId) { this.processId = processId; }
     public Integer getRoastLevelId() { return roastLevelId; }
     public void setRoastLevelId(Integer roastLevelId) { this.roastLevelId = roastLevelId; }
-    public Integer getAltitudeM() { return altitudeM; }
-    public void setAltitudeM(Integer altitudeM) { this.altitudeM = altitudeM; }
-    public String getHarvestSeason() { return harvestSeason; }
-    public void setHarvestSeason(String harvestSeason) { this.harvestSeason = harvestSeason; }
     public Integer getAromaScore() { return aromaScore; }
     public void setAromaScore(Integer aromaScore) { this.aromaScore = aromaScore; }
     public Integer getAcidityScore() { return acidityScore; }
@@ -95,6 +87,6 @@ public class ProductVariant {
 
     @Override
     public String toString() {
-        return "ProductVariant{" + "variantId=" + variantId + ", productId=" + productId + ", variantCode=" + variantCode + ", variantName=" + variantName + ", regionId=" + regionId + ", varietyId=" + varietyId + ", processId=" + processId + ", roastLevelId=" + roastLevelId + ", altitudeM=" + altitudeM + ", harvestSeason=" + harvestSeason + ", aromaScore=" + aromaScore + ", acidityScore=" + acidityScore + ", sweetnessScore=" + sweetnessScore + ", bitternessScore=" + bitternessScore + ", bodyScore=" + bodyScore + ", aftertasteScore=" + aftertasteScore + ", displayOrder=" + displayOrder + ", status=" + status + ", createdAt=" + createdAt + "}";
+        return "ProductVariant{" + "variantId=" + variantId + ", productId=" + productId + ", variantCode=" + variantCode + ", variantName=" + variantName + ", regionId=" + regionId + ", varietyId=" + varietyId + ", processId=" + processId + ", roastLevelId=" + roastLevelId + ", aromaScore=" + aromaScore + ", acidityScore=" + acidityScore + ", sweetnessScore=" + sweetnessScore + ", bitternessScore=" + bitternessScore + ", bodyScore=" + bodyScore + ", aftertasteScore=" + aftertasteScore + ", displayOrder=" + displayOrder + ", status=" + status + ", createdAt=" + createdAt + "}";
     }
 }

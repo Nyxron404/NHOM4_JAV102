@@ -32,6 +32,7 @@ public class ProductVariantDAO {
                    r.region_name, cv.variety_name, pm.process_name, rl.roast_name,
                    g.grind_name, g.is_whole_bean,
                    COALESCE(vs.quantity_on_hand, 0) AS quantity_on_hand,
+                   COALESCE(vs.sellable_qty, 0) AS sellable_qty, COALESCE(vs.pending_qty, 0) AS pending_qty,
                    COALESCE(vs.is_low_stock, false) AS is_low_stock,
                    COALESCE(vs.is_out_of_stock, false) AS is_out_of_stock,
                    lt.lot_count, lt.unpriced_lot_count, lt.current_price, pw.price_by_weight,
@@ -41,6 +42,7 @@ public class ProductVariantDAO {
             JOIN products p ON p.product_id = v.product_id
             LEFT JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
             LEFT JOIN (SELECT variant_id, SUM(quantity_on_hand) AS quantity_on_hand,
+                              SUM(sellable_qty) AS sellable_qty, SUM(pending_qty) AS pending_qty,
                               BOOL_OR(is_low_stock) AS is_low_stock, BOOL_OR(is_out_of_stock) AS is_out_of_stock
                        FROM v_variant_weight_stock GROUP BY variant_id) vs ON vs.variant_id = v.variant_id
             LEFT JOIN LATERAL (
@@ -183,7 +185,7 @@ public class ProductVariantDAO {
         ProductVariant source = findById(sourceVariantId);
         if (source == null) throw new IllegalArgumentException("Không tìm thấy biến thể");
         if (source.getStatus() == VariantStatus.INACTIVE) {
-            throw new IllegalArgumentException("Biến thể đã ngừng kinh doanh, không tạo thêm dạng từ nó được");
+            throw new IllegalArgumentException("Biến thể đã ngừng bán, không tạo thêm dạng từ nó được");
         }
         if (Integer.valueOf(grindSizeId).equals(source.getGrindSizeId())) {
             throw new IllegalArgumentException("Biến thể đang là dạng này rồi, hãy chọn dạng khác");
@@ -449,13 +451,13 @@ public class ProductVariantDAO {
             return DaoSupport.inTransaction(connection, c -> {
                 if (isTraded(c, variantId)) {
                     throw new IllegalStateException(
-                            "Biến thể đã có phiếu nhập hoặc hóa đơn, không thể xóa. Hãy ngừng kinh doanh biến thể.");
+                            "Biến thể đã có phiếu nhập hoặc hóa đơn, không thể xóa. Hãy ngừng bán biến thể.");
                 }
                 if (DaoSupport.exists(c, """
                         SELECT EXISTS (SELECT 1 FROM supplier_item_mappings WHERE variant_id = ?)
                         """, variantId)) {
                     throw new IllegalStateException("Biến thể đang được ánh xạ mã hàng nhà cung cấp, "
-                            + "không thể xóa. Hãy ngừng kinh doanh biến thể.");
+                            + "không thể xóa. Hãy ngừng bán biến thể.");
                 }
                 List<String> publicIds = new ArrayList<>();
                 try (PreparedStatement statement = c.prepareStatement(
@@ -563,7 +565,7 @@ public class ProductVariantDAO {
                     """, variantId);
             if (changed == 0 && variant.getStatus() != VariantStatus.ACTIVE) {
                 throw new IllegalStateException(
-                        "Biến thể đã ngừng kinh doanh, hãy kinh doanh lại biến thể trước");
+                        "Biến thể đã ngừng bán, hãy bán lại biến thể trước");
             }
             return true;
         }
@@ -577,6 +579,7 @@ public class ProductVariantDAO {
         try (Connection connection = DaoSupport.openConnection();
              PreparedStatement statement = connection.prepareStatement("""
                      SELECT s.weight_g, s.quantity_on_hand, s.min_stock_level, s.is_auto_min,
+                            s.sellable_qty, s.reserved_qty, s.unpriced_qty, s.dispose_qty, s.pending_qty,
                             s.is_low_stock, s.is_out_of_stock, fn_default_min_stock(s.weight_g) AS auto_min,
                             (SELECT string_agg(l.lot_code || ': ' || ls.quantity_on_hand, ' + ' ORDER BY l.expiry_date)
                              FROM lots l
@@ -595,6 +598,11 @@ public class ProductVariantDAO {
                     Map<String, Object> row = new java.util.LinkedHashMap<>();
                     row.put("weightG", rs.getInt("weight_g"));
                     row.put("quantityOnHand", rs.getInt("quantity_on_hand"));
+                    row.put("sellableQty", rs.getInt("sellable_qty"));
+                    row.put("reservedQty", rs.getInt("reserved_qty"));
+                    row.put("unpricedQty", rs.getInt("unpriced_qty"));
+                    row.put("disposeQty", rs.getInt("dispose_qty"));
+                    row.put("pendingQty", rs.getInt("pending_qty"));
                     row.put("minStockLevel", rs.getInt("min_stock_level"));
                     row.put("autoMin", rs.getInt("auto_min"));
                     row.put("isAutoMin", rs.getBoolean("is_auto_min"));
@@ -975,11 +983,11 @@ public class ProductVariantDAO {
         variant.setProcessName(resultSet.getString("process_name"));
         variant.setRoastName(resultSet.getString("roast_name"));
         variant.setGrindSizeId(DaoSupport.getNullableInt(resultSet, "grind_size_id"));
-        variant.setWeightG(DaoSupport.getNullableInt(resultSet, "weight_g"));
-        variant.setMinStockLevel(resultSet.getInt("min_stock_level"));
         variant.setGrindName(resultSet.getString("grind_name"));
         variant.setWholeBean((Boolean) resultSet.getObject("is_whole_bean"));
         variant.setQuantityOnHand(resultSet.getInt("quantity_on_hand"));
+        variant.setSellableQty(resultSet.getInt("sellable_qty"));
+        variant.setPendingQty(resultSet.getInt("pending_qty"));
         variant.setLowStock(resultSet.getBoolean("is_low_stock"));
         variant.setOutOfStock(resultSet.getBoolean("is_out_of_stock"));
         variant.setLotCount(resultSet.getInt("lot_count"));

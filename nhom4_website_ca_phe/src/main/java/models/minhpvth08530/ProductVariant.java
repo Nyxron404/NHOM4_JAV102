@@ -50,6 +50,10 @@ public class ProductVariant {
     private Boolean wholeBean;
     /** Tồn hiện tại (túi), từ v_variant_stock. */
     private Integer quantityOnHand;
+    /** 13/12 Túi quầy bán được thật (như POS). */
+    private Integer sellableQty;
+    /** 13/12 Túi chờ xử lý: chưa có giá + chờ xuất hủy. */
+    private Integer pendingQty;
     private Boolean lowStock;
     /** Có khối lượng (loại túi) đã hết hàng. */
     private Boolean outOfStock;
@@ -141,6 +145,10 @@ public class ProductVariant {
     public Boolean getWholeBean() { return wholeBean; }
     public void setWholeBean(Boolean wholeBean) { this.wholeBean = wholeBean; }
     public Integer getQuantityOnHand() { return quantityOnHand; }
+    public Integer getSellableQty() { return sellableQty; }
+    public void setSellableQty(Integer sellableQty) { this.sellableQty = sellableQty; }
+    public Integer getPendingQty() { return pendingQty; }
+    public void setPendingQty(Integer pendingQty) { this.pendingQty = pendingQty; }
     public void setQuantityOnHand(Integer quantityOnHand) { this.quantityOnHand = quantityOnHand; }
     public Boolean getOutOfStock() { return outOfStock; }
     public void setOutOfStock(Boolean outOfStock) { this.outOfStock = outOfStock; }

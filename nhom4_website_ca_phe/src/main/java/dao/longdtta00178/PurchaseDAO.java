@@ -101,7 +101,7 @@ public class PurchaseDAO {
                     FROM suppliers WHERE status = 'ACTIVE' ORDER BY supplier_name
                     """));
             m.put("variants", rows(con, """
-                    SELECT v.variant_id AS id, v.variant_code AS code, v.variant_name AS name, v.weight_g, v.status,
+                    SELECT v.variant_id AS id, v.variant_code AS code, v.variant_name AS name, NULL::int AS weight_g, v.status,   -- 13/12 cột đã bỏ
                            p.product_name, rl.roast_name, g.grind_name, pm.process_name,
                            COALESCE(g.is_whole_bean, true) AS whole_bean   -- 12/12: nguyên hạt thì khóa ô ngày xay
                     FROM product_variants v JOIN products p ON p.product_id = v.product_id
@@ -168,7 +168,7 @@ public class PurchaseDAO {
             List<Map<String, Object>> lines = rows(con, """
                     SELECT l.purchase_line_id AS line_id, l.line_no, l.supplier_item_name AS item_name, l.unit,
                            l.quantity, l.unit_cost AS unit_price, l.discount_amount, l.line_total, l.net_unit_cost,
-                           l.variant_id, v.variant_name, v.variant_code, v.weight_g AS variant_weight_g,
+                           l.variant_id, v.variant_name, v.variant_code, NULL::int AS variant_weight_g,   -- 13/12 cột đã bỏ
                            l.receive_note, l.receive_issue
                     FROM purchase_invoice_lines l
                     LEFT JOIN product_variants v ON v.variant_id = l.variant_id
@@ -558,7 +558,7 @@ public class PurchaseDAO {
                            p.purchase_invoice_id AS invoice_id, p.invoice_no, p.invoice_date, p.quantity_on_hand,
                            p.missing_variant, p.missing_expiry, p.missing_price, p.missing_roast, p.grind_date,
                            g.is_whole_bean AS whole_bean,
-                           s.supplier_id, s.supplier_name, v.variant_name, v.weight_g AS variant_weight_g
+                           s.supplier_id, s.supplier_name, v.variant_name, NULL::int AS variant_weight_g   -- 13/12 cột đã bỏ
                     FROM v_lot_pending p
                     JOIN suppliers s ON s.supplier_id = p.supplier_id
                     LEFT JOIN product_variants v ON v.variant_id = p.variant_id

@@ -287,7 +287,7 @@ public final class LotQrService {
     private static final String LABEL_SQL = """
             SELECT lo.lot_id, lo.lot_code, lo.expiry_date, lo.qr_url, lo.qr_public_id,
                    COALESCE(v.variant_name || COALESCE(' · ' || g.grind_name, '')
-                            || COALESCE(' · ' || COALESCE(lo.weight_g, v.weight_g) || 'g', ''),
+                            || COALESCE(' · ' || lo.weight_g || 'g', ''),
                             pil.supplier_item_name) AS sku
             FROM lots lo
             JOIN purchase_invoice_lines pil ON pil.purchase_line_id = lo.purchase_line_id

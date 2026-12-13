@@ -18,7 +18,7 @@
     const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
     // Nhãn tiếng Việt cho mã trạng thái tồn (UC107)
-    const STOCK_TEXT = { OUT_OF_STOCK: "Hết hàng", LOW_STOCK: "Tồn thấp", IN_STOCK: "Còn hàng" };
+    const STOCK_TEXT = { OUT_OF_STOCK: "Hết hàng", LOW_STOCK: "Sắp hết", IN_STOCK: "Đủ hàng" };   // 13/12 tính trên số Bán được
     // Nhãn trạng thái hạn sử dụng (UC109)
     const EXPIRY_TEXT = { EXPIRED: "Hết hạn", NEAR_EXPIRY: "Cận hạn", VALID: "Còn hạn" };
     // Nhãn loại biến động trong lịch sử kho (UC111), gồm cả giữ / bỏ giữ hàng lỗi và trả NCC
@@ -294,7 +294,8 @@
         function setTab(tab) {
             state.tab = tab;
             state.open = null;
-            $$("#mainTabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+            const shown = tab === "ledger" ? "movements" : tab;   // 13/12 Sổ kho = movements | ledger
+            $$("#mainTabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === shown));
             Object.entries(filters).forEach(([name, form]) => { form.hidden = name !== tab; });
             load();
         }
@@ -312,7 +313,7 @@
             const weightG = form.weightG?.value;   // [Tồn theo khối lượng]
             if (!lotId && !packageId) { chip.innerHTML = ""; return; }
             const label = lotId ? `lô ${state.labels["lot" + lotId] || "#" + lotId}`
-                : `gói ${state.labels["pkg" + packageId] || "#" + packageId}${weightG ? " · " + num(weightG) + " g" : ""}`;
+                : `biến thể ${state.labels["pkg" + packageId] || "#" + packageId}${weightG ? " · " + num(weightG) + " g" : ""}`;
             chip.innerHTML = `<span class="filter-chip">Đang xem riêng ${esc(label)} <button type="button" title="Bỏ lọc">×</button></span>`;
             $("button", chip).onclick = () => {
                 if (form.lotId) form.lotId.value = "";
@@ -352,8 +353,10 @@
             // [Tồn theo khối lượng] mỗi dòng = 1 biến thể + 1 khối lượng túi; thêm cột tổng khối lượng (kg)
             const kg = (g) => (Number(g || 0) / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + " kg";
             // [Giao diện mới] gộp "Nhóm sản phẩm" + "Sản phẩm" vào 1 cột (tên đậm, nhóm chữ nhỏ bên dưới)
-            const head = `<th></th><th>Mã biến thể (SKU)</th><th>Nhóm &amp; tên sản phẩm</th><th class="num">Khối lượng túi</th>
-                <th>Dạng hạt</th><th class="num">Tồn (túi)</th><th class="num">Tổng KL</th><th class="num">Ngưỡng thấp</th><th class="num">Giá trị tồn</th><th>Trạng thái</th>`;
+            // 13/12 Bán được = như quầy (lô có giá, còn hạn bán, chưa quá độ tươi, trừ đang giữ); Chờ xử lý = chưa giá + chờ hủy
+            const head = `<th></th><th>Mã biến thể</th><th>Biến thể</th><th class="num">Khối lượng</th>
+                <th>Dạng</th><th class="num" title="Quầy bán được ngay">Bán được</th><th class="num" title="Lô chưa có giá hoặc chờ xuất hủy">Chờ xử lý</th>
+                <th class="num" title="Bán được còn bằng hoặc ít hơn mức này thì báo Sắp hết">Mức báo</th><th class="num">Giá trị tồn</th><th>Trạng thái</th>`;
             // Mỗi gói 1 dòng; dòng đang mở thì thêm khung chi tiết (giá trị tồn, số đang giữ...)
             const rows = data.rows.map((p) => {
                 state.labels["pkg" + p.packageId] = p.sku;
@@ -364,26 +367,24 @@
                     <td class="caret"><span>▶</span></td>
                     <td class="cell-code" title="${esc(p.sku)}">${esc(p.sku)}</td><td class="cell-name"><b>${esc(p.variantName)}</b><small>${esc(p.productName)}</small></td>
                     <td class="num">${num(p.weightG)} g</td><td><span class="grind-chip ${/nguyên/i.test(p.grindName || "") ? "whole" : ""}">${esc(p.grindName)}</span></td>
-                    <td class="num"><b>${num(p.quantityOnHand)}</b>${Number(p.reservedQty) > 0 ? `<br><span class="acc-hint">giữ ${num(p.reservedQty)}</span>` : ""}</td>
-                    <td class="num">${kg(p.totalWeightG)}</td>
+                    <td class="num"><b>${num(p.sellableQty)}</b><br><span class="acc-hint">${kg(p.totalWeightG)}</span></td>
+                    <td class="num">${Number(p.pendingQty) > 0 ? `<b class="qty-minus">${num(p.pendingQty)}</b>` : '<span class="muted">0</span>'}</td>
                     <td class="num"><span class="min-pill">${num(p.minStockLevel)}${p.isAutoMin ? " tự động" : ""}</span></td><td class="num">${money(p.stockValue)}</td>
                     <td>${badge(p.stockStatus, STOCK_TEXT)}</td>
                   </tr>
-                  ${open ? `<tr class="row-detail"><td colspan="10">${detailBox("Chi tiết gói", pairs([
-                        ["Mã biến thể", esc(p.sku)], ["Trạng thái tồn", badge(p.stockStatus, STOCK_TEXT)],
-                        ["Nhóm sản phẩm", esc(p.productName)], ["Tồn hiện tại", `<b>${num(p.quantityOnHand)}</b> túi ${num(p.weightG)} g · ${kg(p.totalWeightG)}`],
-                        ["Sản phẩm", `${esc(p.variantName)} · ${num(p.weightG)} g · ${esc(p.grindName)}`],
-                        ["Ngưỡng tồn thấp", num(p.minStockLevel) + (p.isAutoMin ? " (tự động theo khối lượng)" : " (chủ cửa hàng đặt)")],
-                        ["Số lô còn hàng", num(p.lotCount)],
-                        ["Giá trị tồn (theo giá nhập)", money(p.stockValue)],
-                        ["Đang giữ cho đơn chờ", `${num(p.reservedQty)} gói · bán được ${num(p.quantityOnHand - p.reservedQty)}`],
+                  ${open ? `<tr class="row-detail"><td colspan="10">${detailBox("Chi tiết " + esc(p.sku) + " · " + num(p.weightG) + " g", pairs([
+                        ["Tổng còn trong kho", `<b>${num(p.totalQty)}</b> túi ở ${num(p.lotCount)} lô`],
+                        ["Đang giữ cho đơn chờ", `${num(p.reservedQty)} túi`],
+                        ["Chưa có giá", Number(p.unpricedQty) > 0 ? `<b class="qty-minus">${num(p.unpricedQty)}</b> túi, đặt giá ở trang Sản phẩm` : "0"],
+                        ["Chờ xuất hủy", Number(p.disposeQty) > 0 ? `<b class="qty-minus">${num(p.disposeQty)}</b> túi, xem tab Xuất hủy` : "0"],
+                        ["Mức báo sắp hết", num(p.minStockLevel) + (p.isAutoMin ? " túi, tự động theo khối lượng" : " túi, chủ cửa hàng đặt")],
                     ]), button("lots", "light", ICON.box, "Xem các lô")
-                        + button("history", "light", ICON.history, "Lịch sử biến động")
-                        + `<a class="btn-big light" href="kiem-ke.html?create=${p.packageId}">${ICON.count} Kiểm kê gói này</a>`
-                        + (data.canManage ? button("min", "primary", ICON.edit, "Đặt ngưỡng tồn thấp") : ""))}</td></tr>` : ""}`;
+                        + button("history", "light", ICON.history, "Sổ kho")
+                        + `<a class="btn-big light" href="kiem-ke.html?create=${p.packageId}">${ICON.count} Kiểm kê biến thể này</a>`
+                        + (data.canManage ? button("min", "primary", ICON.edit, "Đặt mức báo sắp hết") : ""))}</td></tr>` : ""}`;
             }).join("");
             // Vẽ bảng và cho phép bấm dòng để mở chi tiết
-            box.innerHTML = table(head, rows, "Không có gói nào phù hợp.");
+            box.innerHTML = table(head, rows, "Không có biến thể nào phù hợp.");
             bindRows(() => loadPackages());
             const pkg = data.rows.find((p) => p.rowId === state.open);
             // Nút trong chi tiết gói: xem lô, xem lịch sử, đặt ngưỡng
@@ -417,12 +418,14 @@
         // ---------- UC115: đặt ngưỡng tồn thấp
         // UC115 Hộp thoại đặt ngưỡng tồn thấp
         function editMinStock(pkg) {
-            openModal({
-                title: "Đặt ngưỡng tồn thấp — " + pkg.sku + " · " + num(pkg.weightG) + " g",
-                body: `<div class="callout">Khi tồn của gói ≤ ngưỡng, hệ thống tạo thông báo "Tồn thấp" (tối đa 1 lần/ngày).
-                         Tồn hiện tại: <b>${num(pkg.quantityOnHand)}</b> gói.</div>
-                       <div class="acc-field"><label>Ngưỡng tồn thấp (gói)</label>
-                         <input name="minStockLevel" type="number" min="0" step="1" value="${pkg.minStockLevel}"></div>`,
+            const form = openModal({
+                title: "Đặt mức báo sắp hết — " + pkg.sku + " · " + num(pkg.weightG) + " g",
+                body: `<div class="callout">Khi số túi <b>bán được</b> còn bằng hoặc ít hơn mức này, hệ thống báo "Sắp hết" (tối đa 1 lần/ngày).
+                         Bán được hiện tại: <b>${num(pkg.sellableQty)}</b> túi.</div>
+                       <div class="acc-field"><label>Mức báo sắp hết (túi)</label>
+                         <input name="minStockLevel" type="number" min="0" step="1" value="${pkg.minStockLevel}">
+                         <span class="acc-hint">Mức tự động theo khối lượng túi: <b>${num(pkg.autoMin)}</b>
+                           ${pkg.isAutoMin ? "(đang dùng)" : `<button type="button" class="link-btn" id="useAutoMin">Dùng mức tự động</button>`}</span></div>`,
                 onSubmit: async (data) => {
                     // POST action=minStock rồi tải lại bảng và số thông báo
                     const result = await api("kho", { form: { action: "minStock", packageId: pkg.packageId, weightG: pkg.weightG, ...data } });
@@ -431,6 +434,12 @@
                     window.refreshNotifyCount && window.refreshNotifyCount();
                 },
             });
+            // 13/12 về mức tự động = lưu đúng mức tự động (server xóa dòng tự đặt)
+            const auto = form && form.querySelector ? form.querySelector("#useAutoMin") : null;
+            if (auto) auto.onclick = () => {
+                form.querySelector("[name=minStockLevel]").value = pkg.autoMin;
+                form.requestSubmit ? form.requestSubmit() : form.submit();
+            };
         }
 
         // ---------- UC116: ngưỡng cận hạn
@@ -498,7 +507,7 @@
                 const expired = l.expiryStatus === "EXPIRED";
                 const actions = `<button type="button" class="btn-mini" data-row-act="qr" data-lot="${l.lotId}" title="Xem mã QR">QR</button>`
                     + (state.canManage && !expired && l.quantityOnHand > 0
-                        ? `<button type="button" class="btn-mini" data-row-act="tasting" data-lot="${l.lotId}" title="Xuất gói để pha mời khách thử hoặc tặng mẫu">Pha thử</button>`
+                        ? `<button type="button" class="btn-mini" data-row-act="tasting" data-lot="${l.lotId}" title="Xuất túi để pha mời khách thử hoặc tặng mẫu">Pha thử</button>`
                           + `<button type="button" class="btn-mini warn" data-row-act="damage" data-lot="${l.lotId}" title="Hủy một phần lô bị hỏng">Hủy hỏng</button>` : "")
                     + (state.canManage && expired && l.quantityOnHand > 0
                         ? `<button type="button" class="btn-mini danger" data-row-act="expired" data-lot="${l.lotId}" title="Hủy toàn bộ tồn của lô hết hạn">Hủy hết hạn</button>` : "");
@@ -518,7 +527,7 @@
                         ["Ngày xay", detail.isWholeBean === false ? (detail.grindDate ? day(detail.grindDate) : "Theo ngày rang") : "Không áp dụng"],
                         ["Độ tươi", freshText(detail)],
                         ["Số lượng nhập", num(detail.importedQty)], ["Tồn hiện tại", `<b>${num(detail.quantityOnHand)}</b>`],
-                        ["Giá nhập / gói", money(detail.unitCost)], ["Giá trị tồn", money(detail.unitCost * detail.quantityOnHand)],
+                        ["Giá nhập / túi", money(detail.unitCost)], ["Giá trị tồn", money(detail.unitCost * detail.quantityOnHand)],
                         ["Hóa đơn nhập", `${esc(detail.invoiceNo)} · ${day(detail.invoiceDate)}`], ["Nhà cung cấp", esc(detail.supplierName || "")],
                     ]) + qrBlock(detail), button("history", "light", ICON.history, "Lịch sử biến động")
                         + button("adjust", "primary", ICON.edit, "Điều chỉnh tồn")
@@ -734,28 +743,28 @@
                 submitText: tasting ? "Xác nhận xuất" : "Xác nhận hủy",
                 danger: !tasting,
                 body: (tasting
-                    ? `<div class="callout">Ghi nhận các gói mở ra để <b>pha mời khách thử</b> hoặc <b>tặng mẫu</b>. Tồn của lô bị trừ ngay,
+                    ? `<div class="callout">Ghi nhận các túi mở ra để <b>pha mời khách thử</b> hoặc <b>tặng mẫu</b>. Tồn của lô bị trừ ngay,
                          giá vốn tính vào chi phí pha thử, không tính là hàng lỗ.</div>`
                     : `<div class="callout">Tạo phiếu xuất hủy và <b>trừ ngay</b> khỏi tồn của lô. Sổ kho chỉ được ghi thêm,
                          không xóa được, nên hãy kiểm tra kỹ số lượng.</div>`) + `
                        <div class="acc-field"><label>Tồn hiện tại của lô</label>
-                         <input value="${num(lot.quantityOnHand)} gói · ${esc(lot.sku)} · HSD ${day(lot.expiryDate)}" readonly></div>
-                       <div class="acc-field"><label>Số lượng hủy (gói) <span class="req">*</span></label>
+                         <input value="${num(lot.quantityOnHand)} túi · ${esc(lot.sku)} · HSD ${day(lot.expiryDate)}" readonly></div>
+                       <div class="acc-field"><label>Số lượng hủy (túi) <span class="req">*</span></label>
                          <input name="quantity" type="number" min="1" max="${lot.quantityOnHand}" step="1" value="${tasting ? 1 : ""}" required>
-                         <span class="acc-hint" id="damageHint">Từ 1 đến ${num(lot.quantityOnHand)} gói</span></div>
+                         <span class="acc-hint" id="damageHint">Từ 1 đến ${num(lot.quantityOnHand)} túi</span></div>
                        <div class="acc-field"><label>Lý do <span class="req">*</span></label>
                          <select name="reasonCode">${reasons.map((r) => `<option value="${esc(r.reasonCode)}">${esc(r.reasonName)}</option>`).join("")}</select></div>
                        <div class="acc-field"><label>Ghi chú ${tasting ? "" : `<span class="req">*</span>`}</label>
-                         <textarea name="note" maxlength="500" placeholder="${tasting ? "VD: mở 1 túi pha mời khách thử dòng mới" : "VD: 3 gói rách bao bì khi xếp kệ"}"></textarea></div>`,
+                         <textarea name="note" maxlength="500" placeholder="${tasting ? "VD: mở 1 túi pha mời khách thử dòng mới" : "VD: 3 túi rách bao bì khi xếp kệ"}"></textarea></div>`,
                 // Khi gõ số lượng: báo tồn còn lại sau hủy và giá trị lỗ
                 onOpen: (form) => {
                     const qty = $("input[name=quantity]", form);
                     qty.addEventListener("input", () => {
                         const n = Number(qty.value);
                         const hint = $("#damageHint", form);
-                        if (!qty.value) { hint.textContent = `Từ 1 đến ${num(lot.quantityOnHand)} gói`; return; }
-                        if (n > lot.quantityOnHand) hint.innerHTML = `<span class="qty-minus">Vượt tồn hiện tại (${num(lot.quantityOnHand)} gói)</span>`;
-                        else if (n >= 1) hint.textContent = `Sau khi hủy còn ${num(lot.quantityOnHand - n)} gói`
+                        if (!qty.value) { hint.textContent = `Từ 1 đến ${num(lot.quantityOnHand)} túi`; return; }
+                        if (n > lot.quantityOnHand) hint.innerHTML = `<span class="qty-minus">Vượt tồn hiện tại (${num(lot.quantityOnHand)} túi)</span>`;
+                        else if (n >= 1) hint.textContent = `Sau khi hủy còn ${num(lot.quantityOnHand - n)} túi`
                             + (lot.unitCost != null ? ` · ${tasting ? "giá vốn" : "giá trị lỗ"} ${money(n * lot.unitCost)}` : "");
                     });
                 },
@@ -763,7 +772,7 @@
                 onSubmit: async (data) => {
                     const n = Number(data.quantity);
                     if (!data.quantity || !Number.isInteger(n) || n < 1) throw new Error("Số lượng hủy phải là số nguyên từ 1 trở lên");
-                    if (n > lot.quantityOnHand) throw new Error(`Số lượng hủy vượt tồn hiện tại (${num(lot.quantityOnHand)} gói)`);
+                    if (n > lot.quantityOnHand) throw new Error(`Số lượng hủy vượt tồn hiện tại (${num(lot.quantityOnHand)} túi)`);
                     if (!data.note && !tasting) throw new Error("Nhập ghi chú lý do hủy");
                     // POST action=disposeDamaged rồi tải lại bảng
                     const result = await api("kho", { form: { action: "disposeDamaged", lotId: lot.lotId, ...data } });
@@ -783,7 +792,7 @@
                 title: "Xuất hủy lô hết hạn " + lot.lotCode,
                 submitText: "Xuất hủy",
                 danger: true,
-                body: `<div class="callout">Lô đã hết hạn ngày <b>${day(lot.expiryDate)}</b>. Hủy <b>toàn bộ ${num(lot.quantityOnHand)}</b> gói
+                body: `<div class="callout">Lô đã hết hạn ngày <b>${day(lot.expiryDate)}</b>. Hủy <b>toàn bộ ${num(lot.quantityOnHand)}</b> túi
                          còn lại (lý do: Hết hạn sử dụng)${loss != null ? `, giá trị lỗ <b>${money(loss)}</b>` : ""}.</div>
                        <div class="acc-field"><label>Ghi chú</label><textarea name="note" maxlength="500"></textarea></div>`,
                 onSubmit: async (data) => {
@@ -814,7 +823,7 @@
                          <input name="newQty" type="number" min="0" step="1" value="${lot.quantityOnHand}">
                          <span class="acc-hint">Lớn hơn tồn hệ thống (thừa hàng) thì chỉ chủ cửa hàng được tạo, kèm lý do.</span></div>
                        <div class="acc-field"><label>Lý do <span class="req">*</span></label>
-                         <textarea name="reason" maxlength="500" placeholder="VD: rách bao bì 2 gói, đếm thiếu..."></textarea></div>`,
+                         <textarea name="reason" maxlength="500" placeholder="VD: rách bao bì 2 túi, đếm thiếu..."></textarea></div>`,
                 onSubmit: async (data) => {
                     // POST /api/kiem-ke action=adjust
                     const result = await api("kiem-ke", { form: { action: "adjust", lotId: lot.lotId, ...data } });
@@ -822,6 +831,19 @@
                 },
             });
         }
+
+        // 13/12 Sổ kho: 2 chế độ "Từng phát sinh" (movements) | "Tổng theo kỳ" (ledger, chỉ chủ cửa hàng)
+        function bookSwitch(current) {
+            if (!state.canManage) return "";
+            return `<div class="book-switch seg">
+                <button type="button" class="${current === "movements" ? "active" : ""}" data-book="movements">Từng phát sinh</button>
+                <button type="button" class="${current === "ledger" ? "active" : ""}" data-book="ledger">Tổng theo kỳ</button>
+              </div>`;
+        }
+        box.addEventListener("click", (e) => {
+            const btn = e.target.closest("[data-book]");
+            if (btn && btn.dataset.book !== state.tab) setTab(btn.dataset.book);
+        });
 
         // ---------- UC111: lịch sử biến động
         // UC111 Lịch sử biến động tồn
@@ -844,8 +866,8 @@
                     <td class="num">${num(m.balanceAfter)}</td><td>${doc}</td><td>${esc(m.performedByName || "")}</td></tr>`;
             }).join("");
             // Chỉ hiện tối đa 500 dòng mới nhất
-            box.innerHTML = table(head, rows, "Chưa có biến động tồn nào phù hợp.")
-                + (rowsData.length >= 500 ? '<div class="staff-empty">Chỉ hiện 500 dòng mới nhất — hãy lọc theo ngày, gói hoặc lô.</div>' : "");
+            box.innerHTML = bookSwitch("movements") + table(head, rows, "Chưa có biến động tồn nào phù hợp.")
+                + (rowsData.length >= 500 ? '<div class="staff-empty">Chỉ hiện 500 dòng mới nhất — hãy lọc theo ngày, biến thể hoặc lô.</div>' : "");
         }
 
         // ---------- UC112, UC114: lô hết hạn chờ xuất + danh sách phiếu xuất hủy
@@ -872,7 +894,7 @@
             const totalLoss = list.reduce((sum, d) => sum + Number(d.lossAmount || 0), 0);
             const totalQty = list.reduce((sum, d) => sum + Number(d.quantity || 0), 0);
             const head = `<th></th><th>Mã phiếu</th><th>Ngày xuất</th><th>Lý do</th><th class="num">Số lô</th>
-                <th class="num">Số gói</th><th class="num">Giá trị lỗ</th><th>Người lập</th><th>Ghi chú</th>`;
+                <th class="num">Số túi</th><th class="num">Giá trị lỗ</th><th>Người lập</th><th>Ghi chú</th>`;
             // Mỗi phiếu 1 dòng, mở ra thấy các lô
             const rows = list.map((d) => {
                 const open = state.open === d.disposalId && lines;
@@ -891,7 +913,7 @@
             const reasonSel = filters.disposals.reasonCode;
             const reasonText = reasonSel && reasonSel.value ? " · lý do: " + reasonSel.options[reasonSel.selectedIndex].text : "";
             box.innerHTML = `<div class="section-label" style="margin:12px 16px 0">Danh sách phiếu xuất hủy${esc(reasonText)}
-                  — ${num(list.length)} phiếu · ${num(totalQty)} gói · tổng giá trị lỗ <b class="qty-minus">${money(totalLoss)}</b></div>`
+                  — ${num(list.length)} phiếu · ${num(totalQty)} túi · tổng giá trị lỗ <b class="qty-minus">${money(totalLoss)}</b></div>`
                 + table(head, rows, "Chưa có phiếu xuất hủy nào.");
             bindRows(() => loadDisposals());
         }
@@ -909,7 +931,7 @@
             // Tổng tiền NCC còn phải hoàn (phiếu WAITING)
             const waiting = data.rows.filter((r) => r.settlement === "WAITING")
                 .reduce((sum, r) => sum + Number(r.returnAmount || 0), 0);
-            const head = `<th></th><th>Mã phiếu</th><th>Ngày trả</th><th>Nhà cung cấp</th><th class="num">Số gói</th>
+            const head = `<th></th><th>Mã phiếu</th><th>Ngày trả</th><th>Nhà cung cấp</th><th class="num">Số túi</th>
                 <th class="num">Giá trị NCC phải hoàn</th><th>Thanh toán</th><th>Người lập</th><th>Lý do</th>`;
             // Mỗi phiếu 1 dòng; mở ra thấy các lô và nút ghi nhận thanh toán
             const rows = data.rows.map((r) => {
@@ -970,7 +992,7 @@
                            ${suppliers.map((s) => `<option value="${s.supplierId}">${esc(s.supplierName)}</option>`).join("")}</select></div>
                        <div id="returnItems"><div class="acc-hint">Chọn nhà cung cấp để hiện các lô nhập từ NCC đó.</div></div>
                        <div class="acc-field"><label>Lý do trả <span class="req">*</span></label>
-                         <textarea name="reason" maxlength="500" placeholder="VD: 3 gói rách van khi mở thùng, NCC giao nhầm loại"></textarea></div>
+                         <textarea name="reason" maxlength="500" placeholder="VD: 3 túi rách van khi mở thùng, NCC giao nhầm loại"></textarea></div>
                        <div class="acc-hint" id="returnSum"></div>`,
                 onOpen: (form) => {
                     const holder = $("#returnItems", form);
@@ -979,7 +1001,7 @@
                         let qty = 0, amount = 0;
                         $$("input.ret-qty", form).forEach((i) => { const n = Number(i.value) || 0; qty += n; amount += n * Number(i.dataset.cost); });
                         $$("input.ret-defect:checked", form).forEach((i) => { qty += Number(i.dataset.qty); amount += Number(i.dataset.qty) * Number(i.dataset.cost); });
-                        $("#returnSum", form).innerHTML = qty ? `Tổng trả <b>${num(qty)}</b> gói · NCC phải hoàn <b>${money(amount)}</b>` : "";
+                        $("#returnSum", form).innerHTML = qty ? `Tổng trả <b>${num(qty)}</b> túi · NCC phải hoàn <b>${money(amount)}</b>` : "";
                     };
                     // Chọn NCC -> tải các lô còn tồn và hàng lỗi khách trả của NCC đó
                     form.supplierId.onchange = async () => {
@@ -1022,7 +1044,7 @@
                         if (!i.value) continue;
                         const n = Number(i.value);
                         if (!Number.isInteger(n) || n < 0) throw new Error("Số lượng trả phải là số nguyên không âm");
-                        if (n > Number(i.max)) throw new Error(`Số lượng trả vượt số trả được của lô (${i.max} gói)`);
+                        if (n > Number(i.max)) throw new Error(`Số lượng trả vượt số trả được của lô (${i.max} túi)`);
                         if (n > 0) lots.push(`${i.dataset.lot}:${n}`);
                     }
                     // Gom mã các dòng hàng lỗi đã tick
@@ -1086,7 +1108,7 @@
             // Dòng TỔNG: tổng số lượng tồn cuối + tổng giá trị tồn cuối (và các cột khác)
             const foot = data.rows.length ? `<tr class="row-total"><td></td><td colspan="2"><b>TỔNG</b></td>${row(t)}</tr>
                 <tr class="row-total"><td></td><td colspan="8">${detail(t)}</td></tr>` : "";
-            box.innerHTML = table(head, rows + foot, "Không có biến thể nào phát sinh trong kỳ.");
+            box.innerHTML = bookSwitch("ledger") + table(head, rows + foot, "Không có biến thể nào phát sinh trong kỳ.");
             // Nút Chi tiết: mở / đóng dòng chi tiết ngay dưới
             $$("button[data-xnt]", box).forEach((b) => {
                 b.onclick = () => {
@@ -1108,20 +1130,20 @@
                 submitText: "Khai báo",
                 body: `<div class="callout">Dùng khi bắt đầu đưa hàng <b>đang có sẵn trên kệ</b> vào hệ thống. Hệ thống tạo 1 lô mới
                          (hóa đơn nhập loại "Tồn đầu kỳ") và cộng tồn. Khoản này <b>không</b> tính là tiền mua hàng trong báo cáo chi phí.</div>
-                       <div class="acc-field"><label>Gói <span class="req">*</span></label>
-                         <select name="packageId"><option value="">— Chọn gói —</option>
+                       <div class="acc-field"><label>Biến thể <span class="req">*</span></label>
+                         <select name="packageId"><option value="">— Chọn biến thể —</option>
                            ${pkgs.map((p) => `<option value="${p.packageId}">${esc(p.sku)} · ${esc(p.variantName)}</option>`).join("")}</select></div>
                        <div class="acc-field"><label>Khối lượng túi (g) <span class="req">*</span></label><input name="weightG" type="number" min="1" step="1" placeholder="VD: 250"></div>
-                       <div class="acc-field"><label>Số lượng (gói) <span class="req">*</span></label><input name="quantity" type="number" min="1" step="1"></div>
-                       <div class="acc-field"><label>Giá vốn mỗi gói (giá nhập) <span class="req">*</span></label><input name="unitCost" type="number" min="0" step="1000"></div>
-                       <div class="acc-field"><label>Giá bán mỗi gói</label><input name="salePrice" type="number" min="0" step="1000">
+                       <div class="acc-field"><label>Số lượng (túi) <span class="req">*</span></label><input name="quantity" type="number" min="1" step="1"></div>
+                       <div class="acc-field"><label>Giá vốn mỗi túi (giá nhập) <span class="req">*</span></label><input name="unitCost" type="number" min="0" step="1000"></div>
+                       <div class="acc-field"><label>Giá bán mỗi túi</label><input name="salePrice" type="number" min="0" step="1000">
                          <span class="acc-hint">Bỏ trống = lấy giá lô gần nhất của biến thể</span></div>
                        <div class="acc-field"><label>Ngày rang</label><input name="roastDate" type="date"></div>
                        <div class="acc-field"><label>Hạn sử dụng <span class="req">*</span></label><input name="expiryDate" type="date"></div>
                        <div class="acc-field"><label>Mã lô</label><input name="lotCode" maxlength="40" placeholder="Bỏ trống = tự tạo TDK-…"></div>`,
                 // Kiểm tra ở trình duyệt: có gói, SL >= 1, giá vốn >= 0, có hạn sử dụng
                 onSubmit: async (data) => {
-                    if (!data.packageId) throw new Error("Chọn gói");
+                    if (!data.packageId) throw new Error("Chọn biến thể");
                     // [Tồn theo khối lượng] khối lượng túi nằm ở lô -> bắt buộc nhập
                     if (!Number.isInteger(Number(data.weightG)) || Number(data.weightG) < 1) throw new Error("Nhập khối lượng túi (gram)");
                     const n = Number(data.quantity);
@@ -1187,7 +1209,7 @@
                     submitText: "Xuất hủy",
                     danger: true,
                     body: `<div class="callout">Tạo 1 phiếu xuất hủy (lý do: Hết hạn sử dụng) cho <b>${chosen.length}</b> lô,
-                             trừ hết <b>${num(qty)}</b> gói khỏi tồn kho. Giá trị lỗ: <b>${money(loss)}</b>.<br>
+                             trừ hết <b>${num(qty)}</b> túi khỏi tồn kho. Giá trị lỗ: <b>${money(loss)}</b>.<br>
                              Sổ kho chỉ được ghi thêm, không xóa được, nên hãy kiểm tra kỹ.</div>
                            <div class="acc-field"><label>Ghi chú</label><textarea name="note" maxlength="500"></textarea></div>`,
                     onSubmit: async (data) => {
@@ -1276,8 +1298,8 @@
                 submitText: "Tạo phiếu",
                 body: `<div class="callout">Hệ thống chụp lại tồn hệ thống của từng lô còn hàng. Số lượng thực tế mặc định
                          bằng tồn hệ thống — bạn chỉ cần sửa các lô bị lệch rồi gửi báo cáo.</div>
-                       <div class="acc-field"><label>Kiểm gói</label>
-                         <select name="packageId"><option value="">Tất cả gói còn hàng</option>
+                       <div class="acc-field"><label>Kiểm biến thể</label>
+                         <select name="packageId"><option value="">Tất cả biến thể còn hàng</option>
                            ${packages.filter((p) => Number(p.lotCount) > 0).map((p) => `<option value="${p.packageId}" ${String(p.packageId) === String(packageId) ? "selected" : ""}>
                              ${esc(p.sku)} — ${esc(p.productName)} · ${esc(p.variantName)} (${num(p.lotCount)} lô)</option>`).join("")}</select>
                          <span class="acc-hint" id="previewHint"></span></div>
@@ -1290,7 +1312,7 @@
                         try {
                             const lots = await api("kiem-ke", { params: { view: "preview", packageId: form.packageId.value } });
                             const qty = lots.reduce((s, l) => s + Number(l.quantityOnHand), 0);
-                            $("#previewHint").textContent = `Sẽ kiểm ${lots.length} lô, tổng tồn hệ thống ${num(qty)} gói.`;
+                            $("#previewHint").textContent = `Sẽ kiểm ${lots.length} lô, tổng tồn hệ thống ${num(qty)} túi.`;
                         } catch (err) { $("#previewHint").textContent = err.message; }
                     };
                     form.packageId.onchange = preview;
@@ -1454,7 +1476,7 @@
             const diffLines = lines.filter((l) => Number(l.diffQty) !== 0);
             const qty = diffLines.reduce((s, l) => s + Number(l.diffQty), 0);
             const value = diffLines.reduce((s, l) => s + Number(l.diffValue || 0), 0);
-            $("#diffSum").innerHTML = `<b>${lines.length}</b> lô · <b>${diffLines.length}</b> dòng lệch · tổng lệch ${signed(qty)} gói · giá trị ${money(value)}`;
+            $("#diffSum").innerHTML = `<b>${lines.length}</b> lô · <b>${diffLines.length}</b> dòng lệch · tổng lệch ${signed(qty)} túi · giá trị ${money(value)}`;
         }
 
         /** UC118: gửi toàn bộ SL thực tế + ghi chú của phiếu nháp. */
@@ -1707,7 +1729,7 @@
             // Thông báo về lô (hết hạn / cận hạn): hạn, tồn lô; lô hết hạn còn tồn thì có nút xuất hủy
             } else if (d.lotId) {
                 items.push(["Mã lô", esc(d.lotCode)], ["Hạn sử dụng", `${day(d.expiryDate)} (${daysLeft(d.daysLeft)})`],
-                    ["Tồn lô hiện tại", `<b>${num(d.lotQty)}</b>`], ["Gói", esc(d.sku || "")]);
+                    ["Tồn lô hiện tại", `<b>${num(d.lotQty)}</b>`], ["Biến thể", esc(d.sku || "")]);
                 // 12/12 lô giảm hương: nhắc cách xử lý
                 if (d.notificationType === "FADING") items.push(["Gợi ý", "Đưa lên đầu quầy, giới thiệu cho khách pha phin / cold brew, hoặc giảm giá lô"]);
                 if (d.notificationType === "STALE") items.push(["Gợi ý", "Quầy đã chặn bán lô này. Xuất hủy ở tab Xuất hủy, hoặc dùng pha thử"]);
@@ -1717,9 +1739,9 @@
             // Thông báo tồn thấp: gói, ngưỡng, tồn hiện tại
             } else {
                 // [Tồn theo khối lượng] tồn thấp / hết hàng theo từng khối lượng túi
-                items.push(["Gói", esc(d.sku || "") + (d.weightG ? ` · túi ${num(d.weightG)} g` : "")],
+                items.push(["Biến thể", esc(d.sku || "") + (d.weightG ? ` · túi ${num(d.weightG)} g` : "")],
                     ["Ngưỡng tồn thấp", num(d.minStockLevel)], ["Tồn hiện tại", `<b>${num(d.packageQty)}</b> túi`]);
-                link = `<a class="btn-big primary" href="kho-hang.html?keyword=${encodeURIComponent(d.sku || "")}">${ICON.box} Xem gói trong kho</a>`;
+                link = `<a class="btn-big primary" href="kho-hang.html?keyword=${encodeURIComponent(d.sku || "")}">${ICON.box} Xem tồn trong kho</a>`;
             }
             items.push(["Đã đọc lúc", dateTime(d.readAt)]);
             return detailBox("Chi tiết thông báo", pairs(items), link);

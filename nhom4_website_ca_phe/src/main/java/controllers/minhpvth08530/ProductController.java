@@ -75,13 +75,13 @@ public class ProductController extends BaseController {
             }
             case "deactivate" -> {
                 found(productDAO.deactivate(requiredInt(request, "id", "mã sản phẩm")),
-                        "sản phẩm đang kinh doanh");
-                return ok("Đã ngừng kinh doanh sản phẩm cùng các biến thể của nó");
+                        "sản phẩm đang bán");
+                return ok("Đã ngừng bán sản phẩm cùng các biến thể của nó");
             }
             case "activate" -> {
                 found(productDAO.activate(requiredInt(request, "id", "mã sản phẩm")),
-                        "sản phẩm đã ngừng kinh doanh");
-                return ok("Sản phẩm đã kinh doanh trở lại");
+                        "sản phẩm đã ngừng bán");
+                return ok("Sản phẩm đã bán lại");
             }
             case "regenerate-qr" -> {
                 String token = found(productDAO.regenerateQrToken(

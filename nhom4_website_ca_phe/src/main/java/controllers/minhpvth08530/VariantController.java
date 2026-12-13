@@ -172,8 +172,8 @@ public class VariantController extends BaseController {
                 return ok("Đã kích hoạt biến thể");
             }
             case "deactivate" -> {
-                found(variantDAO.deactivate(id), "biến thể đang kinh doanh");
-                return ok("Đã ngừng kinh doanh biến thể");
+                found(variantDAO.deactivate(id), "biến thể đang bán");
+                return ok("Đã ngừng bán biến thể");
             }
             case "assign" -> {
                 return assign(request, id);

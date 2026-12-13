@@ -63,7 +63,7 @@ public class SalesProductDAO {
                     FROM variant_flavor_notes vf JOIN flavor_notes f ON f.flavor_note_id = vf.flavor_note_id
                     WHERE vf.variant_id = v.variant_id)                                       AS flavor_notes,
                    vw.weight_g, g.grind_name, g.is_whole_bean,
-                   COALESCE(m.min_stock_level, v.min_stock_level)                             AS min_stock_level,
+                   COALESCE(m.min_stock_level, fn_default_min_stock(vw.weight_g))             AS min_stock_level,
                    COALESCE(vs.sellable_qty, 0)                                               AS sellable_qty,
                    COALESCE(vs.nearest_expiry <= params.today + params.near_days, false)      AS has_near_expiry,
                    -- 12/12 độ hợp với dụng cụ pha: nguyên hạt luôn hợp (xay khi pha); xay sẵn theo brew_method_grind_sizes

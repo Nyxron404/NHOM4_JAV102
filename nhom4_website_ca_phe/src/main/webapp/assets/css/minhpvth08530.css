@@ -508,3 +508,23 @@ tr.lot-panel-row > td { padding: 0 8px 12px; background: rgba(176, 124, 70, .06)
 .text-red { color: var(--red); }
 .lot-table .row-actions { flex-direction: column; align-items: flex-end; gap: 2px; width: auto; }
 table.grid.lot-table th, table.grid.lot-table td { padding-left: 7px; padding-right: 7px; }
+
+/* 13/12 Patch 36: ô số đầu sản phẩm + menu "Thêm" của biến thể */
+.product-head .stats .stat span { max-width: 260px; }
+.stat-ok b { color: var(--c-ok, #2e7d32); }
+.stat-warn { border-color: var(--c-warn-line, #f3d39b); background: var(--c-warn-bg, #fff8ec); }
+.stat-warn b { color: var(--c-warn, #9a5b00); }
+.more-menu { position: relative; display: inline-block; }
+.more-menu > summary { list-style: none; cursor: pointer; }
+.more-menu > summary::-webkit-details-marker { display: none; }
+.more-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 200px;
+  background: #fff; border: 1px solid var(--c-line, #e2dad2); border-radius: 2px; box-shadow: 0 6px 18px rgba(0,0,0,.08);
+  display: flex; flex-direction: column; padding: 4px 0; }
+.more-list button { background: none; border: 0; text-align: left; padding: 9px 14px; font-size: 14px; cursor: pointer; color: var(--c-ink, #2b211b); }
+.more-list button:hover { background: var(--c-bg, #F6F5F2); }
+.more-list button.danger { color: var(--c-bad, #b3261e); }
+.more-list button i { margin-right: 6px; }
+/* 13/12 Patch 37: dòng tóm tắt tồn theo khối lượng ở tab Giá bán theo lô */
+.weight-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 6px; }
+.weight-line .flag { font-size: 13px; padding: 5px 9px; }
+.weight-line .link { margin-left: auto; font-size: 13px; }

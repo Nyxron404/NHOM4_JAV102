@@ -87,15 +87,17 @@ public class NotificationDAO {
             // ON CONFLICT DO NOTHING + unique index ux_notif_once_per_day (có weight_g): mỗi loại túi tối đa 1 lần/ngày
             return exec(connection, """
                     INSERT INTO notifications (notification_type, variant_id, weight_g, message)
-                    SELECT CASE WHEN s.is_out_of_stock OR s.quantity_on_hand <= 0 THEN 'OUT_OF_STOCK' ELSE 'LOW_STOCK' END,
+                    -- 13/12 tính trên số BÁN ĐƯỢC (lô có giá, còn hạn bán, chưa quá độ tươi), không phải tổng còn trong kho
+                    SELECT CASE WHEN s.is_out_of_stock THEN 'OUT_OF_STOCK' ELSE 'LOW_STOCK' END,
                            p.variant_id, s.weight_g,
-                           CASE WHEN s.is_out_of_stock OR s.quantity_on_hand <= 0
-                                THEN 'Biến thể ' || p.variant_code || ' túi ' || s.weight_g || 'g đã hết hàng'
-                                ELSE 'Biến thể ' || p.variant_code || ' túi ' || s.weight_g || 'g còn ' || s.quantity_on_hand
-                                     || ' túi (ngưỡng ' || s.min_stock_level || ')' END
+                           CASE WHEN s.is_out_of_stock
+                                THEN 'Biến thể ' || p.variant_code || ' túi ' || s.weight_g || 'g đã hết hàng bán được'
+                                     || CASE WHEN s.pending_qty > 0 THEN ' (còn ' || s.pending_qty || ' túi chờ xử lý)' ELSE '' END
+                                ELSE 'Biến thể ' || p.variant_code || ' túi ' || s.weight_g || 'g còn ' || s.sellable_qty
+                                     || ' túi bán được (mức báo ' || s.min_stock_level || ')' END
                     FROM v_variant_weight_stock s
                     JOIN product_variants p ON p.variant_id = s.variant_id
-                    WHERE p.status = 'ACTIVE' AND (s.is_low_stock OR s.is_out_of_stock OR s.quantity_on_hand <= 0)
+                    WHERE p.status = 'ACTIVE' AND (s.is_low_stock OR s.is_out_of_stock)
                     ON CONFLICT DO NOTHING
                     """);
         }
@@ -306,8 +308,8 @@ public class NotificationDAO {
                            n.lot_id, s.lot_code, s.expiry_date, s.quantity_on_hand AS lot_qty,
                            s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            p.variant_id AS package_id, p.variant_code AS sku, n.weight_g,
-                           COALESCE(ws.min_stock_level, p.min_stock_level) AS min_stock_level,
-                           COALESCE(ws.quantity_on_hand, ps.quantity_on_hand) AS package_qty,   -- [Tồn theo khối lượng]
+                           COALESCE(ws.min_stock_level, ps.min_stock_level) AS min_stock_level,
+                           COALESCE(ws.sellable_qty, ps.sellable_qty) AS package_qty,   -- 13/12 số bán được
                            n.sales_return_id, sr.return_no, sr.status AS return_status,
                            n.qr_report_id, qr.scanned_token AS qr_scanned_token,
                            qr.reason AS qr_report_reason, qr.note AS qr_report_note,

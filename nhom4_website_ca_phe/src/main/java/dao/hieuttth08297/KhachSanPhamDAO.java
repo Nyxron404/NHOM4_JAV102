@@ -59,7 +59,7 @@ public class KhachSanPhamDAO {
         Map<Integer, List<String>> images = loadImages(con, productId);
 
         String sql = """
-                SELECT v.variant_id, v.variant_code, v.variant_name, gs.grind_name, v.weight_g,
+                SELECT v.variant_id, v.variant_code, v.variant_name, gs.grind_name, NULL::int AS weight_g,   -- 13/12 khối lượng nằm ở lô
                        v.aroma_score, v.acidity_score, v.sweetness_score,
                        v.bitterness_score, v.body_score, v.aftertaste_score,
                        r.region_name, pr.province_name, r.altitude_min_m, r.altitude_max_m,

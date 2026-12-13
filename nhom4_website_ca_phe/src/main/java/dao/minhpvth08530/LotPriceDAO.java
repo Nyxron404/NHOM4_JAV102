@@ -72,7 +72,12 @@ public class LotPriceDAO {
                             -- quầy chỉ bán lô có giá, còn hàng, HSD sau mốc fn_sell_cutoff() (cùng điều kiện trang Bán hàng)
                             (l.sale_price IS NOT NULL AND s.quantity_on_hand > 0
                              AND l.expiry_date > fn_sell_cutoff() AND NOT fn_lot_stale(l.lot_id)) AS is_sellable,
-                            nx.sale_price AS pending_price, nx.changed_at AS pending_at
+                            nx.sale_price AS pending_price, nx.changed_at AS pending_at,
+                            -- 13/12 độ tươi + chờ xuất hủy (hết hạn, 3 ngày chặn bán, quá độ tươi) + giá xả lô giảm hương
+                            f.freshness, f.freshness_label,
+                            (l.expiry_date <= fn_sell_cutoff() OR fn_lot_stale(l.lot_id)) AS to_dispose,
+                            CASE WHEN l.sale_price IS NULL THEN 0 ELSE fn_lot_markdown_pct(l.lot_id) END AS markdown_pct,
+                            CASE WHEN l.sale_price IS NULL THEN NULL ELSE fn_lot_sell_price(l.lot_id) END AS sell_price
                      FROM lots l
                      JOIN purchase_invoice_lines pil ON pil.purchase_line_id = l.purchase_line_id
                      JOIN purchase_invoices pi ON pi.purchase_invoice_id = pil.purchase_invoice_id
@@ -82,6 +87,7 @@ public class LotPriceDAO {
                          WHERE h.lot_id = l.lot_id AND h.changed_at > now()
                          ORDER BY h.changed_at, h.lot_price_id LIMIT 1
                      ) nx ON true
+                     LEFT JOIN v_lot_freshness f ON f.lot_id = l.lot_id
                      WHERE pil.variant_id = ? AND pi.status <> 'CANCELLED'
                      ORDER BY pi.invoice_date DESC, l.lot_id DESC
                      """)) {
@@ -104,6 +110,11 @@ public class LotPriceDAO {
                     lot.put("sellable", rs.getBoolean("is_sellable"));
                     lot.put("pendingPrice", rs.getBigDecimal("pending_price"));
                     lot.put("pendingAt", DaoSupport.getTime(rs, "pending_at"));
+                    lot.put("freshness", rs.getString("freshness"));
+                    lot.put("freshnessLabel", rs.getString("freshness_label"));
+                    lot.put("toDispose", rs.getBoolean("to_dispose"));
+                    lot.put("markdownPct", rs.getInt("markdown_pct"));
+                    lot.put("sellPrice", rs.getBigDecimal("sell_price"));
                     lots.add(lot);
                 }
                 return lots;

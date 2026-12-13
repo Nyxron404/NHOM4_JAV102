@@ -179,7 +179,8 @@ public class ReportController extends HttpServlet {
                                                               WHERE setting_key = 'inventory.near_expiry_days')) AS "nearExpiryLots",
                        (SELECT COUNT(*) FROM v_lot_stock
                          WHERE quantity_on_hand > 0 AND expiry_date < CURRENT_DATE) AS "expiredLots",
-                       (SELECT COUNT(*) FROM v_variant_stock WHERE is_low_stock) AS "lowStockVariants",
+                       (SELECT COUNT(*) FROM v_variant_stock vs JOIN product_variants pv ON pv.variant_id = vs.variant_id
+                         WHERE vs.is_low_stock AND pv.status = 'ACTIVE') AS "lowStockVariants",   -- 13/12 ngưỡng theo khối lượng
                        (SELECT COALESCE(SUM(quantity_on_hand * unit_cost), 0) FROM v_lot_stock
                          WHERE quantity_on_hand > 0) AS "stockValue"
                 """);
@@ -464,12 +465,14 @@ public class ReportController extends HttpServlet {
                     FROM v_lot_stock GROUP BY variant_id
                 )
                 SELECT pv.variant_code AS "variantCode", pv.variant_name AS name,
-                       COALESCE(st.qty, 0) AS qty, pv.min_stock_level AS "minStock",
-                       COALESCE(st.qty, 0) <= COALESCE(pv.min_stock_level, 0) AS "lowStock",
+                       -- 13/12 ngưỡng theo khối lượng (variant_weight_min_stock) và số bán được, bỏ cột cũ pv.min_stock_level
+                       COALESCE(st.qty, 0) AS qty, vs.min_stock_level AS "minStock", vs.sellable_qty AS "sellableQty",
+                       (pv.status = 'ACTIVE' AND vs.is_low_stock) AS "lowStock",
                        COALESCE(sold.qty, 0) AS "soldQty",
                        COALESCE(st.cost_value, 0) AS "costValue", COALESCE(st.retail_value, 0) AS "retailValue",
                        st.nearest_expiry AS "nearestExpiry"
                 FROM product_variants pv
+                JOIN v_variant_stock vs ON vs.variant_id = pv.variant_id
                 LEFT JOIN stock st ON st.variant_id = pv.variant_id
                 LEFT JOIN sold ON sold.variant_id = pv.variant_id
                 WHERE COALESCE(st.qty, 0) > 0 OR COALESCE(sold.qty, 0) <> 0 OR pv.status = 'ACTIVE'

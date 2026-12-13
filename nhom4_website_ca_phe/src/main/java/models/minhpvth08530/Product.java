@@ -43,6 +43,12 @@ public class Product {
     private Integer unpricedLotCount;
     /** Tổng túi còn hạn của mọi biến thể. */
     private Integer quantityOnHand;
+    /** 13/12 Túi quầy bán được thật (v_variant_weight_stock.sellable_qty, như POS). */
+    private Integer sellableQty;
+    /** 13/12 Túi chờ xử lý: lô chưa có giá + lô chờ xuất hủy. */
+    private Integer pendingQty;
+    /** 13/12 Tổng khối lượng bán được (gram). */
+    private Long sellableGrams;
     /** Sản phẩm "Hàng chờ phân loại" (CHO-PHAN-LOAI). */
     private Boolean holding;
     /** Biến thể khớp từ khóa tìm (chỉ có khi sản phẩm khớp nhờ biến thể). */
@@ -83,6 +89,12 @@ public class Product {
     public Integer getUnpricedLotCount() { return unpricedLotCount; }
     public void setUnpricedLotCount(Integer unpricedLotCount) { this.unpricedLotCount = unpricedLotCount; }
     public Integer getQuantityOnHand() { return quantityOnHand; }
+    public Integer getSellableQty() { return sellableQty; }
+    public void setSellableQty(Integer sellableQty) { this.sellableQty = sellableQty; }
+    public Integer getPendingQty() { return pendingQty; }
+    public void setPendingQty(Integer pendingQty) { this.pendingQty = pendingQty; }
+    public Long getSellableGrams() { return sellableGrams; }
+    public void setSellableGrams(Long sellableGrams) { this.sellableGrams = sellableGrams; }
     public void setQuantityOnHand(Integer quantityOnHand) { this.quantityOnHand = quantityOnHand; }
     public Boolean getHolding() { return holding; }
     public void setHolding(Boolean holding) { this.holding = holding; }

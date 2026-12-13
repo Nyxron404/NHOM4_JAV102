@@ -340,17 +340,13 @@ public class PurchaseInvoiceController extends HttpServlet {
                 }
                 String suffix = String.valueOf(System.currentTimeMillis() % 100000);
                 String varCode = "VAR_DRAFT_" + suffix;
-                String sqlVar = "INSERT INTO product_variants (product_id, variant_code, variant_name, weight_g, status) " +
-                                "VALUES (?, ?, ?, ?, 'DRAFT') RETURNING variant_id";
+                // 13/12 bỏ cột product_variants.weight_g (khối lượng nằm ở lô lots.weight_g)
+                String sqlVar = "INSERT INTO product_variants (product_id, variant_code, variant_name, status) " +
+                                "VALUES (?, ?, ?, 'DRAFT') RETURNING variant_id";
                 try (PreparedStatement ps = conn.prepareStatement(sqlVar)) {
                     ps.setInt(1, productId);
                     ps.setString(2, varCode);
                     ps.setString(3, itemName.trim());
-                    if (weightG != null && weightG > 0) {
-                        ps.setInt(4, weightG);
-                    } else {
-                        ps.setNull(4, Types.INTEGER);
-                    }
                     ResultSet rs = ps.executeQuery();
                     rs.next();
                     int variantId = rs.getInt(1);
@@ -736,7 +732,7 @@ public class PurchaseInvoiceController extends HttpServlet {
                 sup.append("{\"id\":").append(rs1.getInt(1)).append(",\"name\":\"").append(esc(rs1.getString(2) + " - " + rs1.getString(3))).append("\"}");
             }
             ResultSet rs2 = st.executeQuery(
-                "SELECT pv.variant_id, pv.variant_code, pv.variant_name, pv.weight_g " +
+                "SELECT pv.variant_id, pv.variant_code, pv.variant_name, NULL::int AS weight_g " +   // 13/12 cột đã bỏ
                 "FROM product_variants pv WHERE pv.status <> 'INACTIVE' ORDER BY pv.variant_code");
             boolean f2 = true;
             while (rs2.next()) {
