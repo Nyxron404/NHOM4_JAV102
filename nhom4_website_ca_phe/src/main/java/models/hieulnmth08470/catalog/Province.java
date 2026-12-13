@@ -13,6 +13,8 @@ public class Province {
     private Integer provinceId;
     /** province_name | d_name | NOT NULL */
     private String provinceName;
+    /** 13/12 former_names | VARCHAR(200) | các tỉnh cũ sáp nhập vào từ 01/07/2025, null = giữ nguyên */
+    private String formerNames;
 
     public Province() {}
 
@@ -20,6 +22,8 @@ public class Province {
     public void setProvinceId(Integer provinceId) { this.provinceId = provinceId; }
     public String getProvinceName() { return provinceName; }
     public void setProvinceName(String provinceName) { this.provinceName = provinceName; }
+    public String getFormerNames() { return formerNames; }
+    public void setFormerNames(String formerNames) { this.formerNames = formerNames; }
 
     @Override
     public String toString() {

@@ -110,7 +110,10 @@ const nameWithNote = (name, note) =>
 //  filters: ô lọc cạnh ô tìm kiếm
 
 // Danh sách tỉnh cho ô chọn (lấy từ dữ liệu Servlet trả về)
-const provinceOptions = (data) => (data.provinces || []).map(p => ({ value: p.provinceId, text: p.provinceName }));
+// 13/12 tỉnh sau sáp nhập 2025: kèm tên tỉnh cũ để dễ tìm, VD "Lâm Đồng - gồm Đắk Nông, Bình Thuận"
+const formerOf = (p) => (p.formerNames || "").split(",").map(x => x.trim()).filter(x => x && x !== p.provinceName).join(", ");
+const provinceOptions = (data) => (data.provinces || []).map(p => ({ value: p.provinceId,
+    text: p.provinceName + (formerOf(p) ? " - gồm " + formerOf(p) : "") }));
 // Danh sách loài cho ô chọn
 const speciesOptions = (data) => (data.speciesList || []).map(s => ({ value: s.speciesId, text: s.speciesName }));
 // 2 trạng thái hợp tác của nhà cung cấp
