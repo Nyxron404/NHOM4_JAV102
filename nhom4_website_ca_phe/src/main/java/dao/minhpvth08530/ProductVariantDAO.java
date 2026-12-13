@@ -24,11 +24,14 @@ import java.util.Set;
  * → Lô (khối lượng túi + giá bán theo lô). Tồn và tồn tối thiểu tính theo biến thể + khối lượng
  * (view v_variant_weight_stock, bảng variant_weight_min_stock). Cột product_variants.weight_g và
  * product_variants.min_stock_level là cột cũ, không còn dùng cho nghiệp vụ hiện tại.
+ * <p>13/12: mã (VD CD-01) và tên (SP + giống + sơ chế + mức rang + dạng, hoặc tên hiển thị tự đặt) do trigger
+ * variant_rules trong DB tự sinh; thuộc tính phải được NCC của sản phẩm khai (v_product_allowed_attrs),
+ * DB chặn và báo lỗi rõ (SQLState P0001). Sản phẩm blend: biến thể chỉ có mức rang + dạng.</p>
  */
 public class ProductVariantDAO {
 
     private static final String SELECT = """
-            SELECT v.*, p.product_name,
+            SELECT v.*, p.product_name, p.product_type,
                    r.region_name, cv.variety_name, pm.process_name, rl.roast_name,
                    g.grind_name, g.is_whole_bean,
                    COALESCE(vs.quantity_on_hand, 0) AS quantity_on_hand,
@@ -127,28 +130,30 @@ public class ProductVariantDAO {
     }
 
     /**
-     * Thêm biến thể. Đủ 4 thuộc tính chuyên môn (vùng trồng, giống, sơ chế, mức rang)
-     * + độ xay và sản phẩm đang kinh doanh thì lưu ACTIVE, ngược lại lưu DRAFT. Khối lượng được nhập theo lô.
+     * Thêm biến thể. 13/12: không nhập mã / tên; tên hiển thị tùy chọn. Đủ thuộc tính (SP một vùng: giống, sơ chế,
+     * mức rang, dạng; SP blend: mức rang, dạng) và sản phẩm đang bán thì lưu ACTIVE, ngược lại DRAFT.
      */
     public int insert(ProductVariant variant) throws SQLException {
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
+        String display = DaoSupport.optionalText(variant.getDisplayName(), "Tên hiển thị", 200);
         try (Connection connection = DaoSupport.openConnection()) {
-            // Vùng trồng lấy theo sản phẩm; giống phải thuộc loài của sản phẩm
+            String type = productType(connection, variant.getProductId());
+            variant.setProductType(type);
+            if ("BLEND".equals(type)) {
+                variant.setVarietyId(null);
+                variant.setProcessId(null);
+            }
             variant.setRegionId(productOrigin(connection, variant.getProductId())[1]);
             checkVarietySpecies(connection, variant.getProductId(), variant.getVarietyId());
             boolean productActive = DaoSupport.exists(connection, """
                     SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND status = 'ACTIVE')
                     """, variant.getProductId());
             String status = productActive && variant.isComplete() ? "ACTIVE" : "DRAFT";
-            // Mã để trống -> mã theo quy tắc CD-BW-12 (đủ giống, sơ chế, rang, xay); chưa đủ thì theo tên hiển thị
-            String code = autoOrInput(connection, variant.getVariantCode(), null, codeSource(variant, name),
-                    VariantCodes.base(connection, variant.getProductId(), variant.getVarietyId(),
-                            variant.getProcessId(), variant.getRoastLevelId(), variant.getGrindSizeId()));
+            // variant_code / variant_name NULL -> trigger variant_rules sinh mã CD-01 và tên tự ghép
             String sql = """
                     INSERT INTO product_variants
-                        (product_id, variant_code, variant_name, region_id, variety_id, process_id,
+                        (product_id, variant_code, variant_name, display_name, variety_id, process_id,
                          roast_level_id, grind_size_id, display_order, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+                    VALUES (?, NULL, NULL, ?, ?, ?, ?, ?,
                             -- thứ tự hiển thị tự gán: cuối danh sách biến thể của sản phẩm
                             (SELECT COALESCE(MAX(display_order), 0) + 1 FROM product_variants WHERE product_id = ?),
                             ?)
@@ -156,15 +161,13 @@ public class ProductVariantDAO {
             try (PreparedStatement statement = connection.prepareStatement(sql,
                     Statement.RETURN_GENERATED_KEYS)) {
                 statement.setInt(1, variant.getProductId());
-                statement.setString(2, code);
-                statement.setString(3, name);
-                DaoSupport.setNullableInt(statement, 4, variant.getRegionId());
-                DaoSupport.setNullableInt(statement, 5, variant.getVarietyId());
-                DaoSupport.setNullableInt(statement, 6, variant.getProcessId());
-                DaoSupport.setNullableInt(statement, 7, variant.getRoastLevelId());
-                DaoSupport.setNullableInt(statement, 8, variant.getGrindSizeId());
-                statement.setInt(9, variant.getProductId());
-                statement.setString(10, status);
+                statement.setString(2, display);
+                DaoSupport.setNullableInt(statement, 3, variant.getVarietyId());
+                DaoSupport.setNullableInt(statement, 4, variant.getProcessId());
+                DaoSupport.setNullableInt(statement, 5, variant.getRoastLevelId());
+                DaoSupport.setNullableInt(statement, 6, variant.getGrindSizeId());
+                statement.setInt(7, variant.getProductId());
+                statement.setString(8, status);
                 statement.executeUpdate();
                 try (ResultSet keys = statement.getGeneratedKeys()) {
                     keys.next();
@@ -172,6 +175,14 @@ public class ProductVariantDAO {
                 }
             }
         }
+    }
+
+    /** Loại sản phẩm SINGLE / BLEND (không có sản phẩm -> SINGLE). */
+    private static String productType(Connection connection, Integer productId) throws SQLException {
+        if (productId == null) return "SINGLE";
+        return DaoSupport.exists(connection,
+                "SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND product_type = 'BLEND')", productId)
+                ? "BLEND" : "SINGLE";
     }
 
     /**
@@ -216,12 +227,12 @@ public class ProductVariantDAO {
 
         ProductVariant copy = new ProductVariant();
         copy.setProductId(source.getProductId());
-        copy.setVariantName(source.getVariantName());
+        copy.setDisplayName(source.getDisplayName());
         copy.setVarietyId(source.getVarietyId());
         copy.setProcessId(source.getProcessId());
         copy.setRoastLevelId(source.getRoastLevelId());
         copy.setGrindSizeId(grindSizeId);
-        int newId = insert(copy);                      // mã tự sinh theo quy tắc (có phần cỡ xay)
+        int newId = insert(copy);                      // mã tiếp theo của sản phẩm, tên tự ghép có dạng mới
 
         ProductVariant scores = new ProductVariant();
         scores.setVariantId(newId);
@@ -250,39 +261,54 @@ public class ProductVariantDAO {
     }
 
     /**
-     * UC61 - Sửa biến thể: mã, tên, chuyển sản phẩm, độ xay. Vùng đi theo sản phẩm.
-     * Biến thể đã có phiếu nhập / hóa đơn thì không đổi được độ xay, cũng không chuyển sang sản phẩm khác vùng
-     * — hãy tạo biến thể mới. Khối lượng nằm ở lô, tồn tối thiểu sửa theo khối lượng (setWeightMinStock).
+     * UC61 + UC63 (13/12 gộp Sửa + Thông tin + Hoàn thiện nháp): sửa giống, sơ chế, mức rang, dạng, tên hiển thị,
+     * chuyển sản phẩm (chỉ khi chưa nhập / bán, hoặc cùng vùng). Biến thể đã có phiếu nhập / hóa đơn thì khóa
+     * thuộc tính, chỉ sửa được tên hiển thị. Mã giữ nguyên; mã nháp (DRAFT...) hoặc chuyển sản phẩm khi chưa
+     * giao dịch thì sinh mã mới theo sản phẩm đích.
      */
     public boolean update(ProductVariant variant) throws SQLException {
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
+        String display = DaoSupport.optionalText(variant.getDisplayName(), "Tên hiển thị", 200);
+        int id = variant.getVariantId();
         try (Connection connection = DaoSupport.openConnection()) {
             checkTargetProduct(connection, variant.getProductId());
-            Integer targetProduct = variant.getProductId() != null ? variant.getProductId()
-                    : currentProductId(connection, variant.getVariantId());
-            String code = updateCode(connection, variant, targetProduct, name);
-            Integer targetRegion = productOrigin(connection, targetProduct)[1];
-            checkLocked(connection, variant.getVariantId(), false, "grind_size_id", variant.getGrindSizeId());
-            checkLocked(connection, variant.getVariantId(), false, "region_id", targetRegion);
-            checkVarietySpecies(connection, targetProduct, currentVarietyId(connection, variant.getVariantId()));
-            if (!variant.hasPackInfo() && DaoSupport.exists(connection,
-                    "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_id = ? AND status <> 'DRAFT')",
-                    variant.getVariantId())) {
-                throw new IllegalArgumentException("Biến thể đang bán phải có độ xay");
+            Integer current = currentProductId(connection, id);
+            if (current == null) return false;
+            Integer target = variant.getProductId() != null ? variant.getProductId() : current;
+            String type = productType(connection, target);
+            variant.setProductType(type);
+            if ("BLEND".equals(type)) {
+                variant.setVarietyId(null);
+                variant.setProcessId(null);
             }
+            Integer targetRegion = "BLEND".equals(type) ? null : productOrigin(connection, target)[1];
+            variant.setRegionId(targetRegion);
+            boolean traded = isTraded(connection, id);
+            checkLocked(connection, id, false, "region_id", targetRegion, "variety_id", variant.getVarietyId(),
+                    "process_id", variant.getProcessId(), "roast_level_id", variant.getRoastLevelId(),
+                    "grind_size_id", variant.getGrindSizeId());
+            checkVarietySpecies(connection, target, variant.getVarietyId());
+            boolean draft = DaoSupport.exists(connection,
+                    "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_id = ? AND status = 'DRAFT')", id);
+            if (!draft && !variant.isComplete()) {
+                throw new IllegalArgumentException("Biến thể đang bán phải đủ "
+                        + ("BLEND".equals(type) ? "mức rang và dạng" : "giống, sơ chế, mức rang và dạng"));
+            }
+            boolean newCode = !traded && !target.equals(current);
             try (PreparedStatement statement = connection.prepareStatement("""
                      UPDATE product_variants
-                     SET variant_code = ?, variant_name = ?,
-                         product_id = COALESCE(?, product_id),
-                         grind_size_id = ?, region_id = ?
+                     SET product_id = ?, variety_id = ?, process_id = ?, roast_level_id = ?, grind_size_id = ?,
+                         display_name = ?,
+                         variant_code = CASE WHEN ? OR variant_code ~* '^(VAR_)?DRAFT' THEN NULL ELSE variant_code END
                      WHERE variant_id = ?
                      """)) {
-                statement.setString(1, code);
-                statement.setString(2, name);
-                DaoSupport.setNullableInt(statement, 3, variant.getProductId());
-                DaoSupport.setNullableInt(statement, 4, variant.getGrindSizeId());
-                DaoSupport.setNullableInt(statement, 5, targetRegion);
-                statement.setInt(6, variant.getVariantId());
+                statement.setInt(1, target);
+                DaoSupport.setNullableInt(statement, 2, variant.getVarietyId());
+                DaoSupport.setNullableInt(statement, 3, variant.getProcessId());
+                DaoSupport.setNullableInt(statement, 4, variant.getRoastLevelId());
+                DaoSupport.setNullableInt(statement, 5, variant.getGrindSizeId());
+                statement.setString(6, display);
+                statement.setBoolean(7, newCode);
+                statement.setInt(8, id);
                 return statement.executeUpdate() == 1;
             }
         }
@@ -309,10 +335,6 @@ public class ProductVariantDAO {
         return singleInt(connection, "SELECT product_id FROM product_variants WHERE variant_id = ?", variantId);
     }
 
-    private static Integer currentVarietyId(Connection connection, int variantId) throws SQLException {
-        return singleInt(connection, "SELECT variety_id FROM product_variants WHERE variant_id = ?", variantId);
-    }
-
     private static Integer singleInt(Connection connection, String sql, int id) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setInt(1, id);
@@ -337,64 +359,6 @@ public class ProductVariantDAO {
                 """, productId, varietyId)) {
             throw new IllegalArgumentException("Giống cà phê không thuộc loài của sản phẩm");
         }
-    }
-
-    /**
-     * Mã nhập tay thì kiểm tra định dạng; để trống thì lấy mã theo quy tắc (ruleBase, VD CD-BW-12),
-     * chưa đủ thuộc tính (ruleBase null) thì sinh theo tên như cũ. Trùng thì thêm -2, -3...
-     */
-    private static String autoOrInput(Connection connection, String input, Integer variantId, String nameSource,
-                                      String ruleBase) throws SQLException {
-        if (input != null && !input.isBlank()) {
-            return DaoSupport.code(input, "Mã biến thể");
-        }
-        if (ruleBase != null) {
-            return VariantCodes.unique(connection, ruleBase, variantId);
-        }
-        return DaoSupport.codeOrAuto(connection, null, nameSource, "Mã biến thể", "SP",
-                "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ?"
-                        + (variantId == null ? "" : " AND variant_id <> " + variantId) + ")");
-    }
-
-    /**
-     * Mã khi sửa biến thể: để trống -> mã theo quy tắc; giữ nguyên mã cũ mà mã cũ đang là mã theo quy tắc
-     * (VD CD-BW-12) và đổi độ xay / sản phẩm -> sinh lại cho khớp (CD-BW-13). Mã tự đặt thì giữ nguyên.
-     */
-    private static String updateCode(Connection connection, ProductVariant variant, Integer targetProduct,
-                                     String name) throws SQLException {
-        int id = variant.getVariantId();
-        String input = variant.getVariantCode();
-        String current = null;
-        Integer varietyId = null, processId = null, roastId = null;
-        try (PreparedStatement ps = connection.prepareStatement("""
-                SELECT variant_code, variety_id, process_id, roast_level_id
-                FROM product_variants WHERE variant_id = ?
-                """)) {
-            ps.setInt(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    current = rs.getString(1);
-                    varietyId = DaoSupport.getNullableInt(rs, "variety_id");
-                    processId = DaoSupport.getNullableInt(rs, "process_id");
-                    roastId = DaoSupport.getNullableInt(rs, "roast_level_id");
-                }
-            }
-        }
-        String newBase = VariantCodes.base(connection, targetProduct, varietyId, processId, roastId,
-                variant.getGrindSizeId());
-        boolean keepsRuleCode = input != null && input.strip().equalsIgnoreCase(current == null ? "" : current)
-                && VariantCodes.matches(current, VariantCodes.baseOf(connection, id));
-        if (keepsRuleCode && newBase != null) {
-            return VariantCodes.matches(current, newBase) ? DaoSupport.code(input, "Mã biến thể")
-                    : VariantCodes.unique(connection, newBase, id);
-        }
-        return autoOrInput(connection, input, id, codeSource(variant, name), newBase);
-    }
-
-    /** Nguồn sinh mã khi để trống: tên hiển thị do giao diện gửi (codeHint), không có thì dùng tên. */
-    private static String codeSource(ProductVariant variant, String name) {
-        String hint = variant.getCodeHint();
-        return hint == null || hint.isBlank() ? name : hint;
     }
 
     /**
@@ -479,56 +443,29 @@ public class ProductVariantDAO {
     }
 
     /**
-     * UC63 - Hoàn thiện biến thể nháp (thường do nhập kho tự sinh): bổ sung đủ thuộc tính.
-     * Biến thể vẫn DRAFT, kích hoạt để bán bằng UC64.
+     * UC63 - Hoàn thiện biến thể nháp (thường do nhập kho tự sinh): bổ sung đủ thuộc tính, có thể chuyển khỏi
+     * "Hàng chờ phân loại". Biến thể vẫn DRAFT, kích hoạt để bán bằng UC64.
      */
     public boolean completeDraft(ProductVariant variant) throws SQLException {
-        String name = DaoSupport.requiredText(variant.getVariantName(), "Tên biến thể", 200);
         try (Connection connection = DaoSupport.openConnection()) {
-            Integer targetProduct = variant.getProductId() != null ? variant.getProductId()
+            Integer target = variant.getProductId() != null ? variant.getProductId()
                     : currentProductId(connection, variant.getVariantId());
-            variant.setRegionId(productOrigin(connection, targetProduct)[1]);
-            if (variant.getRegionId() == null) {
-                throw new IllegalArgumentException("Chuyển biến thể sang sản phẩm có loài và vùng trồng trước khi hoàn thiện");
+            if (DaoSupport.exists(connection, "SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND product_code = ?)",
+                    target, HOLDING_PRODUCT_CODE)) {
+                throw new IllegalArgumentException("Chuyển biến thể sang đúng sản phẩm trước khi hoàn thiện");
             }
-            if (!variant.isComplete()) {
-                throw new IllegalArgumentException("Cần chọn đủ giống, phương pháp sơ chế, mức rang và độ xay");
+            variant.setProductType(productType(connection, target));
+            if ("BLEND".equals(variant.getProductType())) {
+                variant.setVarietyId(null);
+                variant.setProcessId(null);
             }
-            checkVarietySpecies(connection, targetProduct, variant.getVarietyId());
-            // Mã nháp (DRAFT..., VAR_DRAFT_...) hoặc để trống -> đổi sang mã theo tên
-            String input = variant.getVariantCode();
-            if (input != null && isDraftCode(input)) input = null;
-            checkLocked(connection, variant.getVariantId(), true,
-                    "region_id", variant.getRegionId(), "variety_id", variant.getVarietyId(),
-                    "process_id", variant.getProcessId(), "roast_level_id", variant.getRoastLevelId(),
-                    "grind_size_id", variant.getGrindSizeId());
-            String code = autoOrInput(connection, input, variant.getVariantId(), codeSource(variant, name),
-                    VariantCodes.base(connection, targetProduct, variant.getVarietyId(), variant.getProcessId(),
-                            variant.getRoastLevelId(), variant.getGrindSizeId()));
-            checkTargetProduct(connection, variant.getProductId());
-            try (PreparedStatement statement = connection.prepareStatement("""
-                     UPDATE product_variants
-                     SET variant_name = ?, region_id = ?, variety_id = ?, process_id = ?,
-                         roast_level_id = ?,
-                         variant_code = ?, product_id = COALESCE(?, product_id),
-                         grind_size_id = ?
-                     WHERE variant_id = ? AND status = 'DRAFT'
-                     """)) {
-                statement.setString(1, name);
-                statement.setInt(2, variant.getRegionId());
-                statement.setInt(3, variant.getVarietyId());
-                statement.setInt(4, variant.getProcessId());
-                statement.setInt(5, variant.getRoastLevelId());
-                statement.setString(6, code);
-                DaoSupport.setNullableInt(statement, 7, variant.getProductId());
-                statement.setInt(8, variant.getGrindSizeId());
-                statement.setInt(9, variant.getVariantId());
-                if (statement.executeUpdate() == 1) {
-                    return true;
-                }
-            }
+            variant.setRegionId("BLEND".equals(variant.getProductType()) ? null : productOrigin(connection, target)[1]);
         }
-        throw new IllegalStateException("Chỉ hoàn thiện được biến thể đang ở trạng thái nháp");
+        if (!variant.isComplete()) {
+            throw new IllegalArgumentException("BLEND".equals(variant.getProductType())
+                    ? "Cần chọn đủ mức rang và dạng" : "Cần chọn đủ giống, phương pháp sơ chế, mức rang và dạng");
+        }
+        return update(variant);
     }
 
     /** UC64 - Kích hoạt biến thể: cần đủ vùng (từ sản phẩm), giống, sơ chế, rang, độ xay và sản phẩm cha đang kinh doanh. */
@@ -538,12 +475,9 @@ public class ProductVariantDAO {
             return false;
         }
         if (!variant.isComplete()) {
-            throw new IllegalStateException(
-                    "Biến thể chưa đủ giống, phương pháp sơ chế, mức rang, độ xay (hoặc sản phẩm chưa có vùng trồng)");
-        }
-        if (isDraftCode(variant.getVariantCode())) {
-            throw new IllegalStateException("Biến thể còn mã nháp (" + variant.getVariantCode()
-                    + "). Bấm \"Hoàn thiện nháp\" hoặc \"Sửa\" để đặt mã chính thức trước khi mở bán.");
+            throw new IllegalStateException("BLEND".equals(variant.getProductType())
+                    ? "Biến thể chưa đủ mức rang và dạng"
+                    : "Biến thể chưa đủ giống, phương pháp sơ chế, mức rang, dạng (hoặc sản phẩm chưa có vùng trồng)");
         }
         try (Connection connection = DaoSupport.openConnection()) {
             if (DaoSupport.exists(connection, """
@@ -558,7 +492,9 @@ public class ProductVariantDAO {
                         + "Đặt giá cho các lô (tab \"Lô & giá bán\") trước khi mở bán.");
             }
             int changed = DaoSupport.update(connection, """
-                    UPDATE product_variants v SET status = 'ACTIVE'
+                    UPDATE product_variants v SET status = 'ACTIVE',
+                           -- mã nháp do nhập kho tự tạo -> trigger sinh mã chính thức (VD CD-03)
+                           variant_code = CASE WHEN v.variant_code ~* '^(VAR_)?DRAFT' THEN NULL ELSE v.variant_code END
                     FROM products p
                     WHERE v.variant_id = ? AND p.product_id = v.product_id
                       AND p.status = 'ACTIVE' AND v.status <> 'ACTIVE'
@@ -641,51 +577,6 @@ public class ProductVariantDAO {
         }
     }
 
-    /**
-     * Gợi ý theo nhà cung cấp (chỉ để lọc ô chọn ở form thêm biến thể, NCC không lưu vào biến thể):
-     * vùng, giống, sơ chế, mức rang của các biến thể NCC đó đã cung cấp (supplier_item_mappings:
-     * mã hàng NCC -> biến thể). Không dùng supplier_offerings vì bảng này không có trên DB thật.
-     * count = 0 nghĩa là NCC chưa chào bán gì -> giao diện hiện tất cả.
-     */
-    public Map<String, Object> supplierAttributes(int supplierId) throws SQLException {
-        try (Connection connection = DaoSupport.openConnection();
-             PreparedStatement statement = connection.prepareStatement("""
-                     SELECT COUNT(DISTINCT v.variant_id) AS cnt,
-                            ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.region_id), NULL) AS regions,
-                            ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.variety_id), NULL) AS varieties,
-                            ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.process_id), NULL) AS processes,
-                            ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.roast_level_id), NULL) AS roasts,
-                            ARRAY_REMOVE(ARRAY_AGG(DISTINCT v.grind_size_id), NULL) AS grinds
-                     FROM supplier_item_mappings m
-                     JOIN product_variants v ON v.variant_id = m.variant_id
-                     WHERE m.supplier_id = ?
-                     """)) {
-            statement.setInt(1, supplierId);
-            try (ResultSet rs = statement.executeQuery()) {
-                rs.next();
-                Map<String, Object> result = new java.util.LinkedHashMap<>();
-                result.put("count", rs.getInt("cnt"));
-                result.put("regionIds", ids(rs, "regions"));
-                result.put("varietyIds", ids(rs, "varieties"));
-                result.put("processIds", ids(rs, "processes"));
-                result.put("roastLevelIds", ids(rs, "roasts"));
-                result.put("grindSizeIds", ids(rs, "grinds"));
-                return result;
-            }
-        }
-    }
-
-    private static List<Integer> ids(ResultSet rs, String column) throws SQLException {
-        java.sql.Array array = rs.getArray(column);
-        List<Integer> list = new ArrayList<>();
-        if (array != null) {
-            for (Object value : (Object[]) array.getArray()) {
-                list.add(((Number) value).intValue());
-            }
-        }
-        return list;
-    }
-
     /** Sản phẩm chứa hàng tự tạo khi nhập kho (PurchaseInvoiceController) chờ chuyển sang đúng sản phẩm. */
     public static final String HOLDING_PRODUCT_CODE = "CHO-PHAN-LOAI";
 
@@ -731,81 +622,10 @@ public class ProductVariantDAO {
         // column chỉ nhận từ 4 hằng ở trên, không lấy từ request nên không có SQL injection
         try (Connection connection = DaoSupport.openConnection()) {
             checkLocked(connection, variantId, false, column, value);
-            return DaoSupport.inTransaction(connection, c -> {
-                boolean nameColumn = "variety_id".equals(column) || "process_id".equals(column);
-                String[] before = nameColumn ? nameInfo(c, variantId) : null;
-                String ruleBefore = VariantCodes.baseOf(c, variantId);
-                int changed = DaoSupport.update(c,
-                        "UPDATE product_variants SET " + column + " = ? WHERE variant_id = ?", value, variantId);
-                if (changed == 1 && before != null) {
-                    regenerateName(c, variantId, before);
-                }
-                if (changed == 1) {
-                    regenerateRuleCode(c, variantId, ruleBefore);
-                }
-                return changed == 1;
-            });
+            // 13/12 tên tự ghép do trigger variant_rules cập nhật; mã giữ nguyên
+            return DaoSupport.update(connection,
+                    "UPDATE product_variants SET " + column + " = ? WHERE variant_id = ?", value, variantId) == 1;
         }
-    }
-
-    /** [variant_name, variant_code, tên giống, tên sơ chế] hiện tại của biến thể; null nếu không có. */
-    private static String[] nameInfo(Connection connection, int variantId) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT v.variant_name, v.variant_code, cv.variety_name, pm.process_name
-                FROM product_variants v
-                LEFT JOIN coffee_varieties cv ON cv.variety_id = v.variety_id
-                LEFT JOIN processing_methods pm ON pm.process_id = v.process_id
-                WHERE v.variant_id = ?
-                """)) {
-            statement.setInt(1, variantId);
-            try (ResultSet rs = statement.executeQuery()) {
-                return rs.next() ? new String[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)}
-                        : null;
-            }
-        }
-    }
-
-    /**
-     * Đổi giống / sơ chế: nếu tên đang là tên tự sinh thì sinh lại tên (tên gốc + giống + sơ chế mới);
-     * mã cũng sinh lại nếu đang là mã tự sinh từ tên cũ. Tên người dùng tự đặt thì giữ nguyên
-     * (giao diện hiện cảnh báo "tên không khớp" kèm nút sinh lại).
-     */
-    private static void regenerateName(Connection connection, int variantId, String[] before) throws SQLException {
-        String oldName = before[0];
-        String oldCode = before[1];
-        if (!VariantNames.isAuto(oldName, before[2], before[3])) {
-            return;
-        }
-        String[] after = nameInfo(connection, variantId);
-        String newName = VariantNames.compose(VariantNames.baseOf(oldName, before[2], before[3]), after[2], after[3]);
-        if (newName.equals(oldName)) {
-            return;
-        }
-        String newCode = oldCode;
-        String oldAuto = DaoSupport.autoCode(oldName, "SP");
-        if (oldCode != null && oldCode.matches(java.util.regex.Pattern.quote(oldAuto) + "(-\\d+)?")) {
-            newCode = DaoSupport.codeOrAuto(connection, null, newName, "Mã biến thể", "SP",
-                    "SELECT EXISTS (SELECT 1 FROM product_variants WHERE variant_code = ? AND variant_id <> "
-                            + variantId + ")");
-        }
-        DaoSupport.update(connection,
-                "UPDATE product_variants SET variant_name = ?, variant_code = ? WHERE variant_id = ?",
-                newName, newCode, variantId);
-    }
-
-    /** Mã đang là mã theo quy tắc (VD CD-BW-12) thì sinh lại sau khi đổi giống / sơ chế / mức rang. */
-    private static void regenerateRuleCode(Connection connection, int variantId, String ruleBefore)
-            throws SQLException {
-        String ruleAfter = VariantCodes.baseOf(connection, variantId);
-        if (ruleBefore == null || ruleAfter == null || ruleAfter.equals(ruleBefore)) {
-            return;
-        }
-        String[] info = nameInfo(connection, variantId);
-        if (info == null || !VariantCodes.matches(info[1], ruleBefore)) {
-            return;
-        }
-        DaoSupport.update(connection, "UPDATE product_variants SET variant_code = ? WHERE variant_id = ?",
-                VariantCodes.unique(connection, ruleAfter, variantId), variantId);
     }
 
     /**
@@ -978,6 +798,8 @@ public class ProductVariantDAO {
         variant.setStatus(VariantStatus.valueOf(resultSet.getString("status")));
         variant.setCreatedAt(DaoSupport.getTime(resultSet, "created_at"));
         variant.setProductName(resultSet.getString("product_name"));
+        variant.setProductType(resultSet.getString("product_type"));
+        variant.setDisplayName(resultSet.getString("display_name"));
         variant.setRegionName(resultSet.getString("region_name"));
         variant.setVarietyName(resultSet.getString("variety_name"));
         variant.setProcessName(resultSet.getString("process_name"));
@@ -998,10 +820,7 @@ public class ProductVariantDAO {
         return variant;
     }
 
-    // ------------------------------------------------------------------ 12/12 thành phần blend
-
-    /** Một thành phần blend: vùng, giống, sơ chế (đều có thể trống), tỉ lệ %, ghi chú */
-    public record BlendPart(Integer regionId, Integer varietyId, Integer processId, java.math.BigDecimal percent, String note) {}
+    // ------------------------------------------------------------------ 12/12 điểm vị ước tính
 
     /**
      * 12/12 Điểm vị ước tính: 5 + cộng trừ theo loài, giống, sơ chế, mức rang, độ cao (bảng flavor_modifiers),
@@ -1027,90 +846,4 @@ public class ProductVariantDAO {
         return m;
     }
 
-    /** Thành phần blend của biến thể (rỗng = cà phê đơn nguồn) kèm tên để hiển thị */
-    public List<Map<String, Object>> findBlend(int variantId) throws SQLException {
-        List<Map<String, Object>> out = new ArrayList<>();
-        try (Connection connection = DaoSupport.openConnection();
-             PreparedStatement ps = connection.prepareStatement("""
-                     SELECT b.component_no, b.region_id, gr.region_name, b.variety_id, cv.variety_name,
-                            b.process_id, pm.process_name, b.percent, b.note
-                     FROM variant_blend_components b
-                     LEFT JOIN growing_regions gr ON gr.region_id = b.region_id
-                     LEFT JOIN coffee_varieties cv ON cv.variety_id = b.variety_id
-                     LEFT JOIN processing_methods pm ON pm.process_id = b.process_id
-                     WHERE b.variant_id = ? ORDER BY b.component_no
-                     """)) {
-            ps.setInt(1, variantId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("componentNo", rs.getInt("component_no"));
-                    m.put("regionId", rs.getObject("region_id"));
-                    m.put("regionName", rs.getString("region_name"));
-                    m.put("varietyId", rs.getObject("variety_id"));
-                    m.put("varietyName", rs.getString("variety_name"));
-                    m.put("processId", rs.getObject("process_id"));
-                    m.put("processName", rs.getString("process_name"));
-                    m.put("percent", rs.getBigDecimal("percent"));
-                    m.put("note", rs.getString("note"));
-                    out.add(m);
-                }
-            }
-        }
-        return out;
-    }
-
-    /** Ghi lại toàn bộ thành phần blend. Danh sách rỗng = bỏ blend. Có thành phần thì ít nhất 2, tổng đúng 100%. */
-    public void setBlend(int variantId, List<BlendPart> parts) throws SQLException {
-        if (parts.size() == 1) throw new IllegalArgumentException("Blend cần ít nhất 2 thành phần");
-        if (parts.size() > 10) throw new IllegalArgumentException("Tối đa 10 thành phần");
-        java.math.BigDecimal total = java.math.BigDecimal.ZERO;
-        for (int i = 0; i < parts.size(); i++) {
-            BlendPart p = parts.get(i);
-            if (p.percent() == null || p.percent().signum() <= 0 || p.percent().compareTo(new java.math.BigDecimal("100")) > 0) {
-                throw new IllegalArgumentException("Thành phần " + (i + 1) + ": tỉ lệ phải từ 0 đến 100%");
-            }
-            if (p.regionId() == null && p.varietyId() == null) {
-                throw new IllegalArgumentException("Thành phần " + (i + 1) + ": chọn ít nhất vùng trồng hoặc giống");
-            }
-            if (p.note() != null && p.note().length() > 150) {
-                throw new IllegalArgumentException("Thành phần " + (i + 1) + ": ghi chú tối đa 150 ký tự");
-            }
-            total = total.add(p.percent());
-        }
-        if (!parts.isEmpty() && total.compareTo(new java.math.BigDecimal("100")) != 0) {
-            throw new IllegalArgumentException("Tổng tỉ lệ các thành phần phải bằng 100%, hiện là " + total.stripTrailingZeros().toPlainString() + "%");
-        }
-        try (Connection connection = DaoSupport.openConnection()) {
-            connection.setAutoCommit(false);
-            try {
-                try (PreparedStatement del = connection.prepareStatement(
-                        "DELETE FROM variant_blend_components WHERE variant_id = ?")) {
-                    del.setInt(1, variantId);
-                    del.executeUpdate();
-                }
-                try (PreparedStatement ins = connection.prepareStatement("""
-                        INSERT INTO variant_blend_components (variant_id, component_no, region_id, variety_id, process_id, percent, note)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """)) {
-                    for (int i = 0; i < parts.size(); i++) {
-                        BlendPart p = parts.get(i);
-                        ins.setInt(1, variantId);
-                        ins.setInt(2, i + 1);
-                        ins.setObject(3, p.regionId(), java.sql.Types.INTEGER);
-                        ins.setObject(4, p.varietyId(), java.sql.Types.INTEGER);
-                        ins.setObject(5, p.processId(), java.sql.Types.INTEGER);
-                        ins.setBigDecimal(6, p.percent());
-                        ins.setString(7, p.note());
-                        ins.addBatch();
-                    }
-                    ins.executeBatch();
-                }
-                connection.commit();
-            } catch (SQLException | RuntimeException e) {
-                connection.rollback();
-                throw e;
-            }
-        }
-    }
 }

@@ -25,7 +25,8 @@ public class SupplierCapabilityDAO {
     static {
         // Vùng trồng: kèm tên tỉnh cho dễ phân biệt
         PARTS.put("REGION", new Part("supplier_regions", "region_id", """
-                SELECT r.region_id AS id, r.region_name || ' (' || p.province_name || ')' AS name
+                SELECT r.region_id AS id, r.region_name || ' (' || p.province_name || ')' AS name,
+                       r.province_id   -- 13/12 NCC tại vùng chỉ chọn vùng trong tỉnh của địa chỉ
                 FROM growing_regions r JOIN provinces p ON p.province_id = r.province_id
                 ORDER BY p.province_name, r.region_name"""));
         PARTS.put("SPECIES", new Part("supplier_species", "species_id",
@@ -69,6 +70,7 @@ public class SupplierCapabilityDAO {
                         .stream().map(r -> r.get("id")).toList());
             }
             Map<String, Object> data = new LinkedHashMap<>();
+            data.put("regionRule", regionRule(con, supplierId));
             data.put("forms", forms);
             data.put("options", options);
             data.put("selected", selected);
@@ -101,6 +103,20 @@ public class SupplierCapabilityDAO {
             throw new IllegalArgumentException("Chưa đủ thông tin, còn thiếu: " + String.join(", ", missing));
         }
         try (Connection con = InventorySupport.open()) {
+            // 13/12 NCC tại vùng: vùng trồng phải thuộc tỉnh trong địa chỉ NCC
+            Map<String, Object> rule = regionRule(con, supplierId);
+            if (Boolean.TRUE.equals(rule.get("locked"))) {
+                Object pid = rule.get("provinceId");
+                for (Integer regionId : chosen.getOrDefault("REGION", List.of())) {
+                    Map<String, Object> r = InventorySupport.one(con,
+                            "SELECT region_name, province_id FROM growing_regions WHERE region_id = ?", regionId);
+                    if (r == null || !String.valueOf(pid).equals(String.valueOf(r.get("provinceId")))) {
+                        throw new IllegalArgumentException("NCC tại vùng chỉ chọn vùng trồng thuộc " + rule.get("provinceName")
+                                + " (tỉnh trong địa chỉ). " + (r == null ? "" : r.get("regionName") + " ở tỉnh khác. ")
+                                + "Nếu NCC mua cà phê từ tỉnh khác thì đổi loại NCC sang Trung gian.");
+                    }
+                }
+            }
             InventorySupport.inTransaction(con, c -> {
                 InventorySupport.exec(c, "UPDATE suppliers SET supplies_whole_bean = ?, supplies_ground = ? WHERE supplier_id = ?",
                         wholeBean, ground, supplierId);
@@ -127,7 +143,29 @@ public class SupplierCapabilityDAO {
         }
     }
 
-    /** Tóm tắt cho cột "Cung cấp" ở danh sách NCC: supplier_id -> {wholeBean, ground, regions, species, ...}. */
+    /**
+     * 13/12 Quy tắc chọn vùng trồng theo loại NCC + địa chỉ:
+     * {type, provinceId, provinceName, locked}. locked = NCC tại vùng đã chọn tỉnh ở địa chỉ
+     * -> chỉ chọn vùng trồng của tỉnh đó. Trung gian chọn vùng ở nhiều tỉnh.
+     */
+    private static Map<String, Object> regionRule(Connection con, int supplierId) throws SQLException {
+        Map<String, Object> r = InventorySupport.one(con, """
+                SELECT s.supplier_type AS type, s.province_id, p.province_name
+                FROM suppliers s LEFT JOIN provinces p ON p.province_id = s.province_id
+                WHERE s.supplier_id = ?""", supplierId);
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (r == null) return out;
+        out.put("type", r.get("type"));
+        out.put("provinceId", r.get("provinceId"));
+        out.put("provinceName", r.get("provinceName"));
+        out.put("locked", "LOCAL".equals(r.get("type")) && r.get("provinceId") != null);
+        return out;
+    }
+
+    /**
+     * Tóm tắt cho cột "Cung cấp" ở danh sách NCC: supplier_id -> {wholeBean, ground, regions, species, ...}.
+     * 13/12 thêm missing = phần còn thiếu (v_supplier_status); thiếu thì NCC chưa gắn được vào sản phẩm.
+     */
     public Map<Object, Map<String, Object>> summary() throws SQLException {
         try (Connection con = InventorySupport.open()) {
             List<Map<String, Object>> rows = InventorySupport.list(con, """
@@ -137,7 +175,9 @@ public class SupplierCapabilityDAO {
                            (SELECT count(*) FROM supplier_varieties x WHERE x.supplier_id = s.supplier_id) AS varieties,
                            (SELECT count(*) FROM supplier_processes x WHERE x.supplier_id = s.supplier_id) AS processes,
                            (SELECT count(*) FROM supplier_roast_levels x WHERE x.supplier_id = s.supplier_id) AS roasts,
-                           (SELECT count(*) FROM supplier_grind_sizes x WHERE x.supplier_id = s.supplier_id) AS grinds
+                           (SELECT count(*) FROM supplier_grind_sizes x WHERE x.supplier_id = s.supplier_id) AS grinds,
+                           (SELECT array_to_string(v.missing, ', ') FROM v_supplier_status v
+                            WHERE v.supplier_id = s.supplier_id) AS missing
                     FROM suppliers s""");
             Map<Object, Map<String, Object>> map = new LinkedHashMap<>();
             for (Map<String, Object> r : rows) map.put(r.get("supplierId"), r);

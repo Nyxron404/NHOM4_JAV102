@@ -510,3 +510,13 @@ select.hl-score { height: 38px; min-width: 64px; padding: 0 6px; border: 1px sol
 .hl-subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .hl-subtab { padding: 10px 16px; border: 1px solid var(--c-line); border-radius: 2px; background: #fff; color: var(--c-ink); font-weight: bold; text-decoration: none; }
 .hl-subtab.active { background: var(--c-espresso); border-color: var(--c-espresso); color: #fff; }
+
+/* 13/12 Tình trạng thông tin NCC: đủ thì gắn được vào sản phẩm, thiếu thì chưa */
+.hl-badge-ok   { background: var(--c-ok-bg);  color: var(--c-ok);  border: 1px solid var(--c-ok-line); }
+.hl-badge-warn { background: var(--c-bad-bg); color: var(--c-bad); border: 1px solid var(--c-bad-line); white-space: normal; }
+
+/* 13/12 Thẻ Vùng trồng: giải thích quy tắc theo loại NCC + địa chỉ */
+.cap-note { font-size: 13px; color: var(--c-muted); margin: 0 0 10px; line-height: 1.5; }
+.cap-note a { color: var(--c-brand); text-decoration: underline; }
+.cap-warn { font-size: 13px; color: var(--c-warn); background: var(--c-warn-bg); border: 1px solid var(--c-warn-line);
+    border-radius: 2px; padding: 6px 10px; margin: 0 0 10px; }

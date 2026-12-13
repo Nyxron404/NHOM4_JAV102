@@ -184,7 +184,7 @@ public class InventoryDAO {
             // + hóa đơn nhập và nhà cung cấp của lô
             return one(connection, """
                     SELECT s.lot_id, s.lot_code, l.qr_url, s.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name,
-                           COALESCE(l.weight_g, p.weight_g) AS weight_g,   -- 12/12: khối lượng nằm ở lô (biến thể để trống)
+                           l.weight_g AS weight_g,   -- 13/12: cột product_variants.weight_g đã xóa, khối lượng nằm ở lô
                            s.roast_date, s.expiry_date, s.unit_cost,
                            s.expiry_date - (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS days_left,
                            pil.quantity AS imported_qty, s.quantity_on_hand,
@@ -483,7 +483,7 @@ public class InventoryDAO {
             return one(connection, """
                     SELECT s.lot_id, s.lot_code, l.qr_url, pr.product_name, pr.qr_token, v.variant_name,
                            gr.region_name, pv.province_name, cv.variety_name, pm.process_name, rl.roast_name,
-                           COALESCE(l.weight_g, p.weight_g) AS weight_g, g.grind_name,   -- 12/12: khối lượng nằm ở lô
+                           l.weight_g AS weight_g, g.grind_name,   -- 13/12: khối lượng nằm ở lô (cột biến thể đã xóa)
                            s.roast_date, s.expiry_date,
                            fr.grind_date, fr.is_whole_bean, fr.age_days, fr.freshness, fr.freshness_label, fr.next_change_date,
                            fr.sell_by_date,   -- 12/12 hạn bán
@@ -519,7 +519,7 @@ public class InventoryDAO {
     }
 
     /**
-     * 12/12 Hộ chiếu lô (công khai): thành phần blend của biến thể + công thức pha.
+     * 12/12 Hộ chiếu lô (công khai): thành phần blend (13/12: của sản phẩm blend) + công thức pha.
      * Nguyên hạt: mọi cách pha, kèm cỡ xay nên dùng. Xay sẵn: cách pha hợp cỡ xay của túi (v_variant_brew). Gợi ý nổi bật lên đầu.
      */
     public Map<String, Object> lotPassport(int variantId, int grindSizeId, boolean wholeBean) throws SQLException {
@@ -527,12 +527,13 @@ public class InventoryDAO {
         try (Connection connection = open()) {
             m.put("blend", list(connection, """
                     SELECT b.percent, gr.region_name, pv.province_name, cv.variety_name, pm.process_name, b.note
-                    FROM variant_blend_components b
+                    FROM product_blend_components b      -- 13/12 blend khai ở cấp sản phẩm (sản phẩm loại BLEND)
+                    JOIN product_variants v ON v.product_id = b.product_id
                     LEFT JOIN growing_regions gr ON gr.region_id = b.region_id
                     LEFT JOIN provinces pv ON pv.province_id = gr.province_id
                     LEFT JOIN coffee_varieties cv ON cv.variety_id = b.variety_id
                     LEFT JOIN processing_methods pm ON pm.process_id = b.process_id
-                    WHERE b.variant_id = ? ORDER BY b.component_no
+                    WHERE v.variant_id = ? ORDER BY b.component_no
                     """, variantId));
             m.put("brew", list(connection, """
                     SELECT vb.method_name, vb.coffee_water_ratio, vb.water_temp_c, vb.brew_time, vb.note,

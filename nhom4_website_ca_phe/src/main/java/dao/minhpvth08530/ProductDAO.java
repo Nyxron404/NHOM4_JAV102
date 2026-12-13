@@ -33,7 +33,10 @@ public class ProductDAO {
      */
     private static final String SELECT = """
             SELECT p.product_id, p.product_code, p.product_name, p.description, p.qr_token,
-                   p.status, p.created_at, p.species_id, p.region_id,
+                   p.status, p.created_at, p.species_id, p.region_id, p.product_type, p.short_code,
+                   -- 13/12 số NCC dùng được (đủ thông tin, đúng vùng) của sản phẩm
+                   (SELECT COUNT(*) FROM product_suppliers x
+                    WHERE x.product_id = p.product_id AND fn_supplier_usable(x.supplier_id, x.product_id)) AS supplier_count,
                    MIN(cs.species_name) AS species_name, MIN(gr.region_name) AS region_name,
                    COUNT(v.variant_id) AS variant_count,
                    COUNT(v.variant_id) FILTER (WHERE v.status = 'ACTIVE') AS active_variant_count,
@@ -223,16 +226,24 @@ public class ProductDAO {
         }
     }
 
-    /** UC55 - Thêm sản phẩm (loài + vùng bắt buộc); qr_token sinh ngẫu nhiên cho trang QR của sản phẩm. */
+    /**
+     * UC55 - Thêm sản phẩm; qr_token sinh ngẫu nhiên cho trang QR của sản phẩm.
+     * 13/12 Loại: SINGLE (một vùng, bắt buộc loài + vùng) hoặc BLEND (không loài / vùng, khai thành phần sau).
+     * Mã ngắn (đầu mã biến thể, VD CD) do trigger product_short_code tự đặt.
+     */
     public int insert(Product product) throws SQLException {
-        if (product.getSpeciesId() == null || product.getRegionId() == null) {
+        boolean blend = "BLEND".equals(product.getProductType());
+        if (blend) {
+            product.setSpeciesId(null);
+            product.setRegionId(null);
+        } else if (product.getSpeciesId() == null || product.getRegionId() == null) {
             throw new IllegalArgumentException("Chọn loài cà phê và vùng trồng");
         }
         String name = DaoSupport.requiredText(product.getProductName(), "Tên sản phẩm", 200);
         String description = DaoSupport.optionalText(product.getDescription(), "Mô tả", 5000);
         String sql = """
-                INSERT INTO products (product_code, product_name, description, qr_token, species_id, region_id)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO products (product_code, product_name, description, qr_token, species_id, region_id, product_type)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """;
         try (Connection connection = DaoSupport.openConnection()) {
           // Mã nhóm để trống -> tự tạo theo tên (VD "Cà phê Robusta Khe Sanh" -> "ROBUSTA-KHE-SANH")
@@ -244,8 +255,9 @@ public class ProductDAO {
             statement.setString(2, name);
             statement.setString(3, description);
             statement.setString(4, newQrToken());
-            statement.setInt(5, product.getSpeciesId());
-            statement.setInt(6, product.getRegionId());
+            DaoSupport.setNullableInt(statement, 5, product.getSpeciesId());
+            DaoSupport.setNullableInt(statement, 6, product.getRegionId());
+            statement.setString(7, blend ? "BLEND" : "SINGLE");
             statement.executeUpdate();
             try (ResultSet keys = statement.getGeneratedKeys()) {
                 keys.next();
@@ -261,15 +273,33 @@ public class ProductDAO {
      * và không đổi được loài nếu đã có biến thể mang giống của loài khác.
      */
     public boolean update(Product product) throws SQLException {
-        String code = DaoSupport.code(product.getProductCode(), "Mã sản phẩm");
+        // 13/12 mã sản phẩm ẩn khỏi form: không gửi thì giữ mã đang có
+        String code = product.getProductCode() == null || product.getProductCode().isBlank() ? null
+                : DaoSupport.code(product.getProductCode(), "Mã sản phẩm");
         String name = DaoSupport.requiredText(product.getProductName(), "Tên sản phẩm", 200);
         String description = DaoSupport.optionalText(product.getDescription(), "Mô tả", 5000);
-        boolean holding = ProductVariantDAO.HOLDING_PRODUCT_CODE.equals(code);   // "Hàng chờ phân loại": không có loài / vùng
-        if (!holding && (product.getSpeciesId() == null || product.getRegionId() == null)) {
-            throw new IllegalArgumentException("Chọn loài cà phê và vùng trồng");
-        }
         int id = product.getProductId();
         try (Connection connection = DaoSupport.openConnection()) {
+            // "Hàng chờ phân loại": không có loài / vùng (xét theo mã đang lưu khi form không gửi mã)
+            boolean holding = DaoSupport.exists(connection,
+                    "SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND product_code = ?)",
+                    id, ProductVariantDAO.HOLDING_PRODUCT_CODE)
+                    || ProductVariantDAO.HOLDING_PRODUCT_CODE.equals(code);
+            // 13/12 loại sản phẩm (một vùng / blend) chỉ đổi được khi chưa có biến thể
+            String currentType = DaoSupport.exists(connection,
+                    "SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ? AND product_type = 'BLEND')", id) ? "BLEND" : "SINGLE";
+            String type = product.getProductType() == null ? currentType : product.getProductType();
+            if (!type.equals(currentType) && DaoSupport.exists(connection,
+                    "SELECT EXISTS (SELECT 1 FROM product_variants WHERE product_id = ?)", id)) {
+                throw new IllegalStateException("Sản phẩm đã có biến thể, không đổi được loại một vùng / blend");
+            }
+            boolean blend = "BLEND".equals(type);
+            if (blend) {
+                product.setSpeciesId(null);
+                product.setRegionId(null);
+            } else if (!holding && (product.getSpeciesId() == null || product.getRegionId() == null)) {
+                throw new IllegalArgumentException("Chọn loài cà phê và vùng trồng");
+            }
             return DaoSupport.inTransaction(connection, c -> {
                 boolean changesOrigin = DaoSupport.exists(c, """
                         SELECT EXISTS (SELECT 1 FROM products WHERE product_id = ?
@@ -293,9 +323,13 @@ public class ProductDAO {
                 }
                 int changed = DaoSupport.update(c, """
                         UPDATE products
-                        SET product_code = ?, product_name = ?, description = ?, species_id = ?, region_id = ?
+                        SET product_code = COALESCE(?, product_code), product_name = ?, description = ?, species_id = ?, region_id = ?,
+                            product_type = ?
                         WHERE product_id = ?
-                        """, code, name, description, product.getSpeciesId(), product.getRegionId(), id);
+                        """, code, name, description, product.getSpeciesId(), product.getRegionId(), type, id);
+                if (blend) DaoSupport.update(c, "DELETE FROM product_suppliers WHERE product_id = ? AND NOT EXISTS "
+                        + "(SELECT 1 FROM product_blend_components b WHERE b.product_id = ?)", id, id);
+                // 13/12 (rà soát 3.1) đổi vùng / loài không tự bỏ NCC: NCC khác vùng vẫn giữ, tab NCC cảnh báo
                 // Vùng của biến thể luôn kế thừa từ sản phẩm; khi chuyển về sản phẩm chờ phân loại
                 // (region_id = NULL) cũng phải xóa vùng cũ khỏi các biến thể nháp.
                 DaoSupport.update(c, "UPDATE product_variants SET region_id = ? WHERE product_id = ?",
@@ -381,6 +415,9 @@ public class ProductDAO {
         product.setCreatedAt(DaoSupport.getTime(resultSet, "created_at"));
         product.setSpeciesId(DaoSupport.getNullableInt(resultSet, "species_id"));
         product.setRegionId(DaoSupport.getNullableInt(resultSet, "region_id"));
+        product.setProductType(resultSet.getString("product_type"));
+        product.setShortCode(resultSet.getString("short_code"));
+        product.setSupplierCount(resultSet.getInt("supplier_count"));
         product.setSpeciesName(resultSet.getString("species_name"));
         product.setRegionName(resultSet.getString("region_name"));
         product.setVariantCount(resultSet.getInt("variant_count"));

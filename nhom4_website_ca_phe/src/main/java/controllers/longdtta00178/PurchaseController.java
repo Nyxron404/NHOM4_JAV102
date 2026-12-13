@@ -5,6 +5,7 @@ import controllers.minhpvth08530.BaseController;
 import controllers.minhpvth08530.InvoiceImageStorage;
 import dao.longdtta00178.PurchaseDAO;
 import dao.minhpvth08530.InvoiceImageHashDAO;
+import dao.minhpvth08530.ProductSupplierDAO;
 import jakarta.servlet.annotation.MultipartConfig;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,6 +36,7 @@ import java.util.Map;
  * POST action=updateLots  lotIds=1,2,3 variantId expiryDate roastDate salePrice (bỏ trống = giữ nguyên)
  * POST action=split       lotId quantity expiryDate roastDate
  * POST action=receiveNote lineId note issue=1|0: ghi chú nhận hàng (12/12). Khi tạo phiếu: receiveNote[], receiveIssue[]
+ * POST action=linkSupplier variantId supplierId: 13/12 rà soát 3.1 nút "Thêm NCC này vào sản phẩm"
  * </pre>
  */
 @WebServlet("/api/nhap-hang")
@@ -97,6 +99,11 @@ public class PurchaseController extends BaseController {
                 dao.setReceiveNote(Long.parseLong(need(request, "lineId")), text(request, "note"),
                         "1".equals(text(request, "issue")));
                 return ok("Đã lưu ghi chú nhận hàng");
+            }
+            case "linkSupplier" -> {     // 13/12 rà soát 3.1: biến thể chưa thuộc NCC của phiếu -> thêm NCC vào sản phẩm
+                int productId = dao.productOfVariant(requiredInt(request, "variantId", "biến thể"));
+                new ProductSupplierDAO().add(productId, requiredInt(request, "supplierId", "nhà cung cấp"));
+                return ok("Đã thêm NCC vào sản phẩm", "productId", productId);
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ");
         }

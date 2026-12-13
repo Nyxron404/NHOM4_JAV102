@@ -17,11 +17,9 @@ import java.util.Map;
  * <pre>
  * GET  /api/variants?productId=&amp;status=   danh sách biến thể (UC59)
  * GET  /api/variants?id=                      chi tiết kèm phương pháp pha, nốt hương, ảnh
- * GET  /api/variants?supplierAttrs=           vùng/giống/sơ chế/rang NCC đang chào bán (lọc gợi ý)
  * GET  /api/variants?weightStockOf=           tồn theo khối lượng + tồn tối thiểu + cờ tồn thấp / hết hàng
  * GET  /api/variants?lotsOf=                  danh sách lô của biến thể + giá bán từng lô
  * GET  /api/variants?lotHistoryOf=            lịch sử giá của lô
- * GET  /api/variants?blendOf=                 thành phần blend của biến thể (12/12)
  * GET  /api/variants?flavorEstimateOf=        điểm vị ước tính theo loài, giống, sơ chế, rang, độ cao (12/12)
  * POST /api/variants action=
  *      create (UC60) | update (UC61) | delete (UC62) | complete (UC63)
@@ -29,11 +27,12 @@ import java.util.Map;
  *      assign field=variety|process|roastLevel valueId= (vùng trồng lấy theo sản phẩm)
  *      addForm id=&lt;variant_id&gt;&amp;grindSizeId=   thêm dạng nguyên hạt / cỡ xay khác, chép thuộc tính (12/12)
  *      brewMethods brewMethodId=..&amp;note_{id}=.. (UC70)
- *      blend regionId[] varietyId[] processId[] percent[] note[] (cùng độ dài; rỗng = bỏ blend) (12/12)
  *      flavorProfile aromaScore..aftertasteScore, flavorNoteId=.. (UC71)
  *      lotPrice id=&lt;lot_id&gt;&amp;salePrice=&amp;reason=&amp;note=&amp;effectiveAt=   đổi giá / hẹn giờ đổi giá lô
  *      lotPriceCancel id=&lt;lot_price_id&gt;                     hủy giá hẹn giờ chưa đến hạn
- * create / update / complete nhận grindSizeId. Khối lượng nằm ở lots.weight_g; tồn tối thiểu lưu theo variant_id + weight_g.
+ * create / update / complete nhận varietyId, processId, roastLevelId, grindSizeId, displayName (13/12: không nhận mã / tên,
+ * DB tự sinh; thuộc tính phải được NCC của sản phẩm khai). Thành phần blend nay ở cấp sản phẩm (/api/products action=blend).
+ * Khối lượng nằm ở lots.weight_g; tồn tối thiểu lưu theo variant_id + weight_g.
  * </pre>
  */
 @WebServlet("/api/variants")
@@ -55,10 +54,6 @@ public class VariantController extends BaseController {
 
     @Override
     protected Object handleGet(HttpServletRequest request) throws Exception {
-        Integer supplierAttrs = optionalInt(request, "supplierAttrs");
-        if (supplierAttrs != null) {
-            return variantDAO.supplierAttributes(supplierAttrs);
-        }
         Integer weightStockOf = optionalInt(request, "weightStockOf");
         if (weightStockOf != null) {
             return variantDAO.findWeightStock(weightStockOf);
@@ -72,11 +67,6 @@ public class VariantController extends BaseController {
         if (flavorEstimateOf != null) {
             found(variantDAO.findById(flavorEstimateOf), "biến thể");
             return variantDAO.flavorEstimate(flavorEstimateOf);
-        }
-        Integer blendOf = optionalInt(request, "blendOf");      // 12/12 thành phần blend
-        if (blendOf != null) {
-            found(variantDAO.findById(blendOf), "biến thể");
-            return variantDAO.findBlend(blendOf);
         }
         String lotHistory = text(request, "lotHistoryOf");
         if (lotHistory != null) {
@@ -96,10 +86,6 @@ public class VariantController extends BaseController {
         if ("create".equals(action)) {
             ProductVariant variant = read(request);
             variant.setProductId(requiredInt(request, "productId", "sản phẩm"));
-            variant.setRegionId(optionalInt(request, "regionId"));
-            variant.setVarietyId(optionalInt(request, "varietyId"));
-            variant.setProcessId(optionalInt(request, "processId"));
-            variant.setRoastLevelId(optionalInt(request, "roastLevelId"));
             int id = variantDAO.insert(variant);
             ProductVariant created = variantDAO.findById(id);
             String message = created.getStatus() == VariantStatus.ACTIVE
@@ -160,10 +146,6 @@ public class VariantController extends BaseController {
                 ProductVariant variant = read(request);
                 variant.setVariantId(id);
                 variant.setProductId(optionalInt(request, "productId"));   // chuyển khỏi sản phẩm "Hàng chờ phân loại"
-                variant.setRegionId(optionalInt(request, "regionId"));
-                variant.setVarietyId(optionalInt(request, "varietyId"));
-                variant.setProcessId(optionalInt(request, "processId"));
-                variant.setRoastLevelId(optionalInt(request, "roastLevelId"));
                 variantDAO.completeDraft(variant);
                 return ok("Đã hoàn thiện thông tin biến thể nháp");
             }
@@ -198,31 +180,6 @@ public class VariantController extends BaseController {
                 variantDAO.setBrewMethods(id, notes);
                 return ok("Đã lưu " + notes.size() + " phương pháp pha cho biến thể");
             }
-            case "blend" -> {
-                found(variantDAO.findById(id), "biến thể");
-                String[] percents = request.getParameterValues("percent");
-                List<ProductVariantDAO.BlendPart> parts = new ArrayList<>();
-                if (percents != null) {
-                    String[] regions = request.getParameterValues("regionId");
-                    String[] varieties = request.getParameterValues("varietyId");
-                    String[] processes = request.getParameterValues("processId");
-                    String[] notes = request.getParameterValues("note");
-                    for (int i = 0; i < percents.length; i++) {
-                        java.math.BigDecimal pct;
-                        try {
-                            pct = new java.math.BigDecimal(percents[i].strip().replace(',', '.'));
-                        } catch (NumberFormatException e) {
-                            throw new IllegalArgumentException("Thành phần " + (i + 1) + ": tỉ lệ không hợp lệ");
-                        }
-                        String note = at(notes, i);
-                        parts.add(new ProductVariantDAO.BlendPart(intAt(regions, i), intAt(varieties, i), intAt(processes, i),
-                                pct, note == null || note.isBlank() ? null : note.strip()));
-                    }
-                }
-                variantDAO.setBlend(id, parts);
-                return ok(parts.isEmpty() ? "Đã bỏ thành phần blend, biến thể là cà phê đơn nguồn"
-                        : "Đã lưu " + parts.size() + " thành phần blend");
-            }
             case "flavorProfile" -> {
                 ProductVariant scores = new ProductVariant();
                 scores.setVariantId(id);
@@ -244,15 +201,6 @@ public class VariantController extends BaseController {
             }
             default -> throw new IllegalArgumentException("Thao tác không hợp lệ: " + action);
         }
-    }
-
-    private static String at(String[] values, int i) {
-        return values == null || i >= values.length ? null : values[i];
-    }
-
-    private static Integer intAt(String[] values, int i) {
-        String v = at(values, i);
-        return v == null || v.isBlank() ? null : Integer.valueOf(v.strip());
     }
 
     private Object assign(HttpServletRequest request, int id) throws Exception {
@@ -283,13 +231,17 @@ public class VariantController extends BaseController {
         return ok("Đã gán " + label + " cho biến thể");
     }
 
-    /** Trường chung của create / update / complete: mã, tên, độ xay. Khối lượng và tồn tối thiểu quản lý theo lô. */
+    /**
+     * Trường chung của create / update / complete (13/12): giống, sơ chế, mức rang, dạng, tên hiển thị.
+     * Mã và tên do DB tự sinh. Khối lượng và tồn tối thiểu quản lý theo lô.
+     */
     private static ProductVariant read(HttpServletRequest request) {
         ProductVariant variant = new ProductVariant();
-        variant.setVariantCode(text(request, "variantCode"));
-        variant.setVariantName(text(request, "variantName"));
+        variant.setVarietyId(optionalInt(request, "varietyId"));
+        variant.setProcessId(optionalInt(request, "processId"));
+        variant.setRoastLevelId(optionalInt(request, "roastLevelId"));
         variant.setGrindSizeId(optionalInt(request, "grindSizeId"));
-        variant.setCodeHint(text(request, "codeHint"));
+        variant.setDisplayName(text(request, "displayName"));
         return variant;
     }
 }

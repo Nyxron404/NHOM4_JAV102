@@ -17,7 +17,8 @@ public class SupplierDAO extends BaseDAO {
 
     // Các cột dùng chung cho mọi câu SELECT
     private static final String COLUMNS =
-            "supplier_id, supplier_code, supplier_name, tax_code, address, phone, email, status";
+            "supplier_id, supplier_code, supplier_name, tax_code, address, phone, email, status, supplier_type,"
+            + " province_id, ward_code, street_address";   // 13/12 địa chỉ chọn tỉnh / phường-xã
 
     // [Sửa 1] NCC hệ thống TON-DAU-KY (do migration tạo, dùng cho khai báo tồn đầu kỳ) không phải NCC thật:
     // ẩn khỏi danh sách, không cho xem / sửa / đổi trạng thái / xóa. Điều kiện này được nối vào mọi câu SQL bên dưới.
@@ -78,11 +79,14 @@ public class SupplierDAO extends BaseDAO {
     // 3. Thêm mới
     public int insert(Supplier s) throws SQLException {
         // [Bỏ MST] không ghi cột tax_code nữa (cột vẫn còn trong CSDL, để trống)
-        String sql = "INSERT INTO suppliers (supplier_code, supplier_name, address, phone, email, status) "
-                + "VALUES (?, ?, ?, ?, ?, ?) RETURNING supplier_id";
+        // 13/12 mã NCC để trống -> trigger supplier_defaults tự sinh NCC-001, NCC-002...
+        String sql = "INSERT INTO suppliers (supplier_code, supplier_name, address, phone, email, status, supplier_type, "
+                + "province_id, ward_code, street_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING supplier_id";
         try (Connection con = open();
                 PreparedStatement ps = con.prepareStatement(sql)) {
             setValues(ps, s);
+            ps.setString(7, typeOf(s));
+            setAddressParts(ps, 8, s);
             return returningId(ps);
         }
     }
@@ -91,12 +95,16 @@ public class SupplierDAO extends BaseDAO {
     // 4. Cập nhật
     public boolean update(Supplier s) throws SQLException {
         // [Bỏ MST] không cập nhật tax_code -> giá trị cũ (nếu có) giữ nguyên trong CSDL
-        String sql = "UPDATE suppliers SET supplier_code = ?, supplier_name = ?, address = ?, "
-                + "phone = ?, email = ?, status = ? WHERE supplier_id = ?" + NOT_SYSTEM;   // [Sửa 1] sửa NCC hệ thống -> 0 dòng -> 404
+        // 13/12 form không còn ô mã: mã trống thì giữ mã cũ
+        String sql = "UPDATE suppliers SET supplier_code = COALESCE(?, supplier_code), supplier_name = ?, address = ?, "
+                + "phone = ?, email = ?, status = ?, supplier_type = ?, province_id = ?, ward_code = ?, street_address = ? "
+                + "WHERE supplier_id = ?" + NOT_SYSTEM;   // [Sửa 1] sửa NCC hệ thống -> 0 dòng -> 404
         try (Connection con = open();
                 PreparedStatement ps = con.prepareStatement(sql)) {
             setValues(ps, s);
-            ps.setInt(7, s.getSupplierId());
+            ps.setString(7, typeOf(s));
+            setAddressParts(ps, 8, s);
+            ps.setInt(11, s.getSupplierId());
             return ps.executeUpdate() > 0;
         }
     }
@@ -162,6 +170,38 @@ public class SupplierDAO extends BaseDAO {
         ps.setString(6, (s.getStatus() == null ? ActiveStatus.ACTIVE : s.getStatus()).name());
     }
 
+    // 13/12 Tỉnh, phường/xã, số nhà - đường (3 tham số liền nhau từ vị trí i)
+    private void setAddressParts(PreparedStatement ps, int i, Supplier s) throws SQLException {
+        if (s.getProvinceId() == null) ps.setNull(i, java.sql.Types.INTEGER);
+        else ps.setInt(i, s.getProvinceId());
+        setString(ps, i + 1, s.getWardCode());
+        setString(ps, i + 2, s.getStreetAddress());
+    }
+
+    /** 13/12 Phường / xã / đặc khu của 1 tỉnh (ô chọn ở form NCC). */
+    public List<Map<String, Object>> wardsOf(int provinceId) throws SQLException {
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (Connection con = open();
+                PreparedStatement ps = con.prepareStatement(
+                        "SELECT ward_code, ward_name FROM wards WHERE province_id = ? ORDER BY ward_type DESC, ward_name")) {
+            ps.setInt(1, provinceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("value", rs.getString(1));
+                    m.put("text", rs.getString(2));
+                    list.add(m);
+                }
+            }
+        }
+        return list;
+    }
+
+    // 13/12 Loại NCC: tại vùng (mặc định) / trung gian
+    private static String typeOf(Supplier s) {
+        return "DISTRIBUTOR".equals(s.getSupplierType()) ? "DISTRIBUTOR" : "LOCAL";
+    }
+
     // Đọc 1 dòng thành đối tượng Supplier
     private Supplier mapRow(ResultSet rs) throws SQLException {
         Supplier s = new Supplier();
@@ -173,6 +213,10 @@ public class SupplierDAO extends BaseDAO {
         s.setPhone(rs.getString("phone"));
         s.setEmail(rs.getString("email"));
         s.setStatus(ActiveStatus.valueOf(rs.getString("status")));
+        s.setSupplierType(rs.getString("supplier_type"));
+        s.setProvinceId((Integer) rs.getObject("province_id"));
+        s.setWardCode(rs.getString("ward_code"));
+        s.setStreetAddress(rs.getString("street_address"));
         return s;
     }
 }

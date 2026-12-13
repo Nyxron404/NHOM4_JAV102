@@ -118,6 +118,8 @@ const provinceOptions = (data) => (data.provinces || []).map(p => ({ value: p.pr
 const speciesOptions = (data) => (data.speciesList || []).map(s => ({ value: s.speciesId, text: s.speciesName }));
 // 2 trạng thái hợp tác của nhà cung cấp
 const STATUS_OPTIONS = [{ value: "ACTIVE", text: "Đang hợp tác" }, { value: "INACTIVE", text: "Ngừng hợp tác" }];
+// 13/12 Loại NCC (form thêm / sửa NCC)
+const SUPPLIER_TYPE_OPTIONS = [{ value: "LOCAL", text: "Tại vùng" }, { value: "DISTRIBUTOR", text: "Trung gian" }];
 // Ô Mô tả dùng chung cho nhiều danh mục
 const descriptionField = { name: "description", label: "Mô tả", type: "textarea", span2: true };
 
@@ -668,17 +670,24 @@ const CATALOGS = {
         // Bộ lọc theo trạng thái hợp tác
         filters: [{ name: "status", all: "Tất cả trạng thái", options: () => STATUS_OPTIONS }],
         fields: [
-            { name: "supplierCode", label: "Mã NCC", required: true, max: 40, upper: true, placeholder: "VD: NCC_CAUDAT", hint: "Chữ IN HOA không dấu, số, _ - ." },
+            // 13/12 Mã NCC tự sinh khi lưu (NCC-001, NCC-002...), không nhập tay
             { name: "supplierName", label: "Tên nhà cung cấp", required: true, max: 200, placeholder: "VD: Công ty TNHH Cà phê Cầu Đất" },
             // [Bỏ MST] bỏ ô mã số thuế (cửa hàng không quản lý thuế)
             { name: "phone", label: "Số điện thoại", max: 20, placeholder: "VD: 0912345678" },
             { name: "email", label: "Email", type: "email", max: 255, placeholder: "VD: lienhe@ncc.vn" },
             { name: "status", label: "Trạng thái", type: "select", options: () => STATUS_OPTIONS, default: "ACTIVE" },
-            { name: "address", label: "Địa chỉ", max: 255, span2: true },
+            // 13/12 Loại NCC: tại vùng chỉ khai vùng trồng trong 1 tỉnh; trung gian (công ty mua lại) khai được nhiều tỉnh
+            { name: "supplierType", label: "Loại NCC", type: "select", options: () => SUPPLIER_TYPE_OPTIONS, default: "LOCAL",
+              hint: "Tại vùng: HTX / cơ sở ở vùng trồng, chỉ chọn vùng trồng cùng tỉnh với địa chỉ. Trung gian: công ty mua lại, chọn vùng ở nhiều tỉnh" },
+            // 13/12 Địa chỉ: chọn tỉnh/thành -> phường/xã (3.321 đơn vị sau sắp xếp 01/07/2025), nhập tay số nhà / đường
+            { name: "provinceId", label: "Tỉnh/thành", type: "select", required: true, options: provinceOptions, placeholder: "-- Chọn tỉnh/thành --" },
+            { name: "wardCode", label: "Phường/xã", type: "select", required: true, options: () => [], placeholder: "-- Chọn tỉnh/thành trước --" },
+            { name: "streetAddress", label: "Số nhà, đường, thôn", max: 200, span2: true, placeholder: "VD: 12 Nguyễn Văn Linh, thôn 3" },
         ],
         columns: [
             { title: "Mã", html: r => `<span class="hl-code">${esc(r.supplierCode)}</span>` },
             { title: "Nhà cung cấp", cls: "hl-wide", html: r => nameWithNote(r.supplierName, r.address) },   // [Giao diện gọn] cột tên rộng hơn
+            { title: "Loại", html: r => `<span class="hl-badge">${esc(SUPPLIER_TYPE_TEXT[r.supplierType] || "Tại vùng")}</span>` },
             {
                 title: "Liên hệ", html: r => (r.phone || r.email)
                     ? (r.phone ? `<div>${esc(r.phone)}</div>` : "") + (r.email ? `<div class="hl-muted">${esc(r.email)}</div>` : "")
@@ -721,6 +730,9 @@ const state = {
 // UC Xem danh sách: mở 1 danh mục với bộ lọc lấy từ địa chỉ
 async function openList(key, filters) {
     const cat = CATALOGS[key];
+    // 13/12 #nha-cung-cap?edit=5: mở thẳng form sửa (từ màn Thông tin cung cấp)
+    const editId = Number(filters.edit) || null;
+    delete filters.edit;
     // Đổi sang danh mục khác thì đóng form đang mở
     if (state.key !== key) closeForm();
     state.key = key;
@@ -744,6 +756,10 @@ async function openList(key, filters) {
         + `<th class="hl-act">Thao tác</th></tr>`;
 
     await loadList();
+    if (editId) {
+        history.replaceState(null, "", "#" + key);
+        openForm(editId);
+    }
 }
 
 // Tải danh sách từ Servlet rồi vẽ bảng
@@ -902,6 +918,9 @@ function renderForm(item, flavor, flavorRequired) {
         toggle();
     }
 
+    // 13/12 Form NCC: phường/xã tải theo tỉnh đã chọn
+    setupWardSelect(fields, item);
+
     // Ô có upper: tự đổi chữ in hoa ngay khi gõ, giữ vị trí con trỏ
     $("#form-fields").querySelectorAll("input.hl-upper").forEach(input =>
         input.addEventListener("input", () => {
@@ -909,6 +928,48 @@ function renderForm(item, flavor, flavorRequired) {
             input.value = input.value.toUpperCase();
             input.setSelectionRange(pos, pos);
         }));
+}
+
+/**
+ * 13/12 Ô Phường/xã của form NCC: đổi tỉnh thì tải danh sách phường/xã của tỉnh đó (dữ liệu cứng trong bảng wards).
+ * NCC cũ chưa chọn tỉnh: địa chỉ chữ cũ chép sang ô số nhà để người dùng sửa lại cho đúng.
+ */
+const wardCache = {};
+function setupWardSelect(fields, item) {
+    const province = fields.querySelector("#f-provinceId");
+    const ward = fields.querySelector("#f-wardCode");
+    if (!province || !ward) return;
+    ward.closest("[data-field]").querySelector(".hl-hint")?.remove();   // bỏ chữ "Chưa có dữ liệu" của ô chọn rỗng
+    const street = fields.querySelector("#f-streetAddress");
+    if (street && !item.provinceId && !item.streetAddress && item.address) {
+        street.value = item.address;
+        const box = street.closest("[data-field]");
+        box.querySelector(".hl-hint")?.remove();
+        box.insertAdjacentHTML("beforeend", `<small class="hl-hint">Địa chỉ cũ chép vào đây. Chọn tỉnh, phường/xã rồi chỉ giữ số nhà, đường.</small>`);
+    }
+    const load = async (keep) => {
+        const pid = province.value;
+        if (!pid) {
+            ward.innerHTML = `<option value="">-- Chọn tỉnh/thành trước --</option>`;
+            ward.disabled = true;
+            return;
+        }
+        ward.disabled = true;
+        ward.innerHTML = `<option value="">Đang tải...</option>`;
+        if (!wardCache[pid]) {
+            const { status, body } = await api(state.key, { action: "wards", provinceId: pid });
+            if (status !== 200) {
+                ward.innerHTML = `<option value="">Không tải được phường/xã</option>`;
+                return;
+            }
+            wardCache[pid] = body.items || [];
+        }
+        if (province.value !== pid) return;   // đã đổi tỉnh khác trong lúc tải
+        ward.innerHTML = optionsHtml(wardCache[pid], keep, `-- Chọn phường/xã (${wardCache[pid].length}) --`);
+        ward.disabled = false;
+    };
+    province.addEventListener("change", () => load(""));
+    load(item.wardCode || "");
 }
 
 // UC Thêm (id = null) / UC Sửa (có id): mở form
@@ -992,13 +1053,15 @@ async function saveForm(event) {
     // Thành công -> đóng form, báo xanh, tải lại danh sách
     if (status === 200) {
         // [Thông tin cung cấp NCC] vừa THÊM NCC mới -> tìm NCC theo mã rồi mở thẳng màn hình chọn thông tin cung cấp
-        const newSupplierCode = state.key === "nha-cung-cap" && !state.editingId
-            ? $("#item-form").elements.supplierCode.value.trim().toUpperCase() : null;
+        // 13/12 mã NCC tự sinh nên tìm theo tên, lấy NCC mới nhất trùng tên
+        const newSupplierName = state.key === "nha-cung-cap" && !state.editingId
+            ? $("#item-form").elements.supplierName.value.trim() : null;
         closeForm();
         showAlert("success", body.message);
-        if (newSupplierCode) {
-            const found = await api("nha-cung-cap", { q: newSupplierCode });
-            const created = (found.body.items || []).find(x => x.supplierCode === newSupplierCode);
+        if (newSupplierName) {
+            const found = await api("nha-cung-cap", { q: newSupplierName });
+            const created = (found.body.items || []).filter(x => x.supplierName === newSupplierName)
+                .sort((a, b) => b.supplierId - a.supplierId)[0];
             if (created) {
                 flash = { type: "success", message: body.message + ". Hãy chọn những gì NCC này cung cấp rồi bấm Lưu." };
                 location.hash = "#nha-cung-cap/thong-tin?id=" + created.supplierId;
@@ -1299,9 +1362,22 @@ $("#score-form").addEventListener("submit", async (e) => {
 const CAP_PARTS = [["REGION", "Vùng trồng", '<i class="bi bi-geo-alt"></i>'], ["SPECIES", "Loài cà phê", '<i class="bi bi-flower1"></i>'], ["VARIETY", "Giống cà phê", '<i class="bi bi-tree"></i>'],
     ["PROCESS", "Phương pháp sơ chế", '<i class="bi bi-droplet"></i>'], ["ROAST", "Mức rang", '<i class="bi bi-fire"></i>'], ["GRIND", "Độ xay", '<i class="bi bi-gear"></i>']];
 
-/** Ô tóm tắt ở danh sách NCC: dạng hàng + số mục từng phần; còn trống thì nhắc "Chưa khai báo". */
+// 13/12 Loại NCC
+const SUPPLIER_TYPE_TEXT = { LOCAL: "Tại vùng", DISTRIBUTOR: "Trung gian" };
+
+/**
+ * Ô tóm tắt ở danh sách NCC: dạng hàng + số mục từng phần; còn trống thì nhắc "Chưa khai báo".
+ * 13/12 Nhãn Đủ thông tin / Thiếu ...: NCC thiếu thông tin chưa gắn được vào sản phẩm, chưa nhập hàng được.
+ */
 function capSummary(s) {
     if (!s) return muted("Chưa khai báo");
+    const state = s.missing
+        ? `<div><span class="hl-badge hl-badge-warn" title="Chưa gắn được vào sản phẩm, chưa nhập hàng được">Thiếu ${esc(s.missing)}</span></div>`
+        : `<div><span class="hl-badge hl-badge-ok">Đủ thông tin</span></div>`;
+    return state + capSummaryBody(s);
+}
+
+function capSummaryBody(s) {
     const forms = [s.wholeBean ? "Nguyên hạt" : "", s.ground ? "Xay sẵn" : ""].filter(Boolean).join(", ");
     const parts = [[s.regions, "vùng"], [s.species, "loài"], [s.varieties, "giống"], [s.processes, "sơ chế"], [s.roasts, "mức rang"]]
         .filter(([n]) => Number(n) > 0).map(([n, t]) => `${n} ${t}`);
@@ -1323,8 +1399,33 @@ async function openCaps(id) {
     // selected: đổi sang Set để tra nhanh
     for (const k of Object.keys(capData.selected)) capData.selected[k] = new Set(capData.selected[k].map(Number));
     $("#cap-title").textContent = `Thông tin cung cấp của “${body.supplier.supplierName}”`;
-    setCapDirty(false);
+    // 13/12 NCC tại vùng: bỏ các vùng đã chọn nằm ngoài tỉnh của địa chỉ (lưu lại mới có hiệu lực)
+    const outside = (capData.options.REGION || []).filter(o => !regionAllowed(o) && capData.selected.REGION.has(Number(o.id)));
+    outside.forEach(o => capData.selected.REGION.delete(Number(o.id)));
+    capData.droppedRegions = outside.map(o => o.name);
+    setCapDirty(outside.length > 0);
     renderCaps();
+}
+
+/** 13/12 NCC tại vùng có tỉnh trong địa chỉ: chỉ chọn vùng trồng của tỉnh đó. */
+function regionAllowed(o) {
+    const rule = capData.regionRule || {};
+    return !rule.locked || String(o.provinceId) === String(rule.provinceId);
+}
+
+/** Dòng giải thích trên thẻ Vùng trồng theo loại NCC. */
+function regionNote(count) {
+    const rule = capData.regionRule || {};
+    const edit = `<a href="#nha-cung-cap" data-edit-supplier>sửa địa chỉ hoặc loại NCC</a>`;
+    let note;
+    if (rule.type !== "LOCAL") note = "NCC trung gian: chọn được vùng trồng ở nhiều tỉnh.";
+    else if (!rule.provinceId) note = `NCC tại vùng chưa có tỉnh trong địa chỉ nên chưa lọc được vùng trồng. Hãy ${edit}.`;
+    else if (!count) note = `${esc(rule.provinceName)} chưa có vùng trồng nào. NCC tại vùng chỉ chọn vùng trồng cùng tỉnh với địa chỉ.
+        Nếu NCC mua cà phê từ tỉnh khác thì ${edit} sang Trung gian; nếu tỉnh có vùng trồng mới thì thêm ở mục Vùng trồng.`;
+    else note = `NCC tại vùng ở ${esc(rule.provinceName)}: chỉ hiện vùng trồng của ${esc(rule.provinceName)}.`;
+    const dropped = (capData.droppedRegions || []).length
+        ? `<div class="cap-warn"><i class="bi bi-exclamation-triangle"></i> Đã bỏ ${capData.droppedRegions.map(esc).join(", ")} vì khác tỉnh với địa chỉ. Bấm Lưu để cập nhật.</div>` : "";
+    return `<p class="cap-note">${note}</p>${dropped}`;
 }
 
 /** 1 chip bấm chọn: data-part / data-id để biết lưu vào đâu. */
@@ -1356,6 +1457,10 @@ function renderCaps() {
     for (const [part, label, icon] of parts) {
         let items = opt[part] || [];
         let empty = "Danh mục chưa có dữ liệu.";
+        if (part === "REGION") {
+            items = items.filter(regionAllowed);
+            empty = "";
+        }
         if (part === "VARIETY") {
             // Giống: chỉ hiện giống của loài đã chọn, nhóm theo loài
             items = items.filter(o => sel.SPECIES.has(Number(o.groupId)));
@@ -1363,11 +1468,11 @@ function renderCaps() {
         }
         const count = sel[part].size;
         const chips = (list) => `<div class="hl-chips">${list.map(o => chip(part, o.id, o.name, sel[part].has(Number(o.id)))).join("")}</div>`;
-        const body = !items.length ? `<p class="cap-empty">${empty}</p>`
+        const body = (part === "REGION" ? regionNote(items.length) : "") + (!items.length ? (empty ? `<p class="cap-empty">${empty}</p>` : "")
             : part === "VARIETY"
                 ? [...new Set(items.map(o => o.groupName))].map(g =>
                     `<div class="hl-chip-group"><small>${esc(g)}</small>${chips(items.filter(o => o.groupName === g))}</div>`).join("")
-                : chips(items);
+                : chips(items));
         html += `<section class="cap-card ${count ? "" : "is-empty"}"><header><h3>${icon} ${label}</h3>
             <span class="cap-count ${count ? "on" : ""}">${count ? `Đã chọn ${count}` : "Chưa khai báo"}</span></header>${body}</section>`;
     }
@@ -1406,6 +1511,13 @@ function updateCapSaveBar() {
 
 // Bấm chip / thẻ dạng hàng: chỉ đổi trên màn hình (chưa lưu), rồi vẽ lại
 $("#cap-body").addEventListener("click", (e) => {
+    // 13/12 link "sửa địa chỉ hoặc loại NCC" ở thẻ Vùng trồng
+    const edit = e.target.closest("[data-edit-supplier]");
+    if (edit) {
+        e.preventDefault();
+        location.hash = "#nha-cung-cap?edit=" + capData.supplier.supplierId;
+        return;
+    }
     const b = e.target.closest("button.hl-chip, button.cap-form");
     if (!b) return;
     const part = b.dataset.part, id = Number(b.dataset.id), sel = capData.selected;

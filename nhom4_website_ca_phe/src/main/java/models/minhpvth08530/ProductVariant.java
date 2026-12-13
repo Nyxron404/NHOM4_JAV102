@@ -45,8 +45,10 @@ public class ProductVariant {
     private String grindName;
     /** Đã có phiếu nhập / hóa đơn: khóa vùng, giống, sơ chế, mức rang và độ xay. */
     private Boolean traded;
-    /** Chỉ nhận từ request: nguồn sinh mã khi để trống mã (tên hiển thị). Không lưu DB. */
-    private String codeHint;
+    /** 13/12 Tên bán hàng tự đặt; null = tên tự ghép (variant_name do trigger variant_rules sinh). */
+    private String displayName;
+    /** 13/12 Loại sản phẩm cha: SINGLE (một vùng) / BLEND. */
+    private String productType;
     private Boolean wholeBean;
     /** Tồn hiện tại (túi), từ v_variant_stock. */
     private Integer quantityOnHand;
@@ -81,10 +83,21 @@ public class ProductVariant {
         return grindSizeId != null;
     }
 
-    /** Đủ vùng (từ sản phẩm), giống, sơ chế, rang + độ xay thì mới được rời trạng thái DRAFT. */
+    /**
+     * Đủ thông tin để rời trạng thái DRAFT: SP một vùng = vùng (từ sản phẩm), giống, sơ chế, rang + dạng;
+     * 13/12 SP blend = rang + dạng (vùng, giống, sơ chế nằm ở thành phần blend của sản phẩm).
+     */
     public boolean isComplete() {
+        if ("BLEND".equals(productType)) {
+            return roastLevelId != null && hasPackInfo();
+        }
         return hasCoffeeInfo() && hasPackInfo();
     }
+
+    public String getDisplayName() { return displayName; }
+    public void setDisplayName(String displayName) { this.displayName = displayName; }
+    public String getProductType() { return productType; }
+    public void setProductType(String productType) { this.productType = productType; }
 
     public Integer getVariantId() { return variantId; }
     public void setVariantId(Integer variantId) { this.variantId = variantId; }
@@ -138,8 +151,6 @@ public class ProductVariant {
     public void setMinStockLevel(Integer minStockLevel) { this.minStockLevel = minStockLevel; }
     public Boolean getTraded() { return traded; }
     public void setTraded(Boolean traded) { this.traded = traded; }
-    public String getCodeHint() { return codeHint; }
-    public void setCodeHint(String codeHint) { this.codeHint = codeHint; }
     public String getGrindName() { return grindName; }
     public void setGrindName(String grindName) { this.grindName = grindName; }
     public Boolean getWholeBean() { return wholeBean; }
@@ -162,14 +173,6 @@ public class ProductVariant {
     public void setCurrentPrice(java.math.BigDecimal currentPrice) { this.currentPrice = currentPrice; }
     public String getPriceByWeight() { return priceByWeight; }
     public void setPriceByWeight(String priceByWeight) { this.priceByWeight = priceByWeight; }
-
-    /**
-     * Tên hiển thị = variant_name: đã là tên đầy đủ (tên gốc + giống + sơ chế), ghép sẵn khi lưu
-     * nên mọi màn hình (POS, hóa đơn, kho, báo cáo) đọc thẳng variant_name là đúng.
-     */
-    public String getDisplayName() {
-        return variantName;
-    }
 
     /** Dòng mô tả: vùng · mức rang · độ xay; khối lượng được hiển thị theo từng lô. */
     public String getSubLine() {

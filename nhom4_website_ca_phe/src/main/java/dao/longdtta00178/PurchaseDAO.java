@@ -103,7 +103,11 @@ public class PurchaseDAO {
             m.put("variants", rows(con, """
                     SELECT v.variant_id AS id, v.variant_code AS code, v.variant_name AS name, NULL::int AS weight_g, v.status,   -- 13/12 cột đã bỏ
                            p.product_name, rl.roast_name, g.grind_name, pm.process_name,
-                           COALESCE(g.is_whole_bean, true) AS whole_bean   -- 12/12: nguyên hạt thì khóa ô ngày xay
+                           COALESCE(g.is_whole_bean, true) AS whole_bean,  -- 12/12: nguyên hạt thì khóa ô ngày xay
+                           v.product_id, p.product_code = 'CHO-PHAN-LOAI' AS holding,
+                           -- 13/12 rà soát 3.1: NCC của sản phẩm, để cảnh báo biến thể không thuộc NCC của phiếu
+                           (SELECT string_agg(ps.supplier_id::text, ',') FROM product_suppliers ps
+                            WHERE ps.product_id = v.product_id) AS supplier_ids
                     FROM product_variants v JOIN products p ON p.product_id = v.product_id
                     LEFT JOIN roast_levels rl ON rl.roast_level_id = v.roast_level_id
                     LEFT JOIN grind_sizes g ON g.grind_size_id = v.grind_size_id
@@ -118,6 +122,15 @@ public class PurchaseDAO {
             m.put("pendingLots", ((Number) rows(con, "SELECT COUNT(*) AS n FROM v_lot_pending").get(0).get("n")).intValue());
         }
         return m;
+    }
+
+    /** 13/12 Sản phẩm của biến thể (nút thêm NCC vào sản phẩm ở trang nhập hàng). */
+    public int productOfVariant(int variantId) throws SQLException {
+        try (Connection con = connect()) {
+            List<Map<String, Object>> r = rows(con, "SELECT product_id FROM product_variants WHERE variant_id = ?", variantId);
+            if (r.isEmpty()) throw new IllegalArgumentException("Không tìm thấy biến thể");
+            return ((Number) r.get(0).values().iterator().next()).intValue();
+        }
     }
 
     // =================================================================== danh sách / chi tiết phiếu
@@ -399,7 +412,7 @@ public class PurchaseDAO {
                 INSERT INTO suppliers (supplier_code, supplier_name, address, phone, status)
                 VALUES (?, ?, ?, ?, 'ACTIVE') RETURNING supplier_id
                 """)) {
-            ps.setString(1, "NCC-" + LocalDateTime.now(VN).format(DateTimeFormatter.ofPattern("yyMMddHHmmss")));
+            ps.setString(1, null);   // 13/12 mã NCC do trigger supplier_defaults sinh (NCC-001...)
             ps.setString(2, name);
             ps.setString(3, address);
             ps.setString(4, phone);

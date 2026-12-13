@@ -238,6 +238,7 @@ public abstract class BaseController extends HttpServlet {
             return 500;
         }
         return switch (state) {
+            case "P0001" -> 400;   // 13/12 RAISE EXCEPTION của trigger / hàm nghiệp vụ: thông báo tiếng Việt cho người dùng
             case "23505", "23503" -> 409;
             case "23514", "23502", "22001", "22003", "22P02" -> 400;
             case "08001", "08006", "08004", "28P01", "3D000" -> 503;
@@ -246,6 +247,13 @@ public abstract class BaseController extends HttpServlet {
     }
 
     private static String sqlMessage(SQLException exception) {
+        // 13/12 Quy tắc nghiệp vụ trong DB (VD chặn NCC lệch vùng, thuộc tính NCC chưa khai): hiện đúng câu báo
+        if ("P0001".equals(exception.getSQLState())) {
+            if (exception instanceof org.postgresql.util.PSQLException pg && pg.getServerErrorMessage() != null) {
+                return pg.getServerErrorMessage().getMessage();
+            }
+            return String.valueOf(exception.getMessage()).replaceFirst("^ERROR:\\s*", "").split("\\R")[0];
+        }
         String text = String.valueOf(exception.getMessage());
         for (String[] pair : CONSTRAINT_MESSAGES) {
             if (text.contains(pair[0])) {

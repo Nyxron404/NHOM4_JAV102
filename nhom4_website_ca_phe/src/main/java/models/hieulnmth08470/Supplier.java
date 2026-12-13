@@ -30,6 +30,23 @@ public class Supplier {
 
     public Supplier() {}
 
+    /** 13/12 Loại NCC: LOCAL = tại vùng (vùng trồng trong 1 tỉnh), DISTRIBUTOR = trung gian. */
+    private String supplierType = "LOCAL";
+
+    /** 13/12 Địa chỉ có cấu trúc: tỉnh/thành + phường/xã (bảng wards) + số nhà, đường. address = bản ghép đầy đủ (trigger). */
+    private Integer provinceId;
+    private String wardCode;
+    private String streetAddress;
+
+    public Integer getProvinceId() { return provinceId; }
+    public void setProvinceId(Integer provinceId) { this.provinceId = provinceId; }
+    public String getWardCode() { return wardCode; }
+    public void setWardCode(String wardCode) { this.wardCode = wardCode; }
+    public String getStreetAddress() { return streetAddress; }
+    public void setStreetAddress(String streetAddress) { this.streetAddress = streetAddress; }
+
+    public String getSupplierType() { return supplierType; }
+    public void setSupplierType(String supplierType) { this.supplierType = supplierType; }
     public Integer getSupplierId() { return supplierId; }
     public void setSupplierId(Integer supplierId) { this.supplierId = supplierId; }
     public String getSupplierCode() { return supplierCode; }

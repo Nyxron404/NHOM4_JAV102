@@ -32,6 +32,10 @@
     ];
     // Thuộc tính nhập ở biến thể (vùng trồng lấy theo sản phẩm)
     const VATTRS = ATTRS.filter((a) => a.key !== "regionId");
+    // 13/12 Loại NCC và trang Danh mục NCC (cập nhật thông tin cung cấp)
+    const SUPPLIER_TYPE = { LOCAL: "Tại vùng", DISTRIBUTOR: "Trung gian" };
+    const NCC_PAGE = "../hieulnmth08470/hieulnmth08470.html#nha-cung-cap";
+    const isBlend = (p) => !!p && p.productType === "BLEND";
 
     const state = {
         lookups: null,
@@ -45,6 +49,10 @@
         variantStatus: "",
         variantId: null,
         variant: null,
+        suppliers: [],          // 13/12 NCC của sản phẩm đang chọn
+        supplierChoices: { options: [], incomplete: [] },
+        allowed: null,          // 13/12 giống / sơ chế / rang / dạng NCC của sản phẩm đã khai
+        blend: [],              // 13/12 thành phần blend của sản phẩm (loại Blend)
         tab: "info",
         // Lô của biến thể đang chọn (giá bán theo lô)
         lots: [],
@@ -97,69 +105,29 @@
         return item ? item.name : null;
     }
 
-    // ---- Tên biến thể (phương án "lưu tên đầy đủ"): variant_name = tên gốc + giống + sơ chế, ghép sẵn khi lưu.
-    // Cùng thuật toán với dao/minhpvth08530/VariantNames.java.
-    const normText = (t) => String(t ?? "").normalize("NFC").toLowerCase().trim().replace(/\s+/g, " ");
-
-    /** Tên lưu = tên gốc + giống + sơ chế; phần đã có thì không thêm, nối chồng "Robusta" + "Robusta TR4". */
-    function composeName(base, varietyName, processName) {
-        let name = String(base ?? "").trim().replace(/\s+/g, " ");
-        for (const part of [varietyName, processName]) {
-            if (!part || normText(name).includes(normText(part))) continue;
-            const nw = name ? name.split(" ") : [];
-            const pw = part.trim().split(/\s+/);
-            let k = Math.min(nw.length, pw.length);
-            while (k > 0 && normText(nw.slice(-k).join(" ")) !== normText(pw.slice(0, k).join(" "))) k--;
-            const rest = pw.slice(k);
-            if (rest.length) name = (name + " " + rest.join(" ")).trim();
-        }
-        return name;
+    /**
+     * 13/12 Thuộc tính nhập ở biến thể theo loại sản phẩm: một vùng = giống, sơ chế, mức rang, dạng;
+     * blend = mức rang, dạng (vùng, giống, sơ chế nằm ở thành phần blend của sản phẩm).
+     */
+    function variantAttrs(product) {
+        return isBlend(product)
+            ? VATTRS.filter((a) => a.key === "roastLevelId").concat(PACK_ATTRS)
+            : VATTRS.concat(PACK_ATTRS);
     }
 
-    /** Tách tên gốc: bỏ đuôi "giống sơ chế" / "giống" / "sơ chế". */
-    function baseOfName(name, varietyName, processName) {
-        const text = String(name ?? "").trim().replace(/\s+/g, " ");
-        const suffixes = [];
-        if (varietyName && processName) suffixes.push(varietyName + " " + processName);
-        if (varietyName) suffixes.push(varietyName);
-        if (processName) suffixes.push(processName);
-        for (const suffix of suffixes) {
-            const s = suffix.trim().replace(/\s+/g, " ");
-            if (normText(text).endsWith(" " + normText(s))) return text.slice(0, text.length - s.length).trim();
-        }
-        return text;
+    /** 13/12 Tên tự ghép, giống hàm DB fn_variant_auto_name: SP + giống + sơ chế + mức rang + ", " + dạng. */
+    function autoVariantName(product, v) {
+        const lower = (t) => (t ? t.toLowerCase() : null);
+        const head = [product?.productName, lookupName("varieties", v.varietyId), lookupName("processes", v.processId),
+            lower(lookupName("roastLevels", v.roastLevelId))].filter(Boolean).join(" ");
+        const grind = lower(lookupName("grindSizes", v.grindSizeId));
+        return head + (grind ? ", " + grind : "");
     }
 
-    /** Tên còn đúng là tên tự sinh (người dùng chưa tự sửa)? */
-    function isAutoName(name, varietyName, processName) {
-        const current = String(name ?? "").trim().replace(/\s+/g, " ");
-        return composeName(baseOfName(current, varietyName, processName), varietyName, processName) === current;
-    }
-
-    /** Tên gốc để sinh lại: cắt từ chữ giống / sơ chế đầu tiên trở đi (VD "Cà phê Cầu Đất Bourbon Đặc Biệt" -> "Cà phê Cầu Đất"). */
-    function stripAttrs(name) {
-        const text = String(name ?? "").trim().replace(/\s+/g, " ");
-        const lower = normText(text);
-        let cut = text.length;
-        [...(state.lookups.varieties || []), ...(state.lookups.processes || [])].forEach((item) => {
-            const i = (" " + lower + " ").indexOf(" " + normText(item.name) + " ");
-            if (i >= 0 && i < cut) cut = i;
-        });
-        const base = text.slice(0, cut).trim();
-        return base || text;
-    }
-
-    const varietyOf = (v) => v.varietyName ?? lookupName("varieties", v.varietyId);
-    const processOf = (v) => v.processName ?? lookupName("processes", v.processId);
 
     /** Tên hiển thị = variant_name (đã đầy đủ) — giống hệt POS, hóa đơn, kho, báo cáo. */
     function fullName(v) {
         return v.variantName || "";
-    }
-
-    /** Tên do người dùng tự đặt, không còn khớp giống / sơ chế hiện tại. */
-    function nameMismatch(v) {
-        return !!(varietyOf(v) || processOf(v)) && !isAutoName(v.variantName, varietyOf(v), processOf(v));
     }
 
     /** Dòng mô tả = vùng · mức rang · độ xay (khối lượng nằm ở từng lô). */
@@ -184,17 +152,8 @@
         return all.filter((x) => speciesOf.get(Number(x.id)) === Number(product.speciesId));
     }
 
-    const LOCK_NOTE = `Biến thể đã có phiếu nhập / hóa đơn nên <b>khóa giống, sơ chế, mức rang và độ xay</b>.
-        Cần loại khác thì <b>thêm biến thể mới</b>.`;
-
-    /** Ô độ xay dùng chung cho form sửa / hoàn thiện biến thể. */
-    function packFields(v, { required = false, locked = false } = {}) {
-        const req = required ? ' <span class="req">*</span>' : "";
-        const lock = locked ? "disabled" : "";
-        return `
-          <div class="field"><label>Độ xay${req}</label>
-            <select name="grindSizeId" ${lock}>${options(state.lookups.grindSizes, v?.grindSizeId, "— Chọn —")}</select></div>`;
-    }
+    const LOCK_NOTE = `Biến thể đã có phiếu nhập / hóa đơn nên <b>khóa giống, sơ chế, mức rang và dạng</b>,
+        chỉ sửa được tên hiển thị. Cần loại khác thì <b>thêm biến thể mới</b>.`;
 
     /** Ô bị khóa (disabled) không có trong FormData -> gửi lại giá trị cũ của biến thể. */
     function keepLocked(fields, v) {
@@ -349,54 +308,6 @@
         });
     }
 
-    /**
-     * Tạo mã tự động từ tên: bỏ dấu, viết hoa, khoảng trắng -> "-", bỏ chữ "CÀ PHÊ"/"CAFE" ở đầu.
-     * VD "Cà phê Arabica Cầu Đất" -> "ARABICA-CAU-DAT". Server cũng tự tạo + chống trùng nếu để trống.
-     */
-    function autoCode(text) {
-        return String(text || "")
-            .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "D")
-            .toUpperCase()
-            .replace(/^\s*(CA\s+PHE|CAFE|COFFEE)\s+/, "")
-            .replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "")
-            .slice(0, 40).replace(/-+$/, "");
-    }
-
-    /**
-     * Mã biến thể theo quy tắc (Kai chốt 10/12): <SP>-<giống><sơ chế>-<R><X>, VD "CD-BW-12".
-     * SP = chữ đầu mỗi phần mã sản phẩm; giống = chữ đầu mỗi từ, giữ số (TR4 -> T4); sơ chế = chữ đầu;
-     * R = mức rang (đếm từ 1 theo danh mục), X = độ xay (đếm từ 0: 0 nguyên hạt ... 3 xay mịn).
-     * Cùng thuật toán với dao/minhpvth08530/VariantCodes.java. Chưa đủ thông tin -> "".
-     */
-    function initials(text, max) {
-        return String(text || "")
-            .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "D").toUpperCase()
-            .split(/[^A-Z0-9]+/).filter(Boolean)
-            .map((w) => w[0] + w.slice(1).replace(/[^0-9]/g, "")).join("").slice(0, max);
-    }
-
-    function ruleCode(productCode, v) {
-        const rank = (list, id) => (state.lookups[list] || []).findIndex((x) => String(x.id) === String(id ?? ""));
-        const r = rank("roastLevels", v.roastLevelId);
-        const x = rank("grindSizes", v.grindSizeId);
-        const sp = initials(productCode, 4);
-        const attrs = initials(lookupName("varieties", v.varietyId), 3) + initials(lookupName("processes", v.processId), 1);
-        if (!sp || !v.varietyId || !v.processId || r < 0 || x < 0) return "";
-        return `${sp}-${attrs}-${r + 1}${x}`;
-    }
-
-    /** Ô mã tự điền theo ô tên cho đến khi người dùng tự sửa mã. */
-    function bindAutoCode(form, nameField, codeField, build) {
-        const name = $(`[name=${nameField}]`, form);
-        const code = $(`[name=${codeField}]`, form);
-        if (!name || !code) return;
-        let touched = code.value.trim() !== "";
-        code.addEventListener("input", () => { touched = code.value.trim() !== ""; });
-        const fill = () => { if (!touched) code.value = (build ? build() : autoCode(name.value)); };
-        name.addEventListener("input", fill);
-        form.addEventListener("change", fill);
-    }
-
     function formToObject(formData) {
         const data = {};
         for (const [key, value] of formData.entries()) {
@@ -430,6 +341,7 @@
             [p.outOfStockCount, "biến thể hết hàng"],
             [p.lowStockCount, "biến thể sắp hết"],
             [p.draftVariantCount, "biến thể nháp"],
+            [p.supplierCount === 0 ? 1 : 0, "chưa có nhà cung cấp"],   // 13/12
         ].filter(([n]) => n > 0);
     }
 
@@ -522,6 +434,10 @@
             const data = await api("products", { params: { id: state.productId } });
             state.product = data.product;
             state.variants = data.variants;
+            state.suppliers = data.suppliers || [];
+            state.supplierChoices = data.supplierChoices || { options: [], incomplete: [] };
+            state.allowed = data.allowed || null;
+            state.blend = data.blend || [];
         } catch (e) {
             state.productId = null;
             state.product = null;
@@ -535,31 +451,46 @@
         renderMain();
     }
 
-    /** Thêm / sửa sản phẩm: Tên | Loài | Vùng trồng | Mã | Mô tả. Tên = "Cà phê + loài + vùng", mã = "LOÀI-VÙNG". */
+    /**
+     * Thêm / sửa sản phẩm. 13/12 Loại: Một vùng (loài + vùng, tên "Cà phê + loài + vùng") hoặc Blend
+     * (không chọn loài / vùng, khai thành phần sau). Loại chỉ đổi được khi sản phẩm chưa có biến thể.
+     */
     function productForm(product) {
         const editing = !!product;
         const lk = state.lookups;
         const holding = product?.productCode === "CHO-PHAN-LOAI";
-        const req = holding ? "" : ' <span class="req">*</span>';
+        const typeLocked = editing && (holding || product.variantCount > 0);
+        const type = product?.productType || "SINGLE";
         const form = openModal({
             title: editing ? "Sửa sản phẩm" : "Thêm sản phẩm",
             submitText: editing ? "Lưu thay đổi" : "Thêm sản phẩm",
             body: `
               <div class="form-grid">
-                <div class="field"><label>Loài cà phê${req}</label>
+                <div class="field full"><label>Loại sản phẩm</label>
+                  <select name="productType" ${typeLocked ? "disabled" : ""}>
+                    <option value="SINGLE" ${type === "SINGLE" ? "selected" : ""}>Một vùng</option>
+                    <option value="BLEND" ${type === "BLEND" ? "selected" : ""}>Blend phối trộn nhiều vùng</option>
+                  </select>
+                  ${typeLocked && !holding ? '<span class="hint">Sản phẩm đã có biến thể nên không đổi loại được</span>' : ""}</div>
+                <div class="field origin-field"><label>Loài cà phê${holding ? "" : ' <span class="req">*</span>'}</label>
                   <select name="speciesId">${options(lk.species, product?.speciesId, "— Chọn —")}</select></div>
-                <div class="field"><label>Vùng trồng${req}</label>
+                <div class="field origin-field"><label>Vùng trồng${holding ? "" : ' <span class="req">*</span>'}</label>
                   <select name="regionId">${options(lk.regions, product?.regionId, "— Chọn —")}</select></div>
-                <div class="field"><label>Tên sản phẩm <span class="req">*</span></label>
-                  <input name="productName" maxlength="200" required value="${esc(product?.productName)}"></div>
-                <div class="field"><label>Mã sản phẩm</label>
-                  <input name="productCode" maxlength="40" value="${esc(product?.productCode)}"></div>
+                <div class="field full"><label>Tên sản phẩm <span class="req">*</span></label>
+                  <input name="productName" maxlength="200" required value="${esc(product?.productName)}">
+                  <span class="hint">${editing ? `Mã ${esc(product.productCode)} giữ nguyên` : "Mã sản phẩm tự sinh theo tên khi lưu"}</span></div>
                 <div class="field full"><label>Mô tả</label>
                   <textarea name="description" placeholder="Giới thiệu ngắn hiển thị trên trang QR">${esc(product?.description)}</textarea></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
-                if (!holding && (!fields.speciesId || !fields.regionId)) throw new Error("Chọn loài cà phê và vùng trồng");
+                const blend = (fields.productType || type) === "BLEND";
+                if (blend) {
+                    delete fields.speciesId;
+                    delete fields.regionId;
+                } else if (!holding && (!fields.speciesId || !fields.regionId)) {
+                    throw new Error("Chọn loài cà phê và vùng trồng");
+                }
                 if (editing) fields.id = product.productId;
                 const result = await post("products", editing ? "update" : "create", fields);
                 await loadProducts();
@@ -569,19 +500,28 @@
         });
         // Tên / mã tự tạo từ loài + vùng; người dùng sửa tay thì giữ nguyên
         const nameInput = $("[name=productName]", form);
-        const codeInput = $("[name=productCode]", form);
-        let nameTouched = editing, codeTouched = editing;
+        const typeSelect = $("[name=productType]", form);
+        let nameTouched = editing;
         nameInput.addEventListener("input", () => { nameTouched = nameInput.value.trim() !== ""; });
-        codeInput.addEventListener("input", () => { codeTouched = codeInput.value.trim() !== ""; });
         const autoFill = () => {
+            const blend = typeSelect.value === "BLEND";
+            $$(".origin-field", form).forEach((el) => { el.hidden = blend; });
+            if (blend) {
+                if (!nameTouched) nameInput.value = "Cà phê Blend ";
+                return;
+            }
             const species = lookupName("species", $("[name=speciesId]", form).value);
             const region = lookupName("regions", $("[name=regionId]", form).value);
             const name = ["Cà phê", species, region].filter(Boolean).join(" ");
             if (!nameTouched && species && region) nameInput.value = name;
-            if (!codeTouched && species && region) codeInput.value = autoCode(`${species} ${region}`);
         };
         $("[name=speciesId]", form).addEventListener("change", autoFill);
         $("[name=regionId]", form).addEventListener("change", autoFill);
+        typeSelect.addEventListener("change", () => {
+            if (!editing) nameTouched = false;
+            autoFill();
+        });
+        $$(".origin-field", form).forEach((el) => { el.hidden = typeSelect.value === "BLEND"; });
     }
 
     function deleteProduct() {
@@ -660,48 +600,74 @@
     }
 
     /**
-     * UC60 - Thêm biến thể (luồng đã chốt):
-     * sản phẩm truyền ngầm; NCC chỉ để lọc gợi ý; tên tự điền bằng tên sản phẩm;
-     * tên hiển thị + dòng mô tả tự tính; mã tự sinh từ tên hiển thị; tồn tối thiểu theo khối lượng.
+     * 13/12 Form biến thể dùng chung cho Thêm / Sửa / Hoàn thiện nháp (gộp Sửa + tab Thông tin cũ).
+     * <ul>
+     *   <li>Một vùng: Giống, Sơ chế, Mức rang, Dạng; Blend: Mức rang, Dạng. Chỉ hiện giá trị mà NCC của sản phẩm
+     *       đã khai (allowed); giống lọc thêm theo loài. NCC không còn ở form biến thể (đã gắn ở cấp sản phẩm).</li>
+     *   <li>Không nhập mã / tên: mã tự sinh (VD CD-01), tên tự ghép; ô Tên hiển thị tùy chọn.</li>
+     *   <li>Biến thể đã nhập / bán: khóa thuộc tính, chỉ sửa tên hiển thị. Nháp: lưu xong đủ thông tin thì mở bán luôn.</li>
+     *   <li>Biến thể ở "Hàng chờ phân loại": chọn sản phẩm đích, thuộc tính nạp theo NCC của sản phẩm đó.</li>
+     * </ul>
      */
-    function variantCreateForm() {
+    function variantForm(v) {
+        const editing = !!v;
         const lk = state.lookups;
-        const p = state.product;
+        const holding = editing && !!state.product.holding;
+        const locked = editing && !!v.traded;
+        let target = holding ? null : state.product;
+        let allowed = holding ? null : state.allowed;
+        let usable = holding ? false : (state.suppliers || []).some((x) => x.usable);
+        const products = (state.products || []).filter((x) => !x.holding)
+            .map((x) => ({ id: x.productId, name: x.productName }));
         const form = openModal({
-            title: "Thêm biến thể",
-            submitText: "Thêm biến thể",
+            title: !editing ? "Thêm biến thể" : v.status === "DRAFT" ? "Hoàn thiện biến thể" : "Sửa biến thể",
+            submitText: !editing ? "Thêm biến thể" : v.status === "DRAFT" ? "Lưu và mở bán" : "Lưu thay đổi",
             wide: true,
             body: `
-              <div class="callout">Thêm vào sản phẩm <b>${esc(p.productName)}</b>${p.regionName ? ` (vùng ${esc(p.regionName)})` : ""}.
-                Chọn đủ giống, sơ chế, mức rang và độ xay thì biến thể được mở bán ngay${p.status !== "ACTIVE" ? " <i>(sản phẩm đang ngừng bán nên sẽ lưu nháp)</i>" : ""};
-                thiếu thì lưu <b>nháp</b>. Khối lượng, giá bán và tồn tối thiểu theo từng lô khi nhập kho.</div>
+              ${locked ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
+              <div id="vfNote"></div>
               <div class="form-grid">
-                <div class="field full"><label>Nhà cung cấp <span class="muted small">(tùy chọn — chỉ để lọc gợi ý)</span></label>
-                  <select name="supplierId" data-nosend>${options(lk.suppliers, null, "— Tất cả —")}</select>
-                  <span class="hint" id="supplierHint"></span></div>
-                ${VATTRS.concat(PACK_ATTRS).map((a) => `
-                  <div class="field"><label>${a.label}</label>
-                    <select name="${a.key}"></select></div>`).join("")}
-                <div class="field"><label>Tên gốc <span class="req">*</span></label>
-                  <input name="baseName" maxlength="200" value="${esc(p.productName)}"></div>
-                <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40">
-                  <span class="hint">Để trống = mã theo quy tắc, VD CD-BW-12 (rang 1-4, xay 0 nguyên hạt … 3 mịn)</span></div>
-                <div class="field full" style="border:1px dashed #d9b98f;background:#fffaf3;border-radius:10px;padding:10px 14px">
-                  <label>Tên biến thể sẽ lưu <span class="muted small">(POS, hóa đơn, kho, báo cáo hiện đúng tên này)</span></label>
-                  <div id="pvName" style="font-size:17px;font-weight:700"></div>
-                  <div class="muted small" id="pvSub"></div>
-                  <div class="muted small" id="pvStatus" style="margin-top:4px"></div></div>
-                <div class="field full" id="altWarn"></div>
+                ${holding ? `<div class="field full"><label>Chuyển sang sản phẩm <span class="req">*</span></label>
+                  <select name="productId">${options(products, null, "— Chọn —")}</select>
+                  <span class="hint">Tên trên hóa đơn nhập: ${esc(v.variantName)}</span></div>` : ""}
+                <div id="vfAttrs" style="display:contents"></div>
+                <div class="field full"><label>Tên hiển thị</label>
+                  <input name="displayName" maxlength="200" value="${esc(v?.displayName || "")}" placeholder="Để trống thì dùng tên tự ghép">
+                  <span class="hint">Chỉ điền khi muốn đặt tên bán hàng riêng</span></div>
+                <div class="field full name-preview"><label>Tên sẽ lưu</label>
+                  <div id="vfName" class="preview-name"></div>
+                  <div class="muted small" id="vfCode"></div></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
-                delete fields.supplierId;
-                delete fields.baseName;
+                if (holding && !fields.productId) throw new Error("Chọn sản phẩm cần chuyển sang");
+                if (!usable) throw new Error("Sản phẩm chưa có nhà cung cấp đủ thông tin. Thêm NCC ở mục Nhà cung cấp trước.");
+                if (locked) keepLocked(fields, v);
+                const attrs = variantAttrs(target);
+                const missing = attrs.filter((a) => !fields[a.key]).map((a) => a.label.toLowerCase());
+                if (editing) {
+                    if (v.status !== "DRAFT" && missing.length) throw new Error("Biến thể đang bán phải đủ " + missing.join(", "));
+                    fields.id = v.variantId;
+                    if (!holding) fields.productId = v.productId;
+                    const result = await post("variants", "update", fields);
+                    if (v.status === "DRAFT") {
+                        if (!missing.length && target.status === "ACTIVE") {
+                            try {
+                                await post("variants", "activate", { id: v.variantId });
+                                result.message = "Đã lưu và mở bán biến thể";
+                            } catch (err) {
+                                result.message = "Đã lưu, chưa mở bán được: " + err.message;
+                            }
+                        } else {
+                            result.message = "Đã lưu nháp" + (missing.length ? ", còn thiếu " + missing.join(", ") : "");
+                        }
+                    }
+                    state.productId = Number(fields.productId) || state.productId;
+                    updateHash();
+                    await afterVariantChange();
+                    return result;
+                }
                 fields.productId = state.productId;
-                fields.variantName = storedName(current());
-                if (!fields.variantName) throw new Error("Tên gốc không được để trống");
-                if (!codeTouched) fields.variantCode = "";   // server sinh mã theo quy tắc CD-BW-12, trùng thì thêm -2, -3
                 const result = await post("variants", "create", fields);
                 state.variantId = result.id;
                 state.tab = "info";
@@ -711,232 +677,135 @@
             },
         });
         const field = (name) => $(`[name=${name}]`, form);
-        let codeTouched = false;
-        let allowed = null;   // giá trị gợi ý theo NCC; null = hiện tất cả
-
-        const storedName = (v) => composeName(v.baseName, lookupName("varieties", v.varietyId),
-                lookupName("processes", v.processId));
         const current = () => {
-            const v = { baseName: field("baseName").value.trim(), regionId: p.regionId };
-            VATTRS.concat(PACK_ATTRS).forEach((a) => { v[a.key] = field(a.key).value || null; });
-            return v;
-        };
-        const refresh = () => {
-            const v = current();
-            $("#pvName", form).textContent = storedName(v) || "—";
-            $("#pvSub", form).textContent = subLine(v) || "(chưa đủ thông tin)";
-            if (!codeTouched) field("variantCode").value = ruleCode(p.productCode, v) || autoCode(storedName(v));
-            const ready = VATTRS.concat(PACK_ATTRS).every((a) => v[a.key]) && p.regionId && p.status === "ACTIVE";
-            $("#pvStatus", form).innerHTML = `Khi lưu: ${badge(ready ? "ACTIVE" : "DRAFT")}`;
-            checkAltitude(v.varietyId);
-        };
-        // 12/12 Cảnh báo lệch độ cao: giống (hoặc loài) có khoảng độ cao phù hợp, vùng của sản phẩm nằm ngoài -> nhắc (không chặn)
-        let lastAltKey = null;
-        const checkAltitude = async (varietyId) => {
-            const key = varietyId + "/" + p.regionId;
-            if (key === lastAltKey) return;
-            lastAltKey = key;
-            const box = $("#altWarn", form);
-            box.innerHTML = "";
-            if (!varietyId || !p.regionId) return;
-            try {
-                const res = await fetch(`${API}/danh-muc/thu-tinh?varietyId=${encodeURIComponent(varietyId)}&regionId=${encodeURIComponent(p.regionId)}`);
-                const data = await res.json();
-                if (lastAltKey === key && data.altitudeWarning) {
-                    box.innerHTML = `<div class="callout"><i class="bi bi-exclamation-triangle"></i> ${esc(data.altitudeWarning)}</div>`;
-                }
-            } catch (err) { /* chỉ là nhắc nhở, lỗi mạng thì bỏ qua */ }
-        };
-        // Giống: chỉ giống thuộc loài của sản phẩm; giống / sơ chế / rang / độ xay lọc thêm theo NCC
-        const fillAttrs = () => {
-            VATTRS.concat(PACK_ATTRS).forEach((a) => {
-                const select = field(a.key);
-                const ids = allowed ? new Set(allowed[a.allowKey] || []) : null;
-                const base = a.key === "varietyId" ? varietiesFor(p) : (lk[a.list] || []);
-                const list = ids ? base.filter((x) => ids.has(Number(x.id))) : base;
-                const keep = select.value && list.some((x) => String(x.id) === select.value) ? select.value : null;
-                select.innerHTML = options(list, keep, "— Chọn —");   // giá trị không còn -> về "Chọn"
+            const val = {};
+            variantAttrs(target).forEach((a) => {
+                const el = field(a.key);
+                val[a.key] = el ? (el.value || null) : null;
             });
+            return val;
         };
-
-        field("supplierId").addEventListener("change", async (e) => {
-            const id = e.target.value;
-            const hint = $("#supplierHint", form);
-            allowed = null;
-            hint.textContent = "";
-            if (id) {
-                try {
-                    const data = await api("variants", { params: { supplierAttrs: id } });
-                    if (data.count > 0) {
-                        allowed = data;
-                        hint.textContent = `Đang lọc theo ${data.count} biến thể nhà cung cấp này đã cung cấp.`;
-                    } else {
-                        hint.textContent = "Nhà cung cấp này chưa có mã hàng nào → hiện tất cả giá trị.";
-                    }
-                } catch (err) {
-                    toast(err.message, "error");
-                }
+        // Ô chọn theo NCC: chỉ giá trị NCC đã khai; giá trị cũ không còn hợp thì vẫn hiện để biết mà đổi
+        const renderAttrs = () => {
+            const box = $("#vfAttrs", form);
+            const note = $("#vfNote", form);
+            if (!target) {
+                box.innerHTML = "";
+                note.innerHTML = "";
+                return;
             }
-            fillAttrs();
-            refresh();
-        });
-        field("variantCode").addEventListener("input", (e) => { codeTouched = e.target.value.trim() !== ""; });
-        form.addEventListener("input", refresh);
-        form.addEventListener("change", refresh);
-        fillAttrs();
-        refresh();
-    }
-
-    function variantEditForm() {
-        const v = state.variant;
-        const locked = !!v.traded;
-        const form = openModal({
-            title: "Sửa biến thể",
-            submitText: "Lưu thay đổi",
-            body: `
-              ${locked ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
-              <div class="form-grid">
-                <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40" value="${esc(v.variantCode)}">
-                  <span class="hint">Xóa trống = mã theo quy tắc${ruleCode(productCodeOf(v.productId), v) ? ` (${esc(ruleCode(productCodeOf(v.productId), v))})` : ""}</span></div>
-                <div class="field"><label>Tên biến thể <span class="req">*</span></label>
-                  <input name="variantName" maxlength="200" value="${esc(v.variantName)}">
-                  <div id="nameWarn"></div></div>
-                <div class="field full"><label>Thuộc sản phẩm</label>
-                  <select name="productId">${state.products.map((p) =>
-                      `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select></div>
-                ${packFields(v, { required: v.status !== "DRAFT", locked })}
-              </div>`,
-            onSubmit: async (formData) => {
-                const fields = keepLocked(formToObject(formData), v);
-                if (v.status !== "DRAFT" && !fields.grindSizeId) {
-                    throw new Error("Biến thể đang bán phải có độ xay");
+            note.innerHTML = usable ? "" : `<div class="callout"><i class="bi bi-exclamation-triangle"></i>
+                Sản phẩm <b>${esc(target.productName)}</b> chưa có nhà cung cấp đủ thông tin nên chưa chọn được giống, sơ chế,
+                mức rang, dạng. Thêm NCC ở mục <b>Nhà cung cấp</b> của sản phẩm trước.</div>`;
+            box.innerHTML = variantAttrs(target).map((a) => {
+                const ids = new Set(((allowed || {})[a.allowKey] || []).map(Number));
+                const base = a.key === "varietyId" ? varietiesFor(target) : (lk[a.list] || []);
+                const list = base.filter((x) => ids.has(Number(x.id)));
+                const cur = v ? v[a.key] : null;
+                if (cur != null && !list.some((x) => Number(x.id) === Number(cur))) {
+                    const name = lookupName(a.list, cur);
+                    if (name) list.unshift({ id: cur, name: name + " - NCC chưa khai" });
                 }
-                fields.id = v.variantId;
-                const result = await post("variants", "update", fields);
-                state.productId = Number(fields.productId) || state.productId;
-                updateHash();
-                await afterVariantChange();
-                return result;
-            },
-        });
-        // Cảnh báo tên không khớp giống / sơ chế + nút sinh lại
-        const nameInput = $("[name=variantName]", form);
-        const warn = () => {
-            const name = nameInput.value;
-            const ok = !(varietyOf(v) || processOf(v)) || isAutoName(name, varietyOf(v), processOf(v));
-            $("#nameWarn", form).innerHTML = ok ? "" : `<div class="callout" style="margin-top:6px"><i class="bi bi-exclamation-triangle"></i> Tên không còn khớp giống / sơ chế
-                (${esc([varietyOf(v), processOf(v)].filter(Boolean).join(" "))}).
-                <button type="button" class="btn btn-sm" id="regenName">Sinh lại tên</button></div>`;
-            const btn = $("#regenName", form);
-            if (btn) btn.onclick = () => {
-                nameInput.value = composeName(stripAttrs(nameInput.value), varietyOf(v), processOf(v));
-                warn();
-            };
+                const lock = locked && cur != null ? "disabled" : "";
+                return `<div class="field"><label>${a.label} <span class="req">*</span></label>
+                    <select name="${a.key}" ${lock}>${options(list, cur, list.length ? "— Chọn —" : "— NCC chưa khai —")}</select></div>`;
+            }).join("");
         };
-        nameInput.addEventListener("input", warn);
-        warn();
-    }
-
-    function completeDraftForm() {
-        const v = state.variant;
-        const lk = state.lookups;
-        const draftName = (base, varietyId, processId) =>
-            composeName(base, lookupName("varieties", varietyId), lookupName("processes", processId));
-        // Biến thể nháp do nhập kho tạo đã có giao dịch: ô đã có giá trị thì khóa, ô trống vẫn điền được
-        const lockOf = (key) => (v.traded && v[key] != null ? "disabled" : "");
-        const form = openModal({
-            title: "Hoàn thiện biến thể nháp",
-            submitText: "Hoàn thiện và mở bán",
-            wide: true,
-            body: `
-              <div class="callout">Biến thể nháp thường do phiên nhập kho tự tạo. Bổ sung đủ thông tin
-                bên dưới, bấm <b>Hoàn thiện và mở bán</b> là quầy bán được ngay.${v.traded ? " Biến thể đã có phiếu nhập nên các ô đã có giá trị bị khóa." : ""}</div>
-              <div class="form-grid">
-                <div class="field full"><label>Tên gốc <span class="req">*</span></label>
-                  <input name="baseName" maxlength="200" value="${esc(stripAttrs(v.variantName))}">
-                  <div class="muted small">Tên sẽ lưu: <b id="pvDraftName"></b></div></div>
-                <div class="field"><label>Thuộc sản phẩm <span class="req">*</span></label>
-                  <select name="productId">${state.products.map((p) =>
-                      `<option value="${p.productId}" ${p.productId === v.productId ? "selected" : ""}>${esc(p.productName)} (${esc(p.productCode)})</option>`).join("")}</select></div>
-                <div class="field"><label>Mã biến thể</label>
-                  <input name="variantCode" maxlength="40" value="${/^(VAR_)?DRAFT/i.test(v.variantCode) ? "" : esc(v.variantCode)}">
-                  <span class="hint">Để trống = mã theo quy tắc: <b id="pvDraftCode"></b></span></div>
-                ${VATTRS.map((a) => `
-                  <div class="field"><label>${a.label} <span class="req">*</span></label>
-                    <select name="${a.key}" ${lockOf(a.key)}>${options(a.key === "varietyId"
-                        ? varietiesFor(state.products.find((x) => x.productId === v.productId)) : lk[a.list], v[a.key], "— Chọn —")}</select></div>`).join("")}
-                ${packFields(v, { required: true, locked: v.traded && v.grindSizeId != null })}
-              </div>`,
-            onSubmit: async (formData) => {
-                const fields = keepLocked(formToObject(formData), v);
-                const missing = VATTRS.concat(PACK_ATTRS).filter((a) => !fields[a.key]).map((a) => a.label.toLowerCase());
-                if (missing.length) throw new Error("Chưa chọn " + missing.join(", "));
-                fields.id = v.variantId;
-                fields.variantName = draftName(fields.baseName, fields.varietyId, fields.processId);
-                delete fields.baseName;
-                if (!fields.variantName) throw new Error("Tên gốc không được để trống");
-                if (!fields.variantCode) fields.variantCode = "";   // server sinh mã từ tên
-                const result = await post("variants", "complete", fields);
-                // 13/12 gộp Hoàn thiện + Kích hoạt: sản phẩm đích đang bán thì mở bán luôn
-                const target = state.products.find((x) => x.productId === Number(fields.productId));
-                if (!target || target.status === "ACTIVE") {
+        const preview = () => {
+            if (!target) {
+                $("#vfName", form).textContent = "Chọn sản phẩm trước";
+                $("#vfCode", form).textContent = "";
+                return;
+            }
+            const display = field("displayName").value.trim();
+            $("#vfName", form).textContent = display || autoVariantName(target, current()) || "—";
+            const moved = holding || (editing && Number(v.productId) !== Number(target.productId));
+            $("#vfCode", form).textContent = editing && !moved && !/^(VAR_)?DRAFT/i.test(v.variantCode)
+                ? "Mã " + v.variantCode
+                : "Mã tự sinh khi lưu: " + (target.shortCode || "SP") + "-01, -02...";
+        };
+        if (holding) {
+            field("productId").addEventListener("change", async (e) => {
+                target = null;
+                allowed = null;
+                usable = false;
+                if (e.target.value) {
                     try {
-                        await post("variants", "activate", { id: v.variantId });
-                        result.message = "Đã hoàn thiện và mở bán biến thể";
+                        const data = await api("products", { params: { id: e.target.value } });
+                        target = data.product;
+                        allowed = data.allowed;
+                        usable = (data.suppliers || []).some((x) => x.usable);
                     } catch (err) {
-                        result.message = "Đã hoàn thiện, chưa mở bán được: " + err.message;
+                        toast(err.message, "error");
                     }
                 }
-                state.productId = Number(fields.productId) || state.productId;
-                updateHash();
-                await afterVariantChange();
-                return result;
-            },
-        });
-        // Đổi sản phẩm -> ô Giống chỉ còn giống thuộc loài của sản phẩm mới
-        const productSelect = $("[name=productId]", form);
-        const varietySelect = $("[name=varietyId]", form);
-        productSelect.addEventListener("change", () => {
-            if (varietySelect.disabled) return;
-            const list = varietiesFor(state.products.find((x) => x.productId === Number(productSelect.value)));
-            const keep = list.some((x) => String(x.id) === varietySelect.value) ? varietySelect.value : null;
-            varietySelect.innerHTML = options(list, keep, "— Chọn —");
-        });
-        const preview = () => {
-            const val = (k) => $(`[name=${k}]`, form).value || v[k];
-            $("#pvDraftName", form).textContent =
-                draftName($("[name=baseName]", form).value, val("varietyId"), val("processId")) || "—";
-            const draft = {};
-            ["varietyId", "processId", "roastLevelId", "grindSizeId"].forEach((k) => { draft[k] = val(k); });
-            $("#pvDraftCode", form).textContent =
-                ruleCode(productCodeOf(Number(productSelect.value)), draft) || "(chọn đủ giống, sơ chế, rang, xay)";
-        };
+                renderAttrs();
+                preview();
+            });
+        }
         form.addEventListener("input", preview);
         form.addEventListener("change", preview);
+        renderAttrs();
         preview();
     }
 
-    function productCodeOf(productId) {
-        const p = (state.products || []).find((x) => x.productId === Number(productId));
-        return p ? p.productCode : "";
+    /** 13/12 Thêm nhà cung cấp cho sản phẩm: chỉ NCC đang hợp tác, đủ thông tin, đúng vùng + loài. */
+    /**
+     * 13/12 Rà soát 3.1: gợi ý NCC tại vùng có khai vùng của sản phẩm trước, rồi NCC trung gian có khai vùng đó.
+     * NCC khác vùng ẩn, bấm Hiện tất cả mới thấy và có cảnh báo. NCC thiếu thông tin không chọn được.
+     */
+    function addSupplierForm() {
+        const p = state.product;
+        const opts = state.supplierChoices.options || [];
+        const where = isBlend(p) ? "vùng của thành phần blend" : `vùng ${p.regionName || ""}`;
+        const group = (label, list) => list.length ? `<optgroup label="${esc(label)}">${list.map((o) =>
+            `<option value="${o.supplierId}" data-fits="${o.fits ? 1 : 0}">${esc(o.supplierName)}${o.regions ? " · " + esc(o.regions) : ""}</option>`).join("")}</optgroup>` : "";
+        const local = opts.filter((o) => o.fits && o.supplierType !== "DISTRIBUTOR");
+        const dist = opts.filter((o) => o.fits && o.supplierType === "DISTRIBUTOR");
+        const other = opts.filter((o) => !o.fits);
+        const form = openModal({
+            title: "Thêm nhà cung cấp",
+            submitText: "Thêm",
+            body: `<p class="muted" style="line-height:1.6">Gợi ý NCC có khai <b>${esc(where)}</b> ở Thông tin cung cấp.
+                     NCC tại vùng đứng trước, NCC trung gian đứng sau. Chỉ hiện NCC đang hợp tác và đã khai đủ thông tin.</p>
+                   <div class="field"><label>Nhà cung cấp</label>
+                     <select name="supplierId" required></select></div>
+                   ${other.length ? `<label class="check-line"><input type="checkbox" name="showAll"> Hiện tất cả, gồm ${other.length} NCC khác vùng</label>` : ""}
+                   <div class="callout warn" data-off-region hidden><i class="bi bi-exclamation-triangle"></i>
+                     NCC này không khai ${esc(where)}. Kiểm tra lại trước khi thêm: hàng nhập từ NCC này sẽ ghi vùng của sản phẩm.</div>`,
+            onSubmit: async (data) => {
+                if (!data.get("supplierId")) throw new Error("Chọn nhà cung cấp");
+                const result = await post("products", "addSupplier", { id: p.productId, supplierId: data.get("supplierId") });
+                await refreshAll();
+                return result;
+            },
+        });
+        const select = $("[name=supplierId]", form);
+        const showAll = $("[name=showAll]", form);
+        const warn = $("[data-off-region]", form);
+        const fill = () => {
+            const keep = select.value;
+            const all = showAll?.checked;
+            const html = group("Tại vùng", local) + group("Trung gian", dist) + (all ? group("Khác vùng", other) : "");
+            select.innerHTML = html || `<option value="">Không có NCC đúng vùng, bấm Hiện tất cả</option>`;
+            if (keep && $(`option[value="${keep}"]`, select)) select.value = keep;
+            const opt = select.selectedOptions[0];
+            warn.hidden = !(opt && opt.dataset.fits === "0");
+        };
+        select.addEventListener("change", fill);
+        showAll?.addEventListener("change", fill);
+        fill();
     }
 
-    function regenPreview(v) {
-        return composeName(stripAttrs(v.variantName), varietyOf(v), processOf(v));
-    }
-
-    /** Sinh lại tên = tên gốc + giống + sơ chế hiện tại; các trường khác gửi lại nguyên giá trị. */
-    function regenName() {
-        const v = state.variant;
-        run(async () => {
-            const result = await post("variants", "update", {
-                id: v.variantId, variantName: regenPreview(v), variantCode: v.variantCode,
-                productId: v.productId, grindSizeId: v.grindSizeId,
-            });
-            await afterVariantChange();
+    function removeSupplier(supplierId) {
+        const p = state.product;
+        const s = (state.suppliers || []).find((x) => x.supplierId === supplierId);
+        confirmBox("Bỏ nhà cung cấp", `Bỏ <b>${esc(s ? s.supplierName : "")}</b> khỏi <b>${esc(p.productName)}</b>?
+            Phiếu nhập sau này của NCC này cho sản phẩm sẽ có cảnh báo. Hàng đã nhập vẫn giữ.`, "Bỏ NCC", async () => {
+            const result = await post("products", "removeSupplier", { id: p.productId, supplierId });
+            await refreshAll();
             return result;
-        }, "Đã sinh lại tên biến thể");
+        });
     }
 
     function activateVariant() {
@@ -974,60 +843,58 @@
     }
 
     /**
-     * 12/12 Thành phần blend: biến thể phối trộn nhiều nguồn (vùng, giống, sơ chế, %), tổng 100%.
-     * Không có dòng nào = cà phê đơn nguồn. Hiện trên trang QR của lô cho khách.
+     * 13/12 Thành phần blend của sản phẩm loại Blend: vùng (bắt buộc), loài, giống, sơ chế, tỉ lệ %, tổng 100%.
+     * Điểm vị ước tính của biến thể = trung bình theo tỉ lệ. Hiện trên trang QR của lô cho khách.
      */
-    async function blendForm() {
-        const v = state.variant;
-        let parts = [];
-        try {
-            parts = await api("variants", { params: { blendOf: v.variantId } });
-        } catch (e) {
-            toast(e.message, "error");
-            return;
-        }
-        const row = (p = {}) => `
-            <div class="blend-row" style="display:grid;grid-template-columns:1.3fr 1fr 1fr 90px 1fr 36px;gap:6px;margin-bottom:6px">
-              <select name="regionId">${options(state.lookups.regions, p.regionId, "Vùng trồng")}</select>
-              <select name="varietyId">${options(state.lookups.varieties, p.varietyId, "Giống")}</select>
-              <select name="processId">${options(state.lookups.processes, p.processId, "Sơ chế")}</select>
-              <input type="number" name="percent" min="1" max="100" step="0.5" placeholder="%" value="${p.percent ?? ""}" class="num" />
-              <input type="text" name="note" maxlength="150" placeholder="Ghi chú" value="${esc(p.note || "")}" />
-              <button type="button" class="btn btn-sm" data-del-blend title="Bỏ dòng">×</button>
+    function blendForm() {
+        const p = state.product;
+        const parts = state.blend || [];
+        const row = (b = {}) => `
+            <div class="blend-row">
+              <select name="regionId">${options(state.lookups.regions, b.regionId, "Vùng trồng")}</select>
+              <select name="speciesId">${options(state.lookups.species, b.speciesId, "Loài")}</select>
+              <select name="varietyId">${options(state.lookups.varieties, b.varietyId, "Giống")}</select>
+              <select name="processId">${options(state.lookups.processes, b.processId, "Sơ chế")}</select>
+              <input type="number" name="percent" min="1" max="100" step="0.5" placeholder="%" value="${b.percent ?? ""}" class="num" />
+              <input type="text" name="note" maxlength="150" placeholder="Ghi chú" value="${esc(b.note || "")}" />
+              <button type="button" class="btn btn-sm" data-del-blend title="Bỏ dòng"><i class="bi bi-x-lg"></i></button>
             </div>`;
         const form = openModal({
             title: "Thành phần blend",
             wide: true,
-            body: `<p style="font-size:14px;line-height:1.6">Cà phê <b>${esc(fullName(v))}</b> phối trộn từ những nguồn nào.
-                     Tổng tỉ lệ phải bằng 100%. Để trống hết nếu là cà phê đơn nguồn.</p>
-                   <div id="blendRows">${parts.map(row).join("")}</div>
+            body: `<p style="font-size:14px;line-height:1.6"><b>${esc(p.productName)}</b> phối trộn từ những nguồn nào.
+                     Mỗi thành phần chọn vùng trồng, tổng tỉ lệ phải bằng 100%. Sau đó thêm NCC của các vùng đó.</p>
+                   <div id="blendRows">${(parts.length ? parts : [{}, {}]).map(row).join("")}</div>
                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
                      <button type="button" class="btn btn-sm" id="blendAdd">+ Thêm thành phần</button>
                      <b id="blendTotal" style="font-variant-numeric:tabular-nums"></b>
                    </div>`,
             submitText: "Lưu thành phần",
-            onSubmit: async (data) => post("variants", "blend", {
-                id: v.variantId,
-                regionId: data.getAll("regionId"), varietyId: data.getAll("varietyId"),
-                processId: data.getAll("processId"), percent: data.getAll("percent"), note: data.getAll("note"),
-            }),
+            onSubmit: async (data) => {
+                const result = await post("products", "blend", {
+                    id: p.productId,
+                    regionId: data.getAll("regionId"), speciesId: data.getAll("speciesId"),
+                    varietyId: data.getAll("varietyId"), processId: data.getAll("processId"),
+                    percent: data.getAll("percent"), note: data.getAll("note"),
+                });
+                await refreshAll();
+                return result;
+            },
         });
         const rowsBox = form.querySelector("#blendRows");
         const total = () => {
-            const rows = form.querySelectorAll(".blend-row");
             const sum = [...form.querySelectorAll("[name=percent]")].reduce((n, i) => n + (Number(i.value) || 0), 0);
             const box = form.querySelector("#blendTotal");
-            box.textContent = rows.length ? "Tổng " + sum + "%" : "Đơn nguồn";
-            box.style.color = !rows.length || sum === 100 ? "" : "var(--c-bad)";
+            box.textContent = "Tổng " + sum + "%";
+            box.style.color = sum === 100 ? "" : "var(--c-bad)";
         };
         form.querySelector("#blendAdd").onclick = () => {
             rowsBox.insertAdjacentHTML("beforeend", row());
-            if (form.querySelectorAll(".blend-row").length === 1) rowsBox.insertAdjacentHTML("beforeend", row());
             total();
         };
         rowsBox.addEventListener("click", (e) => {
             const del = e.target.closest("[data-del-blend]");
-            if (del) { del.parentElement.outerHTML = ""; total(); }
+            if (del) { del.closest(".blend-row").remove(); total(); }
         });
         rowsBox.addEventListener("input", total);
         total();
@@ -1056,19 +923,6 @@
                 await afterVariantChange();
                 return result;
             });
-    }
-
-    async function assignAttribute(attr, valueId, select) {
-        if (!valueId) return;
-        select.disabled = true;
-        await run(async () => {
-            const result = await post("variants", "assign", {
-                id: state.variantId, field: attr.field, valueId,
-            });
-            await afterVariantChange();
-            return result;
-        });
-        select.disabled = false;
     }
 
     // ------------------------------------------------------------------ lô & giá bán theo lô
@@ -1228,7 +1082,8 @@
                 Chọn một sản phẩm bên trái để xem biến thể, lô và giá bán,<br>hoặc bấm <b>+ Thêm sản phẩm</b>.</div>`;
             return;
         }
-        main.innerHTML = renderProductHead() + renderVariantTable() + (state.variant ? renderVariantPanel() : "");
+        main.innerHTML = renderProductHead() + renderBlendPanel() + renderSupplierPanel() + renderVariantTable()
+            + (state.variant ? renderVariantPanel() : "");
         bindMain();
     }
 
@@ -1276,7 +1131,8 @@
             <div>
               <h2>${esc(p.productName)} ${badge(p.status)}</h2>
               <div class="meta"><span class="chip-code">${esc(p.productCode)}</span>
-                ${p.speciesName || p.regionName ? `<span>${esc([p.speciesName, p.regionName].filter(Boolean).join(" · "))}</span>` : ""}
+                ${isBlend(p) ? `<span class="badge badge-type">Blend</span><span>${esc((state.blend || []).map((b) => b.regionName).filter(Boolean).join(" · ") || "chưa khai thành phần")}</span>`
+                    : p.speciesName || p.regionName ? `<span>${esc([p.speciesName, p.regionName].filter(Boolean).join(" · "))}</span>` : ""}
                 <span>Tạo lúc ${dateTime(p.createdAt)}</span>
                 <a class="link" href="../../qr.html" title="Xem / in mã QR của sản phẩm"><i class="bi bi-qr-code"></i> Xem QR</a></div>
               ${p.description ? `<div class="desc">${esc(p.description)}</div>` : ""}
@@ -1292,6 +1148,57 @@
           </div>`;
     }
 
+    /** 13/12 Mục Nhà cung cấp của sản phẩm: NCC đã gắn (loại, vùng), thêm / bỏ, nhắc NCC cùng vùng còn thiếu thông tin. */
+    function renderSupplierPanel() {
+        const p = state.product;
+        if (p.holding) return "";
+        const list = state.suppliers || [];
+        const choices = state.supplierChoices || { options: [], incomplete: [] };
+        const inc = choices.incomplete || [];
+        const rows = list.map((s) => `
+            <div class="supplier-row">
+              <div><b>${esc(s.supplierName)}</b> <span class="badge badge-type">${esc(SUPPLIER_TYPE[s.supplierType] || s.supplierType)}</span>
+                <div class="muted small">${esc(s.regions || "")}${!s.usable
+                    ? ` · <span class="warn-text">không dùng được: ${esc(s.missing ? "thiếu " + s.missing : "ngừng hợp tác")}</span>`
+                    : !s.fits ? ` · <span class="warn-text"><i class="bi bi-exclamation-triangle"></i> khác vùng sản phẩm</span>` : ""}</div></div>
+              <button type="button" class="btn btn-sm" data-remove-supplier="${s.supplierId}">Bỏ</button>
+            </div>`).join("");
+        return `
+          <div class="panel">
+            <div class="section-head">
+              <div class="left"><h3>Nhà cung cấp</h3></div>
+              <button class="btn btn-primary btn-sm" data-act="add-supplier" ${choices.options.length ? "" : "disabled title='Không còn NCC đủ thông tin để thêm'"}>+ Thêm NCC</button>
+            </div>
+            ${list.length ? `<div class="supplier-list">${rows}</div>`
+                : `<div class="callout"><i class="bi bi-exclamation-triangle"></i> Sản phẩm chưa có nhà cung cấp nên chưa thêm biến thể, chưa mở bán và chưa nhập hàng được.</div>`}
+            <div class="muted small" style="margin-top:8px">Biến thể chỉ chọn được giống, sơ chế, mức rang, dạng mà các NCC này đã khai. Phiếu nhập từ NCC ngoài danh sách sẽ được cảnh báo.</div>
+            ${inc.length ? `<div class="muted small" style="margin-top:6px"><i class="bi bi-info-circle"></i> ${inc.length} NCC cùng vùng chưa đủ thông tin nên chưa chọn được:
+                ${inc.map((x) => `${esc(x.supplierName)} thiếu ${esc(x.missing)}`).join("; ")}. <a class="link" href="${NCC_PAGE}">Cập nhật ở Danh mục NCC</a></div>` : ""}
+          </div>`;
+    }
+
+    /** 13/12 Mục Thành phần blend (chỉ sản phẩm loại Blend). */
+    function renderBlendPanel() {
+        const p = state.product;
+        if (!isBlend(p)) return "";
+        const parts = state.blend || [];
+        return `
+          <div class="panel">
+            <div class="section-head">
+              <div class="left"><h3>Thành phần blend</h3></div>
+              <button class="btn btn-sm" data-act="blend">Sửa thành phần</button>
+            </div>
+            ${parts.length ? `<div class="table-wrap"><table class="grid grid-compact">
+                <thead><tr><th>Vùng trồng</th><th>Loài · giống</th><th>Sơ chế</th><th class="num">Tỉ lệ</th><th>Ghi chú</th></tr></thead>
+                <tbody>${parts.map((b) => `<tr><td>${esc(b.regionName || "")}</td>
+                    <td>${esc([b.speciesName, b.varietyName].filter(Boolean).join(" · ") || "—")}</td>
+                    <td>${esc(b.processName || "—")}</td><td class="num">${esc(Number(b.percent))}%</td><td>${esc(b.note || "")}</td></tr>`).join("")}</tbody>
+              </table></div>
+              <div class="muted small" style="margin-top:6px">Điểm vị ước tính của biến thể = trung bình theo tỉ lệ các thành phần.</div>`
+            : `<div class="callout">Chưa khai thành phần. Khai ít nhất 2 thành phần (vùng, tỉ lệ) rồi thêm NCC của các vùng đó.</div>`}
+          </div>`;
+    }
+
     function renderVariantTable() {
         const list = state.variantStatus
             ? state.variants.filter((v) => v.status === state.variantStatus) : state.variants;
@@ -1302,9 +1209,7 @@
             return `
             <tr class="clickable ${v.variantId === state.variantId ? "selected" : ""}" data-variant="${v.variantId}">
               <td><b>${esc(fullName(v))}</b>
-                <div class="muted small">${form ? esc(form) : "Chưa chọn dạng nguyên hạt / cỡ xay"}</div>
-                ${nameMismatch(v) ? '<div class="small" style="color:#b26a00"><i class="bi bi-exclamation-triangle"></i> tên không khớp giống / sơ chế</div>' : ""}</td>
-              <td class="nowrap"><span class="chip-code">${esc(v.variantCode)}</span></td>
+                <div class="muted small">${form ? esc(form) : "Chưa chọn dạng nguyên hạt / cỡ xay"} · <span class="code-small">${esc(v.variantCode)}</span></div></td>
               <td class="num nowrap">${stockBadge(v)}<b>${esc(v.sellableQty ?? 0)}</b>
                 ${v.pendingQty ? `<div class="muted small" title="Chưa có giá hoặc chờ xuất hủy">+${esc(v.pendingQty)} chờ xử lý</div>` : ""}</td>
               <td class="num nowrap">${priceCell(v)}</td>
@@ -1315,11 +1220,12 @@
           <div class="panel">
             <div class="section-head">
               <div class="left"><h3>Biến thể</h3><div class="seg">${seg}</div></div>
-              <button class="btn btn-primary btn-sm" data-act="add-variant" ${state.product.status !== "ACTIVE" ? "disabled title='Sản phẩm đã ngừng bán'" : ""}>+ Thêm biến thể</button>
+              <button class="btn btn-primary btn-sm" data-act="add-variant" ${state.product.status !== "ACTIVE" ? "disabled title='Sản phẩm đã ngừng bán'"
+                  : !state.product.holding && !(state.suppliers || []).some((x) => x.usable) ? "disabled title='Thêm nhà cung cấp cho sản phẩm trước'" : ""}>+ Thêm biến thể</button>
             </div>
             ${list.length ? `
               <div class="table-wrap"><table class="grid grid-compact">
-                <thead><tr><th>Biến thể</th><th>Mã</th><th class="num" title="Túi quầy bán được ngay (mọi khối lượng); chi tiết ở trang Tồn kho">Bán được</th><th class="num" title="Giá quầy đang bán theo từng khối lượng: lô còn hàng, có giá, chưa tới hạn chặn bán, hạn sớm nhất bán trước">Giá bán</th><th>Trạng thái</th></tr></thead>
+                <thead><tr><th>Biến thể</th><th class="num" title="Túi quầy bán được ngay (mọi khối lượng); chi tiết ở trang Tồn kho">Bán được</th><th class="num" title="Giá quầy đang bán theo từng khối lượng: lô còn hàng, có giá, chưa tới hạn chặn bán, hạn sớm nhất bán trước">Giá bán</th><th>Trạng thái</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>`
             : `<div class="empty">Chưa có biến thể${state.variantStatus ? " ở trạng thái này" : ""}.</div>`}
           </div>`;
@@ -1335,7 +1241,7 @@
             ["lots", "Giá bán theo lô", state.lots.length],
         ].map(([key, label, count]) => `<button type="button" data-tab="${key}" class="${state.tab === key ? "active" : ""}">${label}${count !== undefined ? `<span class="count">${count}</span>` : ""}</button>`).join("");
 
-        const required = ATTRS.concat(PACK_ATTRS);
+        const required = isBlend(state.product) ? variantAttrs(state.product) : ATTRS.concat(PACK_ATTRS);
         const missing = required.map((a) => `<span class="${v[a.key] ? "ok" : "no"}">${v[a.key] ? '<i class="bi bi-check-lg"></i>' : '<i class="bi bi-x-lg"></i>'} ${a.label}</span>`).join("");
         const complete = required.every((a) => v[a.key]);
         return `
@@ -1353,7 +1259,6 @@
                 <details class="more-menu">
                   <summary class="btn btn-sm" title="Thao tác khác"><i class="bi bi-three-dots"></i> Thêm</summary>
                   <div class="more-list">
-                    <button type="button" data-act="blend" title="Cà phê phối trộn từ nhiều vùng, giống, sơ chế"><i class="bi bi-diagram-3"></i> Thành phần blend</button>
                     ${v.status !== "INACTIVE" ? '<button type="button" class="danger" data-act="deactivate-variant"><i class="bi bi-pause-circle"></i> Ngừng bán</button>' : ""}
                     <button type="button" class="danger" data-act="delete-variant"><i class="bi bi-trash"></i> Xóa biến thể</button>
                   </div>
@@ -1384,29 +1289,27 @@
         return "";
     }
 
+    /** 13/12 Tab Thông tin chỉ để xem; sửa giống, sơ chế, mức rang, dạng, tên hiển thị bằng nút Sửa. */
     function renderInfoTab() {
         const v = state.variant;
-        // Đã có phiếu nhập / hóa đơn: khóa ô đã có giá trị (ô trống của nháp vẫn gán được). Vùng trồng theo sản phẩm.
-        const lockOf = (a) => (a.key === "regionId" || (v.traded && v[a.key] != null) ? "disabled" : "");
-        const lockLabel = (a) => (a.key === "regionId" ? "theo sản phẩm" : lockOf(a) ? "đã khóa" : "chọn để gán");
+        const p = state.product;
+        const val = (x, empty = "chưa chọn") => (x ? esc(x) : `<span class="missing">${empty}</span>`);
+        const origin = isBlend(p)
+            ? `<div><span>Thành phần</span><b>${val((state.blend || []).map((b) => `${b.regionName} ${Number(b.percent)}%`).join(", "), "chưa khai")}</b></div>`
+            : `<div><span>Vùng trồng</span><b>${val(v.regionName, "theo sản phẩm")}</b></div>
+               <div><span>Giống</span><b>${val(v.varietyName)}</b></div>
+               <div><span>Sơ chế</span><b>${val(v.processName)}</b></div>`;
         return `
           ${v.traded ? `<div class="callout">${LOCK_NOTE}</div>` : ""}
-          ${nameMismatch(v) ? `<div class="callout"><i class="bi bi-exclamation-triangle"></i> Tên biến thể <b>${esc(v.variantName)}</b> không còn khớp giống / sơ chế
-              (${esc([varietyOf(v), processOf(v)].filter(Boolean).join(" "))}) vì đã được đặt tay.
-              <button type="button" class="btn btn-sm" data-act="regen-name">Sinh lại tên: ${esc(regenPreview(v))}</button></div>` : ""}
-          <div class="attr-grid">
-            ${VATTRS.map((a) => `
-              <div class="attr-card">
-                <label>${a.label}<span class="uc">${lockLabel(a)}</span></label>
-                <select data-assign="${a.field}" ${lockOf(a)}>${options(a.key === "varietyId"
-                    ? varietiesFor(state.product) : state.lookups[a.list], v[a.key], "— Chưa gán —")}</select>
-              </div>`).join("")}
-          </div>
           <div class="info-list">
-            <div><span>Độ xay</span><b>${v.grindName ? esc(v.grindName) : '<span class="missing">chưa có độ xay</span>'}</b></div>
+            ${origin}
+            <div><span>Mức rang</span><b>${val(v.roastName)}</b></div>
+            <div><span>Dạng</span><b>${val(v.grindName)}</b></div>
+            <div><span>Tên</span><b>${v.displayName ? "Tên hiển thị tự đặt" : "Tự ghép từ thuộc tính"}</b></div>
             <div><span>Mã biến thể</span><b><span class="chip-code">${esc(v.variantCode)}</span></b></div>
             <div><span>Ngày tạo</span><b>${dateTime(v.createdAt)}</b></div>
-          </div>`;
+          </div>
+          <div class="muted small" style="margin-top:8px">Sửa thông tin bằng nút <b>Sửa</b> ở trên.</div>`;
     }
 
     /**
@@ -1610,15 +1513,15 @@
             "edit-product": () => productForm(state.product),
             "toggle-product": toggleProduct,
             "delete-product": deleteProduct,
-            "add-variant": variantCreateForm,
-            "edit-variant": variantEditForm,
-            "complete-variant": completeDraftForm,
+            "add-variant": () => variantForm(null),
+            "edit-variant": () => variantForm(state.variant),
+            "complete-variant": () => variantForm(state.variant),
+            "add-supplier": addSupplierForm,
             "activate-variant": activateVariant,
             "deactivate-variant": deactivateVariant,
             "add-form": addFormVariant,
             blend: blendForm,
             "delete-variant": deleteVariant,
-            "regen-name": regenName,
         };
         $$("[data-act]", main).forEach((el) => {
             el.onclick = () => {
@@ -1626,6 +1529,9 @@
                 if (menu) menu.removeAttribute("open");
                 actions[el.dataset.act]();
             };
+        });
+        $$("[data-remove-supplier]", main).forEach((el) => {
+            el.onclick = () => removeSupplier(Number(el.dataset.removeSupplier));
         });
         $$("[data-vstatus]", main).forEach((el) => {
             el.onclick = () => {
@@ -1648,13 +1554,6 @@
     function bindTab() {
         const body = $("#tabBody");
         if (!body) return;
-
-        $$("select[data-assign]", body).forEach((select) => {
-            select.onchange = () => {
-                const attr = ATTRS.find((a) => a.field === select.dataset.assign);
-                assignAttribute(attr, select.value, select);
-            };
-        });
 
         const flavorForm = $("#flavorForm", body);
         if (flavorForm) {

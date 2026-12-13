@@ -21,6 +21,12 @@ public class Product {
     private String description;
     /** Loài + vùng trồng của sản phẩm (tên mặc định = "Cà phê " + loài + vùng). Biến thể lấy vùng từ đây. */
     private Integer speciesId;
+    /** 13/12 SINGLE = một vùng; BLEND = phối trộn (thành phần ở product_blend_components). */
+    private String productType;
+    /** 13/12 Mã ngắn, đầu mã biến thể (CD -> CD-01). */
+    private String shortCode;
+    /** 13/12 Số NCC dùng được (đủ thông tin, đúng vùng) đang gắn với sản phẩm. */
+    private Integer supplierCount;
     private Integer regionId;
     private String speciesName;
     private String regionName;
@@ -58,6 +64,13 @@ public class Product {
     private int issueCount;
 
     public Product() {}
+
+    public String getProductType() { return productType; }
+    public void setProductType(String productType) { this.productType = productType; }
+    public String getShortCode() { return shortCode; }
+    public void setShortCode(String shortCode) { this.shortCode = shortCode; }
+    public Integer getSupplierCount() { return supplierCount; }
+    public void setSupplierCount(Integer supplierCount) { this.supplierCount = supplierCount; }
 
     public Integer getProductId() { return productId; }
     public void setProductId(Integer productId) { this.productId = productId; }
@@ -112,7 +125,9 @@ public class Product {
         if (status != ActiveStatus.ACTIVE) {
             return 0;
         }
-        return n(outOfStockCount) + n(lowStockCount) + n(unpricedLotCount) + n(draftVariantCount);
+        // 13/12 sản phẩm chưa có NCC dùng được cũng là 1 việc cần xử lý
+        return n(outOfStockCount) + n(lowStockCount) + n(unpricedLotCount) + n(draftVariantCount)
+                + (supplierCount != null && supplierCount == 0 ? 1 : 0);
     }
 
     private static int n(Integer value) { return value == null ? 0 : value; }

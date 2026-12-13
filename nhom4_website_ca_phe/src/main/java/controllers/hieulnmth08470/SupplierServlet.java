@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.Map;
 
+import dao.hieulnmth08470.ProvinceDAO;
 import dao.hieulnmth08470.SupplierCapabilityDAO;
 import dao.hieulnmth08470.SupplierDAO;
 import jakarta.servlet.annotation.WebServlet;
@@ -26,6 +27,8 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     private final SupplierDAO dao = new SupplierDAO();
     // [Thông tin cung cấp NCC] NCC cung cấp những gì (dạng hàng, vùng, loài, giống, sơ chế, mức rang, độ xay)
     private final SupplierCapabilityDAO capDao = new SupplierCapabilityDAO();
+    // 13/12 ô chọn tỉnh/thành ở form NCC
+    private final ProvinceDAO provinceDao = new ProvinceDAO();
 
     // Tên dùng trong câu thông báo
     @Override protected String label() { return "nhà cung cấp"; }
@@ -41,6 +44,8 @@ public class SupplierServlet extends CrudServlet<Supplier> {
         data.put("usage", dao.invoiceCountMap());
         // [Thông tin cung cấp NCC] tóm tắt cho cột "Cung cấp" ở danh sách
         data.put("caps", capDao.summary());
+        // 13/12 tỉnh/thành cho ô địa chỉ (phường/xã tải theo tỉnh: ?action=wards&provinceId=)
+        data.put("provinces", provinceDao.getAll());
         // Trả lại trạng thái đang lọc để trang giữ lựa chọn
         data.put("status", status == null ? "" : status.name());
     }
@@ -55,20 +60,29 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     protected Supplier bind(Form f, Integer id) {
         Supplier s = new Supplier();
         s.setSupplierId(id);
-        // Mã NCC: bắt buộc, chữ in hoa / số / gạch nối
-        s.setSupplierCode(f.code("supplierCode", "Mã nhà cung cấp"));
+        // 13/12 Mã NCC tự sinh (NCC-001...) khi thêm, giữ nguyên khi sửa: form không còn ô mã
+        s.setSupplierCode(null);
         // Tên NCC: bắt buộc
         s.setSupplierName(f.name("supplierName", "Tên nhà cung cấp"));
         // Mã số thuế: không bắt buộc, 10 hoặc 13 số
         // [Bỏ MST] form không còn ô mã số thuế
-        // Địa chỉ: không bắt buộc, tối đa 255 ký tự
-        s.setAddress(f.optionalText("address", "Địa chỉ", 255));
+        // 13/12 Địa chỉ: chọn tỉnh/thành, phường/xã (dữ liệu cứng 3.321 đơn vị), nhập tay số nhà / đường.
+        // Cột address do trigger ghép lại thành địa chỉ đầy đủ.
+        s.setProvinceId(f.select("provinceId", "tỉnh/thành"));
+        String ward = f.raw("wardCode");
+        if (ward == null || ward.isBlank()) f.error("wardCode", "Vui lòng chọn phường/xã");
+        else if (!ward.strip().matches("\\d{5}")) f.error("wardCode", "Phường/xã không hợp lệ");
+        else s.setWardCode(ward.strip());
+        s.setStreetAddress(f.optionalText("streetAddress", "Số nhà, đường", 200));
+        s.setAddress(null);
         // Số điện thoại, email: không bắt buộc, kiểm định dạng
         s.setPhone(f.phone("phone", "Số điện thoại"));
         s.setEmail(f.email("email", "Email"));
         // Trạng thái trên form; bỏ trống thì mặc định đang hợp tác
         ActiveStatus status = parseStatus(f.raw("status"));
         s.setStatus(status == null ? ActiveStatus.ACTIVE : status);
+        // 13/12 Loại NCC: LOCAL tại vùng / DISTRIBUTOR trung gian (mua lại của nhiều vùng)
+        s.setSupplierType("DISTRIBUTOR".equals(f.raw("supplierType")) ? "DISTRIBUTOR" : "LOCAL");
         return s;
     }
 
@@ -153,6 +167,14 @@ public class SupplierServlet extends CrudServlet<Supplier> {
     @Override
     protected boolean handleExtraGet(String action, HttpServletRequest req, HttpServletResponse resp)
             throws IOException, SQLException {
+        // 13/12 GET ?action=wards&provinceId=8 -> [{value: mã phường/xã, text: tên}]
+        if ("wards".equals(action)) {
+            Integer provinceId = Form.parseId(req.getParameter("provinceId"));
+            Map<String, Object> data = new java.util.LinkedHashMap<>();
+            data.put("items", provinceId == null ? java.util.List.of() : dao.wardsOf(provinceId));
+            Json.send(resp, 200, data);
+            return true;
+        }
         if (!"caps".equals(action)) return false;
         Integer id = Form.parseId(req.getParameter("id"));
         Supplier supplier = id == null ? null : dao.getById(id);

@@ -653,7 +653,7 @@ public class AiStockInServlet extends HttpServlet {
         try (PreparedStatement ps = conn.prepareStatement(
                 "INSERT INTO suppliers (supplier_code, supplier_name, address, phone, status) "
                         + "VALUES (?, ?, ?, ?, 'ACTIVE') RETURNING supplier_id")) {
-            ps.setString(1, "NCC-AI-" + LocalDateTime.now(VN).format(DateTimeFormatter.ofPattern("yyMMddHHmmss")));
+            ps.setString(1, null);   // 13/12 mã NCC do trigger supplier_defaults sinh (NCC-001...)
             ps.setString(2, name);
             ps.setString(3, address);
             ps.setString(4, phone);

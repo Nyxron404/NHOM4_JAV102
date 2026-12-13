@@ -59,10 +59,27 @@ function parseWeight(s) {
 function variantLabel(v) {
     return [v.name, v.roastName, v.grindName, v.weightG ? v.weightG + "g" : null].filter(Boolean).join(" · ") + ` · ${v.code}`;
 }
-/** <option> biến thể: có đủ data-* cho ô chọn có lọc của Minh; không có module đó thì là option thường */
-function variantOptions() {
-    return st.variants.map((v) => window.MinhVariantPicker ? MinhVariantPicker.option(v)
+/** 13/12 rà soát 3.1: biến thể có thuộc NCC đang chọn trên phiếu không (sản phẩm đã gắn NCC này). */
+function currentSupplierId() { const el = $("#supplierId"); return el && el.value !== "NEW" ? el.value : ""; }
+function variantOfSupplier(v, sid) {
+    return !sid || !v || v.holding || String(v.supplierIds || "").split(",").includes(String(sid));
+}
+/**
+ * <option> biến thể: có đủ data-* cho ô chọn có lọc của Minh; không có module đó thì là option thường.
+ * 13/12 Đã chọn NCC: biến thể của sản phẩm có NCC này đứng trước, còn lại ghi "chưa có NCC này" (vẫn chọn được).
+ */
+function variantOptions(sid = currentSupplierId()) {
+    const list = sid
+        ? st.variants.filter((v) => variantOfSupplier(v, sid)).concat(st.variants.filter((v) => !variantOfSupplier(v, sid))
+            .map((v) => ({ ...v, productName: (v.productName || "") + " · chưa có NCC này" })))
+        : st.variants;
+    return list.map((v) => window.MinhVariantPicker ? MinhVariantPicker.option(v)
         : `<option value="${v.id}">${esc(variantLabel(v))}</option>`).join("");
+}
+/** Vẽ lại danh sách biến thể ở các dòng khi đổi NCC (giữ lựa chọn). */
+function refreshLineVariants() {
+    const opts = `<option value="">Chưa chọn, bổ sung sau</option>` + variantOptions();
+    $$("#lineRows select[name=variantId]").forEach((sel) => { const k = sel.value; sel.innerHTML = opts; sel.value = k; });
 }
 function pickVariant(sel, hint) { if (window.MinhVariantPicker) MinhVariantPicker.enhance(sel, { hint }); }
 function variantById(id) { return st.variants.find((v) => String(v.id) === String(id)); }
@@ -108,8 +125,8 @@ async function loadLookups() {
     const keep = $("#supplierId").value;
     $("#supplierId").innerHTML = `<option value="NEW">Chưa có, nhập thông tin bên dưới</option>` + sup;
     $("#supplierId").value = st.suppliers.some((s) => String(s.id) === keep) ? keep : "NEW";
-    const list = variantOptions();
-    const opts = `<option value="">Chưa chọn, bổ sung sau</option>` + list;
+    const list = variantOptions("");   // ô gán hàng loạt / bổ sung lô: không theo NCC của form
+    const opts = `<option value="">Chưa chọn, bổ sung sau</option>` + variantOptions();
     $$("select[name=variantId]").forEach((sel) => { const k = sel.value; sel.innerHTML = opts; sel.value = k; });
     ["#bVariant", "#eVariant"].forEach((id) => { const k = $(id).value; $(id).innerHTML = `<option value="">${id === "#bVariant" ? "Giữ nguyên" : "Chưa chọn"}</option>` + list; $(id).value = k; });
     updateSupplierHint();
@@ -257,7 +274,36 @@ function applyMapping(tr) {
     lotState(tr);
 }
 
+/**
+ * 13/12 rà soát 3.1: biến thể không thuộc NCC của phiếu thì cảnh báo, không chặn,
+ * kèm nút "Thêm NCC này vào sản phẩm".
+ */
 function lotState(tr) {
+    lotStateBase(tr);
+    const sid = currentSupplierId();
+    const v = variantById(f(tr, "variantId").value);
+    if (!sid || variantOfSupplier(v, sid)) return;
+    const s = st.suppliers.find((x) => String(x.id) === sid);
+    subOf(tr).querySelector(".nh-lot-state").insertAdjacentHTML("afterbegin",
+        `<span class="nh-bad"><i class="bi bi-exclamation-triangle"></i> ${esc(v.productName || "Sản phẩm")} chưa có NCC ${esc(s ? s.name : "này")}</span>
+         <button type="button" class="btn btn-sm btn-outline-secondary nh-link-ncc" data-link-ncc="${v.id}">Thêm NCC này vào sản phẩm</button> `);
+}
+
+async function linkSupplier(variantId) {
+    const sid = currentSupplierId();
+    if (!sid) return;
+    try {
+        const d = await call({ action: "linkSupplier", variantId, supplierId: sid }, true);
+        toast((d && d.message) || "Đã thêm NCC vào sản phẩm", "success");
+        await loadLookups();
+        refreshLineVariants();
+        lineRows().forEach(lotState);
+    } catch (err) {
+        toast(err.message, "error");
+    }
+}
+
+function lotStateBase(tr) {
     const sub = subOf(tr);
     const v = variantById(f(tr, "variantId").value);
     groundState(tr, v);
@@ -324,7 +370,9 @@ function matchSupplier() {
     if (!found && name.length >= 4) found = st.suppliers.find((s) => plain(s.name).includes(name) || name.includes(plain(s.name)));
     $("#supplierId").value = found ? String(found.id) : "NEW";
     updateSupplierHint();
+    refreshLineVariants();
     lineRows().forEach(applyMapping);
+    lineRows().forEach(lotState);
 }
 
 function updateSupplierHint() {
@@ -346,7 +394,9 @@ function onSupplierPicked() {
         if (!$("#supplierAddress").value.trim()) $("#supplierAddress").value = s.address || "";
     }
     updateSupplierHint();
+    refreshLineVariants();
     lineRows().forEach(applyMapping);
+    lineRows().forEach(lotState);
 }
 
 function resetForm() {
@@ -538,6 +588,9 @@ async function submit(e) {
     let msg = `Nhập ${rows.length} dòng, tổng ${money(total)}. Mỗi dòng tạo 1 lô và cộng tồn ngay.`;
     if (paper && paper !== total) msg += `\nTổng trên hóa đơn là ${money(paper)}, khác tổng các dòng.`;
     if (pending) msg += `\n${pending} lô thiếu biến thể, HSD hoặc ngày rang sẽ ở trạng thái chờ bổ sung, chưa bán được.`;
+    const sidNow = currentSupplierId();
+    const offSupplier = sidNow ? rows.filter((tr) => !variantOfSupplier(variantById(f(tr, "variantId").value), sidNow)).length : 0;
+    if (offSupplier) msg += `\n${offSupplier} dòng có biến thể của sản phẩm chưa gắn nhà cung cấp này.`;
     if (!st.file) msg += "\nKhông có ảnh hóa đơn đính kèm.";
     if (st.dup && window.MinhAiScan) msg += "\n⚠ " + MinhAiScan.duplicateText(st.dup) + " Vẫn nhập thì bấm đồng ý.";
     if (sid !== "NEW" && paper) {
@@ -803,6 +856,8 @@ function bind() {
     });
     $("#paperTotal").addEventListener("blur", (e) => { if (e.target.value.trim()) e.target.value = num(e.target.value).toLocaleString("vi-VN"); });
     $("#lineRows").addEventListener("click", (e) => {
+        const link = e.target.closest("[data-link-ncc]");
+        if (link) { linkSupplier(link.dataset.linkNcc); return; }
         const del = e.target.closest(".btnDel");
         if (!del) return;
         const tr = del.closest("tr");

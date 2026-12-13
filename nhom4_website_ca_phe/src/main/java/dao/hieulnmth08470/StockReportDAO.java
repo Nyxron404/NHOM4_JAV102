@@ -96,7 +96,7 @@ public class StockReportDAO {
                       FROM m CROSS JOIN b
                       GROUP BY m.package_id
                     )
-                    SELECT p.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name, p.weight_g, g.grind_name, agg.*
+                    SELECT p.variant_id AS package_id, p.variant_code AS sku, pr.product_name, v.variant_name, NULL::int AS weight_g, g.grind_name, agg.*   -- 13/12 cột product_variants.weight_g đã xóa
                     FROM agg
                     JOIN product_variants p ON p.variant_id = agg.package_id   -- [3 lớp] thay bảng packages (package_id = variant_id)
                     JOIN product_variants v ON v.variant_id = p.variant_id
@@ -107,7 +107,7 @@ public class StockReportDAO {
                            OR p.variant_code ILIKE '%' || ? || '%'
                            OR f_search_key(pr.product_name) LIKE '%' || f_search_key(?) || '%'
                            OR f_search_key(v.variant_name) LIKE '%' || f_search_key(?) || '%')
-                    ORDER BY pr.product_name, v.variant_name, p.weight_g
+                    ORDER BY pr.product_name, v.variant_name
                     """, from, to, key, key, key, key);
 
             // Dòng Tổng cộng: cộng từng cột số lượng của mọi gói
