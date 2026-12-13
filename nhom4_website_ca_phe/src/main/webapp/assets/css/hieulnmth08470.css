@@ -457,3 +457,56 @@
 #view-list .hl-table td { padding-top: 12px; padding-bottom: 12px; }
 #view-list .hl-status { font-size: 13px; padding: 4px 11px; }
 #view-list .hl-table td.hl-cap { width: auto; max-width: 260px; }
+
+/* ===================== 12/12 Thông tin đặc trưng + ảnh hưởng hương vị ===================== */
+.hl-head-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hl-head-btns #head-extra { display: contents; }
+.hl-howto { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid var(--c-line);
+  border-left: 4px solid var(--c-brand); border-radius: 2px; padding: 12px 14px; margin-bottom: 14px; font-size: 14px; line-height: 1.6; color: var(--c-ink); }
+.hl-howto > i { color: var(--c-brand); font-size: 18px; line-height: 1.4; }
+.hl-section { font-size: 15px; font-weight: bold; color: var(--c-brand); border-bottom: 1px solid var(--c-line); padding-bottom: 4px; margin: 6px 0 0; }
+.hl-range { display: flex; align-items: center; gap: 8px; }
+.hl-range input, .hl-range select { flex: 1; min-width: 0; }
+.hl-range > span { color: var(--c-muted); white-space: nowrap; }
+.hl-flavor-box { background: var(--c-bg); border: 1px solid var(--c-line); border-radius: 2px; padding: 12px; }
+.hl-flavor-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.hl-flavor-cell { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.hl-flavor-cell input { text-align: center; font-weight: bold; font-variant-numeric: tabular-nums; }
+.hl-flavor-cell.has-error input { border-color: var(--c-bad); }
+.hl-flavor-cell .hl-err, [data-field] > .hl-err { color: var(--c-bad); font-size: 12px; }
+.hl-fl { display: inline-block; padding: 2px 8px; margin: 0 4px 4px 0; border-radius: 2px; background: var(--c-bg);
+  color: var(--c-muted); font-size: 13px; font-weight: bold; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hl-fl.up { background: #ecfdf3; color: #067647; }
+.hl-fl.down { background: #fef3f2; color: var(--c-bad); }
+.hl-chip input[hidden] { display: none; }
+.hl-grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.hl-flavor-table tr.is-base td { background: var(--c-bg); }
+.hl-flavor-table tr.is-total td { background: #fff7ed; border-top: 2px solid var(--c-brand); }
+.hl-input-xs { width: 64px; text-align: center; }
+.hl-input-sm { width: 90px; }
+.hl-input-wide { width: 100%; min-width: 180px; }
+@media (max-width: 900px) {
+  .hl-flavor-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hl-grid-5 { grid-template-columns: 1fr 1fr; }
+}
+
+/* 12/12 Gợi ý tự tính điểm cộng trừ */
+.hl-suggest { margin-top: 10px; background: #fff; border: 1px dashed var(--c-brand); border-radius: 2px; padding: 10px 12px; font-size: 14px; }
+.hl-suggest-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--c-brand); }
+.hl-suggest-table { width: 100%; border-collapse: collapse; }
+.hl-suggest-table td { padding: 6px 4px; border-top: 1px solid var(--c-line); vertical-align: top; }
+.hl-suggest-table td:last-child { text-align: right; white-space: nowrap; }
+.hl-suggest-table tr.is-total td { border-top: 2px solid var(--c-brand); background: #fff7ed; }
+
+/* 13/12 Bảng điểm tham khảo + ô chọn điểm -3..+3 (thay ô số để số âm hiện đúng "-1") */
+.hl-flavor-cell select, select.hl-score { text-align: center; text-align-last: center; font-weight: bold; font-variant-numeric: tabular-nums; }
+select.hl-score { height: 38px; min-width: 64px; padding: 0 6px; border: 1px solid var(--c-line); border-radius: 2px; background: #fff; color: var(--c-ink); font-size: 15px; }
+.hl-score-card table input[type=text] { height: 38px; padding: 0 8px; border: 1px solid var(--c-line); border-radius: 2px; font-size: 15px; }
+.hl-score-card input.is-invalid, .hl-score-card select.is-invalid { border-color: var(--c-bad); }
+.hl-score-card h2 { display: flex; align-items: center; gap: 8px; }
+.hl-score-card .hl-err { display: block; color: var(--c-bad); font-size: 12px; }
+.hl-range-sm { gap: 6px; }
+.hl-range-sm input { flex: 0 0 72px; text-align: center; }
+.hl-subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.hl-subtab { padding: 10px 16px; border: 1px solid var(--c-line); border-radius: 2px; background: #fff; color: var(--c-ink); font-weight: bold; text-decoration: none; }
+.hl-subtab.active { background: var(--c-espresso); border-color: var(--c-espresso); color: #fff; }

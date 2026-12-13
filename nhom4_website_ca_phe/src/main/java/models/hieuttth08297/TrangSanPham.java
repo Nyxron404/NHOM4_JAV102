@@ -21,7 +21,8 @@ public final class TrangSanPham {
     public record NotHuong(String noteName, String category) {}
 
     public record CachPha(String methodName, String coffeeWaterRatio, String waterTempC,
-                          String brewTime, String guide, String note) {}
+                          String brewTime, String guide, String note,
+                          String tasteFit) {}   // 12/12 độ hợp vị hạt - cách pha: GREAT / GOOD / POOR / null
 
     public record BienThe(int variantId, String variantCode, String variantName,
                           String grindName, Integer weightG,

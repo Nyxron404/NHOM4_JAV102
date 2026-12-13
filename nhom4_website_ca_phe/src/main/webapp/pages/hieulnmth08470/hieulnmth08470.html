@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r" />
-    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261208m" />
+    <link rel="stylesheet" href="../../assets/css/hieulnmth08470.css?v=20261213a" />
     <title>Danh mục &amp; Nhà cung cấp</title>
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r">
 </head>
@@ -23,7 +23,7 @@
 <div class="hl-page">
     <!-- Khung tiêu đề chung (giống trang Bán hàng) -->
     <div class="ui-hero">
-        <h1><span class="title-icon"><i class="bi bi-folder2-open"></i></span><span>Danh mục &amp; nhà cung cấp<span class="ui-sub" style="display:block">Vùng trồng, loài, giống, phương pháp pha và nhà cung cấp</span></span></h1>
+        <h1><span class="title-icon"><i class="bi bi-folder2-open"></i></span><span>Danh mục &amp; nhà cung cấp<span class="ui-sub" style="display:block">Vùng trồng, loài, giống, sơ chế, mức rang, phương pháp pha và nhà cung cấp</span></span></h1>
     </div>
     <!-- [Menu con] 5 mục đã chuyển sang menu trượt xuống ở thanh bên trái; ẩn hàng tab + bỏ Tổng quan cho khỏi trùng -->
     <nav class="hl-tabs" aria-label="Danh mục" hidden>
@@ -66,8 +66,14 @@
                     <h1 id="list-title"></h1>
                     <p class="hl-sub" id="list-sub"></p>
                 </div>
-                <button type="button" class="hl-btn hl-btn-primary" id="btn-add"></button>
+                <div class="hl-head-btns">
+                    <!-- 12/12 nút riêng của danh mục (VD Bậc độ cao ở Vùng trồng) -->
+                    <span id="head-extra"></span>
+                    <button type="button" class="hl-btn hl-btn-primary" id="btn-add"></button>
+                </div>
             </div>
+            <!-- 12/12 Ô "Cách tính": mục này tham gia tính điểm hương vị thế nào -->
+            <div class="hl-howto" id="list-howto" hidden></div>
 
             <!-- Form thêm / sửa: các ô nhập do JS tạo theo từng danh mục -->
             <!-- [Giao diện mới] form thêm / sửa hiện dạng hộp thoại nổi giữa màn hình (các ô giữ nguyên) -->
@@ -138,6 +144,49 @@
             </section>
         </section>
 
+        <!-- ===================== 12/12 THỬ TÍNH ĐIỂM HƯƠNG VỊ ===================== -->
+        <section id="view-preview" hidden>
+            <div class="hl-head">
+                <div>
+                    <h1>Thử tính điểm hương vị</h1>
+                    <p class="hl-sub">Chọn thử các thuộc tính để xem điểm ước tính được cộng dồn ra sao.
+                        Điểm gốc là 5 cho cả 6 tiêu chí, cộng trừ theo từng dòng, kết quả giữ trong khoảng 1 đến 10.
+                        Phương pháp pha không làm đổi điểm của hạt.</p>
+                </div>
+            </div>
+            <section class="hl-panel">
+                <form id="preview-form" class="hl-grid hl-grid-5"></form>
+            </section>
+            <div id="preview-warn"></div>
+            <div class="hl-table-wrap">
+                <table class="hl-table hl-flavor-table">
+                    <thead><tr><th>Yếu tố</th><th>Hương</th><th>Chua</th><th>Ngọt</th><th>Đắng</th><th>Thân</th><th>Hậu vị</th><th>Lý do</th></tr></thead>
+                    <tbody id="preview-body"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- ===================== 13/12 BẢNG ĐIỂM THAM KHẢO ===================== -->
+        <section id="view-score" hidden>
+            <div class="hl-head">
+                <div>
+                    <p class="hl-crumb"><a class="hl-link" id="score-back" href="#vung-trong"><i class="bi bi-arrow-left"></i> <span id="score-back-text">Vùng trồng</span></a></p>
+                    <h1>Bảng điểm hương vị</h1>
+                    <p class="hl-sub">Mỗi ô thông tin đặc trưng có một bảng điểm. Khi khai báo, giá trị rơi vào dòng nào thì hệ thống gợi ý cộng trừ theo dòng đó.
+                        Điểm gốc là 5 cho cả 6 tiêu chí, mỗi dòng cộng trừ từ -3 đến +3. Sửa điểm cho hợp với cửa hàng rồi bấm Lưu.</p>
+                </div>
+                <div class="hl-head-btns"><a class="hl-btn" href="#thu-tinh"><i class="bi bi-calculator"></i> Thử tính điểm</a></div>
+            </div>
+            <nav class="hl-subtabs" id="score-tabs"></nav>
+            <form id="score-form">
+                <div id="score-global" class="hl-alert hl-alert-err" hidden></div>
+                <div id="score-tables"></div>
+                <div class="hl-actions" id="score-actions">
+                    <button type="submit" class="hl-btn hl-btn-primary"><i class="bi bi-check-lg"></i> Lưu bảng điểm</button>
+                </div>
+            </form>
+        </section>
+
         <!-- ===================== [Thông tin cung cấp NCC] ===================== -->
         <section id="view-caps" hidden>
             <div class="hl-head">
@@ -159,7 +208,7 @@
     </main>
 </div>
 
-<script src="../../assets/js/shared.js?v=20261210r2"></script>
-<script src="../../assets/js/hieulnmth08470.js?v=20261208i"></script>
+<script src="../../assets/js/shared.js?v=20261213a"></script>
+<script src="../../assets/js/hieulnmth08470.js?v=20261213a"></script>
 </body>
 </html>

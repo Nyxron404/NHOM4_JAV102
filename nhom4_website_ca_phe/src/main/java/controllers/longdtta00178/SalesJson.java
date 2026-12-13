@@ -52,6 +52,7 @@ public final class SalesJson {
         field(sb, "sellableQty", c.getSellableQty()).append(',');
         field(sb, "nearExpiry", c.getNearExpiry()).append(',');
         field(sb, "brewFit", c.getBrewFit()).append(',');
+        field(sb, "tasteFit", c.getTasteFit()).append(',');   // 12/12 độ hợp vị
         field(sb, "lowStock", c.getLowStock()).append(',');
         field(sb, "canSell", c.getCanSell()).append(',');
         field(sb, "matchedLotId", c.getMatchedLotId()).append(',');

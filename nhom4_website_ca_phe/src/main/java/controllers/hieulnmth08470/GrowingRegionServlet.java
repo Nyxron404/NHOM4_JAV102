@@ -5,6 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import dao.hieulnmth08470.CatalogExtraDAO;
+import dao.hieulnmth08470.CatalogExtraDAO.Attr;
+import dao.hieulnmth08470.CoffeeSpeciesDAO;
 import dao.hieulnmth08470.GrowingRegionDAO;
 import dao.hieulnmth08470.ProvinceDAO;
 import jakarta.servlet.annotation.WebServlet;
@@ -45,6 +48,8 @@ public class GrowingRegionServlet extends CrudServlet<GrowingRegion> {
         for (Province p : provinces) provinceNames.put(p.getProvinceId(), p.getProvinceName());
         data.put("provinces", provinces);
         data.put("provinceNames", provinceNames);
+        // 12/12 danh sách loài cho ô "Loài chủ lực"
+        data.put("speciesList", new CoffeeSpeciesDAO().getAll());
     }
 
     // UC19 Thêm: form trống
@@ -80,6 +85,31 @@ public class GrowingRegionServlet extends CrudServlet<GrowingRegion> {
 
     // UC19 thêm / UC20 sửa / UC21 xóa: gọi DAO
     @Override protected void insert(GrowingRegion r) throws SQLException { dao.insert(r); }
+    @Override protected Integer insertReturningId(GrowingRegion r) throws SQLException { return dao.insert(r); }
+
+    // 12/12 Thông tin đặc trưng của vùng + điều chỉnh riêng (factor REGION, -2..+2, không bắt buộc).
+    // Độ cao (đã có) quyết định bậc độ cao tính điểm; các bậc sửa ở ?action=bands.
+    private static final List<Attr> ATTRS = List.of(
+            Attr.code("soilType", "soil_type", "Loại đất", "BASALT", "FERALIT", "GREY", "ALLUVIAL", "OTHER"),
+            Attr.decimal("tempMinC", "temp_min_c", "Nhiệt độ trung bình thấp nhất", -10, 50),
+            Attr.decimal("tempMaxC", "temp_max_c", "Nhiệt độ trung bình cao nhất", -10, 50),
+            Attr.integer("rainfallMm", "rainfall_mm", "Lượng mưa", 0, 10000),
+            Attr.integer("harvestFromMonth", "harvest_from_month", "Tháng bắt đầu thu hoạch", 1, 12),
+            Attr.integer("harvestToMonth", "harvest_to_month", "Tháng kết thúc thu hoạch", 1, 12),
+            Attr.ids("mainSpeciesIds", "main_species_ids", "Loài chủ lực"));
+    @Override protected String table() { return "growing_regions"; }
+    @Override protected String idColumn() { return "region_id"; }
+    @Override protected List<Attr> attrs() { return ATTRS; }
+    @Override protected String flavorFactor() { return "REGION"; }
+    @Override protected int flavorLimit() { return 2; }
+    @Override protected boolean flavorRequired() { return false; }
+    @Override protected void checkExtra(Map<String, Object> v, Map<String, String> errors) {
+        CatalogExtraDAO.checkRange(v, "tempMinC", "tempMaxC", "Nhiệt độ trung bình", errors);
+        // tháng thu hoạch được phép vắt năm (VD 11 -> 1) nên không so sánh
+    }
+
+    // 13/12 Bậc độ cao tính điểm: xem và sửa ở Bảng điểm (ScoreTableServlet, /api/danh-muc/bang-diem).
+
     @Override protected boolean update(GrowingRegion r) throws SQLException { return dao.update(r); }
     @Override protected boolean delete(int id) throws SQLException { return dao.delete(id); }
 

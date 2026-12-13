@@ -680,6 +680,7 @@
                   <div id="pvName" style="font-size:17px;font-weight:700"></div>
                   <div class="muted small" id="pvSub"></div>
                   <div class="muted small" id="pvStatus" style="margin-top:4px"></div></div>
+                <div class="field full" id="altWarn"></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
@@ -715,6 +716,24 @@
             if (!codeTouched) field("variantCode").value = ruleCode(p.productCode, v) || autoCode(storedName(v));
             const ready = VATTRS.concat(PACK_ATTRS).every((a) => v[a.key]) && p.regionId && p.status === "ACTIVE";
             $("#pvStatus", form).innerHTML = `Khi lưu: ${badge(ready ? "ACTIVE" : "DRAFT")}`;
+            checkAltitude(v.varietyId);
+        };
+        // 12/12 Cảnh báo lệch độ cao: giống (hoặc loài) có khoảng độ cao phù hợp, vùng của sản phẩm nằm ngoài -> nhắc (không chặn)
+        let lastAltKey = null;
+        const checkAltitude = async (varietyId) => {
+            const key = varietyId + "/" + p.regionId;
+            if (key === lastAltKey) return;
+            lastAltKey = key;
+            const box = $("#altWarn", form);
+            box.innerHTML = "";
+            if (!varietyId || !p.regionId) return;
+            try {
+                const res = await fetch(`${API}/danh-muc/thu-tinh?varietyId=${encodeURIComponent(varietyId)}&regionId=${encodeURIComponent(p.regionId)}`);
+                const data = await res.json();
+                if (lastAltKey === key && data.altitudeWarning) {
+                    box.innerHTML = `<div class="callout"><i class="bi bi-exclamation-triangle"></i> ${esc(data.altitudeWarning)}</div>`;
+                }
+            } catch (err) { /* chỉ là nhắc nhở, lỗi mạng thì bỏ qua */ }
         };
         // Giống: chỉ giống thuộc loài của sản phẩm; giống / sơ chế / rang / độ xay lọc thêm theo NCC
         const fillAttrs = () => {

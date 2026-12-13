@@ -75,7 +75,10 @@ public class SalesProductDAO {
                                        AND b.grind_size_id = v.grind_size_id AND b.is_recommended) THEN 'BEST'
                         WHEN EXISTS (SELECT 1 FROM brew_method_grind_sizes b WHERE b.brew_method_id = params.brew_method_id
                                        AND b.grind_size_id = v.grind_size_id) THEN 'OK'
-                        ELSE 'NO' END                                                          AS brew_fit
+                        ELSE 'NO' END                                                          AS brew_fit,
+                   -- 12/12 độ hợp VỊ hạt với cách pha (thân, độ chua, mức rang): GREAT / GOOD / POOR
+                   CASE WHEN params.brew_method_id IS NULL THEN NULL
+                        ELSE fn_taste_fit(v.variant_id, params.brew_method_id) END             AS taste_fit
             FROM product_variants v
             JOIN products pr               ON pr.product_id = v.product_id
             JOIN grind_sizes g             ON g.grind_size_id = v.grind_size_id
@@ -169,6 +172,7 @@ public class SalesProductDAO {
                     card.setSellableQty(rs.getInt("sellable_qty"));
                     card.setNearExpiry(rs.getBoolean("has_near_expiry"));
                     card.setBrewFit(rs.getString("brew_fit"));
+                    card.setTasteFit(rs.getString("taste_fit"));
                     cards.put(card.getCardKey(), card);
                 }
             }

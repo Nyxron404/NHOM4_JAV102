@@ -273,10 +273,17 @@ function brewName() {
     const b = brewMethods.find(x => String(x.id) === String(filter.brewMethodId));
     return b ? b.name : "";
 }
+// 12/12 Độ hợp VỊ hạt với cách pha (khác cỡ xay): so thân, độ chua, mức rang của hạt với cách pha
+const TASTE_FIT = {
+    GREAT: ["fit-best", "Rất hợp vị", "Thân, độ chua và mức rang của hạt hợp cách pha này"],
+    POOR: ["fit-no", "Ít hợp vị", "Hạt có vị không hợp cách pha này, nên tư vấn loại khác"]
+};
 function brewFitHtml(p) {
     const f = filter.brewMethodId && BREW_FIT[p.brewFit];
     if (!f) return "";
-    return ` <span class="fit-tag ${f[0]}" title="${esc(brewName())}">${f[1]}</span>`;
+    const t = TASTE_FIT[p.tasteFit];
+    return ` <span class="fit-tag ${f[0]}" title="${esc(brewName())}">${f[1]}</span>`
+        + (t ? ` <span class="fit-tag ${t[0]}" title="${esc(t[2])}">${t[1]}</span>` : "");
 }
 // Dải công thức pha: "Phin · 1:8 · 92–96°C · 4–5 phút · Xay vừa". Nguyên hạt thì nhắc khách xay đúng cỡ đó.
 function renderBrewBar() {

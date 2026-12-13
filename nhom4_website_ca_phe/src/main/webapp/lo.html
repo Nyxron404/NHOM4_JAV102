@@ -92,12 +92,15 @@
             <a class="btn gold" id="productLink" hidden>Xem trang sản phẩm &amp; cách pha</a>
         </div>
 
-        <!-- 12/12 Thành phần và cách pha -->
+        <!-- 12/12 Tách 2 thẻ: Thành phần (vùng, giống, sơ chế ở nông trại) và Cách pha (pha ly ở nhà), không gộp chung -->
         <div class="card" id="passport" hidden>
-            <h2>Thành phần và cách pha</h2>
+            <h2>Thành phần</h2>
             <dl id="passportInfo"></dl>
             <div id="blendBox" hidden><h3 class="sub-h">Thành phần blend</h3><ul class="plist" id="blendList"></ul></div>
-            <div id="brewBox" hidden><h3 class="sub-h">Gợi ý pha</h3><ul class="plist" id="brewList"></ul></div>
+        </div>
+        <div class="card" id="brewBox" hidden>
+            <h2>Cách pha gợi ý</h2>
+            <ul class="plist" id="brewList"></ul>
         </div>
 
         <div class="card internal" id="internal" hidden>
@@ -198,7 +201,7 @@
             + esc(tip) + esc(age) + whole;
     }
 
-    /* 12/12 Thành phần và cách pha: độ cao vùng trồng, blend, công thức pha (nguồn gốc theo lô đã bỏ) */
+    /* 12/12 Thẻ Thành phần (độ cao vùng trồng, blend) và thẻ Cách pha gợi ý: 2 thẻ riêng */
     function renderPassport(d) {
         var alt = d.altitudeMinM ? num(d.altitudeMinM) + (d.altitudeMaxM ? "–" + num(d.altitudeMaxM) : "") + " m" : "";
         $("passportInfo").innerHTML = rows([
@@ -215,11 +218,12 @@
         $("brewBox").hidden = !brew.length;
         $("brewList").innerHTML = brew.map(function (b) {
             var line = [b.coffeeWaterRatio, b.waterTempC ? b.waterTempC + "°C" : "", b.brewTime].filter(Boolean).join(" · ");
-            return "<li><b>" + esc(b.methodName) + "</b>" + (b.isFeatured ? ' <span class="fresh-tag fresh-PEAK">Nên thử</span>' : "") + " " + esc(line)
+            return "<li><b>" + esc(b.methodName) + "</b>" + (b.isFeatured ? ' <span class="fresh-tag fresh-PEAK">Nên thử</span>' : "")
+                + (b.tasteFit === "GREAT" ? ' <span class="fresh-tag fresh-PEAK">Rất hợp vị</span>' : "") + " " + esc(line)
                 + (d.isWholeBean !== false && b.grindHint ? '<div class="muted">Xay ' + esc(b.grindHint.toLowerCase()) + " trước khi pha</div>" : "")
                 + (b.note ? '<div class="muted">' + esc(b.note) + "</div>" : "") + "</li>";
         }).join("");
-        $("passport").hidden = !(alt || blend.length || brew.length);
+        $("passport").hidden = !(alt || blend.length);
     }
 
     function render(d) {

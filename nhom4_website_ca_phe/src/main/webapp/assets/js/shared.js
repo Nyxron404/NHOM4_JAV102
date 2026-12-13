@@ -54,7 +54,12 @@ const CMS_MENU = [
             { text: "Vùng trồng", hash: "vung-trong" },
             { text: "Loài cà phê", hash: "loai-ca-phe" },
             { text: "Giống cà phê", hash: "giong-ca-phe" },
+            // 12/12 Sơ chế (xử lý quả ở nông trại) và Phương pháp pha (pha ly) là 2 mục riêng
+            { text: "Phương pháp sơ chế", hash: "so-che" },
+            { text: "Mức rang", hash: "muc-rang" },
             { text: "Phương pháp pha", hash: "phuong-phap-pha" },
+            { text: "Bảng điểm hương vị", hash: "bang-diem" },
+            { text: "Thử tính điểm hương vị", hash: "thu-tinh" },
             { text: "Nhà cung cấp", hash: "nha-cung-cap" },
           ] },
     ] },

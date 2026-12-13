@@ -94,6 +94,10 @@ public class SalesProductCard {
     private String brewFit;
     public String getBrewFit() { return brewFit; }
     public void setBrewFit(String brewFit) { this.brewFit = brewFit; }
+    /** 12/12 Độ hợp vị hạt với cách pha khách dùng: GREAT / GOOD / POOR / null (fn_taste_fit). */
+    private String tasteFit;
+    public String getTasteFit() { return tasteFit; }
+    public void setTasteFit(String tasteFit) { this.tasteFit = tasteFit; }
     public void setNearExpiry(Boolean nearExpiry) { this.nearExpiry = nearExpiry; }
     public List<Map<String, Object>> getLots() { return lots; }
     public Long getMatchedLotId() { return matchedLotId; }

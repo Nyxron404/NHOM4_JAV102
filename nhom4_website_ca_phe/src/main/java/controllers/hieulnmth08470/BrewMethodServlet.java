@@ -8,9 +8,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import dao.hieulnmth08470.CatalogExtraDAO;
+import dao.hieulnmth08470.CatalogExtraDAO.Attr;
 import dao.hieulnmth08470.BrewMethodDAO;
 import dao.hieulnmth08470.BrewMethodGrindSizeDAO;
 import dao.hieulnmth08470.GrindSizeDAO;
+import dao.hieulnmth08470.RoastLevelDAO;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -53,6 +56,8 @@ public class BrewMethodServlet extends CrudServlet<BrewMethod> {
         data.put("usage", dao.usageMap());
         // grindNames = {mã phương pháp: tên các độ xay đã gán} để hiện trong bảng
         data.put("grindNames", assignDao.grindNamesByBrewMethod());
+        // 12/12 danh sách mức rang cho ô "Mức rang hợp"
+        data.put("roastLevels", new RoastLevelDAO().search(null));
     }
 
     // UC39 Thêm: form trống
@@ -78,6 +83,35 @@ public class BrewMethodServlet extends CrudServlet<BrewMethod> {
 
     // UC39 thêm / UC40 sửa / UC41 xóa: gọi DAO
     @Override protected void insert(BrewMethod m) throws SQLException { dao.insert(m); }
+    @Override protected Integer insertReturningId(BrewMethod m) throws SQLException { return dao.insert(m); }
+
+    // 12/12 Thông số pha dạng số (chữ "1:15", "92–96", "2,5–3 phút" do CSDL tự sinh, trigger trg_brew_text)
+    // và đặc điểm ly pha ra. Phương pháp pha KHÔNG cộng trừ điểm hạt (không có flavorFactor):
+    // cup_body / cup_acidity / mức rang hợp dùng để chấm độ hợp hạt - cách pha (fn_taste_fit).
+    private static final List<Attr> ATTRS = List.of(
+            Attr.decimal("ratioWater", "ratio_water", "Lượng nước cho 1 phần cà phê", 1, 100),
+            Attr.bool("isCold", "is_cold", "Pha nước lạnh"),
+            Attr.integer("tempMinC", "temp_min_c", "Nhiệt độ nước thấp nhất", 0, 100),
+            Attr.integer("tempMaxC", "temp_max_c", "Nhiệt độ nước cao nhất", 0, 100),
+            Attr.integer("extractSecondsMin", "extract_seconds_min", "Thời gian chiết ngắn nhất", 1, 7 * 24 * 3600),
+            Attr.integer("extractSecondsMax", "extract_seconds_max", "Thời gian chiết dài nhất", 1, 7 * 24 * 3600),
+            Attr.code("pressure", "pressure", "Áp suất", "NONE", "MANUAL", "STEAM", "PUMP"),
+            Attr.code("filterType", "filter_type", "Bộ lọc", "PHIN", "PAPER", "METAL_MESH", "CLOTH", "NONE"),
+            Attr.code("cupBody", "cup_body", "Thân của ly", "LOW", "MID", "HIGH"),
+            Attr.code("cupClarity", "cup_clarity", "Độ trong của ly", "LOW", "MID", "HIGH"),
+            Attr.code("cupAcidity", "cup_acidity", "Độ chua nổi rõ", "LOW", "MID", "HIGH"),
+            Attr.ids("roastLevelIds", "roast_level_ids", "Mức rang hợp"));
+    @Override protected String table() { return "brew_methods"; }
+    @Override protected String idColumn() { return "brew_method_id"; }
+    @Override protected List<Attr> attrs() { return ATTRS; }
+    @Override protected void checkExtra(Map<String, Object> v, Map<String, String> errors) {
+        CatalogExtraDAO.checkRange(v, "tempMinC", "tempMaxC", "Nhiệt độ nước", errors);
+        CatalogExtraDAO.checkRange(v, "extractSecondsMin", "extractSecondsMax", "Thời gian chiết", errors);
+        if (Boolean.TRUE.equals(v.get("isCold"))) {   // pha lạnh: bỏ nhiệt độ nước
+            v.put("tempMinC", null);
+            v.put("tempMaxC", null);
+        }
+    }
     @Override protected boolean update(BrewMethod m) throws SQLException { return dao.update(m); }
     @Override protected boolean delete(int id) throws SQLException { return dao.delete(id); }
 

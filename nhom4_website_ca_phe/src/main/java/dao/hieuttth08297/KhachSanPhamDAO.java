@@ -134,18 +134,21 @@ public class KhachSanPhamDAO {
         Map<Integer, List<CachPha>> map = new HashMap<>();
         try (PreparedStatement ps = con.prepareStatement("""
                 SELECT vbm.variant_id, vbm.note, vbm.method_name, vbm.coffee_water_ratio,
-                       vbm.water_temp_c, vbm.brew_time, vbm.guide
+                       vbm.water_temp_c, vbm.brew_time, vbm.guide, vbm.taste_fit
                 FROM v_variant_brew vbm            -- 12/12 cách pha suy từ cỡ xay, gợi ý nổi bật lên đầu
                 JOIN product_variants v ON v.variant_id = vbm.variant_id
                 WHERE v.product_id = ? AND v.status = 'ACTIVE'
-                ORDER BY vbm.is_featured DESC, vbm.method_name""")) {
+                -- 12/12 sau gợi ý nổi bật: cách pha hợp vị hạt lên trước, ít hợp xuống cuối
+                ORDER BY vbm.is_featured DESC,
+                         CASE vbm.taste_fit WHEN 'GREAT' THEN 0 WHEN 'GOOD' THEN 1 WHEN 'POOR' THEN 3 ELSE 2 END,
+                         vbm.method_name""")) {
             ps.setInt(1, productId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     map.computeIfAbsent(rs.getInt("variant_id"), k -> new ArrayList<>())
                             .add(new CachPha(rs.getString("method_name"), rs.getString("coffee_water_ratio"),
                                     rs.getString("water_temp_c"), rs.getString("brew_time"),
-                                    rs.getString("guide"), rs.getString("note")));
+                                    rs.getString("guide"), rs.getString("note"), rs.getString("taste_fit")));
                 }
             }
         }

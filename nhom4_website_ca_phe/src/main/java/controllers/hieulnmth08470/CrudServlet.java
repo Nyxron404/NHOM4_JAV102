@@ -3,7 +3,11 @@ package controllers.hieulnmth08470;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+
+import dao.hieulnmth08470.CatalogExtraDAO;
+import dao.hieulnmth08470.FlavorModifierDAO;
 
 import org.postgresql.util.PSQLException;
 import org.postgresql.util.ServerErrorMessage;
@@ -86,6 +90,44 @@ public abstract class CrudServlet<T> extends HttpServlet {
     // Lớp con thêm mới vào CSDL
     protected abstract void insert(T item) throws SQLException;
 
+    // ------------------------------------------------------------ 12/12 Thông tin đặc trưng + ảnh hưởng hương vị
+
+    /** DAO đọc / ghi các cột "thông tin đặc trưng" và bảng flavor_modifiers. */
+    protected static final CatalogExtraDAO EXTRA_DAO = new CatalogExtraDAO();
+    protected static final FlavorModifierDAO FLAVOR_DAO = new FlavorModifierDAO();
+
+    /** Thêm mới và trả mã vừa tạo (cần để ghi phần thông tin đặc trưng). Mặc định không trả mã. */
+    protected Integer insertReturningId(T item) throws SQLException {
+        insert(item);
+        return null;
+    }
+
+    /** Tên bảng và cột khóa chính (chỉ cần khi có attrs() hoặc flavorFactor()). */
+    protected String table() { return null; }
+    protected String idColumn() { return null; }
+
+    /** Các ô "thông tin đặc trưng" của danh mục; rỗng = không có. */
+    protected List<CatalogExtraDAO.Attr> attrs() { return List.of(); }
+
+    /** Yếu tố trong flavor_modifiers (SPECIES, VARIETY, REGION, PROCESS, ROAST); null = danh mục không tính điểm. */
+    protected String flavorFactor() { return null; }
+
+    /** Biên cộng trừ cho mỗi tiêu chí (điều chỉnh vùng dùng 2). */
+    protected int flavorLimit() { return FlavorModifierDAO.LIMIT; }
+
+    /** true = bắt buộc ghi lý do ảnh hưởng (loài, giống, sơ chế, mức rang). */
+    protected boolean flavorRequired() { return true; }
+
+    /** Kiểm tra thêm giữa các ô thông tin đặc trưng (VD từ <= đến). */
+    protected void checkExtra(Map<String, Object> values, Map<String, String> errors) {}
+
+    /** Gắn "extra" (thông tin đặc trưng) và "flavor" (ảnh hưởng hương vị) của 1 bản ghi vào JSON trả về. */
+    private void putExtra(Map<String, Object> body, Integer id) throws SQLException {
+        if (id == null) return;
+        if (!attrs().isEmpty()) body.put("extra", EXTRA_DAO.load(table(), idColumn(), attrs(), id));
+        if (flavorFactor() != null) body.put("flavor", FLAVOR_DAO.get(flavorFactor(), id));
+    }
+
     /** @return false nếu bản ghi không còn tồn tại */
     // Lớp con cập nhật; false = bản ghi đã bị xóa
     protected abstract boolean update(T item) throws SQLException;
@@ -135,7 +177,10 @@ public abstract class CrudServlet<T> extends HttpServlet {
             }
             // ?action=new -> trả bản ghi mặc định cho form Thêm
             if ("new".equals(action)) {
-                Json.send(resp, 200, Map.of("item", newItem()));
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("item", newItem());
+                body.put("flavorRequired", flavorFactor() != null && flavorRequired());
+                Json.send(resp, 200, body);
                 return;
             }
             // ?id=5 -> trả chi tiết 1 bản ghi cho form Sửa
@@ -147,13 +192,20 @@ public abstract class CrudServlet<T> extends HttpServlet {
                 if (item == null) {
                     fail(resp, 404, "Không tìm thấy " + label() + " (có thể đã bị xóa)");
                 } else {
-                    Json.send(resp, 200, Map.of("item", item));
+                    Map<String, Object> body = new LinkedHashMap<>();
+                    body.put("item", item);
+                    putExtra(body, id);
+                    body.put("flavorRequired", flavorFactor() != null && flavorRequired());
+                    Json.send(resp, 200, body);
                 }
                 return;
             }
             // Không có action / id -> trả danh sách (lớp con quyết định nội dung)
             Map<String, Object> data = new LinkedHashMap<>();
             loadList(req, data);
+            // 12/12 {mã: thông tin đặc trưng} và {mã: ảnh hưởng hương vị} cho cột trên bảng
+            if (!attrs().isEmpty()) data.put("extra", EXTRA_DAO.loadAll(table(), idColumn(), attrs()));
+            if (flavorFactor() != null) data.put("flavor", FLAVOR_DAO.all(flavorFactor()));
             Json.send(resp, 200, data);
         // Lỗi CSDL -> trả 500 kèm câu báo dễ hiểu
         } catch (SQLException e) {
@@ -205,16 +257,25 @@ public abstract class CrudServlet<T> extends HttpServlet {
         Form form = new Form(req);
         // Lớp con đọc form thành model, lỗi nhập ghi vào form
         T item = bind(form, id);
+        // 12/12 Đọc thêm thông tin đặc trưng + ảnh hưởng hương vị (lỗi ghi chung vào form)
+        Map<String, String> extraErrors = new LinkedHashMap<>();
+        Map<String, Object> extra = CatalogExtraDAO.parse(attrs(), form::raw, extraErrors);
+        checkExtra(extra, extraErrors);
+        Map<String, Object> flavor = flavorFactor() == null ? null
+                : FlavorModifierDAO.parse(form::raw, flavorLimit(), flavorRequired(), extraErrors);
+        extraErrors.forEach(form::error);
 
         // Chỉ ghi CSDL khi form không có lỗi
         if (!form.hasErrors()) {
             try {
                 // Thêm mới
                 if (id == null) {
-                    insert(item);
+                    Integer newId = insertReturningId(item);
+                    saveExtra(newId, extra, flavor);
                     ok(resp, "Đã thêm " + label() + " mới");
                 // Sửa; update trả false nghĩa là bản ghi đã bị xóa
                 } else if (update(item)) {
+                    saveExtra(id, extra, flavor);
                     ok(resp, "Đã cập nhật " + label());
                 } else {
                     fail(resp, 404, "Không tìm thấy " + label() + " (có thể đã bị xóa)");
@@ -231,6 +292,16 @@ public abstract class CrudServlet<T> extends HttpServlet {
         body.put("ok", false);
         body.put("errors", form.getErrors());
         Json.send(resp, 400, body);
+    }
+
+    /** Ghi thông tin đặc trưng + ảnh hưởng hương vị sau khi thêm / sửa. Không có thay đổi nào ở vùng thì bỏ dòng. */
+    private void saveExtra(Integer id, Map<String, Object> extra, Map<String, Object> flavor) throws SQLException {
+        if (id == null) return;
+        if (!attrs().isEmpty()) EXTRA_DAO.save(table(), idColumn(), attrs(), id, extra);
+        if (flavor != null) {
+            if (!flavorRequired() && FlavorModifierDAO.isEmpty(flavor)) FLAVOR_DAO.delete(flavorFactor(), id);
+            else FLAVOR_DAO.save(flavorFactor(), id, flavor);
+        }
     }
 
     // Xóa 1 bản ghi theo id
@@ -250,6 +321,8 @@ public abstract class CrudServlet<T> extends HttpServlet {
         try {
             // Xóa được -> 200; không còn bản ghi -> 404
             if (delete(id)) {
+                // 12/12 bỏ luôn dòng cộng trừ hương vị của mục vừa xóa
+                if (flavorFactor() != null) FLAVOR_DAO.delete(flavorFactor(), id);
                 ok(resp, "Đã xóa " + label());
             } else {
                 fail(resp, 404, "Không tìm thấy " + label() + " (có thể đã bị xóa)");

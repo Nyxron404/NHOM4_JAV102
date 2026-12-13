@@ -5,6 +5,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import dao.hieulnmth08470.CatalogExtraDAO;
+import dao.hieulnmth08470.CatalogExtraDAO.Attr;
 import dao.hieulnmth08470.CoffeeSpeciesDAO;
 import dao.hieulnmth08470.CoffeeVarietyDAO;
 import jakarta.servlet.annotation.WebServlet;
@@ -68,6 +70,21 @@ public class CoffeeVarietyServlet extends CrudServlet<CoffeeVariety> {
 
     // UC27 thêm / UC28 sửa / UC29 xóa: gọi DAO
     @Override protected void insert(CoffeeVariety v) throws SQLException { dao.insert(v); }
+    @Override protected Integer insertReturningId(CoffeeVariety v) throws SQLException { return dao.insert(v); }
+
+    // 12/12 Thông tin đặc trưng của giống + ảnh hưởng hương vị (factor VARIETY, phần bù thêm so với loài)
+    private static final List<Attr> ATTRS = List.of(
+            Attr.code("lineage", "lineage", "Dòng gốc", "TYPICA", "BOURBON", "TIMOR_HYBRID", "LANDRACE", "SELECTED", "OTHER"),
+            Attr.code("qualityPotential", "quality_potential", "Tiềm năng chất lượng", "HIGH", "MEDIUM", "LOW"),
+            Attr.integer("altitudeMinM", "altitude_min_m", "Độ cao phù hợp thấp nhất", 0, 9000),
+            Attr.integer("altitudeMaxM", "altitude_max_m", "Độ cao phù hợp cao nhất", 0, 9000));
+    @Override protected String table() { return "coffee_varieties"; }
+    @Override protected String idColumn() { return "variety_id"; }
+    @Override protected List<Attr> attrs() { return ATTRS; }
+    @Override protected String flavorFactor() { return "VARIETY"; }
+    @Override protected void checkExtra(Map<String, Object> v, Map<String, String> errors) {
+        CatalogExtraDAO.checkRange(v, "altitudeMinM", "altitudeMaxM", "Độ cao phù hợp", errors);
+    }
     @Override protected boolean update(CoffeeVariety v) throws SQLException { return dao.update(v); }
     @Override protected boolean delete(int id) throws SQLException { return dao.delete(id); }
 

@@ -107,6 +107,8 @@ public class AuthFilter implements Filter {
         // Danh mục & nhà cung cấp
         PATH_PERMISSIONS.put("/pages/hieulnmth08470/hieulnmth08470.html", "CATALOG_MANAGE");
         PATH_PERMISSIONS.put("/danh-muc", "CATALOG_MANAGE");
+        // 12/12 Thử tính điểm + cảnh báo độ cao: trang Sản phẩm cũng gọi (đặt trước /api/danh-muc để khớp trước)
+        PATH_PERMISSIONS.put("/api/danh-muc/thu-tinh", "CATALOG_MANAGE|PRODUCT_MANAGE");
         PATH_PERMISSIONS.put("/api/danh-muc", "CATALOG_MANAGE");
         // Kho hàng: nhập kho, tồn kho, kiểm kê, thông báo kho
         // [Quyền quầy - hieulnmth08470] "A|B" = có 1 trong các quyền là vào được.

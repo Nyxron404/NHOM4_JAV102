@@ -26,6 +26,9 @@
     .kh-muted { color:var(--kh-muted); font-size:14px; }
     .kh-state { text-align:center; color:var(--kh-muted); padding:30px 0; }
     .kh-note { font-size:13px; color:var(--kh-muted); margin-top:8px; }
+    .kh-fit { font-size:12px; font-weight:700; border-radius:2px; padding:2px 8px; vertical-align:middle; }
+    .kh-fit-GREAT { background:#ecfdf3; color:#067647; }
+    .kh-fit-POOR { background:#f2f4f7; color:#667085; }
     .kh-chips { display:flex; flex-wrap:wrap; gap:8px; }
     .kh-chip { border:1px solid var(--kh-line); background:#fff; border-radius:999px; padding:8px 14px; font-size:14px; cursor:pointer; color:var(--kh-text); }
     .kh-chip.on { background:var(--kh-brown); color:#fff; border-color:var(--kh-brown); }
@@ -274,12 +277,14 @@
         (notes.length ? `<div class="kh-notes">${notes.map((n) => `<span>${esc(n.noteName)}</span>`).join("")}</div>` : "");
     }
 
+    // 12/12 Độ hợp vị hạt với cách pha (so thân, độ chua, mức rang của hạt với đặc điểm cách pha)
+    const TASTE_FIT = { GREAT: "Rất hợp vị", POOR: "Ít hợp vị" };
     function renderBrew(v) {
       const list = v.brewMethods || [];
       $("khBrew").hidden = !list.length;
       if (!list.length) return;
       $("khBrew").innerHTML = `<h2>Hướng dẫn pha</h2>` + list.map((b) => `
-        <div class="kh-brewitem"><h3>${esc(b.methodName)}</h3>
+        <div class="kh-brewitem"><h3>${esc(b.methodName)}${TASTE_FIT[b.tasteFit] ? ` <span class="kh-fit kh-fit-${esc(b.tasteFit)}">${TASTE_FIT[b.tasteFit]}</span>` : ""}</h3>
           <dl class="kh-facts">
             <div><dt>Tỉ lệ cà phê : nước</dt><dd>${dash(b.coffeeWaterRatio)}</dd></div>
             <div><dt>Nhiệt độ nước</dt><dd>${dash(b.waterTempC)}</dd></div>

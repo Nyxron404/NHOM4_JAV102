@@ -1,7 +1,11 @@
 package controllers.hieulnmth08470;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
+
+import dao.hieulnmth08470.CatalogExtraDAO;
+import dao.hieulnmth08470.CatalogExtraDAO.Attr;
 
 import dao.hieulnmth08470.CoffeeSpeciesDAO;
 import jakarta.servlet.annotation.WebServlet;
@@ -48,6 +52,23 @@ public class CoffeeSpeciesServlet extends CrudServlet<CoffeeSpecies> {
 
     // UC23 lưu bản ghi mới / UC24 lưu thay đổi / UC25 xóa: chuyển thẳng cho DAO
     @Override protected void insert(CoffeeSpecies s) throws SQLException { dao.insert(s); }
+    @Override protected Integer insertReturningId(CoffeeSpecies s) throws SQLException { return dao.insert(s); }
+
+    // 12/12 Thông tin đặc trưng của loài + ảnh hưởng hương vị (factor SPECIES)
+    private static final List<Attr> ATTRS = List.of(
+            Attr.decimal("caffeineMinPct", "caffeine_min_pct", "Caffeine thấp nhất", 0, 5),
+            Attr.decimal("caffeineMaxPct", "caffeine_max_pct", "Caffeine cao nhất", 0, 5),
+            Attr.integer("altitudeMinM", "altitude_min_m", "Độ cao phù hợp thấp nhất", 0, 9000),
+            Attr.integer("altitudeMaxM", "altitude_max_m", "Độ cao phù hợp cao nhất", 0, 9000),
+            Attr.code("beanShape", "bean_shape", "Hình dạng hạt", "LONG_FLAT", "ROUND_SMALL", "LARGE_LONG", "OTHER"));
+    @Override protected String table() { return "coffee_species"; }
+    @Override protected String idColumn() { return "species_id"; }
+    @Override protected List<Attr> attrs() { return ATTRS; }
+    @Override protected String flavorFactor() { return "SPECIES"; }
+    @Override protected void checkExtra(Map<String, Object> v, Map<String, String> errors) {
+        CatalogExtraDAO.checkRange(v, "caffeineMinPct", "caffeineMaxPct", "Caffeine", errors);
+        CatalogExtraDAO.checkRange(v, "altitudeMinM", "altitudeMaxM", "Độ cao phù hợp", errors);
+    }
     @Override protected boolean update(CoffeeSpecies s) throws SQLException { return dao.update(s); }
     @Override protected boolean delete(int id) throws SQLException { return dao.delete(id); }
 

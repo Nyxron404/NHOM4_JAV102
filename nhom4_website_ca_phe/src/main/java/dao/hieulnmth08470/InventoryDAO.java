@@ -533,10 +533,13 @@ public class InventoryDAO {
                     """, variantId));
             m.put("brew", list(connection, """
                     SELECT vb.method_name, vb.coffee_water_ratio, vb.water_temp_c, vb.brew_time, vb.note,
-                           vb.grind_hint, vb.is_featured
+                           vb.grind_hint, vb.is_featured, vb.taste_fit
                     FROM v_variant_brew vb          -- 12/12 cách pha suy từ cỡ xay, gợi ý nổi bật lên đầu
                     WHERE vb.variant_id = ?
-                    ORDER BY vb.is_featured DESC, vb.fit = 'BEST' DESC, vb.brew_method_id
+                    -- 12/12 sau gợi ý nổi bật: hợp vị hạt (taste_fit) rồi mới đến cỡ xay khuyến nghị
+                    ORDER BY vb.is_featured DESC,
+                             CASE vb.taste_fit WHEN 'GREAT' THEN 0 WHEN 'GOOD' THEN 1 WHEN 'POOR' THEN 3 ELSE 2 END,
+                             vb.fit = 'BEST' DESC, vb.brew_method_id
                     """, variantId));
         }
         return m;

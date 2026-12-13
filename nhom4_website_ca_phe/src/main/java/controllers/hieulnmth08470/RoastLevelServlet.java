@@ -1,7 +1,11 @@
 package controllers.hieulnmth08470;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
+
+import dao.hieulnmth08470.CatalogExtraDAO;
+import dao.hieulnmth08470.CatalogExtraDAO.Attr;
 
 import dao.hieulnmth08470.RoastLevelDAO;
 import jakarta.servlet.annotation.WebServlet;
@@ -19,8 +23,7 @@ public class RoastLevelServlet extends CrudServlet<RoastLevel> {
 
     // Tên dùng trong câu thông báo
     @Override protected String label() { return "mức rang"; }
-    // [Danh mục cố định] chỉ đọc: tab đã bỏ khỏi thanh Phân loại, dữ liệu cố định trong CSDL
-    @Override protected boolean readOnly() { return true; }
+    // 12/12 mở lại cho sửa: mức rang tham gia tính điểm hương vị
 
     // UC34 Xem danh sách mức rang, lọc theo ô tìm kiếm q
     @Override
@@ -62,6 +65,19 @@ public class RoastLevelServlet extends CrudServlet<RoastLevel> {
 
     // UC35 thêm / UC36 sửa / UC37 xóa: gọi DAO
     @Override protected void insert(RoastLevel r) throws SQLException { dao.insert(r); }
+    @Override protected Integer insertReturningId(RoastLevel r) throws SQLException { return dao.insert(r); }
+
+    // 12/12 Nhiệt độ hạt khi kết thúc rang + ảnh hưởng hương vị (factor ROAST)
+    private static final List<Attr> ATTRS = List.of(
+            Attr.integer("endTempMinC", "end_temp_min_c", "Nhiệt độ kết thúc thấp nhất", 100, 300),
+            Attr.integer("endTempMaxC", "end_temp_max_c", "Nhiệt độ kết thúc cao nhất", 100, 300));
+    @Override protected String table() { return "roast_levels"; }
+    @Override protected String idColumn() { return "roast_level_id"; }
+    @Override protected List<Attr> attrs() { return ATTRS; }
+    @Override protected String flavorFactor() { return "ROAST"; }
+    @Override protected void checkExtra(Map<String, Object> v, Map<String, String> errors) {
+        CatalogExtraDAO.checkRange(v, "endTempMinC", "endTempMaxC", "Nhiệt độ kết thúc", errors);
+    }
     @Override protected boolean update(RoastLevel r) throws SQLException { return dao.update(r); }
     @Override protected boolean delete(int id) throws SQLException { return dao.delete(id); }
 

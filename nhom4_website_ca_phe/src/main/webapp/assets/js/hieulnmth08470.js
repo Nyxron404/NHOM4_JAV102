@@ -63,7 +63,8 @@ async function api(name, params = {}, method = "GET") {
 // Đọc toàn bộ ô trong 1 form thành object, gộp thêm tham số extra
 function formParams(form, extra = {}) {
     const params = {};
-    for (const [k, v] of new FormData(form)) params[k] = v;
+    // 12/12 ô chọn nhiều (cùng tên) gộp thành "1,3,4"
+    for (const [k, v] of new FormData(form)) params[k] = k in params ? params[k] + "," + v : v;
     return Object.assign(params, extra);
 }
 
@@ -117,6 +118,255 @@ const STATUS_OPTIONS = [{ value: "ACTIVE", text: "Đang hợp tác" }, { value: 
 // Ô Mô tả dùng chung cho nhiều danh mục
 const descriptionField = { name: "description", label: "Mô tả", type: "textarea", span2: true };
 
+// ===================================================== 12/12 THÔNG TIN ĐẶC TRƯNG + ẢNH HƯỞNG HƯƠNG VỊ
+// Danh sách lựa chọn cố định (mã lưu trong CSDL -> chữ hiện ra)
+const opts = (pairs) => pairs.map(([value, text]) => ({ value, text }));
+const SHAPE = opts([["LONG_FLAT", "Dài, dẹt - kiểu Arabica"], ["ROUND_SMALL", "Tròn, nhỏ - kiểu Robusta"], ["LARGE_LONG", "To, dài - kiểu Liberica"], ["OTHER", "Khác"]]);
+const LINEAGE = opts([["TYPICA", "Typica"], ["BOURBON", "Bourbon"], ["TIMOR_HYBRID", "Lai Timor - Catimor, Sarchimor"],
+    ["LANDRACE", "Bản địa, hoang dã - Geisha..."], ["SELECTED", "Dòng chọn lọc - TR4, TR9..."], ["OTHER", "Khác"]]);
+const QUALITY = opts([["HIGH", "Cao"], ["MEDIUM", "Trung bình"], ["LOW", "Thấp"]]);
+const SOIL = opts([["BASALT", "Đất đỏ bazan"], ["FERALIT", "Đất feralit đỏ vàng"], ["GREY", "Đất xám"], ["ALLUVIAL", "Đất phù sa"], ["OTHER", "Khác"]]);
+const PROCESS_GROUP = opts([["WASHED", "Ướt - Washed"], ["NATURAL", "Khô - Natural"], ["SEMI", "Bán ướt - Honey, Semi-washed"], ["CONTROLLED", "Lên men kiểm soát"]]);
+const FERMENT = opts([["NONE", "Không lên men"], ["AEROBIC", "Hiếu khí, có oxy"], ["ANAEROBIC", "Yếm khí, thùng kín"],
+    ["CARBONIC", "Ủ nguyên quả với CO2"], ["YEAST", "Cấy men chủ động"]]);
+const MUCILAGE = opts([["NONE", "Bỏ hết"], ["LOW", "Ít - White, Yellow Honey"], ["MEDIUM", "Vừa - Honey"], ["HIGH", "Nhiều - Red Honey"],
+    ["FULL", "Gần hết - Black Honey"], ["WHOLE_CHERRY", "Phơi cả quả"]]);
+const PRESSURE = opts([["NONE", "Không"], ["MANUAL", "Ép tay"], ["STEAM", "Hơi nước"], ["PUMP", "Máy bơm 9 bar"]]);
+const FILTER = opts([["PHIN", "Phin kim loại"], ["PAPER", "Giấy lọc"], ["METAL_MESH", "Lưới kim loại"], ["CLOTH", "Vải"], ["NONE", "Không lọc"]]);
+const LEVEL = opts([["LOW", "Thấp"], ["MID", "Vừa"], ["HIGH", "Cao"]]);
+const BODY_LEVEL = opts([["LOW", "Mỏng"], ["MID", "Vừa"], ["HIGH", "Dày"]]);
+const MONTHS = Array.from({ length: 12 }, (_, i) => ({ value: i + 1, text: "Tháng " + (i + 1) }));
+// Danh sách mức rang cho ô "Mức rang hợp" của phương pháp pha
+const roastOptions = (data) => (data.roastLevels || []).map(r => ({ value: r.roastLevelId, text: r.roastName }));
+
+// 6 tiêu chí điểm hương vị: [tên ô, chữ]
+const CRITERIA = [["aroma", "Hương"], ["acidity", "Chua"], ["sweetness", "Ngọt"], ["bitterness", "Đắng"], ["body", "Thân"], ["aftertaste", "Hậu vị"]];
+
+// Chữ của 1 mã trong danh sách lựa chọn
+const textOf = (list, value) => (list.find(o => String(o.value) === String(value)) || {}).text || "";
+// Tên các mục theo danh sách mã, VD loài chủ lực
+const namesOf = (list, idKey, nameKey, ids) =>
+    (ids || []).map(id => ((list || []).find(x => x[idKey] === id) || {})[nameKey]).filter(Boolean).join(", ");
+// Khoảng "a–b đơn vị" (bỏ trống thì trả "")
+function rangeText(a, b, unit) {
+    const f = (x) => String(x).replace(".", ",");
+    if (a == null && b == null) return "";
+    if (a == null || b == null || String(a) === String(b)) return f(a ?? b) + unit;
+    return f(a) + "–" + f(b) + unit;
+}
+// Số có dấu: +2, -1, 0
+const signed = (n) => (n > 0 ? "+" : "") + n;
+
+/** Ô bảng "Ảnh hưởng hương vị": các tiêu chí khác 0, hoặc nhãn Chưa khai báo / Trung tính. */
+function flavorChips(fl, emptyText) {
+    if (!fl) return emptyText ? muted(emptyText) : `<span class="hl-badge hl-badge-off">Chưa khai báo</span>`;
+    const parts = CRITERIA.filter(([k]) => fl[k]).map(([k, label]) =>
+        `<span class="hl-fl ${fl[k] > 0 ? "up" : "down"}">${label} ${signed(fl[k])}</span>`);
+    return (parts.length ? parts.join("") : `<span class="hl-fl">Trung tính</span>`)
+        + (fl.note ? `<div class="hl-muted hl-clip">${esc(fl.note)}</div>` : "");
+}
+
+/** Phần "Ảnh hưởng hương vị" trong form: 6 ô số -limit..+limit và ô lý do. */
+function flavorFieldHtml(f, fl, required) {
+    const v = fl || {};
+    return `<div class="hl-field hl-span-2 hl-flavor-box" data-field="flavor">
+        <span>${esc(f.label)}${required ? " <b>*</b>" : ""}</span>
+        <small class="hl-hint">${esc(f.hint || `Cộng trừ từ -${f.limit} đến +${f.limit} so với điểm gốc 5 cho từng tiêu chí, 0 là không ảnh hưởng. Ghi lý do để người sau hiểu vì sao.`)}</small>
+        <div class="hl-flavor-grid">
+            ${CRITERIA.map(([k, label]) => `<label class="hl-flavor-cell" data-field="fl_${k}">
+                <span>${label}</span>
+                ${scoreSelect("fl_" + k, v[k], f.limit)}
+                <small class="hl-err"></small></label>`).join("")}
+        </div>
+        <label class="hl-field" data-field="fl_note"><span>Lý do${required ? " <b>*</b>" : ""}</span>
+            <input type="text" name="fl_note" maxlength="200" value="${esc(v.note)}" placeholder="VD: chua thanh, thơm hoa nhờ trồng cao" />
+            <small class="hl-err"></small></label>
+        <div class="hl-suggest" id="flavor-suggest" data-limit="${f.limit}"></div>
+    </div>`;
+}
+
+/** Ô "từ - đến" (độ cao, nhiệt độ...): 2 ô số trên 1 dòng. */
+function rangeFieldHtml(f, item) {
+    const num = (name) => `<input type="number" name="${name}" id="f-${name}" min="${f.min}" max="${f.max}" step="${f.step || 1}" value="${esc(item[name])}" />`;
+    return `<div class="hl-field ${f.span2 ? "hl-span-2" : ""}" data-field="${f.name}">
+        <span>${esc(f.label)}</span>
+        <div class="hl-range">${num(f.name)}<span>đến</span>${num(f.name2)}<span class="hl-unit">${esc(f.unit)}</span></div>
+        ${f.hint ? `<small class="hl-hint">${esc(f.hint)}</small>` : ""}
+        <small class="hl-err"></small>
+        <span data-field="${f.name2}"><small class="hl-err"></small></span>
+    </div>`;
+}
+
+/** Mùa thu hoạch: 2 ô chọn tháng. */
+function monthRangeHtml(f, item) {
+    const sel = (name) => `<select name="${name}" id="f-${name}">${optionsHtml(MONTHS, item[name], "--")}</select>`;
+    return `<div class="hl-field" data-field="${f.name}"><span>${esc(f.label)}</span>
+        <div class="hl-range">${sel(f.name)}<span>đến</span>${sel(f.name2)}</div>
+        <small class="hl-err"></small><span data-field="${f.name2}"><small class="hl-err"></small></span></div>`;
+}
+
+/** Chọn nhiều (loài chủ lực, mức rang hợp): các ô tick dạng chip. */
+function multiFieldHtml(f, item, data) {
+    const chosen = new Set((item[f.name] || []).map(Number));
+    const list = f.options(data);
+    return `<div class="hl-field ${f.span2 ? "hl-span-2" : ""}" data-field="${f.name}"><span>${esc(f.label)}</span>
+        <div class="hl-chips">${list.length ? list.map(o => `<label class="hl-chip ${chosen.has(Number(o.value)) ? "on" : ""}">
+            <input type="checkbox" name="${f.name}" value="${esc(o.value)}" ${chosen.has(Number(o.value)) ? "checked" : ""} hidden />${esc(o.text)}</label>`).join("")
+            : `<small class="hl-hint">Chưa có dữ liệu để chọn.</small>`}</div>
+        ${f.hint ? `<small class="hl-hint">${esc(f.hint)}</small>` : ""}<small class="hl-err"></small></div>`;
+}
+
+/** Thời gian chiết: nhập theo giây / phút / giờ, gửi lên server dạng giây (2 ô ẩn). */
+const DUR_UNITS = [[1, "giây"], [60, "phút"], [3600, "giờ"]];
+function durationFieldHtml(f, item) {
+    const a = item[f.name], b = item[f.name2];
+    const top = Math.max(Number(a) || 0, Number(b) || 0);
+    const unit = top >= 7200 ? 3600 : top >= 120 ? 60 : 1;
+    const shown = (x) => x == null || x === "" ? "" : String(Math.round(x / unit * 10) / 10);
+    return `<div class="hl-field" data-field="${f.name}"><span>${esc(f.label)}</span>
+        <div class="hl-range hl-duration">
+            <input type="number" min="0" step="any" data-dur="${f.name}" value="${shown(a)}" /><span>đến</span>
+            <input type="number" min="0" step="any" data-dur="${f.name2}" value="${shown(b)}" />
+            <select data-dur-unit>${DUR_UNITS.map(([s, t]) => `<option value="${s}" ${s === unit ? "selected" : ""}>${t}</option>`).join("")}</select>
+        </div>
+        <input type="hidden" name="${f.name}" value="${esc(a)}" /><input type="hidden" name="${f.name2}" value="${esc(b)}" />
+        <small class="hl-err"></small><span data-field="${f.name2}"><small class="hl-err"></small></span></div>`;
+}
+
+/** Đổi số nhập theo đơn vị sang giây cho các ô ẩn (gọi khi gõ / đổi đơn vị). */
+function syncDurations(root) {
+    root.querySelectorAll(".hl-duration").forEach(box => {
+        const unit = Number(box.querySelector("[data-dur-unit]").value);
+        box.querySelectorAll("input[data-dur]").forEach(inp => {
+            const hidden = box.parentElement.querySelector(`input[type=hidden][name="${inp.dataset.dur}"]`);
+            hidden.value = inp.value === "" ? "" : String(Math.round(Number(inp.value) * unit));
+        });
+    });
+}
+
+
+// ===================================================== 13/12 BẢNG ĐIỂM THAM KHẢO + GỢI Ý TỰ TÍNH
+// Mỗi ô thông tin đặc trưng có 1 bảng điểm (lưu ở CSDL, sửa được ở màn Bảng điểm, nút "Bảng điểm" trên mọi trang danh mục).
+// Form khai báo đọc các bảng này: giá trị đang nhập rơi vào dòng nào thì lấy cộng trừ của dòng đó.
+// Tổng các dòng (giữ trong biên -3..+3, vùng -2..+2) là gợi ý; bấm "Dùng gợi ý" để điền vào 6 ô, vẫn sửa tay được.
+
+const num = (v) => v === "" || v == null ? null : Number(String(v).replace(",", "."));
+// Trung bình 2 đầu khoảng (thiếu 1 đầu thì lấy đầu còn lại)
+const mid = (a, b) => { a = num(a); b = num(b); return a == null && b == null ? null : ((a ?? b) + (b ?? a)) / 2; };
+// Số kiểu Việt Nam: 1,5
+const vn = (n) => String(Math.round(n * 10) / 10).replace(".", ",");
+
+/**
+ * Khai báo các bảng điểm: code = table_code trong CSDL, cat = danh mục dùng bảng.
+ * Bảng theo khoảng số: unit + value(v) lấy số từ form. Bảng theo lựa chọn: codes + value(v) lấy mã.
+ */
+const SCORE_TABLES = [
+    { code: "SPECIES_CAFFEINE", cat: "loai-ca-phe", title: "Bảng Caffeine", unit: "%", by: "Caffeine trung bình",
+        value: (v) => mid(v.caffeineMinPct, v.caffeineMaxPct) },
+    { code: "SPECIES_ALTITUDE", cat: "loai-ca-phe", title: "Bảng độ cao phù hợp", unit: " m", by: "Độ cao phù hợp trung bình",
+        value: (v) => mid(v.altitudeMinM, v.altitudeMaxM) },
+    { code: "SPECIES_SHAPE", cat: "loai-ca-phe", title: "Bảng hình dạng hạt", codes: SHAPE, by: "Hình dạng hạt", value: (v) => v.beanShape },
+    { code: "VARIETY_LINEAGE", cat: "giong-ca-phe", title: "Bảng dòng gốc", codes: LINEAGE, by: "Dòng gốc", value: (v) => v.lineage },
+    { code: "VARIETY_QUALITY", cat: "giong-ca-phe", title: "Bảng tiềm năng chất lượng", codes: QUALITY, by: "Tiềm năng chất lượng", value: (v) => v.qualityPotential },
+    { code: "REGION_TEMP", cat: "vung-trong", title: "Bảng nhiệt độ", unit: "°C", by: "Nhiệt độ trung bình",
+        value: (v) => mid(v.tempMinC, v.tempMaxC) },
+    { code: "REGION_SOIL", cat: "vung-trong", title: "Bảng loại đất", codes: SOIL, by: "Loại đất", value: (v) => v.soilType },
+    { code: "REGION_RAIN", cat: "vung-trong", title: "Bảng lượng mưa", unit: " mm/năm", by: "Lượng mưa", value: (v) => num(v.rainfallMm) },
+    { code: "PROCESS_MUCILAGE", cat: "so-che", title: "Bảng lớp nhớt giữ lại", codes: MUCILAGE, by: "Lớp nhớt", value: (v) => v.mucilage },
+    { code: "PROCESS_FERMENT", cat: "so-che", title: "Bảng kiểu lên men", codes: FERMENT, by: "Lên men", value: (v) => v.fermentation },
+    { code: "PROCESS_FERMENT_HOURS", cat: "so-che", title: "Bảng thời gian lên men", unit: " giờ", by: "Lên men lâu nhất",
+        value: (v) => num(v.fermentHoursMax) ?? num(v.fermentHoursMin) },
+    { code: "PROCESS_DRYING_DAYS", cat: "so-che", title: "Bảng thời gian phơi", unit: " ngày", by: "Phơi lâu nhất",
+        value: (v) => num(v.dryingDaysMax) ?? num(v.dryingDaysMin) },
+    { code: "ROAST_END_TEMP", cat: "muc-rang", title: "Bảng nhiệt độ kết thúc rang", unit: "°C", by: "Nhiệt độ kết thúc trung bình",
+        value: (v) => mid(v.endTempMinC, v.endTempMaxC) },
+];
+
+let scoreData = null;   // {rules, bands} tải từ /api/danh-muc/bang-diem, tải lại sau khi lưu
+async function loadScoreData(force) {
+    if (scoreData && !force) return scoreData;
+    const { status, body } = await api("bang-diem");
+    if (status !== 200) { showAlert("error", body.message); return null; }
+    scoreData = body;
+    return scoreData;
+}
+const rulesOf = (code) => (scoreData ? scoreData.rules : []).filter(r => r.table === code);
+
+/** Chữ của khoảng [min, max): "dưới 0,7%", "0,7 đến dưới 1,1%", "từ 2%". */
+function rangeLabel(r, unit) {
+    if (r.min == null) return "Dưới " + vn(r.max) + unit;
+    if (r.max == null) return "Từ " + vn(r.min) + unit;
+    return vn(r.min) + " đến dưới " + vn(r.max) + unit;
+}
+
+/** Dòng bảng điểm khớp với giá trị đang nhập (null nếu chưa nhập / không dòng nào khớp). */
+function matchRule(t, value) {
+    if (value == null || value === "") return null;
+    return rulesOf(t.code).find(r => t.codes ? r.code === value
+        : (r.min == null || value >= Number(r.min)) && (r.max == null || value < Number(r.max))) || null;
+}
+
+/** Tính gợi ý từ form đang mở: {rows:[{text, d}], total} (total đã giữ trong biên). */
+function computeSuggest(key, values, limit) {
+    const rows = [];
+    for (const t of SCORE_TABLES.filter(x => x.cat === key)) {
+        const value = t.value(values);
+        const r = matchRule(t, value);
+        if (!r) continue;
+        const shown = t.codes ? textOf(t.codes, value) : vn(value) + t.unit;
+        const d = {};
+        for (const [k] of CRITERIA) if (r[k]) d[k] = r[k];
+        rows.push({ text: `${t.by} ${shown}: ${r.note || "trung tính"}`, d, table: t.title });
+    }
+    const total = {};
+    for (const [k] of CRITERIA) {
+        const sum = rows.reduce((s, r) => s + (r.d[k] || 0), 0);
+        total[k] = Math.max(-limit, Math.min(limit, sum));
+    }
+    return { rows, total };
+}
+
+/** Vẽ khung "Gợi ý tự tính" dưới phần ảnh hưởng hương vị. */
+function renderSuggest() {
+    const box = document.getElementById("flavor-suggest");
+    if (!box) return;
+    const form = $("#item-form");
+    const values = {};
+    for (const [k, v] of new FormData(form)) values[k] = v;
+    const limit = Number(box.dataset.limit);
+    const { rows, total } = computeSuggest(state.key, values, limit);
+    const chips = (d) => CRITERIA.filter(([k]) => d[k]).map(([k, label]) =>
+        `<span class="hl-fl ${d[k] > 0 ? "up" : "down"}">${label} ${signed(d[k])}</span>`).join("") || `<span class="hl-fl">0</span>`;
+    const link = `<a class="hl-link" href="#bang-diem?muc=${state.key}" target="_blank"><i class="bi bi-table"></i> Xem bảng điểm</a>`;
+    if (!rows.length) {
+        box.innerHTML = `<div class="hl-muted"><i class="bi bi-magic"></i> Điền các ô thông tin đặc trưng ở trên để hệ thống tự tính gợi ý cộng trừ theo bảng điểm. ${link}</div>`;
+        return;
+    }
+    const same = CRITERIA.every(([k]) => Number(form.elements["fl_" + k].value || 0) === total[k]);
+    box.innerHTML = `<div class="hl-suggest-head"><b><i class="bi bi-magic"></i> Gợi ý tự tính theo bảng điểm</b> ${link}
+            ${same ? `<span class="hl-fl up">Đang dùng gợi ý</span>` : `<button type="button" class="hl-btn hl-btn-sm" id="use-suggest">Dùng gợi ý</button>`}</div>
+        <table class="hl-suggest-table"><tbody>
+            ${rows.map(r => `<tr><td>${esc(r.text)}<div class="hl-muted">${esc(r.table)}</div></td><td>${chips(r.d)}</td></tr>`).join("")}
+            <tr class="is-total"><td><b>Cộng lại</b>${rows.length > 1 ? ` <span class="hl-muted">giữ trong khoảng -${limit} đến +${limit}</span>` : ""}</td><td>${chips(total)}</td></tr>
+        </tbody></table>`;
+    const btn = document.getElementById("use-suggest");
+    if (btn) btn.addEventListener("click", () => {
+        for (const [k] of CRITERIA) form.elements["fl_" + k].value = total[k];
+        // Lý do: ghép các ý ngắn (phần sau dấu ":") của các dòng có cộng trừ
+        const note = rows.filter(r => Object.keys(r.d).length).map(r => r.text.split(":").pop().trim()).join("; ");
+        if (!form.elements.fl_note.value.trim()) form.elements.fl_note.value = note.slice(0, 200);
+        renderSuggest();
+    });
+}
+
+/** Ô chọn điểm -limit..+limit (dùng ô chọn thay ô số để số âm luôn hiện đúng "-1"). */
+function scoreSelect(name, value, limit, cls) {
+    const v = Number(value || 0);
+    let html = "";
+    for (let n = limit; n >= -limit; n--) html += `<option value="${n}" ${n === v ? "selected" : ""}>${signed(n)}</option>`;
+    return `<select name="${name}" class="hl-score ${cls || ""}">${html}</select>`;
+}
+
 // Khai báo 8 danh mục: mỗi khóa là tên trên địa chỉ (#vung-trong) và tên API
 // title/sub: tiêu đề, idKey/nameKey: tên thuộc tính mã và tên, fields: ô form, columns: cột bảng
 const CATALOGS = {
@@ -126,16 +376,30 @@ const CATALOGS = {
         sub: "Nơi trồng cà phê (Cầu Đất, Khe Sanh...) - dùng khi khai báo sản phẩm.",
         label: "vùng trồng", idKey: "regionId", nameKey: "regionName",
         search: "Tìm tên vùng trồng",
+        // 12/12 Cách tính; 13/12 nút Bảng điểm (gồm cả bậc độ cao)
+        howto: `<b>Cách tính điểm:</b> độ cao trung bình của vùng xếp vào một <b>bậc độ cao</b>, mỗi bậc có mức cộng trừ riêng
+            (trồng càng cao, quả chín càng chậm nên chua sáng, thơm hơn). Vùng có thể thêm <b>điều chỉnh riêng</b> từ -2 đến +2
+            cho nét đặc trưng, VD Cầu Đất sương mù thêm hương hoa. Nhiệt độ, loại đất, lượng mưa tra theo <b>Bảng điểm</b> để gợi ý điều chỉnh riêng.`,
+        headExtra: `<a class="hl-btn" href="#bang-diem?muc=vung-trong"><i class="bi bi-table"></i> Bảng điểm</a>
+            <a class="hl-btn" href="#thu-tinh"><i class="bi bi-calculator"></i> Thử tính điểm</a>`,
         // Bộ lọc theo tỉnh
         filters: [{ name: "provinceId", all: "Tất cả tỉnh/thành", options: provinceOptions }],
         fields: [
+            { type: "section", label: "Thông tin chung" },
             { name: "provinceId", label: "Tỉnh/thành", type: "select", required: true, options: provinceOptions, placeholder: "-- Chọn tỉnh/thành --" },
             { name: "regionName", label: "Tên vùng trồng", required: true, max: 200, placeholder: "VD: Cầu Đất" },
-            { name: "altitudeMinM", label: "Độ cao thấp nhất (m)", type: "number", min: 0, max: 9000, placeholder: "VD: 1500" },
-            { name: "altitudeMaxM", label: "Độ cao cao nhất (m)", type: "number", min: 0, max: 9000, placeholder: "VD: 1650" },
-            { name: "soil", label: "Thổ nhưỡng", type: "textarea", rows: 2, placeholder: "VD: Đất đỏ bazan" },
-            { name: "climate", label: "Khí hậu", type: "textarea", rows: 2, placeholder: "VD: Mát mẻ quanh năm, 18-22°C" },
+            { type: "section", label: "Thông tin đặc trưng" },
+            { type: "range", name: "altitudeMinM", name2: "altitudeMaxM", label: "Độ cao", unit: "m", min: 0, max: 9000, hint: "Dùng để xếp bậc độ cao tính điểm." },
+            { name: "soilType", label: "Loại đất", type: "select", options: () => SOIL, placeholder: "-- Chọn loại đất --" },
+            { type: "range", name: "tempMinC", name2: "tempMaxC", label: "Nhiệt độ trung bình", unit: "°C", min: -10, max: 50, step: "0.1" },
+            { name: "rainfallMm", label: "Lượng mưa mm/năm", type: "number", min: 0, max: 10000, placeholder: "VD: 1800" },
+            { type: "monthRange", name: "harvestFromMonth", name2: "harvestToMonth", label: "Mùa thu hoạch" },
+            { type: "multi", name: "mainSpeciesIds", label: "Loài chủ lực", span2: true, options: speciesOptions },
+            { name: "soil", label: "Ghi chú thổ nhưỡng", type: "textarea", rows: 2, placeholder: "VD: Đất đỏ bazan tơi xốp" },
+            { name: "climate", label: "Ghi chú khí hậu", type: "textarea", rows: 2, placeholder: "VD: Mát quanh năm, sương mù buổi sáng" },
             descriptionField,
+            { type: "flavor", label: "Điều chỉnh riêng của vùng", limit: 2,
+              hint: "Không bắt buộc. Để trống cả 6 ô nếu vùng không có nét riêng, điểm chỉ tính theo bậc độ cao." },
         ],
         columns: [
             // Các cột của bảng danh sách vùng trồng
@@ -154,7 +418,15 @@ const CATALOGS = {
                     return muted("—");
                 }
             },
-            { title: "Thổ nhưỡng / Khí hậu", cls: "hl-muted", html: r => [r.soil, r.climate].filter(Boolean).map(esc).join(" · ") },
+            // 12/12 thông tin đặc trưng có cấu trúc
+            {
+                title: "Đất · khí hậu · mùa vụ", cls: "hl-muted", html: (r, c) => [
+                    textOf(SOIL, c.ex.soilType), rangeText(c.ex.tempMinC, c.ex.tempMaxC, "°C"),
+                    c.ex.rainfallMm != null ? c.ex.rainfallMm + " mm/năm" : "",
+                    c.ex.harvestFromMonth ? "thu hoạch T" + c.ex.harvestFromMonth + (c.ex.harvestToMonth ? "–T" + c.ex.harvestToMonth : "") : "",
+                    namesOf(c.data.speciesList, "speciesId", "speciesName", c.ex.mainSpeciesIds)].filter(Boolean).map(esc).join(" · ") || "—"
+            },
+            { title: "Điều chỉnh riêng", raw: true, html: (r, c) => flavorChips(c.fl, "Không có") },
             // c.used = số sản phẩm đang dùng (từ usage)
             { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
@@ -168,14 +440,29 @@ const CATALOGS = {
         sub: "Arabica, Robusta, Liberica, Excelsa... Mỗi loài gồm nhiều giống.",
         label: "loài cà phê", idKey: "speciesId", nameKey: "speciesName",
         search: "Tìm tên loài",
+        howto: `<b>Cách tính điểm:</b> mỗi loài cộng trừ từ -3 đến +3 cho 6 tiêu chí so với điểm gốc 5. Đây là phần lớn nhất của điểm,
+            VD Arabica thơm, chua thanh: +2 Hương, +2 Chua; Robusta đắng, thân dày: +2 Đắng, +2 Thân.
+            <b>Độ cao phù hợp</b> dùng để cảnh báo khi tạo sản phẩm ở vùng lệch độ cao.`,
+        headExtra: `<a class="hl-btn" href="#bang-diem?muc=loai-ca-phe"><i class="bi bi-table"></i> Bảng điểm</a>
+            <a class="hl-btn" href="#thu-tinh"><i class="bi bi-calculator"></i> Thử tính điểm</a>`,
         fields: [
+            { type: "section", label: "Thông tin chung" },
             { name: "speciesName", label: "Tên loài", required: true, max: 200, placeholder: "VD: Arabica" },
+            { name: "beanShape", label: "Hình dạng hạt", type: "select", options: () => SHAPE, placeholder: "-- Chọn --" },
+            { type: "section", label: "Thông tin đặc trưng" },
+            { type: "range", name: "caffeineMinPct", name2: "caffeineMaxPct", label: "Caffeine % khối lượng hạt", unit: "%", min: 0, max: 5, step: "0.1", hint: "VD Arabica 1,2–1,5; Robusta 2,2–2,7." },
+            { type: "range", name: "altitudeMinM", name2: "altitudeMaxM", label: "Độ cao phù hợp", unit: "m", min: 0, max: 9000 },
             descriptionField,
+            { type: "flavor", label: "Ảnh hưởng hương vị", limit: 3 },
         ],
         columns: [
             { title: "#", cls: "hl-num", html: (r, c) => c.index + 1 },
-            { title: "Tên loài", html: r => `<strong>${esc(r.speciesName)}</strong>` },
-            { title: "Mô tả", cls: "hl-muted hl-clip", html: r => esc(r.description) },
+            { title: "Tên loài", html: r => nameWithNote(r.speciesName, r.description) },
+            {
+                title: "Caffeine · độ cao", cls: "hl-muted", html: (r, c) => [rangeText(c.ex.caffeineMinPct, c.ex.caffeineMaxPct, "% caffeine"),
+                    rangeText(c.ex.altitudeMinM, c.ex.altitudeMaxM, " m"), textOf(SHAPE, c.ex.beanShape)].filter(Boolean).map(esc).join(" · ") || "—"
+            },
+            { title: "Ảnh hưởng hương vị", raw: true, html: (r, c) => flavorChips(c.fl) },
             // Số giống là link mở tab Giống, lọc sẵn theo loài
             {
                 title: "Số giống", cls: "hl-num",
@@ -191,57 +478,97 @@ const CATALOGS = {
         sub: "Typica, Bourbon, Catimor, TR4... Mỗi giống thuộc một loài.",
         label: "giống cà phê", idKey: "varietyId", nameKey: "varietyName",
         search: "Tìm tên giống",
+        howto: `<b>Cách tính điểm:</b> giống chỉ cộng <b>phần khác biệt so với loài</b> của nó, không lặp lại điểm của loài.
+            VD loài Arabica đã +2 Chua, giống Geisha chỉ cộng thêm +2 Hương vì nổi hương hoa, trà. Giống không khác loài thì để 0 và ghi "như loài".
+            Độ cao phù hợp để trống thì lấy theo loài.`,
+        headExtra: `<a class="hl-btn" href="#bang-diem?muc=giong-ca-phe"><i class="bi bi-table"></i> Bảng điểm</a>
+            <a class="hl-btn" href="#thu-tinh"><i class="bi bi-calculator"></i> Thử tính điểm</a>`,
         // Bộ lọc theo loài
         filters: [{ name: "speciesId", all: "Tất cả loài", options: speciesOptions }],
         fields: [
+            { type: "section", label: "Thông tin chung" },
             { name: "speciesId", label: "Loài", type: "select", required: true, options: speciesOptions, placeholder: "-- Chọn loài --", fromFilter: true },
             { name: "varietyName", label: "Tên giống", required: true, max: 200, placeholder: "VD: Bourbon" },
+            { type: "section", label: "Thông tin đặc trưng" },
+            { name: "lineage", label: "Dòng gốc", type: "select", options: () => LINEAGE, placeholder: "-- Chọn --" },
+            { name: "qualityPotential", label: "Tiềm năng chất lượng", type: "select", options: () => QUALITY, placeholder: "-- Chọn --" },
+            { type: "range", name: "altitudeMinM", name2: "altitudeMaxM", label: "Độ cao phù hợp", unit: "m", min: 0, max: 9000, span2: true, hint: "Để trống thì lấy theo loài." },
             descriptionField,
+            { type: "flavor", label: "Ảnh hưởng hương vị, bù thêm so với loài", limit: 3 },
         ],
         columns: [
             { title: "#", cls: "hl-num", html: (r, c) => c.index + 1 },
-            { title: "Tên giống", html: r => `<strong>${esc(r.varietyName)}</strong>` },
+            { title: "Tên giống", html: r => nameWithNote(r.varietyName, r.description) },
             { title: "Loài", html: (r, c) => `<span class="hl-badge">${esc((c.data.speciesList || []).find(s => s.speciesId === r.speciesId)?.speciesName)}</span>` },
-            { title: "Mô tả", cls: "hl-muted hl-clip", html: r => esc(r.description) },
+            { title: "Dòng · chất lượng", cls: "hl-muted", html: (r, c) => [textOf(LINEAGE, c.ex.lineage),
+                c.ex.qualityPotential ? "tiềm năng " + textOf(QUALITY, c.ex.qualityPotential).toLowerCase() : "",
+                rangeText(c.ex.altitudeMinM, c.ex.altitudeMaxM, " m")].filter(Boolean).map(esc).join(" · ") || "—" },
+            { title: "Ảnh hưởng hương vị", raw: true, html: (r, c) => flavorChips(c.fl) },
             { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
         blocked: "Đang được dùng bởi sản phẩm, không thể xóa",
     },
 
-    // UC30-UC33 Phương pháp sơ chế
+    // UC30-UC33 Phương pháp sơ chế (12/12 mở lại, cho sửa)
     "so-che": {
         title: "Phương pháp sơ chế",
-        sub: "Washed, Natural, Honey, Anaerobic...",
+        sub: "Cách xử lý quả cà phê sau thu hoạch ở nông trại: Washed, Natural, Honey, Anaerobic... Khác với phương pháp pha.",
         label: "phương pháp sơ chế", idKey: "processId", nameKey: "processName",
-        search: "Tìm tên phương pháp",
+        search: "Tìm tên phương pháp sơ chế",
+        howto: `<b>Cách tính điểm:</b> mỗi sơ chế cộng trừ từ -3 đến +3. Lớp nhớt giữ lại khi phơi càng nhiều thì càng ngọt, thân dày;
+            lên men càng lâu hoặc yếm khí thì hương càng mạnh; Washed rửa sạch nên vị sạch, chua rõ.
+            Sơ chế là khâu ở nông trại, <b>không liên quan</b> tới phương pháp pha.`,
+        headExtra: `<a class="hl-btn" href="#bang-diem?muc=so-che"><i class="bi bi-table"></i> Bảng điểm</a>
+            <a class="hl-btn" href="#thu-tinh"><i class="bi bi-calculator"></i> Thử tính điểm</a>`,
         fields: [
-            { name: "processName", label: "Tên phương pháp", required: true, max: 200, placeholder: "VD: Honey" },
+            { type: "section", label: "Thông tin chung" },
+            { name: "processName", label: "Tên phương pháp sơ chế", required: true, max: 200, placeholder: "VD: Honey" },
+            { name: "processGroup", label: "Nhóm", type: "select", options: () => PROCESS_GROUP, placeholder: "-- Chọn nhóm --" },
+            { type: "section", label: "Thông tin đặc trưng" },
+            { name: "fermentation", label: "Kiểu lên men", type: "select", options: () => FERMENT, placeholder: "-- Chọn --" },
+            { type: "range", name: "fermentHoursMin", name2: "fermentHoursMax", label: "Thời gian lên men", unit: "giờ", min: 0, max: 1000 },
+            { name: "mucilage", label: "Lớp nhớt giữ lại khi phơi", type: "select", options: () => MUCILAGE, placeholder: "-- Chọn --" },
+            { type: "range", name: "dryingDaysMin", name2: "dryingDaysMax", label: "Thời gian phơi", unit: "ngày", min: 0, max: 365 },
             descriptionField,
+            { type: "flavor", label: "Ảnh hưởng hương vị", limit: 3 },
         ],
         columns: [
             { title: "#", cls: "hl-num", html: (r, c) => c.index + 1 },
-            { title: "Tên phương pháp", html: r => `<strong>${esc(r.processName)}</strong>` },
-            { title: "Mô tả", cls: "hl-muted hl-clip", html: r => esc(r.description) },
+            { title: "Phương pháp sơ chế", html: r => nameWithNote(r.processName, r.description) },
+            { title: "Nhóm", html: (r, c) => c.ex.processGroup ? `<span class="hl-badge">${esc(textOf(PROCESS_GROUP, c.ex.processGroup))}</span>` : muted("—") },
+            { title: "Lên men · nhớt · phơi", cls: "hl-muted", html: (r, c) => [textOf(FERMENT, c.ex.fermentation),
+                rangeText(c.ex.fermentHoursMin, c.ex.fermentHoursMax, " giờ"), c.ex.mucilage ? "nhớt: " + textOf(MUCILAGE, c.ex.mucilage).toLowerCase() : "",
+                rangeText(c.ex.dryingDaysMin, c.ex.dryingDaysMax, " ngày phơi")].filter(Boolean).map(esc).join(" · ") || "—" },
+            { title: "Ảnh hưởng hương vị", raw: true, html: (r, c) => flavorChips(c.fl) },
             { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
         blocked: "Đang được dùng bởi sản phẩm, không thể xóa",
     },
 
-    // UC34-UC37 Mức rang
+    // UC34-UC37 Mức rang (12/12 mở lại, cho sửa)
     "muc-rang": {
         title: "Mức rang",
         sub: "Sắp theo thứ tự từ rang nhạt đến rang đậm. Thứ tự không được trùng nhau.",
         label: "mức rang", idKey: "roastLevelId", nameKey: "roastName",
         search: "Tìm tên mức rang",
+        howto: `<b>Cách tính điểm:</b> rang càng đậm thì Đắng và Thân tăng, Chua và hương hoa giảm. Mỗi mức rang cộng trừ từ -3 đến +3.
+            Mức rang còn dùng để chấm độ hợp với phương pháp pha (VD pour-over hợp rang sáng, phin hợp rang đậm).`,
+        headExtra: `<a class="hl-btn" href="#bang-diem?muc=muc-rang"><i class="bi bi-table"></i> Bảng điểm</a>
+            <a class="hl-btn" href="#thu-tinh"><i class="bi bi-calculator"></i> Thử tính điểm</a>`,
         fields: [
-            { name: "roastName", label: "Tên mức rang", required: true, max: 200, placeholder: "VD: Rang vừa (Medium)" },
-            { name: "sortOrder", label: "Thứ tự (1 = nhạt nhất)", type: "number", min: 1, max: 32767, hint: "Để trống sẽ tự xếp cuối danh sách." },
+            { type: "section", label: "Thông tin chung" },
+            { name: "roastName", label: "Tên mức rang", required: true, max: 200, placeholder: "VD: Rang vừa" },
+            { name: "sortOrder", label: "Thứ tự, 1 là nhạt nhất", type: "number", min: 1, max: 32767, hint: "Để trống sẽ tự xếp cuối danh sách." },
+            { type: "section", label: "Thông tin đặc trưng" },
+            { type: "range", name: "endTempMinC", name2: "endTempMaxC", label: "Nhiệt độ hạt khi kết thúc rang", unit: "°C", min: 100, max: 300, span2: true },
             descriptionField,
+            { type: "flavor", label: "Ảnh hưởng hương vị", limit: 3 },
         ],
         columns: [
             { title: "Thứ tự", cls: "hl-num", html: r => `<span class="hl-order">${esc(r.sortOrder)}</span>` },
-            { title: "Tên mức rang", html: r => `<strong>${esc(r.roastName)}</strong>` },
-            { title: "Mô tả", cls: "hl-muted hl-clip", html: r => esc(r.description) },
+            { title: "Tên mức rang", html: r => nameWithNote(r.roastName, r.description) },
+            { title: "Nhiệt độ kết thúc", cls: "hl-tnum", html: (r, c) => esc(rangeText(c.ex.endTempMinC, c.ex.endTempMaxC, "°C")) || muted("—") },
+            { title: "Ảnh hưởng hương vị", raw: true, html: (r, c) => flavorChips(c.fl) },
             { title: "Sản phẩm", cls: "hl-num", html: (r, c) => c.used },
         ],
         blocked: "Đang được dùng bởi sản phẩm, không thể xóa",
@@ -250,23 +577,42 @@ const CATALOGS = {
     // UC38-UC41 Phương pháp pha (+ UC46 gán độ xay)
     "phuong-phap-pha": {
         title: "Phương pháp pha",
-        sub: "Phin, Pour-over V60, Espresso, French Press... kèm thông số pha và độ xay phù hợp.",
+        headExtra: `<a class="hl-btn" href="#bang-diem?muc=phuong-phap-pha"><i class="bi bi-table"></i> Bảng điểm</a>`,
+        sub: "Cách pha ly cà phê: Phin, Pour-over V60, Espresso, French Press... kèm thông số pha và độ xay phù hợp.",
         label: "phương pháp pha", idKey: "brewMethodId", nameKey: "methodName",
         search: "Tìm tên phương pháp pha",
         deleteNote: " Các độ xay đã gán cũng bị bỏ.",
+        howto: `<b>Phương pháp pha không cộng trừ điểm của hạt.</b> Hệ thống so <b>đặc điểm ly pha ra</b> (thân, độ chua) và <b>mức rang hợp</b>
+            với điểm của từng sản phẩm để chấm <b>Rất hợp / Hợp / Không khuyên</b>, hiện ở quầy bán và trang khách.
+            VD pour-over cần ly trong, chua rõ nên hợp hạt chua cao, rang sáng; phin cần thân dày nên hợp hạt thân dày, rang đậm.
+            Tỉ lệ, nhiệt độ, thời gian nhập bằng số, chữ hiển thị tự sinh.`,
         fields: [
-            { name: "methodName", label: "Tên phương pháp", required: true, max: 200, placeholder: "VD: Pour-over V60", span2: true },
-            { name: "coffeeWaterRatio", label: "Tỉ lệ cà phê : nước", max: 20, placeholder: "VD: 1:15" },
-            { name: "waterTempC", label: "Nhiệt độ nước (°C)", max: 20, placeholder: "VD: 92-96" },
-            { name: "brewTime", label: "Thời gian pha", max: 30, placeholder: "VD: 2:30 - 3:00 phút" },
+            { type: "section", label: "Thông tin chung" },
+            { name: "methodName", label: "Tên phương pháp pha", required: true, max: 200, placeholder: "VD: Pour-over V60", span2: true },
+            { type: "section", label: "Thông số pha" },
+            { name: "ratioWater", label: "Tỉ lệ: gam nước cho 1 gam cà phê", type: "number", min: 1, max: 100, step: "0.5", placeholder: "VD: 15 nghĩa là 1:15" },
+            { name: "isCold", label: "Pha bằng nước lạnh", type: "checkbox" },
+            { type: "range", name: "tempMinC", name2: "tempMaxC", label: "Nhiệt độ nước", unit: "°C", min: 0, max: 100 },
+            { type: "duration", name: "extractSecondsMin", name2: "extractSecondsMax", label: "Thời gian chiết" },
+            { name: "pressure", label: "Áp suất", type: "select", options: () => PRESSURE, placeholder: "-- Chọn --" },
+            { name: "filterType", label: "Bộ lọc", type: "select", options: () => FILTER, placeholder: "-- Chọn --" },
+            { type: "section", label: "Ly pha ra, dùng để chấm độ hợp với hạt" },
+            { name: "cupBody", label: "Thân của ly", type: "select", options: () => BODY_LEVEL, placeholder: "-- Chọn --" },
+            { name: "cupAcidity", label: "Độ chua nổi rõ", type: "select", options: () => LEVEL, placeholder: "-- Chọn --" },
+            { name: "cupClarity", label: "Độ trong của ly", type: "select", options: () => LEVEL, placeholder: "-- Chọn --" },
+            { type: "multi", name: "roastLevelIds", label: "Mức rang hợp", options: roastOptions, hint: "Không chọn thì hợp mọi mức rang." },
             { name: "guide", label: "Hướng dẫn pha", type: "textarea", rows: 4, span2: true, placeholder: "Các bước pha..." },
         ],
         columns: [
             { title: "#", cls: "hl-num", html: (r, c) => c.index + 1 },
             { title: "Phương pháp", html: r => nameWithNote(r.methodName, r.guide) },
-            { title: "Tỉ lệ", html: r => dash(r.coffeeWaterRatio) },
-            { title: "Nhiệt độ", html: r => dash(r.waterTempC) },
-            { title: "Thời gian", html: r => dash(r.brewTime) },
+            { title: "Tỉ lệ · nhiệt độ · thời gian", html: r => [r.coffeeWaterRatio, r.waterTempC && r.waterTempC !== "Nước lạnh" ? r.waterTempC + "°C" : r.waterTempC, r.brewTime]
+                .filter(Boolean).map(esc).join(" · ") || muted("—") },
+            { title: "Ly pha ra", cls: "hl-muted", html: (r, c) => [c.ex.cupBody ? "thân " + textOf(BODY_LEVEL, c.ex.cupBody).toLowerCase() : "",
+                c.ex.cupAcidity ? "chua " + textOf(LEVEL, c.ex.cupAcidity).toLowerCase() : "",
+                c.ex.cupClarity ? "trong " + textOf(LEVEL, c.ex.cupClarity).toLowerCase() : "",
+                (c.ex.roastLevelIds || []).length ? "hợp " + namesOf(c.data.roastLevels, "roastLevelId", "roastName", c.ex.roastLevelIds).toLowerCase() : ""]
+                .filter(Boolean).map(esc).join(" · ") || "Chưa khai báo" },
             // Cột độ xay đã gán; ★ là độ xay khuyến nghị
             {
                 title: `Độ xay phù hợp <span class="hl-muted"><i class="bi bi-star-fill"></i> khuyến nghị</span>`, raw: true,
@@ -356,7 +702,8 @@ const CATALOGS = {
 
 // [Danh mục cố định] Sơ chế, Mức rang, Độ xay: bỏ màn hình quản lý (dữ liệu cố định trong CSDL,
 // server cũng chặn ghi). Vẫn dùng ở trang Thông tin cung cấp NCC và Gán độ xay cho phương pháp pha.
-for (const key of ["so-che", "muc-rang", "do-xay"]) delete CATALOGS[key];
+// 12/12 Sơ chế và Mức rang mở lại (tham gia tính điểm hương vị), chỉ Độ xay giữ cố định
+for (const key of ["do-xay"]) delete CATALOGS[key];
 
 // ===================================================== 3. DANH SÁCH + FORM THÊM/SỬA/XÓA
 
@@ -380,6 +727,10 @@ async function openList(key, filters) {
     $("#list-title").textContent = cat.title;
     $("#list-sub").textContent = cat.sub;
     $("#btn-add").textContent = "+ Thêm " + cat.label;
+    // 12/12 ô Cách tính + nút riêng của danh mục
+    $("#list-howto").innerHTML = cat.howto ? `<i class="bi bi-info-circle"></i><div>${cat.howto}</div>` : "";
+    $("#list-howto").hidden = !cat.howto;
+    $("#head-extra").innerHTML = cat.headExtra || "";
     $("#search-q").placeholder = cat.search;
     $("#search-q").value = filters.q || "";
     // Có bộ lọc thì hiện nút Xóa lọc
@@ -445,7 +796,8 @@ function renderRows() {
         // Mã bản ghi và số nơi đang dùng (để khóa nút Xóa)
         const id = r[cat.idKey];
         const used = usage[id] || 0;
-        const ctx = { data: state.data, index, used };
+        // 12/12 ex = thông tin đặc trưng, fl = ảnh hưởng hương vị của dòng này
+        const ctx = { data: state.data, index, used, ex: (state.data.extra || {})[id] || {}, fl: (state.data.flavor || {})[id] };
         // Dòng đang sửa được tô nổi
         const classes = [cat.rowClass ? cat.rowClass(r) : "", state.editingId === id ? "is-editing" : ""].join(" ");
         // Các ô theo khai báo columns
@@ -481,9 +833,16 @@ function renderRows() {
 
 /** Tạo các ô nhập theo khai báo fields, điền sẵn giá trị của item. */
 // Vẽ form thêm / sửa theo khai báo fields
-function renderForm(item) {
+function renderForm(item, flavor, flavorRequired) {
     const cat = CATALOGS[state.key];
     $("#form-fields").innerHTML = cat.fields.map(f => {
+        // 12/12 các kiểu ô mới: tiêu đề nhóm, từ - đến, tháng, chọn nhiều, thời gian, ảnh hưởng hương vị
+        if (f.type === "section") return `<h3 class="hl-section hl-span-2">${esc(f.label)}</h3>`;
+        if (f.type === "range") return rangeFieldHtml(f, item);
+        if (f.type === "monthRange") return monthRangeHtml(f, item);
+        if (f.type === "multi") return multiFieldHtml(f, item, state.data);
+        if (f.type === "duration") return durationFieldHtml(f, item);
+        if (f.type === "flavor") return flavorFieldHtml(f, flavor, flavorRequired);
         // Giá trị ban đầu: của bản ghi, nếu trống thì lấy mặc định hoặc theo bộ lọc đang chọn
         let value = item[f.name];
         if ((value === null || value === undefined) && f.default !== undefined) value = f.default;
@@ -508,7 +867,7 @@ function renderForm(item) {
         } else {
             const type = f.type || "text";
             const limits = (f.max && type !== "number" ? ` maxlength="${f.max}"` : "")
-                + (type === "number" ? ` min="${f.min}" max="${f.max}"` : "");
+                + (type === "number" ? ` min="${f.min}" max="${f.max}" step="${f.step || 1}"` : "");
             input = `<input ${common} type="${type}"${limits} value="${esc(value)}" placeholder="${esc(f.placeholder)}"
                      class="${f.upper ? "hl-upper" : ""}" />`;
         }
@@ -519,6 +878,26 @@ function renderForm(item) {
                     <small class="hl-err"></small>
                 </label>`;
     }).join("");
+
+    // 12/12 chip chọn nhiều: tô màu theo ô tick; thời gian chiết: đổi sang giây khi gõ
+    const fields = $("#form-fields");
+    fields.querySelectorAll(".hl-chip input[type=checkbox]").forEach(box =>
+        box.addEventListener("change", () => box.parentElement.classList.toggle("on", box.checked)));
+    fields.querySelectorAll(".hl-duration input, .hl-duration select").forEach(el =>
+        el.addEventListener("input", () => syncDurations(fields)));
+    // 12/12 gợi ý tự tính cộng trừ: vẽ lần đầu và cập nhật khi sửa bất kỳ ô nào
+    if (fields.querySelector("#flavor-suggest")) {
+        renderSuggest();
+        fields.addEventListener("input", renderSuggest);
+        fields.addEventListener("change", renderSuggest);
+    }
+    // Pha lạnh thì khóa ô nhiệt độ nước
+    const cold = fields.querySelector("#f-isCold");
+    if (cold) {
+        const toggle = () => ["tempMinC", "tempMaxC"].forEach(n => { const i = fields.querySelector(`[name=${n}]`); if (i) i.disabled = cold.checked; });
+        cold.addEventListener("change", toggle);
+        toggle();
+    }
 
     // Ô có upper: tự đổi chữ in hoa ngay khi gõ, giữ vị trí con trỏ
     $("#form-fields").querySelectorAll("input.hl-upper").forEach(input =>
@@ -536,6 +915,8 @@ async function openForm(id) {
     // Thêm mới: hỏi Servlet giá trị mặc định (VD thứ tự kế tiếp). Sửa: tải bản ghi mới nhất.
     // Thêm: hỏi Servlet giá trị mặc định; Sửa: tải bản ghi mới nhất
     const { status, body } = await api(state.key, id ? { id } : { action: "new" });
+    // 13/12 form có phần hương vị: tải bảng điểm để gợi ý tự tính
+    if (cat.fields.some(f => f.type === "flavor")) await loadScoreData();
     // Lỗi -> báo; 404 (đã bị xóa) thì tải lại danh sách
     if (status !== 200) {
         showAlert("error", body.message);
@@ -545,13 +926,14 @@ async function openForm(id) {
     // Ghi nhớ id đang sửa, đổi tiêu đề form
     state.editingId = id;
     $("#form-title").textContent = (id ? "Sửa " : "Thêm ") + cat.label;
-    renderForm(body.item);
+    // 12/12 gộp thông tin đặc trưng (extra) vào bản ghi để điền form
+    renderForm(Object.assign({}, body.item, body.extra || {}), body.flavor, body.flavorRequired);
     clearErrors();
     // Hiện form, cuộn tới và đặt con trỏ vào ô đầu tiên
     $("#form-panel").hidden = false;
     renderRows();
     // [Giao diện mới] form là hộp thoại nổi nên không cần cuộn tới nữa
-    const first = $("#form-fields input:not([type=checkbox]), #form-fields select");
+    const first = $("#form-fields input:not([type=checkbox]):not([type=hidden]), #form-fields select");
     if (first) first.focus({ preventScroll: true });
 }
 
@@ -565,7 +947,7 @@ function closeForm() {
 // Xóa các lỗi đang hiện trên form
 function clearErrors() {
     $("#form-global").hidden = true;
-    document.querySelectorAll("#form-fields .hl-field").forEach(f => {
+    document.querySelectorAll("#form-fields [data-field]").forEach(f => {
         f.classList.remove("has-error");
         const err = f.querySelector(".hl-err");
         if (err) err.textContent = "";
@@ -729,6 +1111,178 @@ $("#grind-form").addEventListener("submit", async (e) => {
         formParams(e.target, { action: "saveGrind", id: grindMethodId }), "POST");
     flash = { type: status === 200 ? "success" : "error", message: body.message };
     location.hash = "#phuong-phap-pha";
+});
+
+
+// ===================================================== 12/12 THỬ TÍNH ĐIỂM HƯƠNG VỊ (#thu-tinh)
+
+const FACTOR_TEXT = { SPECIES: "Loài", VARIETY: "Giống", ALTITUDE: "Bậc độ cao", REGION: "Điều chỉnh vùng", PROCESS: "Sơ chế", ROAST: "Mức rang" };
+let previewLists = null;   // danh sách loài, giống, vùng, sơ chế, mức rang (tải 1 lần)
+
+// Ô điểm: +2 xanh, -1 đỏ, 0 xám
+const scoreCell = (n) => `<td class="hl-num"><span class="hl-fl ${n > 0 ? "up" : n < 0 ? "down" : ""}">${signed(n)}</span></td>`;
+
+async function openPreview() {
+    if (!previewLists) {
+        const keys = ["loai-ca-phe", "giong-ca-phe", "vung-trong", "so-che", "muc-rang"];
+        const res = await Promise.all(keys.map(k => api(k)));
+        const bad = res.find(r => r.status !== 200);
+        if (bad) { showAlert("error", bad.body.message); return; }
+        const [sp, va, re, pr, ro] = res.map(r => r.body.items || []);
+        previewLists = {
+            species: sp.map(x => ({ value: x.speciesId, text: x.speciesName })),
+            varieties: va.map(x => ({ value: x.varietyId, text: x.varietyName, speciesId: x.speciesId })),
+            regions: re.map(x => ({ value: x.regionId, text: x.regionName + (x.altitudeMinM != null || x.altitudeMaxM != null
+                ? " · " + rangeText(x.altitudeMinM, x.altitudeMaxM, " m") : "") })),
+            processes: pr.map(x => ({ value: x.processId, text: x.processName })),
+            roasts: ro.map(x => ({ value: x.roastLevelId, text: x.roastName })),
+        };
+    }
+    const L = previewLists;
+    const sel = (name, label, list) => `<label class="hl-field"><span>${label}</span>
+        <select name="${name}">${optionsHtml(list, "", "-- Không chọn --")}</select></label>`;
+    $("#preview-form").innerHTML = sel("speciesId", "Loài", L.species) + sel("varietyId", "Giống", L.varieties)
+        + sel("regionId", "Vùng trồng", L.regions) + sel("processId", "Sơ chế", L.processes) + sel("roastLevelId", "Mức rang", L.roasts);
+    calcPreview();
+}
+
+// Chọn loài thì chỉ hiện giống của loài đó; chọn giống thì tự chọn loài
+$("#preview-form").addEventListener("change", (e) => {
+    const form = $("#preview-form");
+    if (e.target.name === "speciesId") {
+        const sp = form.speciesId.value, keep = form.varietyId.value;
+        const list = previewLists.varieties.filter(v => !sp || String(v.speciesId) === sp);
+        form.varietyId.innerHTML = optionsHtml(list, list.some(v => String(v.value) === keep) ? keep : "", "-- Không chọn --");
+    } else if (e.target.name === "varietyId" && form.varietyId.value) {
+        const v = previewLists.varieties.find(x => String(x.value) === form.varietyId.value);
+        if (v) form.speciesId.value = v.speciesId;
+    }
+    calcPreview();
+});
+
+async function calcPreview() {
+    const params = formParams($("#preview-form"));
+    const { status, body } = await api("thu-tinh", params);
+    if (status !== 200) { showAlert("error", body.message); return; }
+    const base = `<tr class="is-base"><td><strong>Điểm gốc</strong></td>${CRITERIA.map(() => `<td class="hl-num">5</td>`).join("")}
+        <td class="hl-muted">Mọi tiêu chí bắt đầu từ 5</td></tr>`;
+    const rows = body.rows.map(r => `<tr><td><strong>${esc(FACTOR_TEXT[r.factor] || r.factor)}</strong><div class="hl-muted">${esc(r.name)}</div></td>
+        ${CRITERIA.map(([k]) => scoreCell(r[k])).join("")}
+        <td>${r.declared ? esc(r.note) : `<span class="hl-badge hl-badge-off">${esc(r.note)}</span>`}</td></tr>`).join("");
+    const total = `<tr class="is-total"><td><strong>Kết quả ước tính</strong></td>
+        ${CRITERIA.map(([k]) => `<td class="hl-num"><strong>${body.total[k]}</strong></td>`).join("")}
+        <td class="hl-muted">Cộng dồn, giữ trong khoảng 1 đến 10</td></tr>`;
+    $("#preview-body").innerHTML = base + (rows || `<tr><td colspan="8" class="hl-empty">Chọn ít nhất 1 thuộc tính ở trên.</td></tr>`) + total;
+    $("#preview-warn").innerHTML = body.altitudeWarning
+        ? `<div class="hl-alert hl-alert-err"><i class="bi bi-exclamation-triangle"></i> ${esc(body.altitudeWarning)}</div>` : "";
+}
+
+// ===================================================== 13/12 BẢNG ĐIỂM (#bang-diem?muc=...)
+// Mỗi tab là 1 danh mục, gồm các bảng điểm của nó. Sửa điểm, lý do, khoảng số rồi bấm Lưu (lưu riêng từng tab).
+// Không thêm / xóa dòng: các mã lựa chọn cố định theo form khai báo.
+
+const SCORE_TABS = [["vung-trong", "Vùng trồng"], ["loai-ca-phe", "Loài cà phê"], ["giong-ca-phe", "Giống cà phê"],
+    ["so-che", "Sơ chế"], ["muc-rang", "Mức rang"], ["phuong-phap-pha", "Phương pháp pha"]];
+let scoreTab = "vung-trong";
+
+// Hàng tiêu đề chung của các bảng
+const scoreHead = (first) => `<thead><tr><th>${first}</th>${CRITERIA.map(([, l]) => `<th>${l}</th>`).join("")}<th>Lý do</th></tr></thead>`;
+// 6 ô chọn điểm + ô lý do của 1 dòng (tiền tố p, VD rule_12_)
+const scoreCells = (p, r) => CRITERIA.map(([k]) => `<td>${scoreSelect(p + k, r[k], 3)}</td>`).join("")
+    + `<td><input type="text" name="${p}note" maxlength="200" value="${esc(r.note)}" class="hl-input-wide" /></td>`;
+
+async function openScoreTables(muc) {
+    scoreTab = SCORE_TABS.some(([k]) => k === muc) ? muc : "vung-trong";
+    $("#score-tabs").innerHTML = SCORE_TABS.map(([k, t]) =>
+        `<a href="#bang-diem?muc=${k}" class="hl-subtab ${k === scoreTab ? "active" : ""}">${t}</a>`).join("");
+    $("#score-back").href = "#" + scoreTab;
+    $("#score-back-text").textContent = CATALOGS[scoreTab].title;
+    $("#score-global").hidden = true;
+    const data = await loadScoreData(true);
+    if (!data) return;
+    let html = "";
+    if (scoreTab === "vung-trong") html += bandsTableHtml(data.bands);
+    for (const t of SCORE_TABLES.filter(x => x.cat === scoreTab)) html += scoreTableHtml(t);
+    if (scoreTab === "phuong-phap-pha") html += brewFitHtml();
+    $("#score-tables").innerHTML = html;
+    $("#score-actions").hidden = scoreTab === "phuong-phap-pha";
+}
+
+/** Bậc độ cao: bảng duy nhất tính THẲNG vào điểm sản phẩm (không qua điều chỉnh riêng của vùng). */
+function bandsTableHtml(bands) {
+    return `<section class="hl-panel hl-score-card">
+        <h2><i class="bi bi-bar-chart-steps"></i> Bảng độ cao <span class="hl-badge">Tính thẳng vào điểm</span></h2>
+        <p class="hl-hint">Lấy trung bình độ cao thấp nhất và cao nhất của vùng, xếp vào bậc tương ứng. Trồng càng cao, quả chín càng chậm nên thường chua sáng, thơm hơn.
+            Bậc này được cộng thẳng vào điểm sản phẩm, không cần điền vào điều chỉnh riêng của vùng.</p>
+        <div class="hl-table-wrap"><table class="hl-table hl-table-compact hl-flavor-table">${scoreHead("Từ độ cao")}<tbody>
+        ${bands.map((b, i) => {
+            const p = "band_" + b.bandId + "_";
+            return `<tr><td data-field="${p}minM">${i === 0 ? `<strong>0 m</strong>`
+                : `<input type="text" inputmode="numeric" name="${p}minM" value="${b.minM}" class="hl-input-sm" /> m`}<small class="hl-err"></small></td>
+                ${scoreCells(p, b)}</tr>`;
+        }).join("")}</tbody></table></div></section>`;
+}
+
+/** 1 bảng điểm tham khảo: dòng theo mã thì hiện chữ, dòng theo khoảng thì 2 ô Từ / Dưới. */
+function scoreTableHtml(t) {
+    const rows = rulesOf(t.code);
+    const first = t.codes ? t.by : t.by + " " + t.unit.trim();
+    return `<section class="hl-panel hl-score-card">
+        <h2><i class="bi bi-table"></i> ${esc(t.title)}</h2>
+        <p class="hl-hint">${t.codes ? `Theo ô "${esc(t.by)}" khi khai báo.`
+            : `Theo ô "${esc(t.by)}" khi khai báo. Mỗi dòng tính từ giá trị Từ đến dưới giá trị Dưới, bỏ trống 1 đầu là không giới hạn.`}</p>
+        <div class="hl-table-wrap"><table class="hl-table hl-table-compact hl-flavor-table">${scoreHead(esc(first))}<tbody>
+        ${rows.map(r => {
+            const p = "rule_" + r.ruleId + "_";
+            const key = t.codes ? `<strong>${esc(textOf(t.codes, r.code) || r.code)}</strong>`
+                : `<div class="hl-range hl-range-sm" data-field="${p}min">
+                    <span>Từ</span><input type="text" inputmode="decimal" name="${p}min" value="${r.min == null ? "" : vn(r.min)}" class="hl-input-xs" />
+                    <span>dưới</span><input type="text" inputmode="decimal" name="${p}max" value="${r.max == null ? "" : vn(r.max)}" class="hl-input-xs" />
+                  </div><small class="hl-err"></small><span data-field="${p}max"><small class="hl-err"></small></span>`;
+            return `<tr><td>${key}</td>${scoreCells(p, r)}</tr>`;
+        }).join("")}</tbody></table></div></section>`;
+}
+
+/** Phương pháp pha không cộng điểm hạt: chỉ giải thích cách chấm độ hợp (fn_taste_fit). */
+function brewFitHtml() {
+    return `<section class="hl-panel hl-score-card">
+        <h2><i class="bi bi-cup-hot"></i> Bảng độ hợp hạt với cách pha</h2>
+        <p class="hl-hint">Cách pha không làm đổi điểm của hạt. Hệ thống so hạt với cách pha để chấm Rất hợp, Hợp hoặc Ít hợp,
+            dựa trên 3 ô khai báo của phương pháp pha.</p>
+        <div class="hl-table-wrap"><table class="hl-table hl-table-compact">
+            <thead><tr><th>Ô khai báo</th><th>Cộng 1 khi</th><th>Trừ 1 khi</th></tr></thead><tbody>
+            <tr><td><strong>Mức rang hợp</strong></td><td>Hạt có mức rang nằm trong danh sách</td><td>Mức rang không nằm trong danh sách</td></tr>
+            <tr><td><strong>Ly pha ra làm nổi chua: Cao</strong></td><td>Điểm Chua của hạt từ 6</td><td>Điểm Chua từ 4 trở xuống</td></tr>
+            <tr><td><strong>Ly pha ra làm nổi chua: Thấp</strong></td><td>Điểm Chua từ 5 trở xuống</td><td>Điểm Chua từ 7</td></tr>
+            <tr><td><strong>Thân ly pha ra: Dày</strong></td><td>Điểm Thân của hạt từ 6</td><td>Điểm Thân từ 4 trở xuống</td></tr>
+            <tr><td><strong>Thân ly pha ra: Mỏng</strong></td><td>Điểm Thân từ 5 trở xuống</td><td>Điểm Thân từ 7</td></tr>
+            </tbody></table></div>
+        <p class="hl-hint">Cộng lại: từ 2 là <b>Rất hợp</b>, từ 0 đến 1 là <b>Hợp</b>, dưới 0 là <b>Ít hợp</b>.
+            Ô để trống hoặc Vừa thì không cộng trừ. Các mốc này cố định trong hệ thống.</p>
+    </section>`;
+}
+
+$("#score-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    form.querySelectorAll(".hl-err").forEach(x => x.textContent = "");
+    form.querySelectorAll(".is-invalid").forEach(x => x.classList.remove("is-invalid"));
+    const { status, body } = await api("bang-diem", formParams(form, { action: "save" }), "POST");
+    if (status === 200) {
+        $("#score-global").hidden = true;
+        showAlert("success", body.message);
+        openScoreTables(scoreTab);
+        return;
+    }
+    $("#score-global").textContent = body.message;
+    $("#score-global").hidden = false;
+    for (const [field, msg] of Object.entries(body.errors || {})) {
+        const box = form.querySelector(`[data-field="${field}"]`);
+        const input = form.querySelector(`[name="${field}"]`);
+        if (input) input.classList.add("is-invalid");
+        const err = box && (box.querySelector(".hl-err") || box.parentElement.querySelector(".hl-err"));
+        if (err) err.textContent = msg;
+    }
 });
 
 // ===================================================== 5. ĐIỀU HƯỚNG THEO # TRÊN ĐỊA CHỈ
@@ -916,7 +1470,7 @@ function route() {
     if (flash) { showAlert(flash.type, flash.message); flash = null; }
 
     // [Menu con] bỏ trang Tổng quan: không có # (hoặc #tong-quan) thì mở thẳng Vùng trồng
-    if (!CATALOGS[path] && path !== "nha-cung-cap/thong-tin" && path !== "phuong-phap-pha/gan-do-xay") {
+    if (!CATALOGS[path] && !["nha-cung-cap/thong-tin", "phuong-phap-pha/gan-do-xay", "thu-tinh", "bang-diem", "vung-trong/bac-do-cao"].includes(path)) {
         location.replace("#vung-trong");
         return;
     }
@@ -934,6 +1488,18 @@ function route() {
         // [Thông tin cung cấp NCC]
         tab = "nha-cung-cap"; view = "view-caps";
         openCaps(params.id);
+    } else if (path === "thu-tinh") {
+        // 12/12 Thử tính điểm hương vị
+        tab = "thu-tinh"; view = "view-preview";
+        openPreview();
+    } else if (path === "vung-trong/bac-do-cao") {
+        // 13/12 màn Bậc độ cao cũ chuyển vào Bảng điểm
+        location.replace("#bang-diem?muc=vung-trong");
+        return;
+    } else if (path === "bang-diem") {
+        // 13/12 Bảng điểm tham khảo
+        tab = params.muc || "vung-trong"; view = "view-score";
+        openScoreTables(params.muc);
     } else if (path === "phuong-phap-pha/gan-do-xay") {
         tab = "phuong-phap-pha"; view = "view-grind";
         openGrind(params.id);
@@ -943,9 +1509,9 @@ function route() {
         openList(path, params);
     }
     // Hiện đúng 1 màn hình, tô tab đang chọn, đổi tiêu đề trang
-    for (const id of ["view-home", "view-list", "view-grind", "view-caps"]) $("#" + id).hidden = id !== view;
+    for (const id of ["view-home", "view-list", "view-grind", "view-caps", "view-preview", "view-score"]) $("#" + id).hidden = id !== view;
     document.querySelectorAll(".hl-tab").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
-    document.title = (tab === "tong-quan" ? "Tổng quan" : CATALOGS[tab].title) + " - Danh mục";
+    document.title = (path === "bang-diem" ? "Bảng điểm" : tab === "tong-quan" ? "Tổng quan" : tab === "thu-tinh" ? "Thử tính điểm" : CATALOGS[tab].title) + " - Danh mục";
 }
 
 // Đổi # trên địa chỉ thì điều hướng lại; chạy 1 lần khi mở trang
