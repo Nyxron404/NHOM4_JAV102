@@ -137,6 +137,64 @@ public class CustomerDAO {
         }
     }
 
+    /**
+     * 14/12: nhân viên tạo tài khoản hộ khách tại quầy, sau khi khách đọc đúng mã OTP gửi về SĐT.
+     * Tài khoản CHƯA có mật khẩu (password_hash NULL): khách tự đặt bằng "Quên mật khẩu" ở trang thành viên.
+     * Đồng ý ghi method COUNTER (nhân viên hỏi khách và tích thay). Ghi audit_logs CUSTOMER_CREATE.
+     * @return customer_id mới
+     */
+    public long registerAtCounter(String phone, String displayName, boolean promotionConsent,
+                                  String policyVersion, int userId, long otpId)
+            throws SQLException, PhoneTakenException {
+        try (Connection con = connect()) {
+            con.setAutoCommit(false);
+            try {
+                long customerId;
+                try (PreparedStatement ps = con.prepareStatement("""
+                        INSERT INTO customers (phone, display_name, tier_id, tier_since)
+                        SELECT ?, ?, t.tier_id, now()
+                        FROM (SELECT tier_id FROM membership_tiers WHERE is_active
+                              ORDER BY sort_order LIMIT 1) t
+                        RETURNING customer_id
+                        """)) {
+                    ps.setString(1, phone);
+                    ps.setString(2, displayName);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) throw new SQLException("Chưa có hạng thành viên nào đang bật (membership_tiers)");
+                        customerId = rs.getLong(1);
+                    }
+                }
+                try (PreparedStatement ps = con.prepareStatement("""
+                        INSERT INTO customer_accounts (customer_id, password_hash, phone_verified_at, created_by_user_id)
+                        VALUES (?, NULL, now(), ?)
+                        """)) {
+                    ps.setLong(1, customerId);
+                    ps.setInt(2, userId);
+                    ps.executeUpdate();
+                }
+                insertConsent(con, customerId, "ACCOUNT", true, policyVersion, "COUNTER", null, null);
+                insertConsent(con, customerId, "PROMOTION", promotionConsent, policyVersion, "COUNTER", null, null);
+                insertConsent(con, customerId, "ZALO_MESSAGE", false, policyVersion, "COUNTER", null, null);
+                try (PreparedStatement ps = con.prepareStatement("""
+                        INSERT INTO audit_logs (user_id, action, entity_type, entity_id, detail)
+                        VALUES (?, 'CUSTOMER_CREATE', 'customers', ?, CAST(? AS JSONB))
+                        """)) {
+                    ps.setInt(1, userId);
+                    ps.setLong(2, customerId);
+                    ps.setString(3, "{\"channel\":\"COUNTER\",\"otpId\":" + otpId + "}");
+                    ps.executeUpdate();
+                }
+                service.voucher.VoucherService.issueWelcome(con, customerId);
+                con.commit();
+                return customerId;
+            } catch (SQLException e) {
+                con.rollback();
+                if ("23505".equals(e.getSQLState())) throw new PhoneTakenException();
+                throw e;
+            }
+        }
+    }
+
     /** Khách đổi lựa chọn nhận khuyến mãi / tin Zalo trên trang thành viên: ghi thêm dòng mới, không sửa dòng cũ. */
     public void addConsent(long customerId, String purpose, boolean granted, String policyVersion,
                            String ip, String userAgent) throws SQLException {

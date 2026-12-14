@@ -125,7 +125,8 @@ async function openDetail(id) {
             kv("Số điện thoại", `<span class="mono">${esc(c.phone)}</span>`)
             + kv("Email", esc(c.email))
             + kv("Ngày sinh", dt(c.birthDate))
-            + kv("Tham gia", dt(c.createdAt))
+            + kv("Tham gia", dt(c.createdAt) + (c.createdByName ? " · tạo tại quầy bởi " + esc(c.createdByName) : ""))
+            + (c.noPassword ? kv("Mật khẩu", "<span class='text-muted'>Chưa đặt, khách dùng Quên mật khẩu để đặt</span>") : "")
             + kv("Đăng nhập gần nhất", dt(c.lastLoginAt, true))
             + kv("Chi tiêu kỳ này", `<b class="num">${money(c.spend12m)}</b>`)
             + kv("Reset hạng ngày", c.tierUntil ? dt(c.tierUntil) : "Không (hạng thấp nhất)")
@@ -205,6 +206,10 @@ document.getElementById("btnRunTier").addEventListener("click", async e => {
     } finally {
         b.disabled = false;
     }
+});
+
+document.getElementById("btnAddCustomer").addEventListener("click", () => {
+    customerCreate.open({ onDone: r => { load(); if (r.customerId) openDetail(r.customerId); } });
 });
 
 load();

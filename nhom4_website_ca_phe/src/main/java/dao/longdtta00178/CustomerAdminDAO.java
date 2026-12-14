@@ -120,11 +120,14 @@ public class CustomerAdminDAO {
             List<Map<String, Object>> head = rows(con, """
                     SELECT c.customer_id, c.display_name, c.phone, c.email, c.birth_date, c.status, c.created_at,
                            c.tier_since, c.tier_until, t.tier_name, t.color_hex,
-                           COALESCE(s.spend_12m, 0) AS spend_12m, a.last_login_at, a.locked_until
+                           COALESCE(s.spend_12m, 0) AS spend_12m, a.last_login_at, a.locked_until,
+                           (a.customer_id IS NOT NULL AND a.password_hash IS NULL) AS no_password,
+                           cu.full_name AS created_by_name
                     FROM customers c
                     LEFT JOIN membership_tiers t   ON t.tier_id = c.tier_id
                     LEFT JOIN v_customer_spend s   ON s.customer_id = c.customer_id
                     LEFT JOIN customer_accounts a  ON a.customer_id = c.customer_id
+                    LEFT JOIN users cu             ON cu.user_id = a.created_by_user_id
                     WHERE c.customer_id = ? AND c.status <> 'DELETED'
                     """, customerId);
             if (head.isEmpty()) return null;

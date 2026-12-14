@@ -78,6 +78,10 @@ public class TextBeeSmsSender implements OtpSender {
             return "Ma xac nhan doi/tra hang Ca Phe Dac San: " + code + ". Het han sau " + Math.max(1, ttlSeconds / 60)
                     + " phut. Chi doc ma nay cho nhan vien khi ban dang doi/tra tai cua hang.";
         }
+        if (OtpService.COUNTER_REGISTER.equals(purpose)) {
+            return "Ma tao tai khoan thanh vien Ca Phe Dac San: " + code + ". Het han sau " + Math.max(1, ttlSeconds / 60)
+                    + " phut. Chi doc ma nay cho nhan vien khi ban dang o cua hang.";
+        }
         String what = OtpService.RESET_PW.equals(purpose) ? "dat lai mat khau" : "tao tai khoan";
         return "Ma xac thuc " + what + " Ca Phe Dac San: " + code
                 + ". Het han sau " + Math.max(1, ttlSeconds / 60) + " phut. Khong chia se ma nay cho ai.";

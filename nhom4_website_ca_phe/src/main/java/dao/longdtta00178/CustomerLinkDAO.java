@@ -17,7 +17,8 @@ import util.longdtta00178.PhoneUtil;
 /**
  * Gắn khách thành viên vào hóa đơn tại quầy (bước 4 phần khách hàng).
  * <ul>
- *   <li>Nhân viên hỏi SĐT, tra ra tên + hạng để khách xác nhận, rồi gắn. Không tạo tài khoản hộ khách.</li>
+ *   <li>Nhân viên hỏi SĐT, tra ra tên + hạng để khách xác nhận, rồi gắn. 14/12: SĐT chưa có tài khoản thì
+ *       tạo hộ được (khách đọc mã OTP, CustomerCounterController action=create).</li>
  *   <li>Gắn được khi đơn còn chờ (DRAFT) hoặc trong customer.counter_link_minutes (10) phút sau xác nhận.</li>
  *   <li>10/12: KHÔNG có gỡ khách. Đã gắn là cố định (đổi / trả dựa vào tài khoản gắn với đơn).</li>
  *   <li>Đơn khách tự nhận bằng QR (QR_CLAIM) thì quầy không đổi được.</li>
@@ -103,6 +104,21 @@ public class CustomerLinkDAO {
                 m.put("canLink", editable && !linked);
                 m.put("secondsLeft", "DRAFT".equals(status) ? null : secondsLeft);
                 return m;
+            }
+        }
+    }
+
+    /** 14/12: khách của đơn có tài khoản tạo tại quầy mà chưa đặt mật khẩu (hóa đơn in dòng nhắc). */
+    public boolean customerNeedsPassword(long invoiceId) throws SQLException {
+        try (Connection con = connect();
+             PreparedStatement ps = con.prepareStatement("""
+                     SELECT 1 FROM sales_invoices si
+                     JOIN customer_accounts a ON a.customer_id = si.customer_id
+                     WHERE si.sales_invoice_id = ? AND a.password_hash IS NULL
+                     """)) {
+            ps.setLong(1, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
             }
         }
     }

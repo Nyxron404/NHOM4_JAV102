@@ -4,6 +4,8 @@
      10/12: không có gỡ khách (gắn là cố định). Đổi / trả chỉ nhận đơn đã gắn tài khoản.
    - Hộp "Đã xác nhận": còn gắn được trong 10 phút sau xác nhận.
    - In hóa đơn: đơn chưa có khách thì in QR để khách tự lưu đơn vào tài khoản (in lại = QR mới).
+   - 14/12: SĐT chưa có tài khoản thì nút "Tạo tài khoản cho khách" (tao-tai-khoan-khach.js), tạo xong tự gắn vào đơn.
+     Hóa đơn của khách tạo tại quầy chưa đặt mật khẩu in thêm dòng nhắc đặt mật khẩu.
    API: ../../api/khach-hang (CustomerCounterController, quyền CUSTOMER_LOOKUP)
    ===================================================================== */
 const posCustomer = (function () {
@@ -83,7 +85,20 @@ const posCustomer = (function () {
                     const r = await call({ action: "lookup", phone: phone.value });
                     found.hidden = false;
                     if (!r.found) {
-                        found.innerHTML = `<span class="cust-note">${esc(r.phone)} chưa có tài khoản. Khách quét QR trên hóa đơn để tạo.</span>`;
+                        found.innerHTML = `<span class="cust-note">${esc(r.phone)} chưa có tài khoản.</span>
+                          <button type="button" class="btn btn-sm cust-btn-ok" data-create>
+                            <i class="bi bi-person-plus"></i> Tạo tài khoản cho khách</button>
+                          <div class="cust-note">Hoặc khách tự quét QR trên hóa đơn để tạo</div>`;
+                        found.querySelector("[data-create]").addEventListener("click", () => {
+                            if (typeof customerCreate === "undefined") return;
+                            customerCreate.open({
+                                phone: r.phone, invoiceId,
+                                onDone: res => {
+                                    render(box, invoiceId);
+                                    if (res.linked) document.dispatchEvent(new CustomEvent("pos:customer-changed"));
+                                }
+                            });
+                        });
                     } else if (r.status !== "ACTIVE") {
                         found.innerHTML = `<span class="cust-err">Tài khoản ${esc(r.displayName)} đang bị khóa</span>`;
                     } else {
@@ -125,6 +140,14 @@ const posCustomer = (function () {
         if (!footer) return Promise.resolve();
         footer.querySelectorAll(".bill-qr").forEach(x => x.remove());
         ready = call({ action: "claimQr", invoiceId }, true).then(r => {
+            if (!r.qr && r.needPassword) {
+                const div = document.createElement("div");
+                div.className = "bill-qr";
+                div.innerHTML = `<div>Tài khoản thành viên đã được tạo cho quý khách. Vào <b>${esc(r.loginUrl)}</b>,
+                  chọn <b>Quên mật khẩu</b> để tự đặt mật khẩu bằng mã SMS.</div>`;
+                footer.insertBefore(div, footer.querySelector(".bill-thanks"));
+                return;
+            }
             if (!r.qr) return;
             const div = document.createElement("div");
             div.className = "bill-qr";

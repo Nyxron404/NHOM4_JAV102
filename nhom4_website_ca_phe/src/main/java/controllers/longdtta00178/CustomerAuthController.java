@@ -35,7 +35,8 @@ import util.longdtta00178.PhoneUtil;
  *      resetPassword password, confirmPassword
  *      logout
  * </pre>
- * Nhân viên KHÔNG tạo tài khoản cho khách. AuthFilter cho gọi /api/thanh-vien/* khi chưa đăng nhập nhân viên.
+ * 14/12: nhân viên tạo hộ được tại quầy (CustomerCounterController action=create), tài khoản đó chưa có mật khẩu:
+ * khách đặt mật khẩu bằng "Quên mật khẩu" (RESET_PW), luồng ở dưới dùng chung. AuthFilter cho gọi /api/thanh-vien/* khi chưa đăng nhập nhân viên.
  */
 @WebServlet("/api/thanh-vien/auth")
 public class CustomerAuthController extends BaseController {
@@ -167,6 +168,10 @@ public class CustomerAuthController extends BaseController {
         }
         if (acc.isLockedNow()) {
             throw new ApiException(423, "Đăng nhập sai nhiều lần, thử lại sau " + HHMM.format(acc.getLockedUntil().atZoneSameInstant(VN)));
+        }
+        if (acc.getPasswordHash() == null) {
+            throw new ApiException(409, "Tài khoản được tạo tại cửa hàng và chưa có mật khẩu. "
+                    + "Bấm Quên mật khẩu để đặt mật khẩu bằng mã SMS");
         }
         if (!PasswordHasher.verify(password, acc.getPasswordHash())) {
             var lockedUntil = customerDAO.recordLoginFailure(c.getCustomerId(),
