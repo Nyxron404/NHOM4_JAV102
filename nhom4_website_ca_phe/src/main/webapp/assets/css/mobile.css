@@ -1,0 +1,275 @@
+/* =====================================================================
+   GIAO DIỆN ĐIỆN THOẠI DÙNG CHUNG (14/12)
+   - Nạp SAU CÙNG ở mọi trang (sau cms-theme.css và CSS riêng của trang).
+   - Chỉ có tác dụng ở màn nhỏ (≤ 760px), máy tính và bản in giữ nguyên như cũ.
+   - Bảng rộng: shared.js tự bọc vào khung .m-table-scroll để vuốt ngang,
+     không bóp cột. Bảng nào muốn hiện dạng thẻ thì tự viết riêng ở dưới.
+   ===================================================================== */
+
+/* Khung vuốt ngang cho bảng (shared.js tự bọc) */
+.m-table-scroll { width: 100%; }
+
+@media screen and (max-width: 760px) {
+  :root { --ui-gap: 12px; }
+
+  /* Ô nhập cỡ 16px: iPhone không tự phóng to khi bấm vào */
+  input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px !important; }
+
+  img, video, canvas, svg { max-width: 100%; }
+
+  /* ---------- Thanh trên cùng ---------- */
+  .header, body.cms .header { padding: 0 10px; gap: 8px; }
+  .header-right { gap: 8px; }
+  .account-name, body.cms .account-name { display: none; }
+  .account-btn { padding: 4px 6px; }
+
+  /* ---------- Khung tiêu đề ---------- */
+  .page-hero, body.cms .acc-title, body.cms .staff-main .acc-title,
+  body.cms #editView .acc-title, body.cms .ui-hero {
+    gap: 10px; padding: 12px 14px; margin: 12px var(--ui-gap) 12px;
+  }
+  .hero-icon, body.cms .acc-title .title-icon, body.cms .ui-hero .title-icon {
+    width: 40px; height: 40px; flex-basis: 40px; font-size: 20px;
+  }
+  .hero-title, body.cms .acc-title h1, body.cms .hl-head h1, body.cms .ui-hero h1 { font-size: 19px; }
+  body.cms .ui-hero .title-actions, .page-nav { width: 100%; }
+
+  /* Nút trong khung tiêu đề / thanh thao tác: đủ to để bấm bằng ngón tay */
+  .btn, .nav-btn, body.cms .btn-big { min-height: 40px; }
+  .btn-sm { min-height: 36px; }
+
+  /* ---------- Thẻ số liệu: 2 cột ---------- */
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .stat { min-width: 0; }
+  .stat-value { font-size: 20px; }
+
+  /* ---------- Bảng ---------- */
+  .m-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .m-table-scroll > table { min-width: 720px; }
+  .m-table-scroll > table th { white-space: nowrap; }
+
+  /* ---------- Tab: 1 hàng vuốt ngang thay vì xuống nhiều dòng ---------- */
+  body.cms .staff-tabs, body.cms .hl-tabs, body.cms .tabs, .nav-tabs {
+    flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none;
+  }
+  body.cms .staff-tabs > *, body.cms .hl-tabs > *, body.cms .tabs > *, .nav-tabs > * { flex: 0 0 auto; white-space: nowrap; }
+
+  /* ---------- Bộ lọc: mỗi ô 1 hàng, rộng hết ---------- */
+  body.cms .staff-side form { flex-direction: column; align-items: stretch; }
+  body.cms .staff-side .acc-field, body.cms .staff-side .acc-field:has(input[type=search]) { flex: 0 0 auto !important; min-width: 0 !important; width: 100%; margin-right: 0 !important; }
+
+  /* Thanh lọc: nút Lọc / Xóa lọc cùng 1 hàng, chữ không gãy */
+  .filter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .filter-actions .btn { flex: 1 1 auto; white-space: nowrap; }
+
+  /* ---------- Hộp thoại: gần toàn màn ---------- */
+  .modal-dialog { margin: 8px; }
+  .modal-box { width: calc(100vw - 16px) !important; max-width: calc(100vw - 16px) !important;
+               max-height: calc(100vh - 16px); overflow-y: auto; }
+
+  /* Thông báo nổi: nằm gọn trong màn */
+  .cms-toast-root { left: 8px; right: 8px; width: auto; max-width: none; }
+}
+
+/* =====================================================================
+   BÁN HÀNG TẠI QUẦY (pos.html) TRÊN ĐIỆN THOẠI
+   - Trang cuộn bình thường: danh sách cà phê ở trên, đơn đang lập ở dưới.
+   - Mỗi cà phê là 1 thẻ: tên + dạng hàng / chọn lô + bán đến / còn · giữ · giá · nút thêm.
+   - Thanh đơn nổi ở đáy màn: số túi + tổng tiền, bấm để xuống đơn.
+   ===================================================================== */
+.m-order-bar { display: none; }
+
+@media screen and (max-width: 760px) {
+  .pos-page { height: auto !important; overflow: visible !important; padding: 10px var(--ui-gap) 84px !important; }
+  .pos-page .pos { display: flex; flex-direction: column; gap: 12px; }
+  .pos-page .products, .pos-page .order { width: 100%; min-width: 0; }
+
+  /* Thanh công cụ: ô tìm 1 hàng, lọc nhanh vuốt ngang, Lọc + quét QR cùng hàng */
+  .pos-toolbar { flex-wrap: wrap; gap: 8px; }
+  .pos-toolbar .pos-search { flex: 1 1 100%; min-width: 0; }
+  .pos-toolbar #quickFilter { flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .pos-toolbar #quickFilter .btn { flex: 0 0 auto; }
+  .pos-toolbar .btn { min-height: 40px; }
+  .pos-filter-menu { width: calc(100vw - 24px); max-height: 70vh; overflow-y: auto; }
+
+  /* Bảng hàng thành thẻ */
+  .pos-table-wrap { overflow: visible !important; max-height: none !important; height: auto !important; }
+  .pos-table, .pos-table tbody { display: block; width: 100%; }
+  .pos-table thead { display: none; }
+  .pos-table tr[data-card-key] {
+    display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 6px 10px;
+    grid-template-areas: "prod prod prod prod" "lot lot exp exp" "stock held price act";
+    padding: 10px 12px; border-bottom: 1px solid var(--c-line);
+  }
+  .pos-table tr[data-card-key] > td { display: block; width: auto !important; padding: 0; border: 0; }
+  .pos-table .col-prod { grid-area: prod; }
+  .pos-table .col-lot { grid-area: lot; }
+  .pos-table .col-exp { grid-area: exp; font-size: 14px; }
+  .pos-table .col-exp > div { display: inline-block; margin-left: 6px; }
+  .pos-table .col-stock { grid-area: stock; text-align: left !important; }
+  .pos-table .col-held { grid-area: held; text-align: left !important; }
+  .pos-table .col-price { grid-area: price; font-size: 16px; }
+  .pos-table .col-act { grid-area: act; }
+  .pos-table .col-exp::before { content: "Bán đến "; color: var(--c-muted); font-size: 13px; }
+  .pos-table .col-stock::before { content: "Còn "; color: var(--c-muted); font-size: 13px; font-weight: normal; }
+  .pos-table .col-held::before { content: "Giữ "; color: var(--c-muted); font-size: 13px; }
+  .pos-table .prod-name { white-space: normal; text-align: left; font-size: 16px; }
+  .pos-table .btn-add { width: 48px; height: 44px; }
+  .pos-table td.empty { display: block; }
+
+  /* Đơn đang lập: không ghim chiều cao, dòng hàng hiện hết */
+  .pos-page .order { position: static !important; height: auto !important; max-height: none !important; }
+  .pos-page .lines-wrap, .pos-page .lines { max-height: none !important; overflow: visible !important; }
+  .order-tabs { flex-wrap: wrap; }
+  .pos-table tr[data-card-key] > td { background-color: transparent !important; box-shadow: none !important; }
+  .pos-table tr.row-near { background: #FDF0DC; box-shadow: inset 3px 0 0 #D97706; }
+
+  /* Dòng hàng trong đơn: tên + nút bỏ ở trên, số túi và thành tiền ở dưới */
+  .oline { grid-template-columns: minmax(0, 1fr) 32px; grid-template-areas: "main rm" "side side"; row-gap: 6px; padding: 10px 0; }
+  .oline-main { grid-area: main; }
+  .oline .oline-remove { grid-area: rm; height: 32px; width: 32px; }
+  .oline-side { grid-area: side; flex-direction: row; justify-content: space-between; align-items: center; padding-left: 20px; }
+  .oline .oline-name { white-space: normal; }
+  .oline .qty button, .oline .qty .qty-input { height: 36px; }
+  .oline .qty button { width: 40px; }
+  .oline .oline-amount { font-size: 17px; }
+
+  /* Hộp QR chuyển khoản / xác nhận: xếp dọc */
+  .sepay-body { grid-template-columns: 1fr; justify-items: center; }
+  .pay-actions .btn { min-height: 48px; font-size: 16px; }
+
+  /* Thanh đơn nổi ở đáy */
+  .m-order-bar {
+    display: flex; align-items: center; gap: 10px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: var(--c-espresso); color: #fff; border: 0; width: 100%; text-align: left;
+    box-shadow: 0 -2px 10px rgba(28, 25, 23, .18);
+  }
+  .m-order-bar[hidden] { display: none; }
+  .m-order-bar .m-ob-bags { font-size: 14px; opacity: .85; }
+  .m-order-bar .m-ob-total { margin-left: auto; font-size: 19px; font-weight: bold; font-variant-numeric: tabular-nums; }
+  .m-order-bar .m-ob-go { font-size: 15px; font-weight: bold; color: var(--c-accent); }
+}
+
+/* =====================================================================
+   NHÓM BÁN: Hóa đơn, Đổi / trả, Khách hàng, Voucher, Cấu hình bán hàng
+   ===================================================================== */
+@media screen and (max-width: 760px) {
+  /* Tab lọc nhanh hóa đơn: 1 hàng vuốt ngang */
+  .inv-quick-tabs { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }
+  .inv-quick-tabs > button { flex: 0 0 auto; white-space: nowrap; }
+
+  /* Các bước đổi / trả: 4 ô nhỏ, số ở trên chữ ở dưới */
+  .pos-steps { gap: 4px; }
+  .pos-steps li { flex-direction: column; gap: 4px; padding: 6px 4px; text-align: center; min-width: 0; }
+  .pos-steps li b { font-size: 13px; line-height: 1.25; }
+  .pos-steps li small { display: none; }
+  .pos-steps .no { width: 24px; height: 24px; font-size: 13px; }
+
+  /* Thẻ số liệu khách hàng: nút Xét ngay xuống dòng riêng */
+  .kh-stat { flex-wrap: wrap; padding: 12px; gap: 8px; }
+  .kh-stat > .bi { font-size: 22px; }
+  .kh-stat-num { font-size: 20px; }
+  .kh-stat #btnRunTier { margin-left: 0 !important; width: 100%; }
+}
+
+/* =====================================================================
+   NHÓM KHO: Tồn kho, Kiểm kê, Thông báo, Nhập hàng
+   ===================================================================== */
+@media screen and (max-width: 760px) {
+  /* Ô lọc có nhãn bên trái: ô chọn chiếm phần còn lại */
+  body.cms .staff-side .acc-field:has(> label) select,
+  body.cms .staff-side .acc-field:has(> label) input { flex: 1 1 auto; min-width: 0 !important; width: auto; }
+}
+
+/* =====================================================================
+   TỔNG QUAN (index.html), HỒ SƠ, NHÂN VIÊN, SẢN PHẨM, DANH MỤC
+   ===================================================================== */
+@media screen and (max-width: 760px) {
+  /* Thẻ số liệu tổng quan: 2 cột gọn */
+  .rp-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px; margin: 0 var(--ui-gap) 12px; }
+  .rp-stat { padding: 10px 12px; min-width: 0; }
+  .rp-stat-label { font-size: 13px; }
+  .rp-stat-value { font-size: 18px; word-break: break-word; }
+  .rp-stat-sub { font-size: 12px; }
+
+  /* Mốc thời gian: vuốt ngang; ô ngày 2 cột */
+  .rp-presets { display: flex; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; gap: 6px; }
+  .rp-presets .btn { flex: 0 0 auto; white-space: nowrap; }
+  .rp-filter { flex-direction: column; align-items: stretch !important; }
+  .rp-filter > * { min-width: 0; max-width: 100%; }
+  .rp-dates { display: grid !important; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; }
+  .rp-dates .btn { grid-column: 1 / -1; }
+  .rp-dates input { width: 100% !important; max-width: none !important; flex: none !important; }
+
+  /* Tab báo cáo: 1 hàng vuốt ngang */
+  .rp-tabs { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; margin: 0 var(--ui-gap) 12px; }
+  .rp-tabs a { flex: 0 0 auto; white-space: nowrap; padding: 10px 12px; font-size: 15px; }
+
+  /* Cuộn tới khung chi tiết / khung đơn: chừa chỗ cho thanh trên cùng */
+  #mainPanel, .pos-page .order { scroll-margin-top: calc(var(--cms-top, 76px) + 8px); }
+
+  /* Form tài khoản / hồ sơ: 1 cột, ô nhập không tràn */
+  .acc-form { grid-template-columns: minmax(0, 1fr) !important; }
+  .acc-col, .acc-field, .acc-panel { min-width: 0; }
+  .acc-field input, .acc-field select, .acc-field textarea { max-width: 100%; }
+  body.cms .acc-wrap { padding: 0 var(--ui-gap) 30px; }
+}
+
+/* =====================================================================
+   NHẬP HÀNG (nhap-hang.html): dòng hàng thành thẻ, không phải vuốt ngang
+   ===================================================================== */
+@media screen and (max-width: 760px) {
+  .nh-lines, .nh-lines tbody, .nh-lines tfoot { display: block; width: 100%; min-width: 0 !important; }
+  .nh-lines thead { display: none; }
+  .nh-lines tr.nh-line {
+    display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 40px; gap: 6px 8px; align-items: end;
+    grid-template-areas: "stt name name del" "unit unit qty qty" "price price total total";
+    padding: 10px 0 6px; border-top: 2px solid var(--c-line);
+  }
+  .nh-lines tr.nh-line > td { display: block; padding: 0; border: 0; width: auto !important; }
+  .nh-lines .nh-line .c-stt { grid-area: stt; align-self: center; font-weight: bold; }
+  .nh-lines .nh-line .c-name { grid-area: name; }
+  .nh-lines .nh-line .c-unit { grid-area: unit; }
+  .nh-lines .nh-line .c-qty { grid-area: qty; }
+  .nh-lines .nh-line .c-money:not(.lineTotal) { grid-area: price; }
+  .nh-lines .nh-line .lineTotal { grid-area: total; align-self: center; text-align: right; font-size: 16px; }
+  .nh-lines .nh-line .c-del { grid-area: del; align-self: center; }
+  .nh-lines .nh-line input { width: 100%; }
+  .nh-lines .nh-line .c-name::before { content: "Tên hàng"; }
+  .nh-lines .nh-line .c-unit::before { content: "ĐVT"; }
+  .nh-lines .nh-line .c-qty::before { content: "SL"; }
+  .nh-lines .nh-line .c-money:not(.lineTotal)::before { content: "Giá vốn / đơn vị"; }
+  .nh-lines .nh-line td::before { display: block; font-size: 13px; font-weight: bold; color: var(--c-ink-2); margin-bottom: 2px; }
+  .nh-lines tr.nh-line-sub { display: block; padding-bottom: 10px; }
+  .nh-lines tr.nh-line-sub > td { display: block; padding: 0; border: 0; }
+  .nh-lines tr.nh-line-sub > td:first-child { display: none; }
+  .nh-lot { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .nh-lot .nh-lot-tag, .nh-lot .nh-f-variant, .nh-lot .nh-f-note, .nh-lot .nh-lot-state { grid-column: 1 / -1; }
+  .nh-lot .field, .nh-lot input, .nh-lot select { min-width: 0 !important; width: 100% !important; max-width: none !important; }
+  .nh-lines tfoot tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; }
+  .nh-lines tfoot td { border: 0; padding: 0; }
+  .nh-lines tfoot td:last-child { display: none; }
+  .nh-lines tfoot td:first-child { flex: 1 1 100%; }
+  .nh-lines td { background: transparent !important; box-shadow: none !important; }
+  .nh-lot .nh-check { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+  .nh-lot .nh-check input { width: auto !important; }
+  .section-title:has(.nh-sub) { flex-direction: column; align-items: flex-start !important; }
+  .section-title .nh-sub { margin-left: 0 !important; }
+}
+
+/* =====================================================================
+   KHUNG CỐ ĐỊNH CHIỀU RỘNG CÒN LẠI (lưới thẻ, hộp camera, hóa đơn in)
+   ===================================================================== */
+@media screen and (max-width: 760px) {
+  .grid, .pos-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .cam-card, .rs-card, .rf-card, .modal-sm, .modal-bill, .inv-detail {
+    width: calc(100vw - 16px) !important; max-width: calc(100vw - 16px) !important;
+  }
+  .cfg-invoice-grid, .kh-detail, .inv-modal-body { grid-template-columns: minmax(0, 1fr) !important; }
+  .inv-modal-body { overflow-y: auto !important; }
+}
+
+/* In hóa đơn từ điện thoại: không in thanh đơn nổi */
+@media print { .m-order-bar { display: none !important; } }

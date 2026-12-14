@@ -1100,7 +1100,34 @@ function setSummary(rows, bags, total, paid, due, inv) {
     document.getElementById("sumTotal").textContent = money(total);
     document.getElementById("sumPaid").textContent = money(paid);
     document.getElementById("sumDue").textContent = money(due);
+    updateMobileOrderBar(bags, total);
 }
+
+/* ---------- 14/12 Điện thoại: thanh đơn nổi ở đáy (số túi + tổng), bấm để cuộn xuống đơn ----------
+   Chỉ hiện khi đơn có hàng và khung đơn chưa nằm trong màn hình (màn to: mobile.css ẩn hẳn). */
+let mobileOrderInView = false;
+function updateMobileOrderBar(bags, total) {
+    const bar = document.getElementById("mOrderBar");
+    if (!bar) return;
+    if (bags != null) {
+        bar.dataset.bags = bags;
+        document.getElementById("mOrderBags").textContent = bags + " túi";
+        document.getElementById("mOrderTotal").textContent = money(total);
+    }
+    bar.hidden = !(Number(bar.dataset.bags) > 0) || mobileOrderInView;
+}
+(function bindMobileOrderBar() {
+    const bar = document.getElementById("mOrderBar");
+    const order = document.querySelector(".pos-page .order");
+    if (!bar || !order) return;
+    bar.addEventListener("click", () => order.scrollIntoView({ behavior: "smooth", block: "start" }));
+    if ("IntersectionObserver" in window) {
+        new IntersectionObserver(entries => {
+            mobileOrderInView = entries[0].isIntersecting;
+            updateMobileOrderBar();
+        }, { threshold: 0.15 }).observe(order);
+    }
+})();
 
 /* ---------- Chống sót: nhắc còn dòng bị khuất + nháy dòng vừa thêm ---------- */
 function updateLinesMore() {

@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r" />
     <link rel="stylesheet" href="../../assets/css/voucher/voucher.css?v=20261210w" />
     <title>Bán hàng tại quầy</title>
+    <link rel="stylesheet" href="../../assets/css/mobile.css?v=20261214m" />
   </head>
   <body class="sales-ui">
     <div id="header"></div>
@@ -221,6 +222,15 @@
         </div>
       </div>
     </div>
+
+      <!-- 14/12 Điện thoại: thanh đơn nổi ở đáy màn (số túi + tổng tiền), bấm để xuống đơn đang lập.
+           Chỉ hiện ở màn nhỏ (mobile.css), ẩn khi khung đơn đã nằm trong màn hình. -->
+      <button type="button" class="m-order-bar" id="mOrderBar" hidden>
+        <i class="bi bi-bag"></i>
+        <span class="m-ob-bags" id="mOrderBags">0 túi</span>
+        <span class="m-ob-total" id="mOrderTotal">0đ</span>
+        <span class="m-ob-go">Xem đơn <i class="bi bi-chevron-down"></i></span>
+      </button>
 
       <!-- ===================================================================
            HỘP THOẠI

@@ -400,7 +400,7 @@
               ${matchedVariants(p)}
             </div>`).join("");
         $$(".product-item", list).forEach((el) => {
-            el.onclick = () => selectProduct(Number(el.dataset.id));
+            el.onclick = () => selectProduct(Number(el.dataset.id)).then(scrollToDetailOnPhone);
         });
         $$(".matched-variant", list).forEach((el) => {
             el.onclick = (e) => {
@@ -408,9 +408,16 @@
                 state.variantId = Number(el.dataset.variant);
                 state.variant = null;
                 state.tab = "info";
-                selectProduct(Number(el.dataset.product), true);
+                selectProduct(Number(el.dataset.product), true).then(scrollToDetailOnPhone);
             };
         });
+    }
+
+    // 14/12 Điện thoại: danh sách và chi tiết xếp chồng, bấm sản phẩm thì cuộn xuống phần chi tiết
+    function scrollToDetailOnPhone() {
+        if (window.matchMedia("screen and (max-width: 760px)").matches) {
+            $("#mainPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+        }
     }
 
     async function selectProduct(productId, keepVariant = false) {

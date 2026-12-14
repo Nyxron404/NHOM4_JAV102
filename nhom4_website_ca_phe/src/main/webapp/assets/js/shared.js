@@ -518,3 +518,44 @@ if (document.getElementById("header")) {
     pinLockScript.src = APP_ROOT + "assets/js/minhpvth08530-khoa-man-hinh.js?v=20261210r";
     document.head.appendChild(pinLockScript);
 }
+
+/* ================= GIAO DIỆN ĐIỆN THOẠI (14/12) =================
+ * Màn ≤ 760px: bọc mọi bảng vào khung vuốt ngang (.m-table-scroll, kiểu ở assets/css/mobile.css)
+ * để cột không bị bóp. Bảng đã nằm trong khung cuộn sẵn, hoặc có class "m-no-wrap", thì bỏ qua.
+ * Bảng vẽ sau (mở hộp thoại, tải trang) cũng được bọc nhờ theo dõi thay đổi DOM. Máy tính không đổi gì.
+ */
+(function () {
+    const phone = window.matchMedia("screen and (max-width: 760px)");
+    function scrollsX(el) {
+        const o = getComputedStyle(el).overflowX;
+        return o === "auto" || o === "scroll";
+    }
+    function wrapTable(t) {
+        if (t.dataset.mWrapped || t.classList.contains("m-no-wrap") || t.closest(".m-no-wrap")) return;
+        const p = t.parentElement;
+        if (!p || p.classList.contains("m-table-scroll") || p.classList.contains("table-responsive") || scrollsX(p)) {
+            t.dataset.mWrapped = "1";
+            return;
+        }
+        const box = document.createElement("div");
+        box.className = "m-table-scroll";
+        p.insertBefore(box, t);
+        box.appendChild(t);
+        t.dataset.mWrapped = "1";
+    }
+    function wrapAll(root) {
+        if (!phone.matches) return;
+        (root.tagName === "TABLE" ? [root] : root.querySelectorAll("table")).forEach(wrapTable);
+    }
+    function start() {
+        wrapAll(document.body);
+        new MutationObserver(function (list) {
+            if (!phone.matches) return;
+            list.forEach(function (m) {
+                m.addedNodes.forEach(function (n) { if (n.nodeType === 1) wrapAll(n); });
+            });
+        }).observe(document.body, { childList: true, subtree: true });
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
+})();
