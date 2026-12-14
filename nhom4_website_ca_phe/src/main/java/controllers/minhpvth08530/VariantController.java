@@ -21,6 +21,7 @@ import java.util.Map;
  * GET  /api/variants?lotsOf=                  danh sách lô của biến thể + giá bán từng lô
  * GET  /api/variants?lotHistoryOf=            lịch sử giá của lô
  * GET  /api/variants?flavorEstimateOf=        điểm vị ước tính theo loài, giống, sơ chế, rang, độ cao (12/12)
+ * GET  /api/variants?tasteFitOf=              độ hợp vị hạt với từng cách pha GREAT / GOOD / POOR (14/12)
  * POST /api/variants action=
  *      create (UC60) | update (UC61) | delete (UC62) | complete (UC63)
  *      activate (UC64) | deactivate (UC65)
@@ -62,6 +63,11 @@ public class VariantController extends BaseController {
         if (lotsOf != null) {
             found(variantDAO.findById(lotsOf), "biến thể");
             return lotPriceDAO.findByVariant(lotsOf);
+        }
+        Integer tasteFitOf = optionalInt(request, "tasteFitOf");   // 14/12 độ hợp vị theo cách pha
+        if (tasteFitOf != null) {
+            found(variantDAO.findById(tasteFitOf), "biến thể");
+            return variantDAO.tasteFits(tasteFitOf);
         }
         Integer flavorEstimateOf = optionalInt(request, "flavorEstimateOf");   // 12/12 hương vị ước tính
         if (flavorEstimateOf != null) {

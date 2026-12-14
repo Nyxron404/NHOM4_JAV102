@@ -56,6 +56,8 @@ public final class HolidayVouchers {
             h.put("endDate", d.plusDays(((Number) h.get("durationDays")).intValue()).toString());
             Map<String, Object> c = one(con, """
                     SELECT hc.campaign_id, c.campaign_code, c.status,
+                           (SELECT v.code FROM vouchers v WHERE v.campaign_id = c.campaign_id AND v.customer_id IS NULL
+                            ORDER BY v.voucher_id LIMIT 1) AS shared_code,      -- 14/12 hiện mã khách nhập thay mã chiến dịch
                            (SELECT COUNT(*) FROM vouchers v WHERE v.campaign_id = c.campaign_id) AS code_count,
                            hc.campaign_id IS NULL AS deleted
                     FROM holiday_campaigns hc LEFT JOIN voucher_campaigns c ON c.campaign_id = hc.campaign_id

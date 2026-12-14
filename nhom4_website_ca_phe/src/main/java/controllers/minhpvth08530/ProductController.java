@@ -104,10 +104,11 @@ public class ProductController extends BaseController {
                 supplierDAO.remove(requiredInt(request, "id", "mã sản phẩm"), requiredInt(request, "supplierId", "nhà cung cấp"));
                 return ok("Đã bỏ nhà cung cấp khỏi sản phẩm");
             }
-            case "blend" -> {
-                supplierDAO.setBlend(requiredInt(request, "id", "mã sản phẩm"), blendParts(request));
-                return ok("Đã lưu thành phần blend");
-            }
+            // TẠM TẮT 14/12: chỉ làm sản phẩm Một vùng; bật lại thì bỏ comment khối dưới
+            // case "blend" -> {
+            //     supplierDAO.setBlend(requiredInt(request, "id", "mã sản phẩm"), blendParts(request));
+            //     return ok("Đã lưu thành phần blend");
+            // }
             case "regenerate-qr" -> {
                 String token = found(productDAO.regenerateQrToken(
                         requiredInt(request, "id", "mã sản phẩm")), "sản phẩm");
@@ -138,6 +139,8 @@ public class ProductController extends BaseController {
         String type = text(request, "productType");
         if (type != null && !type.isBlank()) {
             if (!type.equals("SINGLE") && !type.equals("BLEND")) throw new IllegalArgumentException("Loại sản phẩm không hợp lệ");
+            // TẠM TẮT 14/12: blend tạm tắt, chỉ nhận Một vùng (bỏ dòng dưới khi bật lại)
+            if (type.equals("BLEND")) throw new IllegalArgumentException("Sản phẩm blend đang tạm tắt, chỉ tạo được sản phẩm một vùng");
             product.setProductType(type);
         }
         return product;

@@ -14,8 +14,40 @@ const filter = {
     roastLevelId: "",
     inStock: false,
     brewMethodId: "",  // 12/12 dụng cụ pha của khách: xay sẵn hợp cỡ lên đầu, cảnh báo bán lệch cỡ
-    near: false        // lọc nhanh "Cận hạn": chỉ biến thể có lô cận hạn (lọc ở trình duyệt)
+    near: false,       // lọc nhanh "Cận hạn": chỉ biến thể có lô cận hạn (lọc ở trình duyệt)
+    taste: [],         // 14/12 khẩu vị khách thích (khóa TASTE_PREFS), lọc ở trình duyệt, phải đạt hết
+    noteGroup: ""      // 14/12 nhóm nốt hương (Ngọt, Hoa...), "" = tất cả
 };
+
+/* 14/12 Khẩu vị khách hay nói tại quầy -> điều kiện trên 6 chỉ số vị (thang 1–10, điểm nhập hoặc ước tính).
+   off = lựa chọn ngược lại, chọn cái này thì bỏ cái kia. */
+const TASTE_PREFS = [
+    { key: "STRONG", label: "Đắng đậm", off: "MILD", hint: "Đắng từ 7, thân từ 7",
+      test: t => t.bitterness >= 7 && t.body >= 7 },
+    { key: "MILD", label: "Ít đắng", off: "STRONG", hint: "Đắng tới 6", test: t => t.bitterness <= 6 },
+    { key: "BRIGHT", label: "Chua thanh", off: "LOWACID", hint: "Chua từ 7", test: t => t.acidity >= 7 },
+    { key: "LOWACID", label: "Ít chua", off: "BRIGHT", hint: "Chua tới 5", test: t => t.acidity <= 5 },
+    { key: "SWEET", label: "Ngọt hậu", hint: "Ngọt từ 7", test: t => t.sweetness >= 7 },
+    { key: "AROMA", label: "Thơm nhiều", hint: "Hương thơm từ 8", test: t => t.aroma >= 8 }
+];
+const TASTE_AXES = [
+    ["aroma", "Hương thơm"], ["acidity", "Độ chua"], ["sweetness", "Độ ngọt"],
+    ["bitterness", "Độ đắng"], ["body", "Thân, độ đậm"], ["aftertaste", "Hậu vị"]
+];
+
+function tasteMatch(v) {
+    const t = v.taste;
+    if (filter.taste.length && !t) return false;
+    if (!filter.taste.every(k => {
+        const pref = TASTE_PREFS.find(x => x.key === k);
+        return !pref || pref.test(t);
+    })) return false;
+    if (filter.noteGroup) {
+        const groups = String((t && t.noteGroups) || "").split(",");
+        if (!groups.includes(filter.noteGroup)) return false;
+    }
+    return true;
+}
 let lastCards = [];
 let grindSizes = [], brewGrinds = [];   // 12/12 xay tại quầy
 let brewMethods = [];  // 12/12 [{id, name, detail: "1:8 · 92–96°C · 4–5 phút · Xay vừa"}]    // kết quả tải gần nhất, để lọc "Cận hạn" / vẽ lại số túi đã thêm không phải gọi API
@@ -63,6 +95,13 @@ async function loadFilterOptions() {
     brewGrinds = data.brewGrinds || [];
     fillSelect("brewSelect", brewMethods, "Chưa hỏi khách");
 
+    // 14/12 chip khẩu vị + nốt hương
+    document.getElementById("tasteChips").innerHTML = TASTE_PREFS.map(p =>
+        `<button type="button" class="chip" data-taste="${p.key}" title="${esc(p.hint)}">${esc(p.label)}</button>`).join("");
+    document.getElementById("noteChips").innerHTML = '<button type="button" class="chip active" data-note="">Tất cả</button>'
+        + (data.noteGroups || []).map(g =>
+            `<button type="button" class="chip" data-note="${esc(g.name)}">${esc(g.name)}</button>`).join("");
+
         // Chip loài: "Tất cả" + từng loài trong DB
     const box = document.getElementById("speciesChips");
     box.innerHTML = '<button type="button" class="chip active" data-species="">Tất cả</button>'
@@ -87,7 +126,7 @@ async function loadProducts(silent) {
         });
     } else {
         productPage = 1;                               // đổi bộ lọc / tìm kiếm: về trang đầu
-        body.innerHTML = '<tr><td colspan="8" class="empty">Đang tải sản phẩm…</td></tr>';
+        body.innerHTML = '<tr><td colspan="7" class="empty">Đang tải sản phẩm…</td></tr>';
     }
 
     const params = new URLSearchParams();
@@ -103,7 +142,7 @@ async function loadProducts(silent) {
         lastCards = await getJson(API_PRODUCTS + "?" + params.toString(), silent);
         renderRows();
     } catch (error) {
-        if (!silent) body.innerHTML = `<tr><td colspan="8" class="empty empty-error">${esc(error.message)}</td></tr>`;
+        if (!silent) body.innerHTML = `<tr><td colspan="7" class="empty empty-error">${esc(error.message)}</td></tr>`;
     }
 }
 
@@ -147,7 +186,7 @@ function renderRows() {
     const body = document.getElementById("productRows");
     // Hàng có lô cận hạn luôn lên đầu, hạn sớm nhất trước; các hàng khác giữ thứ tự cũ
     const list = lastCards
-        .filter(v => !filter.near || nearestNearExpiry(v))
+        .filter(v => (!filter.near || nearestNearExpiry(v)) && tasteMatch(v))
         .map((v, i) => ({ v, i, near: nearestNearExpiry(v) }))
         .sort((a, b) => {
             if (a.near && b.near) return a.near < b.near ? -1 : a.near > b.near ? 1 : a.i - b.i;
@@ -160,7 +199,7 @@ function renderRows() {
     productPage = Math.min(Math.max(productPage, 1), pages);
     const rows = list.slice((productPage - 1) * pageSize, productPage * pageSize).map(x => rowHtml(x.v));
     body.innerHTML = rows.length ? rows.join("")
-        : '<tr><td colspan="8" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
+        : '<tr><td colspan="7" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
     renderPager(list.length, pages);
     // Lần đầu có hàng: đo chiều cao hàng thật rồi vẽ lại cho vừa khung
     if (!rowHeight && rows.length) refitPage();
@@ -204,6 +243,16 @@ function defaultLot(p) {
     return lots.find(l => l.salePrice != null) || null;
 }
 
+/**
+ * 14/12 Tên ở bảng quầy: bỏ đuôi ", xay mịn" / ", nguyên hạt" vì nhãn màu bên dưới đã ghi dạng hàng
+ * (tên đầy đủ vẫn dùng ở giỏ, hóa đơn, tem).
+ */
+function shortName(p) {
+    const name = String(p.variantName || "");
+    const form = (p.wholeBean ? "nguyên hạt" : String(p.grindName || "")).toLowerCase();
+    return form && name.toLowerCase().endsWith(", " + form) ? name.slice(0, name.length - form.length - 2) : name;
+}
+
 function rowHtml(p) {
     const lots = p.lots || [];
     const lot = defaultLot(p);
@@ -220,7 +269,7 @@ function rowHtml(p) {
         : `<select class="lot-select form-select form-select-sm" aria-label="Chọn lô">
              ${p.matchedLotNote ? '<option value="" selected disabled>Chọn lô khác</option>' : ""}
              ${lots.map(l => `<option value="${l.lotId}" ${l.salePrice == null ? "disabled" : ""}
-                 ${lot && l.lotId === lot.lotId ? "selected" : ""}>${esc(l.lotCode)}${l.freshnessLabel ? " · " + esc(l.freshnessLabel) : ""}</option>`).join("")}
+                 ${lot && l.lotId === lot.lotId ? "selected" : ""}>${esc(l.lotCode)}</option>`).join("")}
            </select>
            ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`;
 
@@ -228,7 +277,7 @@ function rowHtml(p) {
       <tr data-card-key="${esc(p.cardKey)}" class="${lots.length ? "" : "row-off"} ${lot && lot.nearExpiry ? "row-near" : ""}">
         <td class="col-prod">
           <!-- 08/12: bỏ ảnh sản phẩm cho thoáng, tên không bị chèn -->
-          <div class="prod-name" title="${esc(itemName(p.variantName, p.weightG))}">${esc(itemName(p.variantName, p.weightG))}</div>
+          <button type="button" class="prod-name btn-taste" title="Xem vị: ${esc(itemName(p.variantName, p.weightG))}">${esc(itemName(shortName(p), p.weightG))} <i class="bi bi-info-circle"></i></button>
           <div class="prod-meta">${formBadge}${brewFitHtml(p)}</div>
         </td>
         <td class="col-lot">${lotCell}</td>
@@ -305,19 +354,17 @@ function brewWarning(lot) {
     return `${card.grindName || "Cỡ xay này"} không hợp ${brewName()}. Hỏi lại khách hoặc đổi sang cỡ đúng / nguyên hạt.`;
 }
 
-// 5 ô theo lô đang chọn: HSD · Tồn · Còn bán · Giữ (đơn chờ đang giữ) · Đơn giá
-const LOT_CELLS = ".col-exp, .col-stock, .col-onhand, .col-held, .col-price";
+// 4 ô theo lô đang chọn: Bán đến · Còn bán · Giữ (đơn chờ đang giữ) · Đơn giá. 14/12 bỏ cột Tồn (trùng Còn bán + Giữ)
+const LOT_CELLS = ".col-exp, .col-stock, .col-held, .col-price";
 
 function lotCellsHtml(p, lot) {
     if (!lot) {
         return `<td class="col-exp text-muted">—</td>
-                <td class="col-onhand text-center text-muted">—</td>
                 <td class="col-stock text-center"><span class="stock stock-low">0</span></td>
                 <td class="col-held text-center text-muted">—</td>
                 <td class="col-price text-end money">${p.salePrice == null ? "—" : money(p.salePrice)}</td>`;
     }
     return `<td class="col-exp" title="HSD ${dateShort(lot.expiryDate)}">${dateShort(lot.sellByDate || lot.expiryDate)}${freshTagHtml(lot)}</td>
-            <td class="col-onhand text-center">${lot.onHand}</td>
             <td class="col-stock text-center"><span class="stock ${lot.qty <= LOW_STOCK ? "stock-low" : ""}">${lot.qty}</span></td>
             <td class="col-held text-center ${lot.reserved > 0 ? "held-on" : "text-muted"}">${lot.reserved}</td>
             <td class="col-price text-end money">${lot.salePrice == null ? "—" : markdownHtml(lot) + money(lot.salePrice)}</td>`;
@@ -388,6 +435,30 @@ function bindFilters() {
         filter.species = chip.dataset.species;
         filterChanged();
     });
+    // 14/12 Khách thích vị: chọn nhiều, cặp ngược nhau tự bỏ nhau; lọc ở trình duyệt, không tải lại
+    document.getElementById("tasteChips").addEventListener("click", e => {
+        const chip = e.target.closest(".chip");
+        if (!chip) return;
+        e.preventDefault();
+        const key = chip.dataset.taste;
+        const pref = TASTE_PREFS.find(x => x.key === key);
+        if (filter.taste.includes(key)) {
+            filter.taste = filter.taste.filter(k => k !== key);
+        } else {
+            filter.taste = filter.taste.filter(k => k !== pref.off).concat(key);
+        }
+        e.currentTarget.querySelectorAll(".chip").forEach(c =>
+            c.classList.toggle("active", filter.taste.includes(c.dataset.taste)));
+        filterChanged(true);
+    });
+    document.getElementById("noteChips").addEventListener("click", e => {
+        const chip = e.target.closest(".chip");
+        if (!chip) return;
+        e.preventDefault();
+        setActiveChip(e.currentTarget, chip);
+        filter.noteGroup = chip.dataset.note;
+        filterChanged(true);
+    });
     document.getElementById("regionSelect").addEventListener("change", e => {
         filter.regionId = e.target.value; filterChanged();
     });
@@ -403,6 +474,11 @@ function bindFilters() {
     document.getElementById("btnClearFilter").addEventListener("click", () => {
         filter.species = filter.regionId = filter.roastLevelId = filter.brewMethodId = "";
         filter.inStock = false;
+        filter.taste = [];
+        filter.noteGroup = "";
+        document.querySelectorAll("#tasteChips .chip").forEach(c => c.classList.remove("active"));
+        const allNotes = document.querySelector('#noteChips .chip[data-note=""]');
+        if (allNotes) setActiveChip(document.getElementById("noteChips"), allNotes);
         document.getElementById("brewSelect").value = "";
         renderBrewBar();
         document.getElementById("regionSelect").value = "";
@@ -427,6 +503,13 @@ function bindFilters() {
     });
 
     const rows = document.getElementById("productRows");
+    // 14/12 Bấm tên cà phê: xem nhanh vị để tư vấn khách
+    rows.addEventListener("click", e => {
+        const name = e.target.closest(".btn-taste");
+        if (!name) return;
+        const p = findCard(name.closest("tr").dataset.cardKey);
+        if (p) openTaste(p);
+    });
     // Nút Thêm: thêm 1 túi của lô đang chọn (UC 130 + 132)
     rows.addEventListener("click", e => {
         const button = e.target.closest(".btn-add");
@@ -438,7 +521,7 @@ function bindFilters() {
         }
         addToOrder({ lotId: Number(select.value) });
     });
-    // Đổi lô -> cập nhật HSD, Còn bán, Tồn, Giữ, Đơn giá + màu cận hạn của hàng đó
+    // Đổi lô -> cập nhật Bán đến, Còn bán, Giữ, Đơn giá + màu cận hạn của hàng đó
     rows.addEventListener("change", e => {
         const select = e.target.closest(".lot-select");
         if (!select || !select.value) return;
@@ -455,12 +538,39 @@ function bindFilters() {
 }
 
 // Menu Lọc đổi: tải lại + hiện số bộ lọc đang bật trên nút Lọc
-function filterChanged() {
-    const n = [filter.species, filter.regionId, filter.roastLevelId, filter.inStock, filter.brewMethodId].filter(Boolean).length;
+// localOnly = true (khẩu vị, nốt hương): lọc trên dữ liệu đã tải, không gọi lại máy chủ
+function filterChanged(localOnly) {
+    const n = [filter.species, filter.regionId, filter.roastLevelId, filter.inStock, filter.brewMethodId, filter.noteGroup]
+        .filter(Boolean).length + filter.taste.length;
     const badge = document.getElementById("filterCount");
     badge.textContent = n;
     badge.hidden = n === 0;
-    loadProducts();
+    if (localOnly === true) { productPage = 1; renderRows(); } else loadProducts();
+}
+
+/* 14/12 Xem nhanh vị: 6 thanh điểm, nốt hương, nguồn gốc, khẩu vị hợp */
+function openTaste(p) {
+    const t = p.taste || {};
+    document.getElementById("tasteTitle").textContent = itemName(p.variantName, p.weightG);
+    const bars = TASTE_AXES.map(([k, label]) => {
+        const v = t[k];
+        const pct = v == null ? 0 : Math.max(0, Math.min(10, v)) * 10;
+        return `<div class="taste-row">
+                  <span class="taste-label">${label}</span>
+                  <span class="taste-bar"><span style="width:${pct}%"></span></span>
+                  <span class="taste-num">${v == null ? "–" : v}</span>
+                </div>`;
+    }).join("");
+    const fits = TASTE_PREFS.filter(x => p.taste && x.test(t)).map(x => `<span class="fit-tag fit-ok">${esc(x.label)}</span>`).join(" ");
+    const origin = [p.speciesName, p.regionName, p.processName, p.roastName].filter(Boolean).map(esc).join(" · ");
+    document.getElementById("tasteBody").innerHTML = `
+        ${origin ? `<div class="taste-origin">${origin}</div>` : ""}
+        <div class="taste-bars">${bars}</div>
+        ${t.estimated ? '<div class="taste-note"><i class="bi bi-info-circle"></i> Có chỉ số là điểm ước tính theo loài, giống, vùng, sơ chế, mức rang.</div>' : ""}
+        <div class="taste-sub">Nốt hương</div>
+        <div>${p.flavorNotes ? esc(p.flavorNotes) : '<span class="text-muted">Chưa khai nốt hương</span>'}</div>
+        ${fits ? `<div class="taste-sub">Hợp khách thích</div><div class="d-flex flex-wrap gap-1">${fits}</div>` : ""}`;
+    location.hash = "#modal-taste";
 }
 
 /* =====================================================================

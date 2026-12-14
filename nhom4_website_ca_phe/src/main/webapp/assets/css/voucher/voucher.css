@@ -43,4 +43,5 @@
 
 /* Hộp thoại Bootstrap của trang voucher nằm trên thanh đầu trang / menu của giao diện chung */
 .modal-backdrop { z-index: 3000; }
-#formModal, #tierModal { z-index: 3010; }
+/* 14/12 thêm #holidayModal: thiếu dòng này thì hộp Quà ngày lễ nằm dưới lớp nền tối, bấm nút không được */
+#formModal, #tierModal, #holidayModal { z-index: 3010; }

@@ -102,8 +102,8 @@ public final class VoucherAdmin {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("products", rows(con, "SELECT product_id AS id, product_name AS name FROM products ORDER BY product_name"));
         m.put("variants", rows(con, """
-                SELECT variant_id AS id, variant_name || COALESCE(' ' || weight_g || 'g', '') AS name, product_id
-                FROM product_variants WHERE status <> 'DRAFT' ORDER BY variant_name, weight_g
+                SELECT variant_id AS id, variant_name AS name, product_id   -- 14/12 bỏ weight_g (cột đã xóa 13/12, khối lượng nằm ở lô)
+                FROM product_variants WHERE status <> 'DRAFT' ORDER BY variant_name
                 """));
         m.put("tiers", rows(con, """
                 SELECT t.tier_id, t.tier_name, t.color_hex, t.min_spend, t.sort_order,
@@ -140,6 +140,7 @@ public final class VoucherAdmin {
             }
             if (tid != null && hasCapColumns(con)) f.maxDiscount = (BigDecimal) capsRow(con, tid).get("maxAmount");
         }
+        autoCode(con, f);
         validate(f);
         if (f.campaignId == null) {
             int id = (int) insertId(con, """
@@ -171,7 +172,7 @@ public final class VoucherAdmin {
                                        WHERE v.campaign_id = c.campaign_id AND vr.status IN ('HELD','APPLIED','RETURNED')) AS used
                 FROM voucher_campaigns c WHERE campaign_id = ? FOR UPDATE
                 """, f.campaignId);
-        if (cur == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if (cur == null) throw new IllegalArgumentException("Không tìm thấy voucher");
         if ("ENDED".equals(cur.get("status"))) throw new IllegalArgumentException("Chiến dịch đã kết thúc, không sửa được");
         if (Boolean.TRUE.equals(cur.get("used"))) {
             // Đã có đơn dùng: chỉ sửa tên, thời gian kết thúc, giới hạn, thông báo khuyến mại (luật giảm giữ nguyên để đối soát)
@@ -203,11 +204,35 @@ public final class VoucherAdmin {
         return f.campaignId;
     }
 
+    /**
+     * 14/12 Mã voucher tự sinh: chủ chỉ đặt tên. Mã = tên bỏ dấu, viết hoa, chỉ chữ + số (tối đa 16 ký tự),
+     * VD "Quà Tết hạng Vàng" -> QUATETHANGVANG; trùng thì thêm _2, _3...
+     * Voucher lên hạng tạo sẵn mã chung = mã này nên khách nhập được. Sửa mà để trống thì giữ mã cũ.
+     */
+    private static void autoCode(Connection con, Form f) throws SQLException {
+        if (f.campaignCode != null && !f.campaignCode.isBlank()) return;
+        if (f.campaignId != null) {
+            Map<String, Object> cur = one(con, "SELECT campaign_code FROM voucher_campaigns WHERE campaign_id = ?", f.campaignId);
+            if (cur != null) { f.campaignCode = (String) cur.get("campaignCode"); return; }
+        }
+        String base = java.text.Normalizer.normalize(f.campaignName == null ? "" : f.campaignName, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").replace('đ', 'd').replace('Đ', 'D')
+                .toUpperCase().replaceAll("[^A-Z0-9]", "");
+        if (base.length() > 16) base = base.substring(0, 16);
+        if (base.length() < 2) base = "VOUCHER";
+        String code = base;
+        for (int n = 2; one(con, "SELECT 1 FROM voucher_campaigns WHERE campaign_code = ?", code) != null
+                || one(con, "SELECT 1 FROM vouchers WHERE code = ?", code.replace("_", "")) != null; n++) {
+            code = base + "_" + n;
+        }
+        f.campaignCode = code;
+    }
+
     private static void validate(Form f) {
         if (f.campaignCode == null || !f.campaignCode.matches("[A-Z0-9_-]{2,30}")) {
-            throw new IllegalArgumentException("Mã chiến dịch 2–30 ký tự: chữ in hoa, số, - hoặc _");
+            throw new IllegalArgumentException("Mã voucher 2–30 ký tự: chữ in hoa, số, - hoặc _");
         }
-        if (f.campaignName == null || f.campaignName.isBlank()) throw new IllegalArgumentException("Nhập tên chiến dịch");
+        if (f.campaignName == null || f.campaignName.isBlank()) throw new IllegalArgumentException("Nhập tên voucher");
         if (f.campaignId == null) {
             // Từ 11/12: Voucher lên hạng = MÃ CHUNG gắn 1 hạng (khách hạng đó trở lên nhập mã, mỗi khách
             // perCustomerLimit lượt mỗi kỳ 6 tháng, mặc định 1). Voucher thường = mã riêng từng khách (phát tay / khi đăng ký).
@@ -220,7 +245,11 @@ public final class VoucherAdmin {
                 if (f.perCustomerLimit < 1 || f.perCustomerLimit > 100) throw new IllegalArgumentException("Lượt dùng mỗi khách từ 1 đến 100");
                 f.validDaysAfterIssue = null;
             } else {
-                f.perCustomerLimit = null;
+                // 14/12 voucher thường (mã riêng): per_customer_limit = số lần dùng MỖI MÃ, mặc định 1.
+                // Bỏ "số ngày dùng mã": mã dùng được trong Bắt đầu -> Kết thúc của voucher.
+                if (f.perCustomerLimit == null) f.perCustomerLimit = 1;
+                if (f.perCustomerLimit < 1 || f.perCustomerLimit > 100) throw new IllegalArgumentException("Số lần dùng mỗi mã từ 1 đến 100");
+                f.validDaysAfterIssue = null;
             }
             // Voucher lên hạng (TIER_REWARD) | Voucher thường: chủ phát tay (MANUAL) hoặc tự phát khi đăng ký (WELCOME)
             if (!in(f.source, "TIER_REWARD", "MANUAL", "WELCOME")) {
@@ -300,7 +329,7 @@ public final class VoucherAdmin {
     public static void setStatus(Connection con, int campaignId, String status) throws SQLException {
         Map<String, Object> c = one(con, "SELECT status, ends_at > now() AS open FROM voucher_campaigns WHERE campaign_id = ? FOR UPDATE",
                 campaignId);
-        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if (c == null) throw new IllegalArgumentException("Không tìm thấy voucher");
         String cur = (String) c.get("status");
         boolean allowed = switch (status) {
             case "ACTIVE" -> ("DRAFT".equals(cur) || "PAUSED".equals(cur)) && (Boolean) c.get("open");
@@ -323,9 +352,9 @@ public final class VoucherAdmin {
                        EXISTS (SELECT 1 FROM tier_rewards WHERE campaign_id = c.campaign_id) AS has_tier
                 FROM voucher_campaigns c WHERE campaign_id = ?
                 """, campaignId);
-        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if (c == null) throw new IllegalArgumentException("Không tìm thấy voucher");
         if (!"DRAFT".equals(c.get("status")) || Boolean.TRUE.equals(c.get("hasCodes")) || Boolean.TRUE.equals(c.get("hasTier"))) {
-            throw new IllegalArgumentException("Chỉ xóa được chiến dịch nháp chưa có mã, chưa gắn quà hạng");
+            throw new IllegalArgumentException("Chỉ xóa được voucher nháp chưa có mã, chưa gắn quà hạng");
         }
         exec(con, "DELETE FROM voucher_campaigns WHERE campaign_id = ?", campaignId);
     }
@@ -335,7 +364,7 @@ public final class VoucherAdmin {
         String code = VoucherService.normalize(rawCode);
         if (!code.matches("[A-Z0-9]{4,20}")) throw new IllegalArgumentException("Mã 4–20 ký tự, chỉ chữ và số");
         Map<String, Object> c = one(con, "SELECT code_type FROM voucher_campaigns WHERE campaign_id = ?", campaignId);
-        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if (c == null) throw new IllegalArgumentException("Không tìm thấy voucher");
         if (!"SHARED".equals(c.get("codeType"))) throw new IllegalArgumentException("Chiến dịch mã cá nhân: dùng Phát mã cho khách");
         if (one(con, "SELECT 1 FROM vouchers WHERE code = ?", code) != null) throw new IllegalArgumentException("Mã " + code + " đã tồn tại");
         exec(con, """
@@ -360,9 +389,9 @@ public final class VoucherAdmin {
     public static void setTierReward(Connection con, int tierId, int campaignId, int quantity, boolean active)
             throws SQLException {
         Map<String, Object> c = one(con, "SELECT code_type, source FROM voucher_campaigns WHERE campaign_id = ?", campaignId);
-        if (c == null) throw new IllegalArgumentException("Không tìm thấy chiến dịch");
+        if (c == null) throw new IllegalArgumentException("Không tìm thấy voucher");
         if (!"TIER_REWARD".equals(c.get("source"))) {
-            throw new IllegalArgumentException("Chỉ gắn hạng cho chiến dịch nguồn Voucher lên hạng");
+            throw new IllegalArgumentException("Chỉ gắn hạng cho voucher nguồn Voucher lên hạng");
         }
         if (quantity < 1 || quantity > 20) quantity = 1;
         if (active && isLowestTier(con, tierId)) {

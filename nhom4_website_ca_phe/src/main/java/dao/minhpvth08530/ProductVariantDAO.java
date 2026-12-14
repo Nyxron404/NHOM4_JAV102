@@ -826,6 +826,28 @@ public class ProductVariantDAO {
      * 12/12 Điểm vị ước tính: 5 + cộng trừ theo loài, giống, sơ chế, mức rang, độ cao (bảng flavor_modifiers),
      * kẹp 1..10. Khóa giống tên trường điểm của biến thể (aromaScore...) + detail = các yếu tố đã tính.
      */
+    /**
+     * 14/12 Độ hợp vị của hạt với từng cách pha (fn_taste_fit: so thân, độ chua, mức rang với cách pha):
+     * [{brewMethodId, tasteFit: GREAT | GOOD | POOR}]. Dùng ở tab Gợi ý nổi bật.
+     */
+    public List<Map<String, Object>> tasteFits(int variantId) throws SQLException {
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (Connection connection = DaoSupport.openConnection();
+             PreparedStatement ps = connection.prepareStatement(
+                     "SELECT brew_method_id, fn_taste_fit(?, brew_method_id) FROM brew_methods")) {
+            ps.setInt(1, variantId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("brewMethodId", rs.getInt(1));
+                    m.put("tasteFit", rs.getString(2));
+                    list.add(m);
+                }
+            }
+        }
+        return list;
+    }
+
     public Map<String, Object> flavorEstimate(int variantId) throws SQLException {
         Map<String, Object> m = new LinkedHashMap<>();
         try (Connection connection = DaoSupport.openConnection();

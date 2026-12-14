@@ -71,8 +71,23 @@ public class VoucherAdminController extends BaseController {
         switch (action(request)) {
             case "save" -> {
                 VoucherAdmin.Form f = form(request);
-                int id = Tx.run(con -> VoucherAdmin.save(con, f, userId));
-                return ok("Đã lưu chiến dịch", "campaignId", id);
+                boolean isNew = f.campaignId == null;
+                // 14/12 tạo voucher 1 bước: tích "Kích hoạt ngay" thì chạy luôn; voucher thường nhập SĐT thì phát luôn mã
+                boolean activate = isNew && "true".equals(request.getParameter("activateNow"));
+                String phone = isNew && text(request, "issuePhone") != null ? normalizePhone(text(request, "issuePhone")) : null;
+                List<String> issued = new java.util.ArrayList<>();
+                int id = Tx.run(con -> {
+                    int cid = VoucherAdmin.save(con, f, userId);
+                    if (activate || phone != null) VoucherAdmin.setStatus(con, cid, "ACTIVE");
+                    if (phone != null && "MANUAL".equals(f.source)) {
+                        issued.addAll(VoucherService.issueByPhone(con, cid, phone, 1, userId));
+                    }
+                    return cid;
+                });
+                String msg = isNew ? "Đã tạo voucher " + f.campaignCode : "Đã lưu voucher";
+                if (activate || phone != null) msg += ", đang chạy";
+                if (!issued.isEmpty()) msg += ". Đã phát mã " + String.join(", ", issued) + " cho khách " + phone;
+                return ok(msg, "campaignId", id);
             }
             case "status" -> {
                 int id = requiredInt(request, "id", "chiến dịch");
@@ -83,7 +98,7 @@ public class VoucherAdminController extends BaseController {
             case "delete" -> {
                 int id = requiredInt(request, "id", "chiến dịch");
                 Tx.run(con -> { VoucherAdmin.deleteDraft(con, id); return null; });
-                return ok("Đã xóa chiến dịch nháp");
+                return ok("Đã xóa voucher nháp");
             }
             case "shared" -> {
                 int id = requiredInt(request, "id", "chiến dịch");
@@ -119,9 +134,20 @@ public class VoucherAdminController extends BaseController {
             }
             case "holidayPrepare" -> {
                 int id = requiredInt(request, "id", "ngày lễ");
-                Integer cid = Tx.run(con -> HolidayVouchers.prepare(con, id, userId));
-                if (cid == null) throw new IllegalArgumentException("Lễ này năm nay đã có chiến dịch (hoặc đã xóa nháp)");
-                return ok("Đã tạo chiến dịch nháp, kiểm tra rồi bấm Kích hoạt", "campaignId", cid);
+                // 14/12 chủ bấm "Tạo voucher" = đã duyệt: tạo mã chung và cho chạy luôn (dùng được từ ngày mở của lễ)
+                Integer cid = Tx.run(con -> {
+                    Integer c = HolidayVouchers.prepare(con, id, userId);
+                    if (c != null) VoucherAdmin.setStatus(con, c, "ACTIVE");
+                    return c;
+                });
+                if (cid == null) throw new IllegalArgumentException("Lễ này năm nay đã có voucher (hoặc đã xóa)");
+                String code = Tx.run(con -> {
+                    java.util.List<java.util.Map<String, Object>> r = HolidayVouchers.calendar(con);
+                    return r.stream().filter(h -> h.get("campaign") instanceof java.util.Map<?, ?> m && cid.equals(m.get("campaignId")))
+                            .map(h -> String.valueOf(((java.util.Map<?, ?>) h.get("campaign")).get("sharedCode")))
+                            .findFirst().orElse("");
+                }, true);
+                return ok("Đã tạo voucher " + code + ", khách dùng được từ ngày mở của lễ", "campaignId", cid);
             }
             case "tierReward" -> {
                 int tierId = requiredInt(request, "tierId", "hạng");

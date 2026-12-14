@@ -6,7 +6,7 @@
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="../../assets/css/shared.css?v=20261212f" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261212b1" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261214b" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208r" />
     <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r" />
     <link rel="stylesheet" href="../../assets/css/voucher/voucher.css?v=20261210w" />
@@ -52,6 +52,13 @@
                 <select id="brewSelect" class="form-select form-select-sm mb-2">
                   <option value="">Chưa hỏi khách</option>
                 </select>
+                <!-- 14/12 lọc theo khẩu vị khách: chọn nhiều, cặp ngược nhau tự bỏ nhau -->
+                <div class="filter-label">Khách thích vị</div>
+                <div class="d-flex flex-wrap gap-1 mb-2" id="tasteChips"></div>
+                <div class="filter-label">Nốt hương</div>
+                <div class="d-flex flex-wrap gap-1 mb-2" id="noteChips">
+                  <button type="button" class="chip active" data-note="">Tất cả</button>
+                </div>
                 <div class="filter-label">Loài</div>
                 <div class="d-flex flex-wrap gap-1 mb-2" id="speciesChips">
                   <button type="button" class="chip active" data-species="">Tất cả</button>
@@ -87,7 +94,6 @@
                   <th class="col-prod">Sản phẩm</th>
                   <th class="col-lot">Lô</th>
                   <th class="col-exp">Bán đến</th>
-                  <th class="col-onhand text-center">Tồn</th>
                   <th class="col-stock text-center">Còn bán</th>
                   <th class="col-held text-center" title="Đơn chờ đang giữ">Giữ</th>
                   <th class="col-price text-end">Đơn giá</th>
@@ -95,7 +101,7 @@
                 </tr>
               </thead>
               <tbody id="productRows">
-                <tr><td colspan="8" class="empty">Đang tải sản phẩm…</td></tr>
+                <tr><td colspan="7" class="empty">Đang tải sản phẩm…</td></tr>
               </tbody>
             </table>
           </div>
@@ -246,6 +252,20 @@
       </div>
 
             <!-- Quét QR lô bằng camera (giống máy quét) -->
+      <!-- 14/12 Xem nhanh vị: bấm tên cà phê ở bảng -->
+      <div id="modal-taste" class="modal">
+        <div class="modal-box modal-sm taste-box">
+          <div class="modal-head">
+            <span id="tasteTitle">Vị cà phê</span>
+            <a href="#ban-hang" class="icon-btn" title="Đóng"><i class="bi bi-x-lg"></i></a>
+          </div>
+          <div id="tasteBody"></div>
+          <div class="modal-actions">
+            <a href="#ban-hang" class="btn">Đóng</a>
+          </div>
+        </div>
+      </div>
+
       <div id="modal-camera" class="modal">
         <div class="modal-box modal-sm">
           <div class="modal-head">
@@ -433,6 +453,6 @@
     <script src="../../assets/js/shared.js?v=20261210r2"></script>
     <script src="../../assets/js/longdtta00178/pos-khach-hang.js?v=20261210otp"></script>
     <script src="../../assets/js/voucher/pos-voucher.js?v=20261210w"></script>
-    <script src="../../assets/js/longdtta00178/pos.js?v=20261212dm1"></script>
+    <script src="../../assets/js/longdtta00178/pos.js?v=20261214b"></script>
   </body>
 </html>

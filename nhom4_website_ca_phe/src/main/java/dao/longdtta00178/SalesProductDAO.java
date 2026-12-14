@@ -62,6 +62,19 @@ public class SalesProductDAO {
                    (SELECT string_agg(f.note_name, ', ' ORDER BY f.note_name)
                     FROM variant_flavor_notes vf JOIN flavor_notes f ON f.flavor_note_id = vf.flavor_note_id
                     WHERE vf.variant_id = v.variant_id)                                       AS flavor_notes,
+                   -- 14/12 nhóm nốt hương (Ngọt, Hoa, Trái cây...) cho ô lọc "Nốt hương" ở quầy
+                   (SELECT string_agg(DISTINCT f.category, ',')
+                    FROM variant_flavor_notes vf JOIN flavor_notes f ON f.flavor_note_id = vf.flavor_note_id
+                    WHERE vf.variant_id = v.variant_id)                                       AS note_groups,
+                   -- 14/12 6 chỉ số vị: điểm đã nhập, ô trống lấy điểm ước tính (fn_flavor_estimate)
+                   COALESCE(v.aroma_score, est.aroma)           AS t_aroma,
+                   COALESCE(v.acidity_score, est.acidity)       AS t_acidity,
+                   COALESCE(v.sweetness_score, est.sweetness)   AS t_sweetness,
+                   COALESCE(v.bitterness_score, est.bitterness) AS t_bitterness,
+                   COALESCE(v.body_score, est.body)             AS t_body,
+                   COALESCE(v.aftertaste_score, est.aftertaste) AS t_aftertaste,
+                   (v.aroma_score IS NULL OR v.acidity_score IS NULL OR v.sweetness_score IS NULL
+                    OR v.bitterness_score IS NULL OR v.body_score IS NULL OR v.aftertaste_score IS NULL) AS t_estimated,
                    vw.weight_g, g.grind_name, g.is_whole_bean,
                    COALESCE(m.min_stock_level, fn_default_min_stock(vw.weight_g))             AS min_stock_level,
                    COALESCE(vs.sellable_qty, 0)                                               AS sellable_qty,
@@ -90,6 +103,7 @@ public class SalesProductDAO {
             JOIN variant_weights vw        ON vw.variant_id = v.variant_id
             LEFT JOIN weight_stock vs      ON vs.variant_id = v.variant_id AND vs.weight_g IS NOT DISTINCT FROM vw.weight_g
             LEFT JOIN variant_weight_min_stock m ON m.variant_id = v.variant_id AND m.weight_g = vw.weight_g
+            LEFT JOIN LATERAL fn_flavor_estimate(v.variant_id) est ON true
             CROSS JOIN params
             WHERE v.status = 'ACTIVE' AND pr.status = 'ACTIVE'
               AND (params.keyword IS NULL
@@ -173,6 +187,16 @@ public class SalesProductDAO {
                     card.setNearExpiry(rs.getBoolean("has_near_expiry"));
                     card.setBrewFit(rs.getString("brew_fit"));
                     card.setTasteFit(rs.getString("taste_fit"));
+                    Map<String, Object> taste = new LinkedHashMap<>();       // 14/12 xem nhanh vị + lọc khẩu vị
+                    taste.put("aroma", rs.getObject("t_aroma"));
+                    taste.put("acidity", rs.getObject("t_acidity"));
+                    taste.put("sweetness", rs.getObject("t_sweetness"));
+                    taste.put("bitterness", rs.getObject("t_bitterness"));
+                    taste.put("body", rs.getObject("t_body"));
+                    taste.put("aftertaste", rs.getObject("t_aftertaste"));
+                    taste.put("estimated", rs.getBoolean("t_estimated"));
+                    taste.put("noteGroups", rs.getString("note_groups"));
+                    card.setTaste(taste);
                     cards.put(card.getCardKey(), card);
                 }
             }
@@ -334,6 +358,11 @@ public class SalesProductDAO {
                     "SELECT grind_size_id AS id, grind_name AS name FROM grind_sizes WHERE NOT is_whole_bean ORDER BY sort_order"));
             result.put("brewGrinds", lookup(con,
                     "SELECT brew_method_id AS id, grind_size_id::text AS name FROM brew_method_grind_sizes WHERE is_recommended"));
+            // 14/12 nhóm nốt hương (Ngọt, Hoa, Trái cây...) cho ô lọc "Nốt hương"
+            result.put("noteGroups", lookup(con, """
+                    SELECT CAST(row_number() OVER (ORDER BY category) AS INT) AS id, category AS name
+                    FROM (SELECT DISTINCT category FROM flavor_notes WHERE category IS NOT NULL) c
+                    """));
         }
         return result;
     }

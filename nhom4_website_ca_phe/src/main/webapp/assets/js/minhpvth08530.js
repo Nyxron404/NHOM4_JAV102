@@ -36,6 +36,9 @@
     const SUPPLIER_TYPE = { LOCAL: "Tại vùng", DISTRIBUTOR: "Trung gian" };
     const NCC_PAGE = "../hieulnmth08470/hieulnmth08470.html#nha-cung-cap";
     const isBlend = (p) => !!p && p.productType === "BLEND";
+    // TẠM TẮT 14/12: chỉ làm sản phẩm Một vùng. Blend giữ nguyên code / DB, bật lại: đổi thành true
+    // và bỏ comment các dòng có chữ "TẠM TẮT 14/12" (trang này + ProductController).
+    const BLEND_ENABLED = false;
 
     const state = {
         lookups: null,
@@ -373,6 +376,7 @@
             state.products = await api("products", {
                 params: { keyword: state.keyword, status: state.productStatus, sort: state.productSort },
             });
+            if (!BLEND_ENABLED) state.products = state.products.filter((p) => !isBlend(p));   // TẠM TẮT 14/12 ẩn sản phẩm blend
         } catch (e) {
             list.innerHTML = `<div class="empty error"><i class="bi bi-exclamation-triangle"></i> ${esc(e.message)}
                 <div style="margin-top:10px"><button type="button" class="btn btn-sm" id="btnRetryProducts">Thử lại</button></div></div>`;
@@ -466,12 +470,13 @@
             submitText: editing ? "Lưu thay đổi" : "Thêm sản phẩm",
             body: `
               <div class="form-grid">
-                <div class="field full"><label>Loại sản phẩm</label>
+                ${BLEND_ENABLED ? `<div class="field full"><label>Loại sản phẩm</label>
                   <select name="productType" ${typeLocked ? "disabled" : ""}>
                     <option value="SINGLE" ${type === "SINGLE" ? "selected" : ""}>Một vùng</option>
                     <option value="BLEND" ${type === "BLEND" ? "selected" : ""}>Blend phối trộn nhiều vùng</option>
                   </select>
-                  ${typeLocked && !holding ? '<span class="hint">Sản phẩm đã có biến thể nên không đổi loại được</span>' : ""}</div>
+                  ${typeLocked && !holding ? '<span class="hint">Sản phẩm đã có biến thể nên không đổi loại được</span>' : ""}</div>`
+                  : `<input type="hidden" name="productType" value="SINGLE">`}
                 <div class="field origin-field"><label>Loài cà phê${holding ? "" : ' <span class="req">*</span>'}</label>
                   <select name="speciesId">${options(lk.species, product?.speciesId, "— Chọn —")}</select></div>
                 <div class="field origin-field"><label>Vùng trồng${holding ? "" : ' <span class="req">*</span>'}</label>
@@ -566,12 +571,14 @@
 
     async function loadVariant(render = true) {
         try {
-            const [variant, lots, weightStock, flavorEstimate] = await Promise.all([
+            const [variant, lots, weightStock, flavorEstimate, tasteFits] = await Promise.all([
                 api("variants", { params: { id: state.variantId } }),
                 api("variants", { params: { lotsOf: state.variantId } }),
                 api("variants", { params: { weightStockOf: state.variantId } }),
                 api("variants", { params: { flavorEstimateOf: state.variantId } }).catch(() => null),   // 12/12
+                api("variants", { params: { tasteFitOf: state.variantId } }).catch(() => []),          // 14/12
             ]);
+            state.tasteFits = new Map((tasteFits || []).map((t) => [Number(t.brewMethodId), t.tasteFit]));
             state.variant = variant;
             state.lots = lots;
             state.weightStock = weightStock;
@@ -927,9 +934,10 @@
 
     // ------------------------------------------------------------------ lô & giá bán theo lô
 
-    // 4 lý do + "Khác" — trùng danh sách LotPriceDAO.REASONS phía server
-    const PRICE_REASONS = ["Giá nhập thay đổi", "Giảm giá để xả hàng tồn kho", "Lô cận hạn sử dụng",
-        "Chi phí vận chuyển tăng", "Khác"];
+    // 4 lý do + "Khác" — trùng danh sách LotPriceDAO.REASONS phía server.
+    // 14/12 bỏ "xả hàng tồn" và "lô cận hạn": lô giảm hương đã tự giảm giá ở quầy, lô quá độ tươi bị chặn bán.
+    const PRICE_REASONS = ["Giá nhập thay đổi", "Giá thị trường thay đổi", "Chi phí vận chuyển, đóng gói thay đổi",
+        "Sửa giá đặt nhầm", "Khác"];
 
     /** "yyyy-MM-ddTHH:mm" theo giờ máy (giờ Việt Nam) cho ô datetime-local. */
     function localInputValue(date) {
@@ -948,6 +956,8 @@
                 ${lot.unitCost != null ? `<br>Giá vốn (giá nhập 1 ${esc(lot.unit || "đơn vị")}): <b>${money(lot.unitCost)}</b>. Giá bán không được thấp hơn giá vốn.` : ""}
                 Giá cũ được lưu trong lịch sử, không ghi đè.
                 ${lot.pendingPrice != null ? `<br>Đang có giá hẹn giờ: <b>${money(lot.pendingPrice)}</b> từ ${dateTime(lot.pendingAt)}.` : ""}</div>
+              ${lot.markdownPct > 0 ? `<div class="callout warn"><i class="bi bi-info-circle"></i> Lô đang giảm hương: quầy đã tự bán giá xả
+                −${esc(lot.markdownPct)}% (${money(lot.sellPrice)}). Không cần hạ giá ở đây; giá nhập ở đây là giá gốc, giá xả tính tiếp trên giá gốc.</div>` : ""}
               <div class="form-grid">
                 <div class="field"><label>Giá mới (đồng) <span class="req">*</span></label>
                   <input name="salePrice" type="number" min="0" step="1000" value="${esc(lot.salePrice ?? "")}"></div>
@@ -962,7 +972,7 @@
                     value="${localInputValue(new Date(now.getTime() + 60 * 60 * 1000))}" disabled style="display:none">
                   <span class="hint" id="whenHint">Giá mới có hiệu lực ngay khi bấm Cập nhật.</span></div>
                 <div class="field full"><label>Ghi chú <span class="req" id="noteReq" style="display:none">*</span></label>
-                  <input name="note" maxlength="480" placeholder="VD: Tăng giá vụ mới"></div>
+                  <input name="note" maxlength="480" placeholder="VD: Giá nhân Robusta vụ mới tăng"></div>
               </div>`,
             onSubmit: async (formData) => {
                 const fields = formToObject(formData);
@@ -1180,7 +1190,7 @@
     /** 13/12 Mục Thành phần blend (chỉ sản phẩm loại Blend). */
     function renderBlendPanel() {
         const p = state.product;
-        if (!isBlend(p)) return "";
+        if (!BLEND_ENABLED || !isBlend(p)) return "";   // TẠM TẮT 14/12
         const parts = state.blend || [];
         return `
           <div class="panel">
@@ -1384,17 +1394,33 @@
      * xay sẵn = các cách pha hợp cỡ xay (danh mục brew_method_grind_sizes), nguyên hạt = mọi cách pha.
      * Ở đây chỉ chọn tối đa 3 cách để nhấn mạnh theo khẩu vị (không bắt buộc). POS và trang khách hiện cách này lên đầu.
      */
+    // 14/12 Độ hợp vị hạt với cách pha (fn_taste_fit, cùng nhãn với quầy bán)
+    const TASTE_FIT = {
+        GREAT: ["badge-ACTIVE", "Rất hợp vị", 0],
+        GOOD: ["badge-DRAFT", "Hợp vị", 1],
+        POOR: ["badge-INACTIVE", "Ít hợp vị", 2],
+    };
+
     function renderBrewTab() {
         const v = state.variant;
         const current = new Map(v.brewMethods.map((b) => [b.brewMethodId, b.note]));
         const whole = isWholeBeanGrind(v.grindSizeId);
-        const methods = (state.lookups.brewMethods || []).filter((m) => whole || brewFit(m.id, v.grindSizeId));
+        const taste = (m) => (state.tasteFits && state.tasteFits.get(Number(m.id))) || null;
+        const rank = (m) => (TASTE_FIT[taste(m)] || [null, null, 3])[2] * 2 + (!whole && brewFit(m.id, v.grindSizeId) === "best" ? 0 : 1);
+        // Xếp: rất hợp vị + hợp cỡ xay lên đầu
+        const methods = (state.lookups.brewMethods || []).filter((m) => whole || brewFit(m.id, v.grindSizeId))
+            .sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name), "vi"));
         const fitTag = (m) => {
-            if (whole) return "";
+            const t = TASTE_FIT[taste(m)];
+            let html = t ? `<span class="badge ${t[0]}" style="margin-left:6px">${t[1]}</span>` : "";
+            if (whole) return html;
             const fit = brewFit(m.id, v.grindSizeId);
-            if (fit === "best") return `<span class="badge badge-ACTIVE" style="margin-left:6px">Hợp ${esc(v.grindName || "")}</span>`;
-            return `<span class="badge badge-INACTIVE" style="margin-left:6px">Dùng được</span>`;
+            html += fit === "best" ? `<span class="badge badge-ACTIVE" style="margin-left:6px">Hợp ${esc(v.grindName || "")}</span>`
+                : `<span class="badge badge-INACTIVE" style="margin-left:6px">Dùng được</span>`;
+            return html;
         };
+        // Gợi ý: tối đa 3 cách "Rất hợp vị" (xay sẵn thì ưu tiên hợp cỡ xay)
+        const suggested = methods.filter((m) => taste(m) === "GREAT").slice(0, 3);
         if (!v.grindSizeId) {
             return `<div class="callout">Biến thể chưa có độ xay. Chọn độ xay ở nút <b>Sửa</b> trước.</div>`;
         }
@@ -1403,7 +1429,10 @@
             : `Xay sẵn <b>${esc(v.grindName || "")}</b>: hệ thống tự gợi ý ${methods.length} cách pha hợp cỡ xay này.`;
         return `
           <form id="brewForm">
-            <div class="callout">${auto} Ở đây chọn <b>tối đa 3</b> cách pha hợp khẩu vị nhất để đưa lên đầu ở quầy và trang khách. Không bắt buộc.</div>
+            <div class="callout">${auto} Ở đây chọn <b>tối đa 3</b> cách pha hợp khẩu vị nhất để đưa lên đầu ở quầy và trang khách. Không bắt buộc.
+              <br>Nhãn <b>Rất hợp vị / Hợp vị / Ít hợp vị</b> tự tính từ thân, độ chua, mức rang của hạt so với cách pha (cùng nhãn ở quầy bán).
+              ${suggested.length ? `<div style="margin-top:8px"><button type="button" class="btn btn-sm" id="btnBrewSuggest"
+                  data-ids="${suggested.map((m) => m.id).join(",")}">Dùng gợi ý: ${esc(suggested.map((m) => m.name).join(", "))}</button></div>` : ""}</div>
             ${methods.length ? methods.map((m) => `
               <div class="brew-row">
                 <input type="checkbox" name="brewMethodId" value="${m.id}" ${current.has(m.id) ? "checked" : ""}>
@@ -1520,7 +1549,7 @@
             "activate-variant": activateVariant,
             "deactivate-variant": deactivateVariant,
             "add-form": addFormVariant,
-            blend: blendForm,
+            // blend: blendForm,   // TẠM TẮT 14/12
             "delete-variant": deleteVariant,
         };
         $$("[data-act]", main).forEach((el) => {
@@ -1609,6 +1638,15 @@
                     if (box.checked) note.focus();
                 };
             });
+            // 14/12 nút "Dùng gợi ý": chọn các cách pha rất hợp vị (chưa lưu, bấm Lưu để lưu)
+            const suggestBtn = $("#btnBrewSuggest", brewForm);
+            if (suggestBtn) suggestBtn.onclick = () => {
+                const ids = suggestBtn.dataset.ids.split(",");
+                $$("input[type=checkbox]", brewForm).forEach((box) => {
+                    box.checked = ids.includes(box.value);
+                    $(`[name=note_${box.value}]`, brewForm).disabled = !box.checked;
+                });
+            };
             brewForm.onsubmit = (e) => {
                 e.preventDefault();
                 const fields = formToObject(new FormData(brewForm));

@@ -138,6 +138,18 @@ public final class VoucherService {
             throw new IllegalArgumentException("Chương trình đã hết lượt dùng");
         }
         Integer perCustomer = compensate ? null : (Integer) c.get("perCustomerLimit");
+        if (owner != null) {
+            // 14/12 mã riêng: per_customer_limit = số lần dùng MỖI MÃ (trống = 1). Mã bù luôn 1 lần.
+            int limit = compensate || perCustomer == null ? 1 : perCustomer;
+            Map<String, Object> u = one(con, """
+                    SELECT COUNT(*)::int AS n FROM voucher_redemptions
+                    WHERE voucher_id = ? AND status IN ('HELD','APPLIED') AND sales_invoice_id <> ?
+                    """, voucherId, invoiceId);
+            if ((Integer) u.get("n") >= limit) {
+                throw new IllegalArgumentException("Mã " + code + " đã dùng hết " + limit + " lần");
+            }
+            perCustomer = null;                                   // không đếm theo cả chiến dịch nữa
+        }
         if (perCustomer != null) {
             if (customerId == null) throw new IllegalArgumentException("Chương trình giới hạn lượt theo khách, hãy gắn SĐT");
             if (countUses(con, campaignId, customerId, invoiceId, tierVoucher) >= perCustomer) {
@@ -265,8 +277,13 @@ public final class VoucherService {
             if (held.get("customerId") != null) {
                 // Chỉ mã còn ACTIVE. Mã bị thu hồi lúc đang giữ ở đơn chờ vẫn REVOKED (đơn đó vẫn được giảm, xem
                 // VoucherAdmin.revoke); đổi sang USED sẽ vi phạm ck_v_revoked và làm hỏng việc xác nhận / SePay tự xác nhận.
-                exec(con, "UPDATE vouchers SET status = 'USED' WHERE voucher_id = ? AND status = 'ACTIVE'",
-                        held.get("voucherId"));
+                // 14/12 mã dùng nhiều lần: chỉ chuyển USED khi đã đủ số lần dùng của mã
+                exec(con, """
+                        UPDATE vouchers v SET status = 'USED' WHERE voucher_id = ? AND status = 'ACTIVE'
+                          AND (SELECT COUNT(*) FROM voucher_redemptions r WHERE r.voucher_id = v.voucher_id AND r.status = 'APPLIED')
+                              >= (SELECT CASE WHEN v.issue_reason = 'COMPENSATE' THEN 1 ELSE COALESCE(c.per_customer_limit, 1) END
+                                  FROM voucher_campaigns c WHERE c.campaign_id = v.campaign_id)
+                        """, held.get("voucherId"));
             }
         } else {
             updateReclaim(con, invoiceId);
@@ -594,7 +611,12 @@ public final class VoucherService {
                           AND redemption_id <> ?
                         """, red.get("voucherId"), red.get("redemptionId")) != null;
                 if (red.get("customerId") != null && "ACTIVE".equals(red.get("status")) && !heldElsewhere) {
-                    exec(con, "UPDATE vouchers SET status = 'USED' WHERE voucher_id = ?", red.get("voucherId"));
+                    exec(con, """
+                            UPDATE vouchers v SET status = 'USED' WHERE voucher_id = ? AND status = 'ACTIVE'
+                          AND (SELECT COUNT(*) FROM voucher_redemptions r WHERE r.voucher_id = v.voucher_id AND r.status = 'APPLIED')
+                              >= (SELECT CASE WHEN v.issue_reason = 'COMPENSATE' THEN 1 ELSE COALESCE(c.per_customer_limit, 1) END
+                                  FROM voucher_campaigns c WHERE c.campaign_id = v.campaign_id)
+                            """, red.get("voucherId"));   // 14/12 đủ số lần dùng mới USED
                 }
                 String note = (String) red.get("note");
                 if (note != null && note.startsWith("COMPENSATE:")) {

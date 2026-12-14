@@ -33,10 +33,15 @@ import java.util.Map;
  */
 public class LotPriceDAO {
 
-    /** 4 lý do + "Khác" (chọn ở giao diện). "Khác" bắt buộc có ghi chú. */
+    /**
+     * 4 lý do + "Khác" (chọn ở giao diện). "Khác" bắt buộc có ghi chú.
+     * 14/12 bỏ "Giảm giá để xả hàng tồn kho" và "Lô cận hạn sử dụng": lô giảm hương đã tự giảm giá ở quầy
+     * (fn_lot_sell_price), lô quá độ tươi / cận hạn bị chặn bán; giá bán cũng không được thấp hơn giá vốn.
+     * Dòng lịch sử cũ vẫn giữ lý do cũ (CHECK còn nhận để đọc), chỉ không chọn mới được.
+     */
     public static final List<String> REASONS = List.of(
-            "Giá nhập thay đổi", "Giảm giá để xả hàng tồn kho", "Lô cận hạn sử dụng",
-            "Chi phí vận chuyển tăng", "Khác");
+            "Giá nhập thay đổi", "Giá thị trường thay đổi", "Chi phí vận chuyển, đóng gói thay đổi",
+            "Sửa giá đặt nhầm", "Khác");
 
     private static final ZoneId SHOP_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String SCHEDULED_TAG = "[Hẹn giờ]";

@@ -3642,3 +3642,22 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 /* 12/12 Giá xả lô giảm hương */
 .price-was { text-decoration: line-through; color: var(--c-muted, #8a8178); font-weight: 400; font-size: .85em; margin-right: 4px; }
 .price-off { font-size: .75em; vertical-align: middle; border-radius: 2px; }
+
+/* 14/12 bỏ cột Tồn: trả 6% cho cột tên */
+.pos-page .pos-table .col-prod { width: 37%; }
+
+/* 14/12 Tên cà phê bấm được để xem nhanh vị */
+.pos-page .pos-table .btn-taste { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; font-size: inherit; }
+.pos-page .pos-table .btn-taste .bi { font-size: .8em; color: var(--c-muted); }
+.pos-page .pos-table .btn-taste:hover { color: var(--c-brand); }
+.pos-page .pos-table .btn-taste:hover .bi { color: var(--c-brand); }
+/* 14/12 Hộp xem nhanh vị */
+.taste-box { max-width: 420px; }
+.taste-origin { color: var(--c-muted); margin-bottom: 10px; }
+.taste-bars { display: grid; gap: 6px; margin-bottom: 8px; }
+.taste-row { display: grid; grid-template-columns: 110px 1fr 28px; align-items: center; gap: 8px; font-size: 15px; }
+.taste-bar { height: 10px; background: var(--c-line, #e6e0d8); border-radius: 2px; overflow: hidden; }
+.taste-bar > span { display: block; height: 100%; background: var(--c-brand); }
+.taste-num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.taste-note { font-size: 13px; color: var(--c-muted); margin-bottom: 8px; }
+.taste-sub { font-size: 13px; font-weight: 600; color: var(--c-muted); margin: 10px 0 4px; }

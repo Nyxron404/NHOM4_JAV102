@@ -98,6 +98,10 @@ public class SalesProductCard {
     private String tasteFit;
     public String getTasteFit() { return tasteFit; }
     public void setTasteFit(String tasteFit) { this.tasteFit = tasteFit; }
+    /** 14/12 6 chỉ số vị (điểm nhập hoặc ước tính), estimated, noteGroups (nhóm nốt hương, cách nhau dấu phẩy). */
+    private Map<String, Object> taste;
+    public Map<String, Object> getTaste() { return taste; }
+    public void setTaste(Map<String, Object> taste) { this.taste = taste; }
     public void setNearExpiry(Boolean nearExpiry) { this.nearExpiry = nearExpiry; }
     public List<Map<String, Object>> getLots() { return lots; }
     public Long getMatchedLotId() { return matchedLotId; }

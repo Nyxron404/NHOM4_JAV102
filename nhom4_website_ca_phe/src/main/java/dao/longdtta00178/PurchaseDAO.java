@@ -321,7 +321,7 @@ public class PurchaseDAO {
         }
         checkGrind(con, l.variantId(), l.roast(), l.grind(), "Dòng " + n);
         if (l.variantId() != null) {
-            List<Map<String, Object>> v = rows(con, "SELECT weight_g, status FROM product_variants WHERE variant_id = ?", l.variantId());
+            List<Map<String, Object>> v = rows(con, "SELECT NULL::int AS weight_g, status FROM product_variants WHERE variant_id = ?", l.variantId());
             if (v.isEmpty() || "INACTIVE".equals(v.get(0).get("status"))) {
                 throw new IllegalArgumentException("Dòng " + n + ": biến thể không tồn tại hoặc đã ngừng kinh doanh");
             }
@@ -525,7 +525,7 @@ public class PurchaseDAO {
     }
 
     private Integer variantWeight(Connection con, int variantId) throws SQLException {
-        List<Map<String, Object>> r = rows(con, "SELECT weight_g FROM product_variants WHERE variant_id = ?", variantId);
+        List<Map<String, Object>> r = rows(con, "SELECT NULL::int AS weight_g FROM product_variants WHERE variant_id = ?", variantId);
         return r.isEmpty() ? null : (Integer) r.get(0).get("weightG");
     }
 
@@ -612,7 +612,7 @@ public class PurchaseDAO {
             try {
                 Integer vWeight = null;
                 if (variantId != null) {
-                    List<Map<String, Object>> v = rows(con, "SELECT weight_g, status FROM product_variants WHERE variant_id = ?", variantId);
+                    List<Map<String, Object>> v = rows(con, "SELECT NULL::int AS weight_g, status FROM product_variants WHERE variant_id = ?", variantId);
                     if (v.isEmpty() || "INACTIVE".equals(v.get(0).get("status"))) {
                         throw new IllegalArgumentException("Biến thể không tồn tại hoặc đã ngừng kinh doanh");
                     }

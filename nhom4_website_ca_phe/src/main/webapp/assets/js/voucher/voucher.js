@@ -64,7 +64,7 @@ async function vcLoadList() {
             <td class="text-end">${vcMoney(c.discountTotal)}</td>
             <td class="text-end">${vcMoney(c.revenue)}</td>
           </tr>`).join("")
-            : '<tr><td colspan="9" class="text-center text-muted py-4">Chưa có chiến dịch nào</td></tr>';
+            : '<tr><td colspan="9" class="text-center text-muted py-4">Chưa có voucher nào</td></tr>';
         body.querySelectorAll("tr[data-id]").forEach(tr =>
             tr.addEventListener("click", () => vcShowDetail(Number(tr.dataset.id))));
     } catch (e) {
@@ -116,7 +116,8 @@ async function vcShowDetail(id) {
             ${vcDate(c.startsAt)} → ${vcDate(c.endsAt)}
             ${c.validDaysAfterIssue ? " · mã dùng trong " + c.validDaysAfterIssue + " ngày" : ""}
             ${c.requiresMember ? " · chỉ thành viên" : ""}
-            ${c.perCustomerLimit ? " · " + c.perCustomerLimit + " lượt / khách" : ""}
+            ${c.codeType === "PERSONAL" ? " · mỗi mã dùng " + (c.perCustomerLimit || 1) + " lần"
+              : c.perCustomerLimit ? " · " + c.perCustomerLimit + " lượt / khách" : ""}
 </div>
           ${targets}
           ${c.tiers.length ? `<div class="small mt-1">Voucher theo hạng: khách hạng ${c.tiers.map(t => vcEsc(t.tierName)).join(", ")} trở lên dùng được</div>` : ""}
@@ -173,15 +174,15 @@ async function vcShowDetail(id) {
     const err = text => { document.getElementById("detailErr").textContent = text; };
     box.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", async () => {
         const act = b.dataset.act;
-        if (act === "edit") { vcOpenForm(c); return; }
+        if (act === "edit") { vcOpenForm(c).catch(e => alert(e.message)); return; }
         try {
             if (act === "delete") {
-                if (!confirm("Xóa chiến dịch nháp này?")) return;
+                if (!confirm("Xóa voucher nháp này?")) return;
                 await vcCall({ action: "delete", id }, true);
                 document.getElementById("detail").hidden = true;
                 vcCurrent = null;
             } else {
-                if (act === "ENDED" && !confirm("Kết thúc chiến dịch? Mã chưa dùng không áp được nữa, không mở lại được.")) return;
+                if (act === "ENDED" && !confirm("Kết thúc voucher? Mã chưa dùng không áp được nữa, không mở lại được.")) return;
                 await vcCall({ action: "status", id, status: act }, true);
                 await vcShowDetail(id);
             }
@@ -230,8 +231,7 @@ function vcFormSync() {
     const tierGift = f.source.value === "TIER_REWARD";
     // 11/12: voucher theo hạng = MÃ CHUNG (khách đủ hạng nhập mã / chọn ở quầy); voucher thường = mã riêng từng khách
     f.codeType.value = tierGift ? "SHARED" : "PERSONAL";
-    const personal = !tierGift;
-    f.querySelector("[data-personal]").hidden = !personal;
+    document.getElementById("limitLabel").textContent = tierGift ? "Lượt mỗi khách trong 6 tháng" : "Số lần dùng mỗi mã";
     // Mã cá nhân luôn gắn thành viên, voucher hạng tự kiểm hạng: ô "Chỉ thành viên" không có tác dụng
     // Bootstrap .d-flex có !important nên thuộc tính hidden không ẩn được: dùng d-none / d-flex
     const rm = document.getElementById("reqMemberBox");
@@ -239,13 +239,16 @@ function vcFormSync() {
     rm.classList.toggle("d-flex", false);
     document.getElementById("tierBox").hidden = !tierGift;
     f.tierId.disabled = !(isNew && tierGift);
-    f.validDaysAfterIssue.placeholder = "Đến hết chiến dịch";
     const capHint = document.getElementById("tierCapHint");
     const tier = vcOptions && vcOptions.tiers.find(t => String(t.tierId) === f.tierId.value);
     capHint.hidden = !(tierGift && tier);
     if (tier) capHint.innerHTML = "Mức của hạng " + vcEsc(tier.tierName) + ": " + vcCapsText(tier)
         + (vcCaps(tier).amt != null ? ". Mỗi lần dùng giảm không quá " + vcMoney(vcCaps(tier).amt) + " (để trống Giảm tối đa = lấy mức này)." : "");
     document.getElementById("welcomeBox").hidden = tierGift;
+    // 14/12 Kích hoạt ngay: chỉ khi tạo mới. Phát ngay cho SĐT: voucher thường phát tay (không tích tự phát khi đăng ký)
+    document.getElementById("activateBox").classList.toggle("d-none", !isNew);
+    document.getElementById("activateBox").classList.toggle("d-flex", isNew);
+    document.getElementById("issueNowBox").hidden = !(isNew && !tierGift && !document.getElementById("autoWelcome").checked);
     vcEndsHint();
     const scope = type === "GIFT_ITEM" ? "ALL" : f.scope.value;
     document.getElementById("targetsBox").hidden = scope === "ALL";
@@ -303,7 +306,8 @@ async function vcOpenForm(c) {
     vcChecked = { PRODUCT: new Set(), VARIANT: new Set() };
     const locked = !!(c && (Number(c.usedCount) > 0 || Number(c.heldCount) > 0));
     document.getElementById("formLocked").hidden = !locked;
-    document.getElementById("formTitle").textContent = c ? "Sửa chiến dịch" : "Tạo chiến dịch";
+    document.getElementById("formTitle").textContent = c ? "Sửa voucher " + c.campaignCode : "Tạo voucher";
+    document.getElementById("codeHint").hidden = !!c;
     if (c) {
         ["campaignId", "campaignCode", "campaignName", "codeType", "source", "discountType", "scope",
          "validDaysAfterIssue", "totalLimit", "perCustomerLimit", "giftQuantity"]
@@ -321,6 +325,7 @@ async function vcOpenForm(c) {
             f.source.value = "MANUAL";
             document.getElementById("autoWelcome").checked = true;
         }
+        if (!f.perCustomerLimit.value) f.perCustomerLimit.value = 1;   // 14/12 voucher cũ để trống = 1 lần
         f.discountValue.value = c.discountValue != null ? Number(c.discountValue) : "";
         f.maxDiscount.value = c.maxDiscount != null ? Number(c.maxDiscount) : "";
         f.minOrder.value = Number(c.minOrder || 0);
@@ -366,6 +371,8 @@ async function vcSave(e) {
     data.productIds = [...vcChecked.PRODUCT].join(",");
     data.variantIds = [...vcChecked.VARIANT].join(",");
     data.action = "save";
+    data.activateNow = document.getElementById("activateNow").checked ? "true" : "";
+    if (document.getElementById("issueNowBox").hidden) delete data.issuePhone;
     if (!data.campaignId && data.source === "TIER_REWARD" && vcOptions) {
         const tier = vcOptions.tiers.find(t => String(t.tierId) === String(data.tierId));
         const capErr = tier ? vcTierCapCheck(tier, data) : "";
@@ -375,7 +382,8 @@ async function vcSave(e) {
         const r = await vcCall(data, true);
         bootstrap.Modal.getInstance(document.getElementById("formModal")).hide();
         await vcLoadList();
-        vcShowDetail(r.campaignId);
+        await vcShowDetail(r.campaignId);
+        if (!data.campaignId && r.message) alert(r.message);      // 14/12 báo mã vừa sinh / mã đã phát
     } catch (err) {
         document.getElementById("formErr").textContent = err.message;
     }
@@ -528,7 +536,7 @@ function vcTierBenefit(opt, t) {
         const over = rewards.filter(r => vcGiftOver(cc, r).length);
         cost.innerHTML = over.length
             ? `<div class="text-danger">${over.length} voucher đang bật vượt mức này: ${over.map(r => vcEsc(r.campaignName)).join("; ")}.
-                Tạm dừng / kết thúc / sửa voucher đó ở danh sách chiến dịch.</div>`
+                Tạm dừng / kết thúc / sửa voucher đó ở danh sách voucher.</div>`
             : "";
     };
     body.querySelectorAll("#capBox input").forEach(el => el.addEventListener("input", refresh));
@@ -594,7 +602,7 @@ function vcRenderHolidays(editId) {
     body.innerHTML = `
       <div class="text-danger small mb-2" id="holidayErr"></div>
       <div class="table-responsive"><table class="table table-sm align-middle">
-        <thead><tr><th>Lễ</th><th>Ngày lễ tới</th><th>Thời gian dùng</th><th>Quà</th><th>Tự kích hoạt</th><th>Chiến dịch</th><th></th></tr></thead>
+        <thead><tr><th>Lễ</th><th>Ngày lễ tới</th><th>Thời gian dùng</th><th>Quà</th><th>Tự kích hoạt</th><th>Voucher</th><th></th></tr></thead>
         <tbody>${vcHolidays.map(h => editId === h.holidayId ? vcHolidayForm(h) : vcHolidayRow(h)).join("")}</tbody>
       </table></div>`;
     body.querySelectorAll("[data-hedit]").forEach(b => b.addEventListener("click", () => vcRenderHolidays(Number(b.dataset.hedit))));
@@ -609,6 +617,15 @@ function vcRenderHolidays(editId) {
             alert(r.message);
         } catch (e) { document.getElementById("holidayErr").textContent = e.message; }
     }));
+    // 14/12 bản nháp hệ thống tự tạo: kích hoạt ngay tại bảng lễ
+    body.querySelectorAll("[data-hactivate]").forEach(b => b.addEventListener("click", async () => {
+        try {
+            await vcCall({ action: "status", id: b.dataset.hactivate, status: "ACTIVE" }, true);
+            vcHolidays = await vcCall({ action: "holidays" });
+            vcRenderHolidays();
+            vcLoadList();
+        } catch (e) { document.getElementById("holidayErr").textContent = e.message; }
+    }));
     body.querySelectorAll("[data-hopen]").forEach(a => a.addEventListener("click", e => {
         e.preventDefault();
         bootstrap.Modal.getOrCreateInstance(document.getElementById("holidayModal")).hide();
@@ -619,7 +636,7 @@ function vcHolidayRow(h) {
     const c = h.campaign;
     const camp = !c ? '<span class="text-muted small">Chưa tạo</span>'
         : c.deleted ? '<span class="text-muted small">Đã xóa nháp năm nay</span>'
-        : `<a href="#" data-hopen="${c.campaignId}" class="vc-mono small">${vcEsc(c.campaignCode)}</a>
+        : `<a href="#" data-hopen="${c.campaignId}" class="vc-mono small">${vcEsc(c.sharedCode || c.campaignCode)}</a>
            <div class="small text-muted">${VC_HOLIDAY_STATUS[c.status] || c.status}</div>`;
     return `<tr class="${h.isActive ? "" : "text-muted"}">
       <td>${vcEsc(h.holidayName)}${h.calendar === "LUNAR" ? `<div class="small text-muted">${h.day}/${h.month} âm lịch</div>` : ""}
@@ -631,7 +648,8 @@ function vcHolidayRow(h) {
       <td>${camp}</td>
       <td class="text-nowrap text-end">
         <button class="btn btn-sm btn-outline-secondary" data-hedit="${h.holidayId}"><i class="bi bi-pencil"></i> Sửa</button>
-        ${!c && h.isActive ? `<button class="btn btn-sm btn-outline-primary" data-hprepare="${h.holidayId}"><i class="bi bi-plus-lg"></i> Tạo chiến dịch</button>` : ""}
+        ${!c && h.isActive ? `<button class="btn btn-sm btn-outline-primary" data-hprepare="${h.holidayId}"><i class="bi bi-plus-lg"></i> Tạo voucher</button>` : ""}
+        ${c && !c.deleted && c.status === "DRAFT" ? `<button class="btn btn-sm btn-outline-primary" data-hactivate="${c.campaignId}"><i class="bi bi-play-fill"></i> Kích hoạt</button>` : ""}
       </td></tr>`;
 }
 function vcHolidayForm(h) {
@@ -661,7 +679,7 @@ function vcHolidayForm(h) {
           <button class="btn btn-sm btn-outline-secondary" data-hcancel="1">Hủy</button>
           <button class="btn btn-sm btn-primary" data-hsave="${id}"><i class="bi bi-check-lg"></i> Lưu</button>
         </div>
-        <div class="col-12 small text-muted">Mức mới áp cho chiến dịch tạo sau. Chiến dịch năm nay đã tạo thì sửa trong chiến dịch đó.</div>
+        <div class="col-12 small text-muted">Mức mới áp cho voucher tạo sau. Voucher năm nay đã tạo thì sửa trong voucher đó.</div>
       </div></td></tr>`;
 }
 async function vcSaveHoliday(id) {
@@ -679,7 +697,7 @@ async function vcSaveHoliday(id) {
 
 /* ---------- Khởi động ---------- */
 document.getElementById("fStatus").addEventListener("change", vcLoadList);
-document.getElementById("btnNew").addEventListener("click", () => vcOpenForm(null));
+document.getElementById("btnNew").addEventListener("click", () => vcOpenForm(null).catch(e => alert(e.message)));   // 14/12 lỗi thì báo, không im lặng
 document.getElementById("btnTiers").addEventListener("click", () => vcOpenTiers().catch(e => alert(e.message)));
 document.getElementById("btnHolidays").addEventListener("click", () => vcOpenHolidays().catch(e => alert(e.message)));
 document.getElementById("form").addEventListener("submit", vcSave);
