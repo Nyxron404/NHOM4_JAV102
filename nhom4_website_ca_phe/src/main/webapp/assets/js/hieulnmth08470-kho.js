@@ -1666,8 +1666,9 @@
                 try { detail = await api("thong-bao", { params: { view: "detail", id: state.open } }); } catch (err) { toast(err.message, "error"); }
             }
             const head = "<th></th><th>Loại</th><th>Nội dung</th><th>Người thực hiện</th><th>Thời gian</th>";
-            // Mỗi thông báo 1 dòng; chưa đọc thì in đậm
-            const rows = data.rows.map((n) => {
+            // Mỗi thông báo 1 dòng (bỏ sự kiện đăng nhập — đã có ở tab Lịch sử đăng nhập trang Nhân viên); chưa đọc thì in đậm
+            const rowsData = (data.rows || []).filter((n) => !(n.notificationType === "ACTIVITY" && n.category === "DANG_NHAP"));
+            const rows = rowsData.map((n) => {
                 const open = state.open === n.notificationId && detail;
                 const who = n.actorName ? esc(n.actorName) : (n.notificationType === "ACTIVITY" ? "Hệ thống / khách" : "—");
                 return `<tr class="row-main ${n.isRead ? "" : "unread"} ${open ? "open" : ""}" data-id="${n.notificationId}">

@@ -2284,7 +2284,7 @@ button.pay-method.active {
 .pos-page .order {
     flex: 0 0 38%;
     width: 38%;
-    min-width: 360px;
+    min-width: 340px;
     border-radius: 2px;
     overflow: hidden;
 }
@@ -3688,3 +3688,167 @@ button.shot-sq:hover { border-color: var(--c-accent); color: #D97706; background
 .cc-btn-ok:disabled { opacity: .5; }
 .kh-btn-add { background: var(--c-accent-btn); border: 1px solid var(--c-accent-btn); color: #fff; font-weight: bold; border-radius: 2px; }
 .kh-btn-add:hover { background: var(--c-accent-hover); color: #fff; }
+
+/* =====================================================================
+   ĐỢT 1: POS responsive (1024-1440px 2 cột, <1024px thanh đáy + ngăn kéo),
+   gộp Bán đến/Giảm hương vào Sản phẩm, mã lô chỉ đọc cho nhân viên
+   ===================================================================== */
+.pos-page { min-height: 0; }
+.pos-page .pos { min-height: 0; overflow: hidden; }
+.pos-page .pos-toolbar { flex-wrap: wrap; gap: 6px; }
+.pos-page .pos-toolbar .pos-search { flex: 1 1 160px; min-width: 140px; }
+.pos-page .pos-toolbar .btn { padding: 5px 10px; font-size: 14px; min-height: 36px; }
+.pos-page .pos-toolbar .pos-search .form-control,
+.pos-page .pos-toolbar .pos-search .input-group-text { font-size: 14px; min-height: 36px; }
+
+.pos-page .pos-table { table-layout: fixed; width: 100%; font-size: 14px; }
+.pos-page .pos-table thead th { font-size: 12.5px; padding: 8px 6px; }
+.pos-page .pos-table td { padding: 7px 6px; }
+.pos-page .prod-name { font-size: 15px; }
+.pos-page .pos-table .money { font-size: 15px; }
+.pos-page .pos-table .btn-add { width: 36px; height: 34px; padding: 0; font-size: 18px; }
+.pos-page .pos-table .lot-select {
+    font-size: 13px;
+    min-height: 34px;
+    padding: 4px 24px 4px 8px;
+    white-space: nowrap;
+    appearance: none;
+    -webkit-appearance: none;
+    background-position: right 6px center;
+}
+
+.pos-page .pos-table tbody > tr:not(.row-near) > td {
+    --bs-table-bg: var(--c-card);
+    background-color: var(--c-card);
+}
+.pos-page .pos-table .col-prod { width: auto; }
+.pos-page .pos-table .col-lot { width: 128px; }
+.pos-page .pos-table .col-stock { width: 72px; }
+.pos-page .pos-table .col-held { width: 44px; }
+.pos-page .pos-table .col-price { width: 96px; }
+.pos-page .pos-table .col-act { width: 48px; }
+
+.pos-page .order { max-height: 100%; height: 100%; }
+.pos-page .lines-wrap { flex: 1 1 0; min-height: 44px; overflow: hidden; }
+.pos-page .order-tabs { padding: 4px 8px 0; }
+.pos-page .order-tabs .btn, .pos-page #btnNewOrder { min-height: 32px; font-size: 13px; padding: 4px 10px; white-space: nowrap; flex-shrink: 0; }
+.pos-page .order-info-bar { padding: 4px 8px 4px 12px; font-size: 13px; }
+.pos-page .customer-bar, .pos-page .voucher-bar { padding: 4px 10px; font-size: 14px; }
+.pos-page .order .order-foot { padding: 6px 10px 8px; flex-shrink: 0; }
+.pos-page .order-count { padding: 4px 8px; margin-bottom: 4px; font-size: 13px; }
+.pos-page .order-count b { font-size: 16px; }
+.pos-page .pay-total .pos-total { font-size: 22px; }
+.pos-page .pay-actions { margin-top: 6px; }
+.pos-page .pay-actions .btn { padding: 7px 8px; font-size: 15px; min-height: 38px; }
+.pay-actions .btn-pay-cash:disabled { background-color: var(--c-espresso); border-color: var(--c-espresso); color: #fff; opacity: .45; }
+.pay-actions .btn-pay-sepay:disabled { background-color: #0D6EFD; border-color: #0D6EFD; color: #fff; opacity: .45; }
+
+.kh-stat { flex-wrap: wrap; min-width: 0; }
+@media (max-width: 1200px) {
+    .kh-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.pos-page .pos-table .prod-lot-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-top: 3px;
+    font-size: 13px;
+    color: var(--c-muted);
+}
+.pos-page .pos-table .prod-lot-meta .fresh-tag {
+    display: inline-block;
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 2px;
+    border: 1px solid var(--c-line);
+    background: var(--c-surface);
+    color: var(--c-ink-2);
+}
+.pos-page .pos-table .prod-lot-meta .fresh-FADING,
+.pos-page .pos-table .prod-lot-meta .fresh-STALE {
+    background: var(--c-warn-bg);
+    border-color: var(--c-warn-line);
+    color: var(--c-warn);
+    font-weight: 600;
+}
+
+.pos-page .pos-table .lot-readonly {
+    display: inline-block;
+    font-family: Consolas, monospace;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--c-ink);
+    padding: 4px 8px;
+    background: var(--c-surface);
+    border: 1px solid var(--c-line);
+    border-radius: 2px;
+}
+.pos-page .pos-table .lot-readonly.lot-out {
+    font-family: inherit;
+    color: var(--c-bad);
+    background: var(--c-bad-bg);
+    border-color: var(--c-bad-line);
+    font-weight: 700;
+}
+
+.order-drawer-close { display: none; }
+.order-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1045;
+    background: rgba(28, 25, 23, 0.45);
+}
+.order-drawer-backdrop[hidden] { display: none; }
+
+@media (min-width: 1024px) and (max-width: 1200px) {
+    .pos-page .pos { flex-direction: row; }
+    .pos-page .products { flex: 1 1 0; min-width: 0; }
+    .pos-page .order { flex: 0 0 340px; width: 340px; min-width: 340px; height: 100%; }
+}
+
+@media (max-width: 1023px) {
+    .pos-page { padding-bottom: 66px !important; }
+    .pos-page .pos { flex-direction: column; }
+    .pos-page .products { width: 100%; flex: 1 1 auto; min-height: 0; }
+    .pos-page .order {
+        position: fixed !important;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        top: auto;
+        width: 100% !important;
+        min-width: 0 !important;
+        height: min(82vh, 640px) !important;
+        max-height: 82vh !important;
+        z-index: 1050;
+        border-radius: 8px 8px 0 0;
+        box-shadow: 0 -8px 28px rgba(28, 25, 23, 0.22);
+        transform: translateY(105%);
+        transition: transform 0.22s ease;
+    }
+    .pos-page .order.drawer-open { transform: translateY(0); }
+    .pos-page .order .order-drawer-close { display: inline-flex; align-items: center; justify-content: center; }
+    .m-order-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 1040;
+        padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+        background: var(--c-espresso);
+        color: var(--c-card);
+        border: 0;
+        width: 100%;
+        text-align: left;
+        box-shadow: 0 -2px 10px rgba(28, 25, 23, 0.18);
+    }
+    .m-order-bar[hidden] { display: none; }
+    .m-order-bar .m-ob-bags { font-size: 14px; opacity: 0.9; }
+    .m-order-bar .m-ob-total { margin-left: auto; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .m-order-bar .m-ob-go { font-size: 14px; font-weight: 700; color: var(--c-accent); }
+}

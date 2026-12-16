@@ -126,7 +126,7 @@ async function loadProducts(silent) {
         });
     } else {
         productPage = 1;                               // đổi bộ lọc / tìm kiếm: về trang đầu
-        body.innerHTML = '<tr><td colspan="7" class="empty">Đang tải sản phẩm…</td></tr>';
+        body.innerHTML = '<tr><td colspan="6" class="empty">Đang tải sản phẩm…</td></tr>';
     }
 
     const params = new URLSearchParams();
@@ -142,7 +142,7 @@ async function loadProducts(silent) {
         lastCards = await getJson(API_PRODUCTS + "?" + params.toString(), silent);
         renderRows();
     } catch (error) {
-        if (!silent) body.innerHTML = `<tr><td colspan="7" class="empty empty-error">${esc(error.message)}</td></tr>`;
+        if (!silent) body.innerHTML = `<tr><td colspan="6" class="empty empty-error">${esc(error.message)}</td></tr>`;
     }
 }
 
@@ -199,7 +199,7 @@ function renderRows() {
     productPage = Math.min(Math.max(productPage, 1), pages);
     const rows = list.slice((productPage - 1) * pageSize, productPage * pageSize).map(x => rowHtml(x.v));
     body.innerHTML = rows.length ? rows.join("")
-        : '<tr><td colspan="7" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
+        : '<tr><td colspan="6" class="empty">Không có cà phê phù hợp bộ lọc.</td></tr>';
     renderPager(list.length, pages);
     // Lần đầu có hàng: đo chiều cao hàng thật rồi vẽ lại cho vừa khung
     if (!rowHeight && rows.length) refitPage();
@@ -228,18 +228,31 @@ function goPage(page) {
     document.getElementById("productGrid").scrollTop = 0;
 }
 
-// Lô chọn sẵn: lô đang tìm theo mã > (lọc Cận hạn: lô cận hạn đầu tiên) > lô có giá đầu tiên
-// (12/12: máy chủ đã xếp lô ngon nhất lên đầu, cùng độ tươi thì hạn gần trước)
+function isOwner() {
+    return !!(window.currentUser && window.currentUser.roleCode === "OWNER");
+}
+
+function lotExpiryKey(l) {
+    return String((l && (l.sellByDate || l.expiryDate)) || "9999-12-31");
+}
+
+// Lô chọn sẵn (FEFO): lô đang tìm theo mã > (lọc Cận hạn: lô cận hạn đầu tiên) > lô còn bán được hạn gần nhất
 function defaultLot(p) {
     const lots = p.lots || [];
-    if (p.matchedLotNote) return null;                 // lô đang tìm không bán được: bắt chọn lô khác
-    const kept = lots.find(l => l.lotId === keptLots[p.cardKey] && l.salePrice != null);
-    if (kept) return kept;                             // tải lại ngầm: giữ lô nhân viên đang chọn
-    if (p.matchedLotId) return lots.find(l => l.lotId === p.matchedLotId) || null;
+    if (p.matchedLotNote && isOwner()) return null;    // lô đang tìm không bán được: chủ cửa hàng chọn lô khác
+    const kept = isOwner() && lots.find(l => l.lotId === keptLots[p.cardKey] && l.salePrice != null);
+    if (kept) return kept;                             // tải lại ngầm: giữ lô chủ đang chọn
+    if (p.matchedLotId) {
+        const matched = lots.find(l => l.lotId === p.matchedLotId);
+        if (matched) return matched;
+    }
+    const sellable = lots.filter(l => l.salePrice != null && Number(l.qty) > 0)
+        .slice().sort((a, b) => lotExpiryKey(a).localeCompare(lotExpiryKey(b)));
     if (filter.near) {
-        const near = lots.find(l => l.nearExpiry && l.salePrice != null);
+        const near = sellable.find(l => l.nearExpiry === true);
         if (near) return near;
     }
+    if (sellable.length) return sellable[0];
     return lots.find(l => l.salePrice != null) || null;
 }
 
@@ -253,32 +266,48 @@ function shortName(p) {
     return form && name.toLowerCase().endsWith(", " + form) ? name.slice(0, name.length - form.length - 2) : name;
 }
 
+function lotExpMetaHtml(lot) {
+    if (!lot) return "";
+    const exp = lot.sellByDate || lot.expiryDate;
+    const expHtml = exp ? `<span class="prod-exp" title="HSD ${dateShort(lot.expiryDate)}">Bán đến ${dateShort(exp)}</span>` : "";
+    const fresh = freshTagHtml(lot);
+    return expHtml + fresh;
+}
+
 function rowHtml(p) {
     const lots = p.lots || [];
     const lot = defaultLot(p);
+    const owner = isOwner();
     const formBadge = p.wholeBean
         ? '<span class="badge badge-wb">Nguyên hạt</span>'
         : `<span class="badge badge-ground">${esc(p.grindName || "Xay sẵn")}</span>`;
 
-    // Không còn lô bán được: ô lô khóa, ghi Hết hàng đỏ (có túi thật thì quét QR để bán âm)
-    const lotCell = lots.length === 0
-        ? `<select class="lot-select lot-out form-select form-select-sm" aria-label="Hết hàng" disabled>
-             <option value="" selected>Hết hàng</option>
-           </select>
-           ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`
-        : `<select class="lot-select form-select form-select-sm" aria-label="Chọn lô">
+    // Không còn lô bán được: khóa bán, ghi Hết hàng đỏ. Nhân viên chỉ xem mã lô FEFO tự chọn; chủ cửa hàng được đổi lô.
+    let lotCell;
+    if (lots.length === 0 || (!owner && !lot)) {
+        lotCell = owner
+            ? `<select class="lot-select lot-out form-select form-select-sm" aria-label="Hết hàng" disabled>
+                 <option value="" selected>Hết hàng</option>
+               </select>`
+            : `<span class="lot-readonly lot-out">Hết hàng</span>`;
+    } else if (owner) {
+        lotCell = `<select class="lot-select form-select form-select-sm" aria-label="Chọn lô">
              ${p.matchedLotNote ? '<option value="" selected disabled>Chọn lô khác</option>' : ""}
              ${lots.map(l => `<option value="${l.lotId}" ${l.salePrice == null ? "disabled" : ""}
                  ${lot && l.lotId === lot.lotId ? "selected" : ""}>${esc(l.lotCode)}</option>`).join("")}
-           </select>
-           ${p.matchedLotNote ? `<div class="row-note">${esc(p.matchedLotNote)}</div>` : ""}`;
+           </select>`;
+    } else {
+        lotCell = `<span class="lot-readonly" title="Hệ thống tự chọn lô theo FEFO">${esc(lot.lotCode)}</span>`;
+    }
+    if (p.matchedLotNote) lotCell += `<div class="row-note">${esc(p.matchedLotNote)}</div>`;
 
     return `
-      <tr data-card-key="${esc(p.cardKey)}" class="${lots.length ? "" : "row-off"} ${lot && lot.nearExpiry ? "row-near" : ""}">
+      <tr data-card-key="${esc(p.cardKey)}" data-lot-id="${lot ? lot.lotId : ""}" class="${lots.length ? "" : "row-off"} ${lot && lot.nearExpiry === true ? "row-near" : ""}">
         <td class="col-prod">
           <!-- 08/12: bỏ ảnh sản phẩm cho thoáng, tên không bị chèn -->
           <button type="button" class="prod-name btn-taste" title="Xem vị: ${esc(itemName(p.variantName, p.weightG))}">${esc(itemName(shortName(p), p.weightG))} <i class="bi bi-info-circle"></i></button>
           <div class="prod-meta">${formBadge}${brewFitHtml(p)}</div>
+          <div class="prod-lot-meta">${lotExpMetaHtml(lot)}</div>
         </td>
         <td class="col-lot">${lotCell}</td>
         ${lotCellsHtml(p, lot)}
@@ -354,18 +383,16 @@ function brewWarning(lot) {
     return `${card.grindName || "Cỡ xay này"} không hợp ${brewName()}. Hỏi lại khách hoặc đổi sang cỡ đúng / nguyên hạt.`;
 }
 
-// 4 ô theo lô đang chọn: Bán đến · Còn bán · Giữ (đơn chờ đang giữ) · Đơn giá. 14/12 bỏ cột Tồn (trùng Còn bán + Giữ)
-const LOT_CELLS = ".col-exp, .col-stock, .col-held, .col-price";
+// 3 ô theo lô đang chọn: Còn bán · Giữ (đơn chờ đang giữ) · Đơn giá (Bán đến & độ tươi đã gộp vào cột Sản phẩm)
+const LOT_CELLS = ".col-stock, .col-held, .col-price";
 
 function lotCellsHtml(p, lot) {
     if (!lot) {
-        return `<td class="col-exp text-muted">—</td>
-                <td class="col-stock text-center"><span class="stock stock-low">0</span></td>
+        return `<td class="col-stock text-center"><span class="stock stock-low">0</span></td>
                 <td class="col-held text-center text-muted">—</td>
                 <td class="col-price text-end money">${p.salePrice == null ? "—" : money(p.salePrice)}</td>`;
     }
-    return `<td class="col-exp" title="HSD ${dateShort(lot.expiryDate)}">${dateShort(lot.sellByDate || lot.expiryDate)}${freshTagHtml(lot)}</td>
-            <td class="col-stock text-center"><span class="stock ${lot.qty <= LOW_STOCK ? "stock-low" : ""}">${lot.qty}</span></td>
+    return `<td class="col-stock text-center"><span class="stock ${lot.qty <= LOW_STOCK ? "stock-low" : ""}">${lot.qty}</span></td>
             <td class="col-held text-center ${lot.reserved > 0 ? "held-on" : "text-muted"}">${lot.reserved}</td>
             <td class="col-price text-end money">${lot.salePrice == null ? "—" : markdownHtml(lot) + money(lot.salePrice)}</td>`;
 }
@@ -514,14 +541,16 @@ function bindFilters() {
     rows.addEventListener("click", e => {
         const button = e.target.closest(".btn-add");
         if (!button || button.disabled) return;
-        const select = button.closest("tr").querySelector(".lot-select");
-        if (!select || !select.value) {
+        const tr = button.closest("tr");
+        const select = tr.querySelector(".lot-select");
+        const lotId = select ? Number(select.value) : Number(tr.dataset.lotId || 0);
+        if (!lotId) {
             showOrderMessage("Chọn lô trước khi bấm Thêm");
             return;
         }
-        addToOrder({ lotId: Number(select.value) });
+        addToOrder({ lotId });
     });
-    // Đổi lô -> cập nhật Bán đến, Còn bán, Giữ, Đơn giá + màu cận hạn của hàng đó
+    // Đổi lô (chủ cửa hàng) -> cập nhật Bán đến, Còn bán, Giữ, Đơn giá + màu cận hạn của hàng đó
     rows.addEventListener("change", e => {
         const select = e.target.closest(".lot-select");
         if (!select || !select.value) return;
@@ -529,9 +558,12 @@ function bindFilters() {
         const p = findCard(tr.dataset.cardKey);
         const lot = p && p.lots.find(l => l.lotId === Number(select.value));
         if (!lot) return;
+        tr.dataset.lotId = String(lot.lotId);
+        const lotMeta = tr.querySelector(".prod-lot-meta");
+        if (lotMeta) lotMeta.innerHTML = lotExpMetaHtml(lot);
         tr.querySelectorAll(LOT_CELLS).forEach(td => td.remove());
         select.closest("td").insertAdjacentHTML("afterend", lotCellsHtml(p, lot));
-        tr.classList.toggle("row-near", !!lot.nearExpiry);
+        tr.classList.toggle("row-near", lot.nearExpiry === true);
         const btn = tr.querySelector(".btn-add");
         btn.disabled = !(p.canSell && lot.salePrice != null && lot.qty > 0);
     });
@@ -1103,9 +1135,18 @@ function setSummary(rows, bags, total, paid, due, inv) {
     updateMobileOrderBar(bags, total);
 }
 
-/* ---------- 14/12 Điện thoại: thanh đơn nổi ở đáy (số túi + tổng), bấm để cuộn xuống đơn ----------
-   Chỉ hiện khi đơn có hàng và khung đơn chưa nằm trong màn hình (màn to: mobile.css ẩn hẳn). */
-let mobileOrderInView = false;
+/* ---------- Tablet/Điện thoại (< 1024px): thanh đơn dính đáy (số túi + tổng), bấm để mở ngăn kéo ---------- */
+function isDrawerViewport() {
+    return window.matchMedia("(max-width: 1023px)").matches;
+}
+function setOrderDrawer(open) {
+    const order = document.querySelector(".pos-page .order");
+    const backdrop = document.getElementById("orderDrawerBackdrop");
+    if (!order) return;
+    const active = !!open && isDrawerViewport();
+    order.classList.toggle("drawer-open", active);
+    if (backdrop) backdrop.hidden = !active;
+}
 function updateMobileOrderBar(bags, total) {
     const bar = document.getElementById("mOrderBar");
     if (!bar) return;
@@ -1114,19 +1155,24 @@ function updateMobileOrderBar(bags, total) {
         document.getElementById("mOrderBags").textContent = bags + " túi";
         document.getElementById("mOrderTotal").textContent = money(total);
     }
-    bar.hidden = !(Number(bar.dataset.bags) > 0) || mobileOrderInView;
+    bar.hidden = !isDrawerViewport();
 }
 (function bindMobileOrderBar() {
     const bar = document.getElementById("mOrderBar");
     const order = document.querySelector(".pos-page .order");
+    const closeBtn = document.getElementById("btnCloseDrawer");
+    const backdrop = document.getElementById("orderDrawerBackdrop");
     if (!bar || !order) return;
-    bar.addEventListener("click", () => order.scrollIntoView({ behavior: "smooth", block: "start" }));
-    if ("IntersectionObserver" in window) {
-        new IntersectionObserver(entries => {
-            mobileOrderInView = entries[0].isIntersecting;
-            updateMobileOrderBar();
-        }, { threshold: 0.15 }).observe(order);
-    }
+    bar.addEventListener("click", () => setOrderDrawer(!order.classList.contains("drawer-open")));
+    if (closeBtn) closeBtn.addEventListener("click", () => setOrderDrawer(false));
+    if (backdrop) backdrop.addEventListener("click", () => setOrderDrawer(false));
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && order.classList.contains("drawer-open")) setOrderDrawer(false);
+    });
+    window.addEventListener("resize", () => {
+        if (!isDrawerViewport()) setOrderDrawer(false);
+        updateMobileOrderBar();
+    });
 })();
 
 /* ---------- Chống sót: nhắc còn dòng bị khuất + nháy dòng vừa thêm ---------- */
@@ -2186,7 +2232,13 @@ function bindExchangeReturn() {
 }
 
 /* ---------- Khởi động ---------- */
+document.body.classList.add("cms-collapsed");
+document.addEventListener("cms:user", () => {
+    if (lastCards.length) renderRows();
+});
 document.addEventListener("DOMContentLoaded", async () => {
+    document.body.classList.add("cms-collapsed");
+    updateMobileOrderBar();
     bindFilters();
     bindOrderEvents();
     bindPayEvents();

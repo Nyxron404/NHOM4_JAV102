@@ -53,7 +53,7 @@ async function vcLoadList() {
     try {
         const list = await vcCall({ action: "list", status: document.getElementById("fStatus").value });
         body.innerHTML = list.length ? list.map(c => `
-          <tr data-id="${c.campaignId}" style="cursor:pointer" class="${c.campaignId === vcCurrent ? "table-active" : ""}">
+          <tr data-id="${c.campaignId}" tabindex="0" role="button" style="cursor:pointer" class="${c.campaignId === vcCurrent ? "table-active" : ""}">
             <td><div class="fw-bold">${vcEsc(c.campaignName)}</div><div class="small text-muted vc-mono">${vcEsc(c.campaignCode)}</div></td>
             <td>${c.codeType === "SHARED" ? "Mã chung" : "Mã cá nhân"}<div class="small text-muted">${VC_SOURCE[c.source] || ""}</div></td>
             <td>${vcValue(c)}${Number(c.minOrder) > 0 ? `<div class="small text-muted">Đơn từ ${vcMoney(c.minOrder)}</div>` : ""}</td>
@@ -65,19 +65,32 @@ async function vcLoadList() {
             <td class="text-end">${vcMoney(c.revenue)}</td>
           </tr>`).join("")
             : '<tr><td colspan="9" class="text-center text-muted py-4">Chưa có voucher nào</td></tr>';
-        body.querySelectorAll("tr[data-id]").forEach(tr =>
-            tr.addEventListener("click", () => vcShowDetail(Number(tr.dataset.id))));
+        body.querySelectorAll("tr[data-id]").forEach(tr => {
+            tr.addEventListener("click", () => vcShowDetail(Number(tr.dataset.id)));
+            tr.addEventListener("keydown", e => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    vcShowDetail(Number(tr.dataset.id));
+                }
+            });
+        });
     } catch (e) {
         body.innerHTML = `<tr><td colspan="9" class="text-danger">${vcEsc(e.message)}</td></tr>`;
     }
+}
+
+function vcDetailOffcanvas() {
+    return bootstrap.Offcanvas.getOrCreateInstance(document.getElementById("detailOffcanvas"));
 }
 
 /* ---------- Chi tiết ---------- */
 async function vcShowDetail(id) {
     vcCurrent = id;
     const box = document.getElementById("detail");
-    box.hidden = false;
+    const title = document.getElementById("detailTitle");
+    if (title) title.textContent = "Chi tiết voucher";
     box.innerHTML = '<div class="text-muted">Đang tải…</div>';
+    vcDetailOffcanvas().show();
     let c;
     try {
         c = await vcCall({ action: "detail", id });
@@ -85,6 +98,7 @@ async function vcShowDetail(id) {
         box.innerHTML = `<div class="text-danger">${vcEsc(e.message)}</div>`;
         return;
     }
+    if (title) title.textContent = c.campaignName || "Chi tiết voucher";
     document.querySelectorAll("#list tr[data-id]").forEach(tr => tr.classList.toggle("table-active", Number(tr.dataset.id) === id));
     const actions = [];
     if (c.status !== "ENDED") actions.push(`<button class="btn btn-sm btn-outline-secondary" data-act="edit"><i class="bi bi-pencil"></i> Sửa</button>`);
@@ -174,15 +188,15 @@ async function vcShowDetail(id) {
     const err = text => { document.getElementById("detailErr").textContent = text; };
     box.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", async () => {
         const act = b.dataset.act;
-        if (act === "edit") { vcOpenForm(c).catch(e => alert(e.message)); return; }
+        if (act === "edit") { vcOpenForm(c).catch(e => cmsToast(e.message, "error")); return; }
         try {
             if (act === "delete") {
-                if (!confirm("Xóa voucher nháp này?")) return;
+                if (!(await cmsConfirm("Xóa voucher nháp này?", { okText: "Xóa", danger: true }))) return;
                 await vcCall({ action: "delete", id }, true);
-                document.getElementById("detail").hidden = true;
+                vcDetailOffcanvas().hide();
                 vcCurrent = null;
             } else {
-                if (act === "ENDED" && !confirm("Kết thúc voucher? Mã chưa dùng không áp được nữa, không mở lại được.")) return;
+                if (act === "ENDED" && !(await cmsConfirm("Kết thúc voucher? Mã chưa dùng không áp được nữa, không mở lại được.", { okText: "Kết thúc", danger: true }))) return;
                 await vcCall({ action: "status", id, status: act }, true);
                 await vcShowDetail(id);
             }
@@ -203,14 +217,14 @@ async function vcShowDetail(id) {
                                      quantity: document.getElementById("issueQty").value }, true);
             await vcShowDetail(id); vcLoadList();
             err("");
-            alert(r.message);
+            cmsToast(r.message, "ok");
         } catch (e) { err(e.message); }
     });
     box.querySelectorAll("[data-revoke]").forEach(b => b.addEventListener("click", async () => {
-        const note = prompt("Lý do thu hồi mã?");
-        if (!note) return;
+        const note = await cmsPrompt("Lý do thu hồi mã?", { okText: "Thu hồi", danger: true, placeholder: "Nhập lý do..." });
+        if (!note || !note.trim()) return;
         try {
-            await vcCall({ action: "revoke", voucherId: b.dataset.revoke, note }, true);
+            await vcCall({ action: "revoke", voucherId: b.dataset.revoke, note: note.trim() }, true);
             await vcShowDetail(id); vcLoadList();
         } catch (e) { err(e.message); }
     }));
@@ -383,7 +397,7 @@ async function vcSave(e) {
         bootstrap.Modal.getInstance(document.getElementById("formModal")).hide();
         await vcLoadList();
         await vcShowDetail(r.campaignId);
-        if (!data.campaignId && r.message) alert(r.message);      // 14/12 báo mã vừa sinh / mã đã phát
+        if (!data.campaignId && r.message) cmsToast(r.message, "ok");      // 14/12 báo mã vừa sinh / mã đã phát
     } catch (err) {
         document.getElementById("formErr").textContent = err.message;
     }
@@ -543,7 +557,7 @@ function vcTierBenefit(opt, t) {
     refresh();
     body.querySelectorAll("[data-back]").forEach(b => b.addEventListener("click", e => {
         e.preventDefault();
-        vcOpenTiers().catch(ex => alert(ex.message));
+        vcOpenTiers().catch(ex => cmsToast(ex.message, "error"));
     }));
     body.querySelector("[data-save]").addEventListener("click", async () => {
         const err = document.getElementById("tierEditErr");
@@ -614,7 +628,7 @@ function vcRenderHolidays(editId) {
             vcHolidays = await vcCall({ action: "holidays" });
             vcRenderHolidays();
             vcLoadList();
-            alert(r.message);
+            cmsToast(r.message, "ok");
         } catch (e) { document.getElementById("holidayErr").textContent = e.message; }
     }));
     // 14/12 bản nháp hệ thống tự tạo: kích hoạt ngay tại bảng lễ
@@ -697,9 +711,13 @@ async function vcSaveHoliday(id) {
 
 /* ---------- Khởi động ---------- */
 document.getElementById("fStatus").addEventListener("change", vcLoadList);
-document.getElementById("btnNew").addEventListener("click", () => vcOpenForm(null).catch(e => alert(e.message)));   // 14/12 lỗi thì báo, không im lặng
-document.getElementById("btnTiers").addEventListener("click", () => vcOpenTiers().catch(e => alert(e.message)));
-document.getElementById("btnHolidays").addEventListener("click", () => vcOpenHolidays().catch(e => alert(e.message)));
+document.getElementById("btnNew").addEventListener("click", () => vcOpenForm(null).catch(e => cmsToast(e.message, "error")));   // 14/12 lỗi thì báo, không im lặng
+document.getElementById("btnTiers").addEventListener("click", () => vcOpenTiers().catch(e => cmsToast(e.message, "error")));
+document.getElementById("btnHolidays").addEventListener("click", () => vcOpenHolidays().catch(e => cmsToast(e.message, "error")));
+document.getElementById("detailOffcanvas").addEventListener("hidden.bs.offcanvas", () => {
+    vcCurrent = null;
+    document.querySelectorAll("#list tr[data-id]").forEach(tr => tr.classList.remove("table-active"));
+});
 document.getElementById("form").addEventListener("submit", vcSave);
 ["discountType", "source"].forEach(n =>
     document.getElementById("form")[n].addEventListener("change", vcFormSync));

@@ -42,6 +42,8 @@
 .rt-voucher .bi { font-size: 20px; color: #2F6B36; }
 
 /* Hộp thoại Bootstrap của trang voucher nằm trên thanh đầu trang / menu của giao diện chung */
-.modal-backdrop { z-index: 3000; }
+.modal-backdrop, .offcanvas-backdrop { z-index: 3000; }
 /* 14/12 thêm #holidayModal: thiếu dòng này thì hộp Quà ngày lễ nằm dưới lớp nền tối, bấm nút không được */
-#formModal, #tierModal, #holidayModal { z-index: 3010; }
+#formModal, #tierModal, #holidayModal, #detailOffcanvas { z-index: 3010; }
+#detailOffcanvas { width: min(560px, 100vw); }
+.vc-page tbody tr[data-id]:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -2px; }

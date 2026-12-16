@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
-    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261208r" />
-    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261210a" />
+    <link rel="stylesheet" href="../../assets/css/shared.css?v=20261216d1" />
+    <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang.css?v=20261216d2" />
     <link rel="stylesheet" href="../../assets/css/longdtta00178/ban-hang-theme.css?v=20261208r" />
-    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261208r" />
-    <link rel="stylesheet" href="../../assets/css/voucher/voucher.css?v=20261214a" />
+    <link rel="stylesheet" href="../../assets/css/cms-theme.css?v=20261216d2" />
+    <link rel="stylesheet" href="../../assets/css/voucher/voucher.css?v=20261216d1" />
     <title>Voucher</title>
     <link rel="stylesheet" href="../../assets/css/mobile.css?v=20261214m" />
   </head>
@@ -46,8 +46,14 @@
         </table>
       </div>
 
-      <!-- Chi tiết chiến dịch -->
-      <div class="vc-section" id="detail" hidden></div>
+      <!-- Chi tiết chiến dịch (offcanvas bên phải) -->
+      <div class="offcanvas offcanvas-end" tabindex="-1" id="detailOffcanvas" aria-labelledby="detailTitle">
+        <div class="offcanvas-header border-bottom">
+          <h5 class="offcanvas-title" id="detailTitle">Chi tiết voucher</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Đóng"></button>
+        </div>
+        <div class="offcanvas-body" id="detail"></div>
+      </div>
     </div>
 
     <!-- Form chiến dịch -->
@@ -168,7 +174,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="../../assets/js/shared.js?v=20261210r2"></script>
-    <script src="../../assets/js/voucher/voucher.js?v=20261214d"></script>
+    <script src="../../assets/js/shared.js?v=20261216d1"></script>
+    <script src="../../assets/js/voucher/voucher.js?v=20261216d1"></script>
   </body>
 </html>

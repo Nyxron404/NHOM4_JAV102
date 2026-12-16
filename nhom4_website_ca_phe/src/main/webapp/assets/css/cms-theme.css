@@ -155,8 +155,8 @@ body.cms .staff-side .acc-field:has(input[type=search]) { flex: 1 1 300px; }
 body.cms .staff-side .acc-field > label { font-size: 13px; font-weight: bold; color: var(--ui-muted); }
 body.cms .staff-side .acc-field input,
 body.cms .staff-side .acc-field select {
-  height: 40px; font-size: 14px; border-radius: 2px;
-  border: 1px solid var(--ui-line); padding: 0 12px; background: #fff;
+  height: auto; min-height: 38px; font-size: 14px; line-height: 1.4; border-radius: 2px;
+  border: 1px solid var(--ui-line); padding: 6px 12px; background: #fff;
 }
 body.cms .staff-side .acc-field input[type=search] { padding-left: 36px;
   background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%238c7b6e'%3E%3Cpath d='M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2Zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z'/%3E%3C/svg%3E") no-repeat 12px center / 16px; }
@@ -181,14 +181,17 @@ body.cms .staff-form {
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius);
   overflow-x: auto;
+  max-width: 100%;
 }
 body.cms .staff-form { overflow: visible; }
-body.cms table.staff { font-size: 14px; }
+body.cms table.staff { font-size: 13.5px; width: 100%; }
 body.cms table.staff th {
-  font-size: 13px; font-weight: bold; color: var(--ui-muted);
-  background: #fbf7f1; border-right: 0; padding: 12px 14px;
+  font-size: 12.5px; font-weight: bold; color: var(--ui-muted);
+  background: #fbf7f1; border-right: 0; padding: 10px;
+  white-space: normal; line-height: 1.25;
 }
-body.cms table.staff td { padding: 12px 14px; }
+body.cms table.staff td { padding: 10px; }
+body.cms .hl-content { min-width: 0; overflow-x: auto; }
 body.cms #chipBox, body.cms #expiredBox { margin: 0 var(--ui-gap); }
 body.cms .count-head, body.cms .count-bar { margin-left: var(--ui-gap); margin-right: var(--ui-gap); border-radius: var(--ui-radius); }
 body.cms .acc-panel { border-radius: var(--ui-radius); }

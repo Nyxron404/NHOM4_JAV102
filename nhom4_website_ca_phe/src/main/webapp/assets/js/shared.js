@@ -319,15 +319,16 @@ async function refreshNotifyCount() {
         const response = await fetch(NOTIFY_API + "?view=count", { cache: "no-store" });
         if (!response.ok) return;
         const data = await response.json();
+        const alerts = Number(data.unreadAlerts || 0);
         bell.hidden = !data.canView;
-        count.hidden = !data.unread;
+        count.hidden = !alerts;
         count.style.backgroundColor = "#e53935";   // [11/12] số đỏ trên chuông
-        count.textContent = data.unread > 99 ? "99+" : data.unread;
-        // [10/12] Thông báo mọi hoạt động: tách số việc cần xử lý / hoạt động khi rê chuột
-        bell.title = data.unread
-            ? "Thông báo: " + (data.unreadAlerts || 0) + " việc cần xử lý, " + (data.unreadActivities || 0) + " hoạt động mới"
+        count.textContent = alerts > 99 ? "99+" : alerts;
+        // Chuông chỉ đếm nhóm "Cần xử lý" (cận hạn, tồn thấp, chờ duyệt)
+        bell.title = alerts
+            ? "Thông báo: " + alerts + " việc cần xử lý"
             : "Thông báo";
-        if (data.canView && data.unread) popNewNotifications(data.unread);
+        if (data.canView && alerts) popNewNotifications(alerts);
     } catch (e) {
         // không có mạng thì giữ nguyên
     }
@@ -349,7 +350,7 @@ function notifyEsc(value) {
 async function popNewNotifications(unread) {
     let data;
     try {
-        const response = await fetch(NOTIFY_API + "?view=list&unread=true&page=1&size=5", { cache: "no-store" });
+        const response = await fetch(NOTIFY_API + "?view=list&group=ALERT&unread=true&page=1&size=5", { cache: "no-store" });
         if (!response.ok) return;
         data = await response.json();
     } catch (e) { return; }
@@ -482,7 +483,7 @@ renderHome();
     };
     window.alert = function (message) { window.cmsToast(message); };
 
-    window.cmsConfirm = function (message, opts) {
+            window.cmsConfirm = function (message, opts) {
         const o = opts || {};
         return new Promise((resolve) => {
             const wrap = document.createElement("div");
@@ -503,6 +504,37 @@ wrap.querySelector(".cms-confirm-msg").textContent = message;
             document.addEventListener("keydown", onKey);
             document.body.appendChild(wrap);
             ok.focus();
+        });
+    };
+
+    window.cmsPrompt = function (message, opts) {
+        const o = opts || {};
+        return new Promise((resolve) => {
+            const wrap = document.createElement("div");
+            wrap.className = "cms-confirm-backdrop";
+            wrap.innerHTML = '<div class="cms-confirm" role="dialog" aria-modal="true">'
+                + '<div class="cms-confirm-msg"></div>'
+                + '<input type="text" class="cms-prompt-input" />'
+                + '<div class="cms-confirm-actions"><button type="button" class="cms-btn-cancel">Hủy</button>'
+                + '<button type="button" class="cms-btn-ok"></button></div></div>';
+            wrap.querySelector(".cms-confirm-msg").textContent = message;
+            const input = wrap.querySelector(".cms-prompt-input");
+            input.value = o.defaultValue || "";
+            if (o.placeholder) input.placeholder = o.placeholder;
+            const ok = wrap.querySelector(".cms-btn-ok");
+            ok.textContent = o.okText || "Đồng ý";
+            if (o.danger) ok.classList.add("danger");
+            const done = (v) => { document.removeEventListener("keydown", onKey); wrap.remove(); resolve(v); };
+            const onKey = (e) => {
+                if (e.key === "Escape") done(null);
+                if (e.key === "Enter") { e.preventDefault(); done(input.value); }
+            };
+            wrap.addEventListener("click", (e) => { if (e.target === wrap) done(null); });
+            wrap.querySelector(".cms-btn-cancel").onclick = () => done(null);
+            ok.onclick = () => done(input.value);
+            document.addEventListener("keydown", onKey);
+            document.body.appendChild(wrap);
+            input.focus();
         });
     };
 })();

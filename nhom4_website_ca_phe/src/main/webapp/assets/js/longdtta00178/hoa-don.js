@@ -99,9 +99,22 @@ function subBadge(r) {
     return text ? `<span class="st-sub">${text}</span>` : "";
 }
 
+let userChangedDate = false;
+
 function todayIso() {
     const d = new Date();
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function daysAgoIso(days) {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function monthStartIso() {
+    const d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-01";
 }
 
 /* ---------- Gọi API ---------- */
@@ -213,8 +226,22 @@ async function loadList() {
     data.rows.forEach(r => { rowById[r.salesInvoiceId] = r; });
     updateNav();
     document.getElementById("invRows").innerHTML = data.rows.length === 0
-        ? `<tr><td colspan="6" class="muted">Không có hóa đơn phù hợp.</td></tr>`
+        ? `<tr><td colspan="6" class="text-center py-4 text-muted">
+             <div class="mb-2"><i class="bi bi-receipt fs-3"></i></div>
+             <div class="mb-2">Không có hóa đơn trong khoảng này</div>
+             <button type="button" class="btn btn-sm btn-outline-primary" id="btnViewThisMonth">Xem tháng này</button>
+           </td></tr>`
         : data.rows.map(rowHtml).join("");
+    const btnMonth = document.getElementById("btnViewThisMonth");
+    if (btnMonth) {
+        btnMonth.addEventListener("click", () => {
+            document.getElementById("fFrom").value = monthStartIso();
+            document.getElementById("fTo").value = todayIso();
+            userChangedDate = true;
+            page = 1;
+            loadList();
+        });
+    }
     if (!invRowH && data.rows.length) refitPage();          // lần đầu: đo dòng thật rồi tải lại cho vừa
 }
 
@@ -772,6 +799,8 @@ async function printReprint() {
 
 /* ---------- Sự kiện ---------- */
 function bindEvents() {
+    document.getElementById("fFrom").addEventListener("change", () => { userChangedDate = true; });
+    document.getElementById("fTo").addEventListener("change", () => { userChangedDate = true; });
     document.getElementById("btnFilter").addEventListener("click", () => { page = 1; syncQuickTabs(); loadList(); });
     // Tab lọc nhanh: bấm 1 chạm, bỏ chọn ô Trạng thái chuyên sâu
     document.getElementById("quickTabs").addEventListener("click", e => {
@@ -871,9 +900,24 @@ async function loadCash() {
         <tbody>${rows.map(r => tr(r)).join("")}${rows.length > 1 ? tr(total, true) : ""}</tbody></table>`;
 }
 
-/* ---------- Khởi động: mặc định xem hóa đơn hôm nay ---------- */
+/* ---------- Khởi động: chủ cửa hàng mặc định 7 ngày qua, nhân viên giữ hôm nay ---------- */
+document.addEventListener("cms:user", e => {
+    const me = e.detail;
+    if (!userChangedDate && me && me.roleCode === "OWNER") {
+        const fFrom = document.getElementById("fFrom");
+        const fTo = document.getElementById("fTo");
+        if (fFrom && fTo) {
+            fFrom.value = daysAgoIso(7);
+            fTo.value = todayIso();
+            page = 1;
+            loadList();
+        }
+    }
+});
+
 document.addEventListener("DOMContentLoaded", () => {
-    document.getElementById("fFrom").value = todayIso();
+    const isOwner = window.currentUser && window.currentUser.roleCode === "OWNER";
+    document.getElementById("fFrom").value = isOwner ? daysAgoIso(7) : todayIso();
     document.getElementById("fTo").value = todayIso();
     bindEvents();
     loadMethods();
